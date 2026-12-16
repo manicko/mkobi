@@ -1,7 +1,7 @@
 id: '482'
 title: Document the working-environment lifecycle rule and transform the audit-worktrees skill
 type: documentation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: MAINT-02
@@ -142,4 +142,99 @@ amendments:
       consumes 479's single read-only audit mechanism; document legacy image-ID/label-set preflight
       and absent-as-success idempotency; and record existing resume/cancellation entry paths and
       the confirmed module/config home. The original acceptance criteria above stay unchanged.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-16
+  revision: 2ea0d75887c9dbc179ae8b8d202cb4a994577a26
+  evidence:
+    - >-
+      Skill transformation: added `.agents/skills/audit-worktrees/SKILL.md` (29,612
+      bytes; frontmatter name `audit-worktrees`; unified five-surface read-only
+      working-environment audit across branches, worktrees, agent sessions,
+      Docker resources and temporary artifacts, grouped by owner/worktree/session,
+      consuming the single mechanism `Get-WorkingEnvironmentAudit` /
+      `.\Makefile.ps1 docker-lifecycle audit [--json]`, preserving strict read-only
+      safety boundaries, tech-lead orchestration, auditor/researcher/validator
+      roles, independent validator check for every destructive recommendation,
+      confidence threshold >= 95, Phase 2 retention and report-only presentation,
+      never reporting only Docker or only Git); deleted
+      `.agents/skills/audit-git-stale/SKILL.md` and its directory; updated the live
+      `plan-tasks` delegation-composition link in `.agents/skills/plan-tasks/SKILL.md`
+      from `../audit-git-stale/SKILL.md` to `../audit-worktrees/SKILL.md`.
+    - >-
+      Guides and command references updated: `docs/11-guides/worktree-development.md`
+      (single working-environment lifecycle model, declarative scoped cleanup,
+      profile and volume policy, completion-vs-cleanup gates, resume-only and
+      cancellation entry paths, read-only audit vs explicit operator-authorised
+      whole-environment batch cleanup and non-zero incomplete outcome, shared
+      BuildKit budgets, one-time legacy cleanup, host VHDX boundary);
+      `docs/11-guides/docker.md` (generic mechanism vs MKOBI declarations, full
+      declarative configuration contract with keys/defaults/units/refusals, native
+      Compose/BuildKit coordination, scoped `down --rmi local` without `-v` or
+      `--rmi all`, never global prune, protected persistent data and Qdrant
+      exclusion, DRL-13 dedicated `docker-container` builder, task 480 measured
+      layer/cache results, cleanup/audit commands);
+      `docs/11-guides/docker-capacity.md` (Docker VM 10GiB and host 20GiB per-drive
+      free-space budgets, probe refusals, VHDX reported separately as
+      `separate-host-operation`, provenance observations distinct from thresholds);
+      `.opencode/commands/finish.md` (finish/cleanup/resume/cancellation contract
+      and working-environment audit/batch-cleanup contract);
+      `.ai/context/commands.md` and `.kilo/rules/commands.md` (aligned lifecycle,
+      audit, cleanup-environments, legacy-cleanup, disk-budget and
+      buildkit-bootstrap command references).
+    - >-
+      Mandatory rule for future projects: `docs/00-overview/development-process.md`
+      adds the Working-environment lifecycle rule citing decision-register rulings
+      `DRL-1`..`DRL-5` under Data retention and storage and `DRL-6`..`DRL-13` under
+      Process and toolchain by id without duplicating their text, and directs plans
+      to the generic mechanism `.ai/tools/docker_resource_lifecycle.ps1`, MKOBI
+      declarative configuration `docker/resource-lifecycle.json`, the guides and the
+      read-only `audit-worktrees` skill.
+    - >-
+      Verification at observed revision 2ea0d75887c9dbc179ae8b8d202cb4a994577a26
+      before this commit: `uv run --no-sync python .ai/tools/roadmap.py check`
+      verdict 0 fail, 52 warn (pre-existing warnings), exit 0; `uv run --no-sync
+      pytest tests/test_planning_docs.py tests/test_planning_acceptance.py
+      tests/test_roadmap_render.py -q --no-cov` 136 passed, exit 0; `git diff
+      --check` exit 0 with no whitespace errors; `.agents/skills/audit-git-stale`
+      is absent and `.agents/skills/audit-worktrees/SKILL.md` exists; `git grep
+      audit-git-stale` shows no live reference, with remaining hits only historical
+      records in `.ai/objectives.yaml`, `.ai/plans/108-development-docker-resource-lifecycle.md`,
+      `.ai/research/477-docker-resource-lifecycle.md`, `.ai/tasks/` records
+      including this task, and the recorded `DRL-12` row in
+      `docs/00-overview/decision-register.md`.
+    - >-
+      Documentation configuration cross-check at the observed revision:
+      documented keys, defaults, units and refusals match
+      `docker/resource-lifecycle.json` and the shipped CLI/code surface:
+      schema_version 1 and eleven top-level sections; compose files, cleanup
+      profiles/services and build-only services; primary/isolated project-name
+      templates, image tag patterns and ownership labels; OpenCode `session_v2`
+      busy/idle/suspended state mapping; builder `mkobi-lifecycle`, driver
+      `docker-container`, config `.ai/tmp/buildkit/mkobi-buildkitd.toml`, budgets
+      reserved 10GiB / max used 30GiB / min free 5GiB / keep 1440h and the three
+      GC policy rules; disk docker VM 10GiB with `alpine:3.20` and `[/bin/df, -Pk,
+      /]` probe, host 20GiB on drives `[C, D]`, VHDX path and
+      `separate-host-operation`; protected/disposable volume patterns and
+      protected paths; temporary-artifact root `.ai/tmp`, declared ephemeral paths
+      and protected patterns; five legacy images and two legacy networks with
+      recorded IDs, labels and label_match; `Get-WorkingEnvironmentAudit` and the
+      `docker-lifecycle` subcommands (`audit`, `cleanup-environments`,
+      `legacy-cleanup`, `buildkit-bootstrap`, `disk-budget`) with their named
+      `refusal:` outcomes present in the shipped engine. No mismatch found.
+    - >-
+      Pre-existing mirror drift recorded, not introduced: `.kilo/rules/commands.md`
+      is the command-reference SSOT and `.ai/context/commands.md` its mirror;
+      both files already differed before this task (217 lines in the HEAD blob
+      comparison at the observed revision), both now state that pre-existing
+      differences elsewhere are untouched, and the added lifecycle command rows
+      agree between the two files.
+    - >-
+      Scope: no product/application code under `src/` or `frontend/`, no product
+      behaviour, database schema/migrations or Qdrant changes, no additional source
+      or test edits outside this documentation/skill deliverable, and
+      `docs/00-overview/decision-register.md` was not modified by task 482 (DRL-13
+      was already committed at c977cf44).
 

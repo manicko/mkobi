@@ -187,8 +187,34 @@ Browser evidence (rendered checks, not a gate) — see `docs/99-reference/browse
 | Resolved test config | `.\Makefile.ps1 config-test` |
 | Versions + service lists | `.\Makefile.ps1 doctor` |
 | Remove containers/networks, keep volumes | `.\Makefile.ps1 clean` |
-| Remove both projects' volumes (prompts) | `.\Makefile.ps1 fullclean` |
+| Remove owned images and disposable volumes (prompts) | `.\Makefile.ps1 fullclean` |
+| Finish a linked worktree (integration gate) | `.\Makefile.ps1 worktree-finish feat/react` |
+| Resume-only cleanup after recorded success | `.\Makefile.ps1 fullclean --yes --worktree-only` |
+| Explicit cancellation cleanup | `.\Makefile.ps1 fullclean --yes --worktree-only --allow-unmerged` |
+| Read-only five-surface working-environment audit | `.\Makefile.ps1 docker-lifecycle audit [--json]` |
+| Docker VM/host free-space budget report (VHDX reported separately) | `.\Makefile.ps1 docker-lifecycle disk-budget [--json]` |
+| Whole-environment cleanup preflight / confirmed action | `.\Makefile.ps1 docker-lifecycle cleanup-environments --environment <key> --preflight` / `--yes` |
+| One-time allowlisted legacy cleanup preflight / confirmed action | `.\Makefile.ps1 docker-lifecycle legacy-cleanup --preflight` / `--yes` |
+| Materialise the declared BuildKit GC builder | `.\Makefile.ps1 docker-lifecycle buildkit-bootstrap` |
+
+This file is the command-reference SSOT; `.ai/context/commands.md` mirrors it and
+the lifecycle command rows are aligned between the two. Pre-existing differences
+elsewhere in the mirror are untouched.
 
 `config` and `config-test` print resolved secrets. Do not paste their output into
-a shared channel. `clean` and `fullclean` are scoped to `-p mkobi` / `-p mkobi-test`
-only and never run a daemon-global prune.
+a shared channel. `clean` and `fullclean` are scoped to this checkout's
+development, test and acceptance projects (`mkobi`, `mkobi-test` and
+`mkobi-acceptance` in the primary checkout, with derived names elsewhere) and
+never run a daemon-global prune. `clean` keeps every volume; `fullclean` uses
+`docker compose down --rmi local --remove-orphans` with the declared profiles,
+the explicit owned-tag fallback and only declaratively disposable volumes,
+preserves declared protected persistent volumes and Qdrant, never passes `-v` or
+`--rmi all`, and prompts before removing. The generic engine is
+`.ai/tools/docker_resource_lifecycle.ps1` with MKOBI declarations in
+`docker/resource-lifecycle.json`; `audit` is read-only/report-only across all five
+surfaces and is consumed by the `audit-worktrees` skill, and whole-environment
+cleanup is separate, explicit operator-authorised, preflight/confirmation
+protected and reports incomplete removal non-zero. `worktree-finish` stages and
+the resume/cancellation paths never re-run or bypass mandatory stages. See
+`docs/11-guides/worktree-development.md`, `docs/11-guides/docker.md` and
+`docs/11-guides/docker-capacity.md`.

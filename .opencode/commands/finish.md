@@ -33,6 +33,24 @@ then fast-forwards the target (`git-wt step push -- <target>`). The gate takes
 ancestor of the target, nothing is being integrated and the post-integration
 gate is skipped; the command records evidence and runs `fullclean` as usual.
 
+Task completion and cleanup completion are separate gates. A failed `check`,
+`test` or `push` (exit `11`–`13`) or an interrupted run never authorises terminal
+environment deletion and leaves this worktree's stacks, images, cache and
+volumes untouched. Only after the mandatory stages record success through the
+integration evidence (`refs/mkobi/integrated/<sanitized-branch>` and
+`<primary-checkout>/.ai/tmp/worktree-integration/<sanitized-branch>.json`) does
+`fullclean` run; it cleans only this checkout's dev, test and acceptance
+projects through the declarative scoped plan (`docker compose down --rmi local --remove-orphans`
+with the declared profiles, never `-v`, never `--rmi all`, plus the explicit
+owned-tag fallback and only declaratively disposable volumes).
+Declared protected persistent volumes and Qdrant are preserved, no per-finish
+build-cache or daemon-global prune runs, and the finish report must state when
+any project remains or fails. Resume-only cleanup after recorded success is
+`pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 fullclean --yes --worktree-only`;
+explicit task cancellation/abandonment uses the same command with
+`--allow-unmerged`. Both are explicit entry paths that never re-run or bypass
+the mandatory stages.
+
 Map the exit code to the failed stage before doing anything else:
 - `1` precondition refusal (usage, linked worktree, attached branch, same
   branch, missing target, dirty tree, or an ancestry check that returned
@@ -98,4 +116,31 @@ Only after an explicit answer:
 
 Do not use this command to abandon work: that needs
 `fullclean --yes --worktree-only --allow-unmerged` and an explicit operator
-decision; the branch stays and purge will refuse it.
+cancellation decision; the branch stays and purge will refuse it. Neither
+`worktree-finish` nor `fullclean` performs whole-environment cleanup.
+
+## Working-environment audit and batch cleanup contract
+
+The read-only working-environment audit is
+`pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 docker-lifecycle audit [--json]`
+(or the `audit-worktrees` skill), which reports per-environment inventory and
+classification across branches, worktrees, agent sessions, Docker resources and
+temporary artifacts grouped by owner/worktree/session. It never mutates, deletes
+or prunes, never exposes secrets and never reports only Docker or only Git.
+Whole-environment batch cleanup is a separate explicit operator-authorised action:
+`pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 docker-lifecycle cleanup-environments --environment <key> --preflight`
+is the read-only preflight and the same command with `--yes` is the confirmed
+action. It refuses a current
+checkout, primary environment, active session, running container, non-candidate
+classification or present protected persistent-data path; it protects reuse and
+active environments and is idempotent. It verifies removal across every surface
+(branch, worktree registration and directory, session ownership evidence, Docker
+containers/networks/volumes/images/build cache and temporary artifacts) and
+reports incomplete cleanup non-zero, never as success. Protected completion
+evidence under `<primary-checkout>/.ai/tmp/worktree-integration/`, active
+task/session evidence and research/validation evidence under `.ai/tmp` stay
+protected. Never run cleanup without explicit operator authorisation, never use
+a global prune or `--rmi all`, and do not treat a failed finish as cleanup
+authorisation. One-time legacy cleanup and the disk/VHDX budget check are
+separate explicit commands documented in `docs/11-guides/worktree-development.md`,
+`docs/11-guides/docker.md` and `docs/11-guides/docker-capacity.md`.

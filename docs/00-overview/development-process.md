@@ -216,6 +216,12 @@ This subsection is the contract a plan is held to. Field schemas stay with their
 4. Tasks: every task the plan will produce names the evidence that proves it and the checks that produce that evidence. A task that cannot name its evidence is not ready to dispatch.
 5. Home: the plan links this section instead of restating the lifecycle or copying these rules.
 
+### Working-environment lifecycle rule (future projects)
+
+A plan, implementation or project that provisions development environments — branches, worktrees, agent sessions, Docker resources and temporary artifacts — MUST apply the lifecycle rulings recorded in [the decision register](decision-register.md): rows `DRL-1`–`DRL-5` under [Data retention and storage](decision-register.md#data-retention-and-storage) and `DRL-6`–`DRL-13` under [Process and toolchain](decision-register.md#process-and-toolchain). This rule creates no second copy of those rulings; they are cited by id and changed only by a superseding register row.
+
+For a future project the mandatory engineering choice is the reusable generic mechanism at [`.ai/tools/docker_resource_lifecycle.ps1`](../../.ai/tools/docker_resource_lifecycle.ps1) with that project's own declarative resource, retention and budget configuration modelled on MKOBI's [docker/resource-lifecycle.json](../../docker/resource-lifecycle.json); MKOBI literals do not enter common logic, and native Docker Compose, BuildKit, Git, Worktrunk and OpenCode mechanisms are coordinated rather than reimplemented. The operational contracts, declarative schema and verification commands live in [worktree-development.md](../11-guides/worktree-development.md), [docker.md](../11-guides/docker.md), [docker-capacity.md](../11-guides/docker-capacity.md) and the read-only [audit-worktrees](../../.agents/skills/audit-worktrees/SKILL.md) skill; a plan states only its project-specific declarations and links these homes.
+
 ## Gates
 
 A gate is a check that must run before a milestone or batch can be accepted. It is `ready` when all three hold: its prerequisites are delivered, its evidence can be produced now, and its owner is named.

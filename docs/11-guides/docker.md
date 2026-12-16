@@ -49,6 +49,24 @@ No compose file sets `container_name:`. Those keys are daemon-global, they
 prevent a second concurrent stack, and `docker compose run` discards them
 silently.
 
+In a linked worktree `Makefile.ps1` uses derived project names and image tags
+(`local-<dev-project>`, `acceptance-<dev-project>`) rather than the primary
+`mkobi` names; the acceptance lane adds a third project. The primary/isolated
+project templates, tag patterns and Compose ownership labels are declared in
+`docker/resource-lifecycle.json` (see
+[Declarative resource lifecycle configuration](#declarative-resource-lifecycle-configuration)).
+Owned cleanup uses the explicit project, compose files and clean Compose
+environment with `docker compose down --rmi local --remove-orphans`, which
+removes project-labeled non-dangling images for enabled services including
+explicit and side/custom tags that share the project and service label. It never
+uses `--rmi all` (that would remove explicit base/named images such as postgres
+and redis), never removes build cache, and never runs a global prune. Services
+disabled by a cleanup profile are out of `down --rmi local` scope: `tools` is
+profile `ci`, `nginx` and `queue-metrics` are profile `production`, so cleanup
+passes the declared profiles or removes those exact owned tags through the
+explicit owned-tag fallback; `frontend`, `test-migrate` and `test-app` use
+generated `<project>-service` image names.
+
 ### Service Sets
 
 The service set depends on which files and profiles are supplied. Verify any of
@@ -169,6 +187,16 @@ The test project owns `mkobi-test_test_postgres19_data` and
 dev image installs it at build time, which is also what avoids the Windows
 SIGBUS fault described under Troubleshooting.
 
+Volume cleanup is declarative, not implied by `-v`. `docker/resource-lifecycle.json`
+protects `*_postgres*_data`, `*postgres*`, `*_app_data`, `*_redis*_data` and
+`buildx_buildkit_*_state`, and protects any unclassified volume by default; the
+shipped disposable patterns are `*_vite_cache` and `*_acceptance_live_staging`.
+`clean` passes no `-v` and keeps every volume; `fullclean` also omits `-v` and
+removes only declared disposable volumes after verifying their project label.
+The external acceptance staging volume is removed only by its
+`com.mkobi.acceptance.worktree` label guard. Qdrant is excluded from every
+cleanup path and persistent application data is preserved (ruling `DRL-1`).
+
 ### Networks
 
 - `mkobi` project: `mkobi_default` (bridge) for the application services (the
@@ -216,6 +244,238 @@ for. That `healthcheck: disable: true` is removed, so the dev `app` inherits the
 base `/health` probe. The visible consequence: **`.\Makefile.ps1 up` is slower
 and fails loudly on a half-started stack** instead of returning as soon as the
 containers exist. That is the intended effect, not a regression.
+
+## Resource Lifecycle and Declarative Policy
+
+### Generic mechanism and native-coordination boundary
+
+The reusable development-process mechanism is
+`.ai/tools/docker_resource_lifecycle.ps1`, dot-sourced by `Makefile.ps1`; it
+contains no MKOBI project names, paths, tag patterns or budget literals. MKOBI's
+resource, ownership, retention and budget declarations live in
+`docker/resource-lifecycle.json`. The declarations are consumed by `clean`,
+`fullclean`, `worktree-finish`, `test-acceptance`, the Docker build targets and
+the additive `docker-lifecycle` command surface; existing target names, finish
+stage names and exit codes `0/1/10–15` are preserved (rulings `DRL-6` and
+`DRL-7`).
+
+Native mechanisms stay authoritative and are coordinated, not duplicated:
+Compose project/service/working-directory labels, project and tag identity,
+`docker compose config --images` and `docker compose down --rmi local`; BuildKit
+builders and native GC; Git worktree/branch state and integration evidence;
+Worktrunk `wt list --format json`; and native OpenCode session records with
+busy/idle/suspended state. The mechanism adds no custom cache manager,
+scheduler, lease, heartbeat, session tracker, environment registry or worktree
+manager. It never calls `docker system prune`, `docker builder prune`,
+`docker image prune` or `docker volume prune`, never uses `docker compose down
+--rmi all`, and never removes build cache through Compose cleanup. Qdrant is
+excluded from the entire lifecycle: it is not investigated, listed as a target,
+measured against budgets or deleted.
+
+The single read-only five-surface audit implementation is
+`.\Makefile.ps1 docker-lifecycle audit [--json]` (callable
+`Get-WorkingEnvironmentAudit`), consumed by the
+[`audit-worktrees`](../../.agents/skills/audit-worktrees/SKILL.md) skill for
+inventory and classification across branches, worktrees, agent sessions, Docker
+resources and temporary artifacts, grouped by owner/worktree/session. It never
+mutates. Whole-environment batch cleanup is a separate explicit
+operator-authorised action with preflight, confirmation, active-session and
+persistent-data protection, idempotency and whole-environment completeness
+verification; incomplete removal is reported non-zero (rulings `DRL-10`,
+`DRL-11`, `DRL-12`).
+
+### Declarative resource lifecycle configuration
+
+`docker/resource-lifecycle.json` is the single MKOBI-specific declaration file;
+its shipped `schema_version` is `1`. The values below are the shipped defaults
+and units; a future project supplies its own declaration with the same schema.
+
+**Composition, ownership and native tools**
+
+| Key | Shipped value / default | Meaning |
+| --- | --- | --- |
+| `compose.env_file` | `.env.example` | Tracked env template for env-independent cleanup rendering |
+| `compose.files` | dev: `docker/docker-compose.yml`, `docker/docker-compose.override.yml`; test: `docker/docker-compose.test.yml`; acceptance: `docker/docker-compose.yml`, `docker/docker-compose.acceptance.yml`; production: `docker/docker-compose.yml` | Explicit Compose file set per project kind |
+| `compose.cleanup_profiles` | dev: `[ci]`; test: `[]`; acceptance: `[production, acceptance]`; production: `[production]` | Profiles passed to scoped cleanup; profile-disabled services require their profile or explicit owned-tag fallback |
+| `compose.cleanup_services` | dev: `[app, migrate, rq-worker, frontend, db, redis, tools]`; test: `[test-app, test-migrate, test-db, test-redis]`; acceptance: `[app, migrate, rq-worker, queue-metrics, nginx, acceptance-runner, db, redis]`; production: `[app, migrate, rq-worker, queue-metrics, nginx, db, redis]` | Allowed service labels for the explicit owned-tag removal fallback |
+| `compose.build_only_services` | dev: `[frontend, tools]`; test: `[test-migrate, test-app]`; acceptance: `[]` | Build-only services whose image names Compose may generate as `<project>-<service>` |
+| `compose.image_tag_patterns` | `[local-*, acceptance-*]` | Checkout-derived owned tag patterns |
+| `compose.project_name_templates` | primary: `mkobi`, `mkobi-test`, `mkobi-acceptance`; isolated: `mkobi-{leaf_slug}-{path_hash8}`, `mkobi-test-{leaf_slug}-{path_hash8}`, `mkobi-acceptance-{leaf_slug}-{path_hash8}` | Project-name identity per scope (`primary` or `isolated`) and kind |
+| `ownership.project_label` / `working_dir_label` / `service_label` | `com.docker.compose.project` / `com.docker.compose.project.working_dir` / `com.docker.compose.service` | Native Compose ownership labels (containers carry `working_dir`; images/networks/volumes do not) |
+| `ownership.integration_ref_prefix` | `refs/mkobi/integrated/` | Durable integration-evidence ref prefix |
+| `ownership.integration_evidence_dir` | `.ai/tmp/worktree-integration` | Protected integration JSON directory under the primary checkout |
+| `ownership.integration_target_branch` | `feat/react` | Integration target branch |
+| `ownership.protected_branches` | `[feat/react, main, codex/*]` | Branches never deleted by cleanup or purge |
+| `native_tools` | `git: git`; `docker: docker`; `python: python`; `worktrunk: [wt, list, --format, json]` | Native command bindings |
+| `opencode.database_path` | `C:\Users\Om\.local\share\opencode\opencode.db` | Native OpenCode session store read read-only |
+| `opencode.sessions_query` | read-only query over `session_v2` selecting id, directory, title, state, created and updated state; `state` is `busy` when `time_busy` is set and `time_idle` is null, `suspended` when `time_suspended` is set, else `idle` | Native session facts used for grouping and active-session protection; directory presence is not activity proof |
+| `opencode.delete_command` | `[opencode, session, delete]` | Native delete command used only by an authorised whole-environment cleanup for a candidate environment |
+| `image_classes` | `base_and_builder` (`protected`: `moby/buildkit:*`, `postgres:*`, `redis:*`, `nginx:*`, `node:*`, `python:*`, `uv:*`, `trivy:*`, `actionlint:*`, `alpine:*`); `renovate` (`protected`: `renovate/*`); `legacy_build` (`legacy`: the five legacy image refs in the lifecycle policy) | First-match image disposition; `protected` never removed by scoped fallback; unclassified project images are project-owned ephemeral |
+| `concurrency.lock_directory` / `lock_timeout_seconds` | `.ai/tmp/init` / `600` | Existing per-checkout OS file-lock location and timeout for cleanup serialisation |
+
+**BuildKit, disk, persistent data and temporary artifacts**
+
+| Key | Shipped value / default | Meaning |
+| --- | --- | --- |
+| `buildkit.builder.name` / `driver` / `use` | `mkobi-lifecycle` / `docker-container` / `false` | Dedicated configurable builder; builds materialise and select it through `BUILDX_BUILDER` |
+| `buildkit.builder.config_path` | `.ai/tmp/buildkit/mkobi-buildkitd.toml` | Generated BuildKit GC policy path |
+| `buildkit.budgets` | worker `oci`; `gc: true`; `reserved_space: 10GiB`; `max_used_space: 30GiB`; `min_free_space: 5GiB`; `keep_duration: 1440h`; policy rules below | Native BuildKit GC budgets; byte strings accept byte or percentage forms such as `10GiB` |
+| `buildkit.budgets.policy` | `[0]` `all: false`, filters `type==source.local`, `type==exec.cachemount`, `type==source.git.checkout`, `keep_duration: 48h`, `max_used_space: 1GiB`; `[1]` `all: false`, `keep_duration: 1440h`, `reserved_space: 10GiB`; `[2]` `all: true`, `reserved_space: 10GiB`, `max_used_space: 30GiB`, `min_free_space: 5GiB` | Generated `[[worker.oci.gcpolicy]]` rules |
+| `disk.docker_vm.minimum_free` | `{value: 10, unit: GiB}` | Refusal threshold for Docker VM filesystem free bytes; below it reports `refusal: disk-pressure:docker-vm` |
+| `disk.docker_vm.probe_image` / `probe_command` | `alpine:3.20` / `[/bin/df, -Pk, /]` | Read-only Docker VM probe (`docker run --rm --network none ...`) |
+| `disk.host.minimum_free` | `{value: 20, unit: GiB}` | Refusal threshold for each configured physical host drive's free bytes |
+| `disk.host.drives` | `[C, D]` | Host drives checked separately; below budget reports `refusal: disk-pressure:host:<drive>` |
+| `disk.vhdx.path` / `maintenance` | `D:\00-Docker\DockerDesktopWSL\disk\docker_data.vhdx` / `separate-host-operation` | Configurable host VHDX path; size reported separately from free-space thresholds and maintenance stays outside cleanup |
+| `disk.observations` | `revision: c237c2b0025794e19b4a829c29d50108f65c7ed8`; `docker_vm_free_gib: 879.0`; `host_c_free_gib: 246.37`; `host_d_free_gib: 230.43`; `docker_data_vhdx_bytes: 159784108032` | Provenance observations recorded from research baseline, not thresholds |
+| `persistent_data.protected_volume_patterns` | `[*_postgres*_data, *postgres*, *_app_data, *_redis*_data, buildx_buildkit_*_state]` | Volumes preserved by default; unclassified volumes are also protected |
+| `persistent_data.disposable_volume_patterns` | `[*_vite_cache, *_acceptance_live_staging]` | Only volumes eligible for generic disposable removal after project-label verification |
+| `persistent_data.protected_paths` | `[backups, data/tmp_uploads, docker/secrets]` | Checkout paths that block whole-environment cleanup and are preserved |
+| `temporary_artifacts.roots` | `[.ai/tmp]` | Declared temporary-artifact roots inventoried per environment |
+| `temporary_artifacts.ephemeral_paths` | `.venv` (`rebuildable`), `frontend/node_modules` (`rebuildable`), `frontend/dist` (`rebuildable`), `.env` (`protected`), `.opencode/plugins/worktrunk.ts` (`protected`), `docker/secrets` (`protected`) | Declared ephemeral disposition per checkout |
+| `temporary_artifacts.protected_patterns` | `.ai/tmp/worktree-integration/**`, `.ai/tmp/audit-*`, `.ai/tmp/validator-*`, `.ai/tmp/research-*`, `.ai/tmp/*-amendments*`, `.ai/tmp/*-evidence/**`, `.ai/tmp/*/report.md`, `.ai/tmp/*/evidence/**`, `.ai/tmp/[0-9][0-9][0-9]/**`, `.ai/tmp/[0-9][0-9][0-9]-*` | Protected completion, in-flight, audit, research and validation evidence; never deleted by temporary-artifact cleanup |
+| `legacy_cleanup.images` | `mkobi-frontend:node24-q` (id `sha256:1e580c2825c27b06c5bbc13db7d03bacffd9ca9b224a54c3d108575ded24c2c6`, labels `{}`, `keys`); `mkobi-frontend-dev:node24-q` (id `sha256:cb79b98beae30797f94d9c6d9f7c9e9acbd7ceebafd8aa9310b372aab105f801`, labels `{}`, `keys`); `mkobi/codex-gate:6728938` (id `sha256:1e841f582e159b0c77ed08bbfc0ffff52264a8b66ec86438ef2cdc4a6302d9fe`, `mkobi.revision`, `prefix`); `mkobi/nginx:plotly4-q` (id `sha256:b6033dbcb0420db42632bd0617b6e73da59fcb1a2c0ff7730d95c1563c3bec73`, `maintainer`, `keys`); `mkobi/nginx:node24-q` (id `sha256:35098460f032e12b46c53ee2672761404bb4f6a6733e7f8cf66e5497000d86cd`, `maintainer`, `keys`) | Exact one-time legacy image allowlist with recorded IDs and label expectations |
+| `legacy_cleanup.networks` | `mkobi-b07-d28dc1a3_default` (`{}`), `mkobi-b07-d28dc1a3-parity_default` (`{}`) | Exact unlabeled zero-container network allowlist |
+
+### Validation and refusals
+
+`Read-DockerResourceLifecycleConfig` refuses an absent file as
+`refusal: config-missing: '<path>'`, an unreadable file as
+`refusal: config-read-failed`, invalid JSON as `refusal: config-invalid-json`, a
+missing engine as `refusal: lifecycle-engine-missing`, and any schema defect as
+`refusal: config-schema: <field>: <detail>`. The schema requires
+`schema_version: 1`; all eleven top-level sections (`compose`, `ownership`,
+`native_tools`, `opencode`, `image_classes`, `buildkit`, `disk`,
+`persistent_data`, `temporary_artifacts`, `concurrency`, `legacy_cleanup`);
+`dev`/`test`/`acceptance` declarations for compose files, cleanup profiles,
+cleanup services and build-only services; non-empty strings and arrays; valid
+project-template scopes (`primary`, `isolated`); image dispositions (`protected`,
+`ephemeral`, `legacy`); ephemeral dispositions (`rebuildable`, `protected`);
+legacy `label_match` values (`keys`, `exact`, `prefix`); boolean `gc`,
+`builder.use`, policy `all` and numeric positive budgets; positive lock timeout;
+and supported byte-budget units. Disk `{value, unit}` budgets accept positive
+numbers with `B`, `KiB`, `MiB`, `GiB`, `TiB`, `PiB` (binary) or `KB`, `MB`,
+`GB`, `TB`, `PB` (decimal), case-insensitively. BuildKit size strings must match
+a byte or percentage form such as `10GiB`; durations use BuildKit duration
+strings such as `1440h`. Every validation refusal happens before any mutation.
+Runtime probes and actions likewise refuse with named outcomes
+(`refusal: disk-pressure:docker-vm`,
+`refusal: disk-pressure:host:<drive>`,
+`refusal: disk-probe-failed:<scope>`, `refusal: cleanup-lock-timeout`,
+`refusal: confirmation-required`, `refusal: environment-selection-required`,
+`refusal: protected-current-checkout`, `refusal: protected-primary-environment`,
+`refusal: active-session`, `refusal: active-container`,
+`refusal: environment-not-confirmed-orphan`,
+`refusal: persistent-data-protected: <path>`,
+`refusal: buildkit-builder-create-failed`,
+`refusal: buildkit-builder-inspect-failed`,
+`refusal: buildkit-driver-mismatch`) and never treat a failed probe as absent
+success.
+
+### Native BuildKit cache and build efficiency
+
+At the recorded baseline the observed builders `default` and `desktop-linux`
+were both driver `docker` (BuildKit `v0.35.2`, containerd executor, overlayfs
+snapshotter). The `docker` driver presets BuildKit parameters and cannot accept
+additional configuration, so configurable GC budgets require the declared
+dedicated `docker-container` builder with the generated `buildkitd.toml` policy;
+a fixed-policy limitation is not an accepted substitute for configurable budgets
+and would be a maintainer `pending_decision`, never a passing substitute
+(rulings `DRL-3` and `DRL-13`). `build`, `rebuild` and `test-acceptance` call
+`Enable-DockerLifecycleBuildKitBuilder`, materialise the policy and select the
+declared builder through `BUILDX_BUILDER`; `docker-lifecycle buildkit-bootstrap`
+does the same explicitly and refuses on driver mismatch. No custom cache manager
+is added, and no `docker builder prune`, `docker system prune` or build-cache
+removal runs on finish or on successful integration; `docker compose down --rmi`
+never removes build cache. Acceptance is bounded cache growth with retained
+build efficiency, not byte-for-byte cache invariance.
+
+The task 480 measurement pinned at revision
+`0d87ef5b4b8a199a06c3136ef33112bd9dea24d3` recorded these before/after results
+with the same source change and builder policy (all values measured, not
+estimated): source-only new unique image layers dev `353.4 -> 6.5 MB`, test
+`359.3 -> 12.4 MB`, prod `257.2 -> 16.3 MB`, frontend-dev `6.03 -> 6.03 MB` and
+frontend-nginx `0 -> 0 MB` (100% reused); reuse share dev `0.6159 -> 0.9928`,
+test `0.6260 -> 0.9869`, prod `0.4596 -> 0.9653`, frontend-dev
+`0.9945 -> 0.9935`. Cold image sizes changed dev `1,205,621,870 -> 1,195,168,776 B`,
+test `1,264,287,395 -> 1,253,847,776 B`, prod `623,232,694 -> 614,757,231 B`,
+frontend-dev `1,397,844,639 -> 1,097,779,080 B` (`-21.5%`) and frontend-nginx
+`118,375,654 -> 118,375,651 B`. Cache state at the end of each fresh-builder phase
+was `5,903.6 MB -> 4,643.9 MB` (`-21.3%`), with immutable regular layer records
+`5,890.4 -> 3,354.1 MB` (`-43.1%`) and `1,276.6 MB` of native mutable
+`exec.cachemount` records (node_modules, uv, npm, apt) under the declared 30GiB
+budget. The dependency ordering (lock files copied, dependency sync with native
+cache mount, then `COPY src`, then project sync), shared `python-common` stage,
+apt cache mounts, frontend npm/node_modules cache mounts and `.dockerignore`
+exclusions are the applied build-input changes; the remaining frontend-dev
+`node_modules` layer and floating apt archive recipe are recorded residuals, and
+no absolute cache invariance is claimed. BuildKit cache budgets are checked by
+native GC; the Docker VM/host disk budgets and VHDX boundary are documented in
+[Import Capacity and Container Resources](docker-capacity.md#docker-vm-host-and-vhdx-disk-budgets).
+
+### Cleanup and audit commands
+
+| Task | Command |
+| --- | --- |
+| Read-only five-surface working-environment audit | `.\Makefile.ps1 docker-lifecycle audit [--json]` |
+| Whole-environment cleanup preflight | `.\Makefile.ps1 docker-lifecycle cleanup-environments --environment <key> --preflight` |
+| Whole-environment confirmed cleanup | `.\Makefile.ps1 docker-lifecycle cleanup-environments --environment <key> --yes` |
+| One-time allowlisted legacy cleanup preflight | `.\Makefile.ps1 docker-lifecycle legacy-cleanup --preflight` |
+| One-time allowlisted legacy cleanup confirmed | `.\Makefile.ps1 docker-lifecycle legacy-cleanup --yes` |
+| Materialise/verify declared BuildKit builder and policy | `.\Makefile.ps1 docker-lifecycle buildkit-bootstrap` |
+| Declared Docker VM/host free-space report (VHDX size separate) | `.\Makefile.ps1 docker-lifecycle disk-budget [--json]` |
+| Remove containers/networks, keep volumes | `.\Makefile.ps1 clean` |
+| Remove scoped images and disposable volumes (prompts) | `.\Makefile.ps1 fullclean` |
+
+`clean` and `fullclean` are env-independent and scoped to the checkout's
+development, test and acceptance projects only. `clean` removes containers and
+networks and keeps every volume (including the external acceptance staging
+volume). `fullclean` uses the scoped plan (`down --rmi local --remove-orphans`
+with declared profiles, no `-v`), removes project-labeled images through the
+explicit owned-tag fallback (exact refs from `docker compose config --images`,
+project/service label verification, exact `docker image rm`, no force, absent as
+idempotent success, in-use preserved with a warning), removes only declared
+disposable volumes after ownership verification, and removes the external
+acceptance staging volume under its label guard. Neither target runs a
+daemon-global prune, so resources of other Compose projects stay untouched.
+Cleanup is serialised by the existing per-checkout file lock; no new lease,
+heartbeat or registry exists. The finish/cleanup separation, resume-only cleanup
+(`fullclean --yes --worktree-only`) and explicit cancellation
+(`--allow-unmerged`) contracts are in
+[Worktree development](worktree-development.md#ownership-and-cleanup) and
+[`/finish`](../../.opencode/commands/finish.md). Protected completion evidence
+(`<primary>/.ai/tmp/worktree-integration/<key>.json`, `refs/mkobi/integrated/*`,
+active task/session evidence and research/validation evidence under `.ai/tmp`) is
+not removable temporary-artifact cleanup.
+
+Whole-environment batch cleanup requires explicit operator authorisation with
+preflight and confirmation, refuses current/primary environments, active
+sessions, running containers, non-candidate classifications and present
+protected persistent-data paths, protects reuse/active environments and
+persistent data, is idempotent (absent resources are success), and verifies
+complete removal across branch, worktree registration/directory, session
+ownership evidence, Docker containers/networks/volumes/images/build cache and
+temporary artifacts. Incomplete cleanup or any residual surface is reported
+non-zero, never as success. The audit remains strictly read-only and report-only;
+the `audit-worktrees` skill consumes this single audit mechanism and invokes no
+cleanup.
+
+### One-time legacy cleanup procedure
+
+The legacy procedure is separate from per-finish cleanup and runs only with
+explicit operator authorisation from `docker/resource-lifecycle.json`'s declared
+allowlist: images `mkobi-frontend:node24-q`, `mkobi-frontend-dev:node24-q`,
+`mkobi/codex-gate:6728938`, `mkobi/nginx:plotly4-q`, `mkobi/nginx:node24-q` and
+unlabeled zero-container networks `mkobi-b07-d28dc1a3_default` and
+`mkobi-b07-d28dc1a3-parity_default`. Preflight is read-only per entry: it
+verifies the recorded image ID, the expected legacy label set, absence of a
+Compose project label and no referencing container (or foreign labels/attached
+containers for networks); absent entries are `already-clean` idempotent success,
+and changed labels or in-use resources are blocked/preserved. Execution is only
+exact `docker image rm <tag>` or `docker network rm <name>` without force,
+followed by an absence verification; a second run performs zero mutations. Base
+and third-party images, BuildKit builder state, persistent volumes, `backups/`,
+active-session environments and Qdrant are never candidates; no global prune is
+called (ruling `DRL-2`).
 
 ## Prerequisites
 
@@ -413,16 +673,19 @@ module through the Dockerfile `test` stage against those services:
   scoped Redis secret files and a per-run self-signed certificate minted by the
   Git-bundled `openssl.exe` (absolute path — `openssl` is not on `PATH`). The
   material lives under the git-ignored `docker/secrets/` tree.
-- **Cleanup and evidence.** `down -v` for the acceptance project runs after every
-  run, green or failed, through the env-independent teardown (both
-  `--profile production` and `--profile acceptance`, derived non-secret staging
-  coordinates and fixed dummy credentials; never `docker/secrets/acceptance.env`).
-  `clean` and `fullclean` also remove that project with the acceptance ownership
-  protection; `clean` keeps every volume including the external staging volume,
-  while `fullclean` passes `-v` and removes the staging volume under its
-  `com.mkobi.acceptance.worktree` label guard. Keep the printed preflight, the
-  `docker compose config` render and the `docker inspect` output as the run's
-  evidence; nothing is written into the repository.
+- **Cleanup and evidence.** The acceptance lane's own ephemeral project teardown
+  runs `down -v --remove-orphans` after every run, green or failed, through the
+  env-independent teardown (both `--profile production` and `--profile
+  acceptance`, derived non-secret staging coordinates and fixed dummy
+  credentials; never `docker/secrets/acceptance.env`). `clean` and `fullclean`
+  also remove that project with the acceptance ownership protection: `clean`
+  keeps every volume including the external staging volume, while `fullclean`
+  uses the scoped plan without `-v`, removes only declaratively disposable
+  volumes, preserves declared protected persistent volumes, and removes the
+  external staging volume under its `com.mkobi.acceptance.worktree` label guard.
+  Keep the printed preflight, the `docker compose config` render and the
+  `docker inspect` output as the run's evidence; nothing is written into the
+  repository.
 - **What it cannot carry.** A module that patches configuration in process
   (`tests/test_container_legacy_upload_residence.py` patches `get_config`) or
   mocks a filesystem probe (`tests/test_staging_capacity.py` replaces
@@ -492,7 +755,7 @@ runs through the lane above; there is no second entry point:
   `docker volume rm`, with the volume's `com.mkobi.acceptance.worktree` label
   asserted before removal. The order is not cosmetic: `down -v` does not remove
   an external volume, `Assert-ProjectOwnership` covers containers only (measured
-  on Compose v5.6.1: networks and volumes carry no
+  on Compose v5.8.1: images, networks and volumes carry no
   `com.docker.compose.project.working_dir` label, so ownership attributes
   collisions only via containers, not universally from resources), and the
   loopback variant's mount survives `compose down` (its `docker volume rm` then
@@ -652,7 +915,8 @@ A few operations are intentionally not wrapped, because they destroy data or
 print secrets. Run them deliberately:
 
 ```bash
-# Remove dev volumes as well as containers
+# Raw destructive dev teardown: this DOES remove declared protected volumes and
+# is not the normal cleanup path. Use .\Makefile.ps1 clean / fullclean instead.
 docker compose -p mkobi --env-file .env \
   -f docker/docker-compose.yml -f docker/docker-compose.override.yml down -v
 
@@ -661,18 +925,22 @@ docker compose -p mkobi --env-file .env \
   -f docker/docker-compose.yml -f docker/docker-compose.override.yml config
 ```
 
-`.\Makefile.ps1 clean` and `fullclean` cover the equivalent cleanup across the
+`.\Makefile.ps1 clean` and `fullclean` cover the scoped cleanup across the
 checkout's development, test and acceptance projects (`mkobi`, `mkobi-test` and
 `mkobi-acceptance` in the primary checkout, with derived names elsewhere).
 `clean` removes containers and networks and keeps every volume (including the
-external acceptance staging volume); `fullclean` prompts before removing project
-volumes and additionally removes the labelled acceptance staging volume under
-its `com.mkobi.acceptance.worktree` guard. Neither target runs a daemon-global
+external acceptance staging volume); `fullclean` prompts, uses `down --rmi local
+--remove-orphans` without `-v` plus the explicit owned-tag fallback, removes only
+declared disposable volumes, preserves declared protected persistent volumes, and
+removes the labelled acceptance staging volume under its
+`com.mkobi.acceptance.worktree` guard. Neither target runs a daemon-global
 prune, so images, volumes and build cache belonging to other Compose projects on
-the same daemon are left untouched. Cleanup is env-independent: it renders with
-the tracked `.env.example` (dev/test) and derived non-secret placeholders plus
-dummy credentials (acceptance), so a missing or corrupt `.env` /
-`docker/secrets/acceptance.env` never blocks teardown and is never modified.
+the same daemon are left untouched, and neither removes build cache. Cleanup is
+env-independent: it renders with the tracked `.env.example` (dev/test) and
+derived non-secret placeholders plus dummy credentials (acceptance), so a
+missing or corrupt `.env` / `docker/secrets/acceptance.env` never blocks
+teardown and is never modified. The additive lifecycle/audit commands are in
+[Cleanup and audit commands](#cleanup-and-audit-commands).
 
 ## Development Workflow
 
@@ -1047,60 +1315,76 @@ that fixed `edge` address. The template is the shipped production config; a
 | Stage | Description |
 |-------|-------------|
 | `frontend-builder` | Builds the React SPA (intermediate stage) |
+| `python-common` | Shared pinned Python/uv/user base for `base` and `prod-base` |
 | `base` | Common base with system dependencies |
 | `prod-base` | Minimal runtime base for production |
 | `dev` | Development environment with hot reload |
 | `test` | Environment for running tests |
+| `frontend-nginx` | Production edge carrying the built SPA bundle |
 | `prod` (default) | Production image with one Uvicorn process |
 
+**python-common**
+- Pinned `python:3.12-slim-bookworm` digest, Debian mirror configuration,
+  checksum-verified `uv` installer, non-root `app` user and `/app` workdir
+- Shared by `base` and `prod-base` so the common base layers are built once
+
 **base**
-- Python 3.12-slim-bookworm
-- System dependencies: `build-essential`, `libpq-dev`, `libmagic1`, `curl`
-  - `libmagic1` is required for server-side MIME detection in the upload
-    pipeline
-- Installs uv, creates a non-root `app` user
+- Extends `python-common`; system dependencies `build-essential`, `libpq-dev`,
+  `libmagic1` (required for server-side MIME detection in the upload pipeline),
+  `curl` inherited from `python-common`
+- Apt archive and package-list installs use native BuildKit cache mounts
 
 **frontend-builder**
-- Node 24 LTS Alpine
-- `npm ci` then `npm run build`; no BuildKit cache mount, so `node_modules`
-  persists in the image layer
+- Node 24 LTS Alpine pinned by digest
+- `npm ci` then `npm run build` with native BuildKit cache mounts for
+  `/root/.npm` and `sharing=locked` `/app/frontend/node_modules`; the old
+  ~915 MB immutable `node_modules` layer is eliminated
 - Output: `frontend/dist/`
 
-**dev**
-- Extends `base`; installs all dependencies including dev
-- Copies source for hot reload
-- Runs with `--reload`
-
-**test**
-- Extends `base`; installs all dependencies including dev
-- System package beyond `base`, test-only: `git` — the rollback conductor
-  contract tests build a real scratch Git repository, so the Linux runner needs
-  the binary
-- Copies tests and source, sets `ENV=test`
-- Default command runs pytest
-- The copies are a fallback only: at run time `test-app` bind-mounts `src/`,
-  `tests/` and `docker/` over them, so the suite reads the working tree (see
-  [The Test Stack Runs the Working Tree](#the-test-stack-runs-the-working-tree))
-- The `tests/test_makefile_test_shadow.py` skip gate is coupled to this image:
-  its cases skip when `pwsh` or `git` is missing, so dropping `git` from this
-  stage would silently turn 24 tests back into skips. Those cases are not
-  executed in the image today regardless — the image also lacks `pwsh`.
+**dev**, **test** and **prod** dependency ordering
+- Each copies `pyproject.toml`, `uv.lock` and `README.md`, then runs
+  `uv sync --frozen [--no-dev] --no-install-project` with a native
+  `/root/.cache/uv` cache mount **before** `COPY src/`; the project is then
+  installed with a second frozen `uv sync`. A source edit reuses the dependency
+  and project layers instead of re-creating the 241–347 MB dependency layer.
+- `dev` runs with `--reload` and copies alembic files after the project install.
+- `test` adds the test-only `git` package (the rollback conductor contract tests
+  build a real scratch Git repository), copies tests/source/alembic and the
+  compose files needed by tests, sets `ENV=test` and runs pytest by default. The
+  copies are a fallback only: at run time `test-app` bind-mounts `src/`, `tests/`
+  and `docker/` over them, so the suite reads the working tree (see
+  [The Test Stack Runs the Working Tree](#the-test-stack-runs-the-working-tree)).
+  The `tests/test_makefile_test_shadow.py` skip gate is coupled to this image: its
+  cases skip when `pwsh` or `git` is missing, so dropping `git` from this stage
+  would silently turn 24 tests back into skips. Those cases are not executed in
+  the image today regardless — the image also lacks `pwsh`.
+- `prod` installs production dependencies only (`--no-dev`), copies the frontend
+  build artifacts from `frontend-builder`, runs one Uvicorn process (no
+  `--workers` fan-out) matching the connection-pool budget, and includes a
+  `HEALTHCHECK` directive (curl `/health`). Scale horizontally by adding replicas.
 
 **prod-base**
-- Python 3.12-slim-bookworm with runtime dependencies only: `libpq5`,
-  `libmagic1`, `curl`
-- No build tools — smaller attack surface
+- Extends `python-common`; runtime dependencies only `libpq5`, `libmagic1` and
+  inherited `curl`; no build tools
 - Git-free: `git` is installed in the `test` stage only, so `prod-base` and
-  `prod` carry no VCS binary. The boundary is verified with
-  `command -v git || echo no-git` in the built image, which prints `no-git`
+  `prod` carry no VCS binary. The boundary is verified with `command -v git ||
+  echo no-git` in the built image, which prints `no-git`
 
-**prod** (default target)
-- Extends **prod-base**
-- Installs production dependencies only (`uv sync --no-dev`)
-- Copies the frontend build artifacts from `frontend-builder`
-- Runs one Uvicorn process (no `--workers` fan-out), matching the
-  connection-pool budget; scale horizontally by adding replicas
-- Includes a `HEALTHCHECK` directive (curl `/health`)
+**frontend-nginx**
+- Extends the pinned `nginx:1.30.8-alpine` digest; copies `frontend/dist` from
+  `frontend-builder` and fails when `index.html` is absent.
+
+**frontend dev image (`docker/Dockerfile.frontend.dev`)**
+- A single unnamed stage from the pinned `node:24-alpine` digest, not a named
+  Dockerfile stage; copies package files, runs `npm ci` with a native
+  `/root/.npm` cache mount, then copies `frontend/` and starts Vite with polling.
+
+> **Layer cache contract.** The build-efficiency regression
+> (`tests/test_docker_build_efficiency.py`) pins the stage contracts, pinned
+> digests, non-root user, healthcheck/build commands, dependency-before-source
+> ordering, cache mounts, shared base and `.dockerignore` hygiene. The measured
+> before/after layer and BuildKit cache results are in
+> [Native BuildKit cache and build efficiency](#native-buildkit-cache-and-build-efficiency).
 
 > **`npm` is not in the backend images.** It exists only in `frontend-builder`
 > (a Node image) and in the separate `docker/Dockerfile.frontend.dev` used by
@@ -1120,11 +1404,16 @@ docker build -f docker/Dockerfile --target test -t mkobi:test .
 docker build -f docker/Dockerfile --no-cache --target prod -t mkobi:prod .
 ```
 
-Layer caching is preserved by copying `pyproject.toml` and `uv.lock` before the
-source tree, keeping the frontend build in its own stage, combining related
-commands into few layers, and applying the repository-root `.dockerignore` to the
-build context. Every service that builds declares `context: ..`, so that one root
-file is the build context for all of them; there is no `docker/.dockerignore`.
+Layer caching is preserved by copying `pyproject.toml`, `uv.lock` and
+`README.md` before `COPY src/`, installing locked dependencies with
+`--no-install-project` and native cache mounts before the project sync, sharing
+the `python-common` stage, keeping the frontend build in its own stage with npm
+and `node_modules` cache mounts, and applying the repository-root `.dockerignore`
+to the build context. Every service that builds declares `context: ..`, so that
+one root file is the build context for all of them; there is no
+`docker/.dockerignore`. The `docker compose ... build`/`rebuild` targets select the
+declared `mkobi-lifecycle` builder through `BUILDX_BUILDER`; raw `docker build`
+commands above use the current default builder unless `BUILDX_BUILDER` is set.
 
 ## Health Checks
 

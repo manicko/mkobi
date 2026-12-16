@@ -469,6 +469,53 @@ Redaction: `local`, `rendered` and `runtime` compare or report only
 tier. No secret, no digest of a secret, no synthetic or resolved value, no
 rendered document body and no capacity derived from a RAM ratio is recorded.
 
+## Docker VM, Host and VHDX Disk Budgets
+
+The development environment's Docker VM and physical Windows disk pressure are
+declared separately from application storage budgets such as the `app_data`
+reserve and aggregate artefact budget. `docker/resource-lifecycle.json` (schema
+contract in [Docker Guide](docker.md#declarative-resource-lifecycle-configuration))
+is the single MKOBI declaration home, and the generic engine
+`.ai/tools/docker_resource_lifecycle.ps1` enforces it; neither measures or
+targets Qdrant, and neither changes product behaviour. Ruling `DRL-4` records
+the separate VM/host budget and host-level VHDX boundary.
+
+| Scope | Declarative key | Shipped threshold | Unit / probe | Refusal behavior |
+| --- | --- | --- | --- | --- |
+| Docker VM filesystem | `disk.docker_vm.minimum_free` | `10 GiB` | `{value, unit}`: positive number plus `B`, `KiB`, `MiB`, `GiB`, `TiB`, `PiB` or decimal `KB`, `MB`, `GB`, `TB`, `PB`, case-insensitive; probed by `docker run --rm --network none` with `probe_image: alpine:3.20` and `probe_command: [/bin/df, -Pk, /]` | Free bytes below threshold: `refusal: disk-pressure:docker-vm` (exit 1); probe failure: `refusal: disk-probe-failed:docker-vm` |
+| Physical host drives | `disk.host.minimum_free` + `disk.host.drives` | `20 GiB` per drive, drives `[C, D]` | Same `{value, unit}` byte budget; each listed drive checked separately through host drive free-space query | Free bytes below threshold: `refusal: disk-pressure:host:<drive>` (exit 1); probe failure: `refusal: disk-probe-failed:host:<drive>` |
+| Host VHDX reporting | `disk.vhdx.path` + `disk.vhdx.maintenance` | `D:\00-Docker\DockerDesktopWSL\disk\docker_data.vhdx`; `maintenance: separate-host-operation` | Configurable host file path; report includes `Exists` and file-length `SizeBytes` only when present; not a free-space threshold | Reported separately from budget checks; finish/lifecycle cleanup never compacts, moves, resizes or deletes it |
+
+The explicit read-only report is:
+
+```powershell
+.\Makefile.ps1 docker-lifecycle disk-budget [--json]
+```
+
+It prints each scope's free bytes, minimum-free bytes and `ok` state, then the
+VHDX path, existence, size and maintenance disposition; any pressure or probe
+failure sets the named refusal and exit code `1`, otherwise exit `0`. No command
+in this report mutates Docker, host disks or the VHDX.
+
+**Measured provenance, not thresholds.** The `disk.observations` block records
+the research baseline from revision `c237c2b0025794e19b4a829c29d50108f65c7ed8`:
+Docker VM overlay free `879.0 GiB`, host C free `246.37 GiB`, host D free
+`230.43 GiB` and `docker_data.vhdx` `159,784,108,032 B` (`159.78 GB` decimal /
+`148.81 GiB`). These are historical observations retained for provenance; the
+configurable refusal thresholds are the separate `minimum_free` budgets above and
+the recorded live readings are not acceptance targets.
+
+**Host VHDX maintenance boundary.** The Docker WSL data VHDX is a dynamic, sparse
+host file that does not shrink when Docker deletes images or volumes. Compaction
+or shrinking is a separate host-level operation with its own explicit trigger,
+preflight, free-space check and operator authorisation, outside
+`worktree-finish`, `fullclean`, `docker-lifecycle audit` and `disk-budget`. The
+host path is configuration (`disk.vhdx.path`), so another host supplies its own
+path; VHDX size reporting stays separate from the free-space threshold budgets
+and is never compared as a minimum-free rule. The lifecycle checks and build
+targets fail closed with a named refusal on pressure or probe failure, and no
+step silently prunes Docker resources to recover space.
+
 ## Free-Space Preflight
 
 Before a full data run, confirm **at least 4 GiB free** on the disk-backed
