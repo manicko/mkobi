@@ -1973,7 +1973,7 @@ class DashboardQueryService:
         if structure_scope is not None:
             scope = structure_scope
             if scope.date_start is None:
-                observed_range = await self._scope_chart_observed_range(
+                unbounded_range = await self._scope_chart_observed_range(
                     graph_id, dashboard_id, scope, db
                 )
                 return self._finalize(
@@ -1985,7 +1985,7 @@ class DashboardQueryService:
                     [],
                     scope,
                     remaining_budget,
-                    observed_range=observed_range,
+                    observed_range=unbounded_range,
                 )
         else:
             profile_year = request.profile_year
