@@ -4,7 +4,46 @@ title: Reset the managed weekly zoom when the accepted week domain changes
 roadmap_milestone: TRR-02
 objective: OBJ-007
 type: bugfix
-status: pending
+status: done
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-17
+  revision: 9dd87ad7364a41824d237357ddb5bc24a0cdcd7f
+  evidence:
+    - >-
+      Criterion 1: the new renderer regression in
+      ManagedChartRenderer.test.tsx mounts one chart id, zooms a 130-week
+      accepted result to a valid 100..110 range, then replaces the accepted
+      result with a three-week result. Pre-fix the focused run failed on the
+      pre-fix artifact: the x-axis range was [2.5, 2.5] and all but the last
+      Monday label was hidden; post-fix the layout uses [-0.5, 2.5] and draws
+      all three Monday labels (2024-W22..W24, 27/05/2024, 03/06/2024,
+      10/06/2024). A second regression replaces a same-size three-week result
+      with different week keys and proves the reset, since ordinal validity
+      alone cannot identify the domain; pre-fix the retained [0.5, 1.5] window
+      was applied. Both failed before and pass after in
+      9dd87ad7364a41824d237357ddb5bc24a0cdcd7f.
+    - >-
+      Criterion 2: a third regression proves the retained zoom on resize
+      (1838 -> 390 px) and on an unrelated rerender with unchanged ordered week
+      keys, then a fresh zoom and autorange reset on the new domain, with the
+      rounded same-range guard still returning the previous state (no extra
+      render). Applied-only inputs and the full-range export figure are
+      unchanged: the export renderer builds its own input without a window and
+      managedChartExportRenderer.test.ts passed (29 passed). weeklyPlotKeys is
+      exported from managedChartV2Figure and shared with marketStack, the axis
+      single category owner, so the renderer compares the exact plotted domain.
+    - >-
+      Focused tests: .\Makefile.ps1 fe-test-fast ManagedChartRenderer.test.tsx
+      managedWeeklyDisplayLabels.test.ts -> 2 files, 95 passed (exit 0), after
+      the pre-fix run of the same command reported 3 failed / 92 passed.
+      Supporting checks: managedChartExportRenderer.test.ts 29 passed,
+      managedChartConversion.test.ts 180 passed, npx tsc -b in frontend exit
+      0, eslint on the three changed files exit 0, git diff --check clean.
+      Changed paths: ManagedChartRenderer.tsx, managedChartV2Figure.ts,
+      ManagedChartRenderer.test.tsx only; no documentation change
+      (documentation_impact no_impact_reason stands).
 priority: high
 risk: medium
 executor: DeepSeek
