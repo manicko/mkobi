@@ -125,6 +125,7 @@ milestones:
     status: planned
     owner: tech-lead
     plan: .ai/plans/109-managed-dashboard-template-cutover.md
+    review_by: 2027-01-15
     accepts_when:
       - "C1 · OBJ-027/C1 - validated package contract, registry and scaffold"
       - "C2 · OBJ-027/C2 - Theiss reference, date-only APPEND and managed Demo"

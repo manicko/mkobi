@@ -2057,16 +2057,18 @@ def test_the_live_evidence_tables_carry_the_amended_criteria(
     planning_acceptance: types.ModuleType,
     planning_state: types.ModuleType,
 ) -> None:
-    """The live ledger's three approved replacements are R08, OBJ-006/C1 and OBJ-019/C1.
+    """The live ledger's approved replacements are R08, OBJ-006/C1 and its
+    TRR-R14/R15 replacements C3, C4, C5 and C8, and OBJ-019/C1.
 
     The claim migration of task 419 gave every milestone claim a reference, so the
     tables resolve the referenced criterion and print its text; ``OBJ-001``/C8 is
     R08's reconstruction, ``OBJ-006``/C1 is the amendment the planning repair
-    recorded, and ``OBJ-019``/C1 is the 2026-12-14 actualisation of the mandatory-gate
-    criterion, so ``PWF-01`` alone shows the amended pair among these milestones and
-    the six published cells are unchanged. The documentation checker is replaced by
-    a silent double: this test measures the evidence table, and the documentation
-    lane has its own tests.
+    recorded, ``OBJ-006``/C3, C4, C5 and C8 are the 2026-12-17 cutover-plan
+    replacements, and ``OBJ-019``/C1 is the 2026-12-14 actualisation of the
+    mandatory-gate criterion, so ``PWF-01`` alone shows the amended pair among
+    these milestones and the six published cells are unchanged. The documentation
+    checker is replaced by a silent double: this test measures the evidence table,
+    and the documentation lane has its own tests.
     """
     corpus = planning_state.load_corpus(_REPO_ROOT)
     assert corpus.objectives is not None
@@ -2079,6 +2081,10 @@ def test_the_live_evidence_tables_carry_the_amended_criteria(
     assert replacements == {
         ("OBJ-001", "C8"),
         ("OBJ-006", "C1"),
+        ("OBJ-006", "C3"),
+        ("OBJ-006", "C4"),
+        ("OBJ-006", "C5"),
+        ("OBJ-006", "C8"),
         ("OBJ-019", "C1"),
     }
     for milestone in ("PWF-01", "EB-01", "AMD-01"):
