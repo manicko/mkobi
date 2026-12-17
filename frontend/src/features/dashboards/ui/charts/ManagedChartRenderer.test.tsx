@@ -1895,6 +1895,173 @@ describe('weekly axis follows the plotly_relayout window (task 356)', () => {
   })
 })
 
+/*
+ * Task 478: the zoomed weekly window belongs to the accepted week domain, not
+ * just to the chart id. A retained 100..110 range from a long accepted result
+ * collapsed a replacement three-week result to [2.5, 2.5] and hid all but its
+ * last Monday label. The regression below mounts the same chart id and replaces
+ * the accepted result, so the reset is proven on the renderer's public seam.
+ */
+describe('weekly window resets when the accepted week domain changes (task 478)', () => {
+  const THREE_WEEKS = ['2024-W22', '2024-W23', '2024-W24']
+  const THREE_MONDAYS = ['27/05/2024', '03/06/2024', '10/06/2024']
+
+  function weeklyDefinition(): PackageChartDefinition {
+    return chart({
+      id: 'theiss-g04', code: 'G04', kind: 'bar_line', period: 'iso_week_previous_year', show_totals: true,
+    })
+  }
+
+  function weekRow(year: number, week: number): TypedRow {
+    return row({ iso_year: year, iso_week: week, group: BRAND_A.id }, { value: { value: 10, reason: null } })
+  }
+
+  /** A long accepted weekly result: 130 contiguous weeks, 2024-W01 .. 2026-W26. */
+  function longWeekly(): ChartResult {
+    const rows: TypedRow[] = []
+    for (const year of [2024, 2025, 2026]) {
+      for (let week = 1; week <= 52 && rows.length < 130; week += 1) rows.push(weekRow(year, week))
+    }
+    return result({ chart_id: 'theiss-g04', groups: [BRAND_A], rows })
+  }
+
+  /** A three-week accepted result whose scope carries each week's canonical Monday. */
+  function threeWeek(
+    year: number, firstWeek: number, weekStarts: readonly [string, string, string],
+  ): ChartResult {
+    const weeks = [firstWeek, firstWeek + 1, firstWeek + 2]
+    return result({
+      chart_id: 'theiss-g04',
+      scope: scope({
+        iso_year: year,
+        iso_week_start: weeks[0],
+        iso_week_end: weeks[2],
+        weekly_periods: weeks.map((week, index) => ({
+          iso_year: year,
+          iso_week: week,
+          week_start: weekStarts[index],
+          week_end: weekStarts[index],
+          effective_start: weekStarts[index],
+          effective_end: weekStarts[index],
+          current_partial_week: false,
+          prior_start: null,
+          prior_end: null,
+          prior_reason: null,
+        })),
+      }),
+      groups: [BRAND_A],
+      rows: weeks.map((week) => weekRow(year, week)),
+    })
+  }
+
+  interface Axis {
+    readonly categoryarray: string[]
+    readonly tickvals: string[]
+    readonly ticktext: string[]
+    readonly range?: number[]
+  }
+
+  function axis(): Axis {
+    return plotProps.last?.layout.xaxis as Axis
+  }
+
+  function relayout(): (event: Record<string, unknown>) => void {
+    const handler = plotProps.last?.onRelayout
+    if (!handler) throw new Error('the weekly chart handed no relayout seam to Plotly')
+    return handler
+  }
+
+  function viewFor(chartResult: ChartResult) {
+    return <ManagedChartRenderer chart={weeklyDefinition()} result={chartResult} v2={v2} />
+  }
+
+  beforeEach(() => {
+    observer.reset()
+    plotProps.renders = 0
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly entry: (typeof observer.instances)[number]
+      constructor(callback: (entries: Array<{ contentRect: { width: number; height: number } }>) => void) {
+        this.entry = { callback, observer: this, targets: [] }
+        observer.instances.push(this.entry)
+      }
+      observe(target: Element) { this.entry.targets.push(target) }
+      unobserve(target: Element) { this.entry.targets = this.entry.targets.filter((item) => item !== target) }
+      disconnect() { this.entry.targets = [] }
+    })
+  })
+
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('falls back to the full range of the three-week result after a 100..110 zoom on a long result', () => {
+    const view = render(viewFor(longWeekly()))
+    act(() => observer.emit(1838, 460))
+    act(() => relayout()({ 'xaxis.range[0]': 100, 'xaxis.range[1]': 110 }))
+    // The zoom is a valid window on the 130-week domain and is kept while that domain is accepted.
+    expect(axis().range).toEqual([100, 110])
+
+    // Same mounted chart id, replaced accepted result: the new domain owns its viewport.
+    // Pre-fix the retained ordinals clamped the three-week axis to [2.5, 2.5] and drew one label.
+    view.rerender(viewFor(threeWeek(2024, 22, ['2024-05-27', '2024-06-03', '2024-06-10'])))
+
+    expect(axis().range).toEqual([-0.5, 2.5])
+    expect(axis().tickvals).toEqual(THREE_WEEKS)
+    expect(axis().ticktext).toEqual(THREE_MONDAYS)
+    expect(axis().categoryarray).toEqual(THREE_WEEKS)
+  })
+
+  it('resets a same-size replacement whose week keys differ, because ordinal validity alone cannot identify the domain', () => {
+    const view = render(viewFor(threeWeek(2024, 22, ['2024-05-27', '2024-06-03', '2024-06-10'])))
+    act(() => observer.emit(1838, 460))
+    act(() => relayout()({ 'xaxis.range[0]': 0.5, 'xaxis.range[1]': 1.5 }))
+    expect(axis().range).toEqual([0.5, 1.5])
+    expect(axis().tickvals).toEqual(['2024-W23'])
+
+    // The replacement has the same three-category ordinal space, so 0.5..1.5 stays
+    // valid; only the ordered week keys identify that the accepted domain changed.
+    view.rerender(viewFor(threeWeek(2025, 1, ['2024-12-30', '2025-01-06', '2025-01-13'])))
+
+    expect(axis().range).toEqual([-0.5, 2.5])
+    expect(axis().tickvals).toEqual(['2025-W01', '2025-W02', '2025-W03'])
+    expect(axis().ticktext).toEqual(['30/12/2024', '06/01/2025', '13/01/2025'])
+  })
+
+  it('retains zoom through resize and an unchanged-domain rerender, then zooms and resets on the new domain', () => {
+    const view = render(viewFor(longWeekly()))
+    act(() => observer.emit(1838, 460))
+    act(() => relayout()({ 'xaxis.range[0]': 100, 'xaxis.range[1]': 110 }))
+    expect(axis().range).toEqual([100, 110])
+
+    // An unrelated rerender with the same ordered week keys keeps the window.
+    view.rerender(viewFor(longWeekly()))
+    expect(axis().range).toEqual([100, 110])
+
+    // A card resize recompiles at the new width and still keeps the window.
+    act(() => observer.emit(390, 460))
+    expect(plotProps.last?.layout.width).toBe(390)
+    expect(axis().range).toEqual([100, 110])
+
+    // A new accepted domain drops the window and draws its full range.
+    view.rerender(viewFor(threeWeek(2024, 22, ['2024-05-27', '2024-06-03', '2024-06-10'])))
+    expect(axis().range).toEqual([-0.5, 2.5])
+    expect(axis().tickvals).toEqual(THREE_WEEKS)
+
+    // A fresh zoom on the new domain applies, the same-range guard holds, and reset returns to its full range.
+    act(() => relayout()({ 'xaxis.range[0]': 0.5, 'xaxis.range[1]': 1.5 }))
+    expect(axis().range).toEqual([0.5, 1.5])
+    expect(axis().tickvals).toEqual(['2024-W23'])
+    const zoomed = plotProps.last
+    const renders = plotProps.renders
+    act(() => relayout()({ 'xaxis.range[0]': 0.5, 'xaxis.range[1]': 1.5 }))
+    expect(plotProps.last).toBe(zoomed)
+    expect(plotProps.renders).toBe(renders)
+
+    act(() => relayout()({ 'xaxis.autorange': true }))
+    expect(axis().range).toEqual([-0.5, 2.5])
+    expect(axis().tickvals).toEqual(THREE_WEEKS)
+    expect(axis().ticktext).toEqual(THREE_MONDAYS)
+  })
+})
+
 describe('chart-level cutoff rendering (task 465)', () => {
   const known = (value: number) => ({ value, reason: null })
   const observed = (end: string | null) => ({

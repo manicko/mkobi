@@ -24,6 +24,7 @@ import {
 } from './managedChartConversion'
 import type { ManagedV2FigureInput, ManagedVisibleWindow } from './managedChartPalette'
 import type { ManagedFigureViewport } from './managedChartFigureType'
+import { weeklyPlotKeys } from './managedChartV2Figure'
 import { PlotlyChart } from './PlotlyChart'
 
 /**
@@ -177,14 +178,20 @@ function measuredRequest(measured: ManagedFigureViewport): ManagedFigureViewport
 }
 
 /**
- * The zoomed window one chart reported, keyed by the chart it belongs to.
+ * The zoomed window one chart reported, keyed by the chart and week domain it
+ * belongs to.
  *
  * The key is part of the state, not an effect: a different chart never inherits a
- * previous chart's zoom, and the derived window below simply reads as absent until
- * this chart reports its own.
+ * previous chart's zoom, and a reported range is fractional ordinals into the
+ * weeks the host zoomed, so an accepted result plotting another week domain
+ * falls back to its own full range. The ordered week keys — not the count — are
+ * the domain: a same-size replacement with other weeks keeps every ordinal
+ * valid while plotting a different axis (task 478).
  */
 interface WeeklyWindowState {
   readonly chartId: string
+  /** The ordered accepted week keys the reported window is expressed in. */
+  readonly domain: string
   /** `null` is the pinned full range: Plotly reported `autorange`. */
   readonly window: ManagedVisibleWindow | null
 }
@@ -275,8 +282,15 @@ export function ManagedChartRenderer({
   // managed chart, and a layout is rebuilt on each render, so an unconditionally
   // wired relayout would recompile (and re-autorange) a zoomed non-weekly chart.
   const weekly = chart.period === 'iso_week_previous_year'
+  // The ordered week keys the accepted result plots. The host's zoom window is
+  // ordinal coordinates into this axis, so it only belongs to these weeks.
+  const weekDomain = useMemo(
+    () => (weekly ? weeklyPlotKeys(result).join('\u0000') : ''),
+    [weekly, result],
+  )
   const [weeklyWindow, setWeeklyWindow] = useState<WeeklyWindowState | null>(null)
-  const visibleWindow = weekly && weeklyWindow !== null && weeklyWindow.chartId === chart.id
+  const visibleWindow = weekly && weeklyWindow !== null
+    && weeklyWindow.chartId === chart.id && weeklyWindow.domain === weekDomain
     ? weeklyWindow.window
     : null
   const input = useMemo<ManagedV2FigureInput | undefined>(() => {
@@ -311,21 +325,28 @@ export function ManagedChartRenderer({
   /**
    * Fold one relayout payload into the visible window.
    *
-   * The guard is a rounded `(from, to)` signature: an identical range — including
-   * the handler's own tick update and a sub-thousandth jitter of the same gesture —
-   * returns the previous state object, so React skips the re-render and
-   * `react-plotly.js` sees identical prop identities. The figure itself clamps the
-   * window to its own category count, so this owner never reads the rendered layout:
-   * Plotly mutates and retains the object it was given, and it is never a baseline.
+   * The guard is a rounded `(from, to)` signature over the same chart and week
+   * domain: an identical range — including the handler's own tick update and a
+   * sub-thousandth jitter of the same gesture — returns the previous state
+   * object, so React skips the re-render and `react-plotly.js` sees identical
+   * prop identities. A report for another accepted week domain replaces the
+   * state instead of being compared with the previous domain's window (task 478).
+   * The figure itself clamps the window to its own category count, so this owner
+   * never reads the rendered layout: Plotly mutates and retains the object it was
+   * given, and it is never a baseline.
    */
   const handleRelayout = useCallback((event: PlotRelayoutEvent) => {
     const update = windowUpdate(event)
     if (update === undefined || !weekly) return
     setWeeklyWindow((previous) => {
-      const current = previous !== null && previous.chartId === chart.id ? previous.window : null
-      return sameWindow(current, update) ? previous : { chartId: chart.id, window: update }
+      if (previous !== null && previous.chartId === chart.id
+        && previous.domain === weekDomain && sameWindow(previous.window, update)) {
+        return previous
+      }
+      if (previous === null && update === null) return previous
+      return { chartId: chart.id, domain: weekDomain, window: update }
     })
-  }, [chart.id, weekly])
+  }, [chart.id, weekly, weekDomain])
 
   // Report the state to the observer whenever it changes.
   useEffect(() => {

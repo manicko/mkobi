@@ -209,6 +209,21 @@ function weekId(year: RowKey[string] | undefined, week: RowKey[string] | undefin
   return year == null || week == null ? null : `${String(year).padStart(4, '0')}-W${String(week).padStart(2, '0')}`
 }
 
+/**
+ * The ordered ISO week keys a weekly accepted result plots: the axis' categories.
+ *
+ * The weekly axis joins its categories on these keys, so the ordered list is the
+ * accepted week domain. A caller compares it to decide whether a reported
+ * visible window still belongs to the same plotted weeks: a replacement whose
+ * week count is unchanged keeps every ordinal valid while plotting other weeks,
+ * so the count alone cannot identify the domain (task 478).
+ */
+export function weeklyPlotKeys(result: Pick<ChartResult, 'rows' | 'scope'>): string[] {
+  const observed = result.rows.flatMap(({ key }) => weekId(key.iso_year, key.iso_week) ?? [])
+  const periods = result.scope.weekly_periods.flatMap((period) => weekId(period.iso_year, period.iso_week) ?? [])
+  return [...new Set([...periods, ...observed])].sort((a, b) => a.localeCompare(b))
+}
+
 /** Each returned ISO week's canonical Monday, keyed by the ISO week id the axis joins on. */
 function weekStartsByKey(periods: readonly QueryWeekScope[]): Map<string, string> {
   const weekStarts = new Map<string, string>()
@@ -884,10 +899,10 @@ function marketStack(
   const weekly = chart.period === 'iso_week_previous_year'
   const share = chart.kind === PackageChartKind.SHARE_BAR
   const categoryFor = (key: RowKey) => weekly ? weekId(key.iso_year, key.iso_week) : rowDimension(key, 'year')
-  const observed = new Set(result.rows.flatMap(({ key }) => categoryFor(key) ?? []))
-  const periods = weekly ? result.scope.weekly_periods.flatMap((period) => weekId(period.iso_year, period.iso_week) ?? []) : []
   const weekStarts = weekly ? weekStartsByKey(result.scope.weekly_periods) : new Map<string, string>()
-  const categories = [...new Set([...periods, ...observed])].sort((a, b) => weekly ? a.localeCompare(b) : Number(a) - Number(b))
+  const categories = weekly
+    ? weeklyPlotKeys(result)
+    : [...new Set(result.rows.flatMap(({ key }) => categoryFor(key) ?? []))].sort((a, b) => Number(a) - Number(b))
   const latestYear = weekly ? null : latestShownYear(chart, result)
   const cutoff = weekly ? null : chartCutoffLabel(result.observed_range, latestYear)
   const yearLabel = (year: string): string =>
