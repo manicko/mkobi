@@ -430,31 +430,25 @@ misspelled setting is named in the error rather than silently dropped.
 
 ### Plan the overlap grain
 
-An APPEND compares the incoming aggregate keys with the keys already published in the
-same dashboard, so a dashboard needs its key decisions recorded before its first
-upload. The operational rule is stated once in
-[Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard);
-this checklist is what a new dashboard or package must answer.
+Start with full replacement. Ask the template owner whether they also need
+APPEND. If they do, choose a date check or a full-key check as part of the
+template contract. Theiss uses the date check. [Decision register](../00-overview/decision-register.md#ingestion-and-publication)
 
-- [ ] **Authoritative overlap grain.** Name the most detailed aggregate grain the
-  dashboard declares — the one whose key still resolves to a single stored row. Keys
-  are compared only at that grain; coarser charts are outside key matching and serve
-  the date step. Theiss, the current package, uses the six segment charts G05–G10; the
-  base graph shared by G01–G04 and the G11 scatter are coarser.
-- [ ] **Canonical key dimensions.** Name the dimensions that make two rows the same
-  aggregate. In the current model a key is `(graph_id, dims)` inside one dashboard, so
-  every dimension that differentiates a fact — a segment field such as `channel` — must
-  be part of `dims`, and every value is compared in the canonical form the storage
-  layer writes.
-- [ ] **Mergeable metric components.** Name which measures are additive from stored
-  components (sums with their per-measure observation counts, joint pair counts and
-  jointly observed sums) and which are derived at read time (shares, `Av`, AWW, summary
-  means). A metric that cannot be recomputed from stored components cannot be merged,
-  and its APPEND still replaces the finished value until the generic component state
-  ships — see [ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md).
-- [ ] **Confirmation rule.** A single matching key at that grain is enough to require
-  confirmation, whatever the metric values are. Metric values are a diagnostic, never
-  the test.
+- [ ] **Check mode and fields.** Inspect a real input sample and the planned charts.
+  Use the canonical date for date mode. For full-key mode, classify the agreed
+  input fields and include every non-measure field, including the period, in the
+  key. The core sorts the canonical field names and normalizes the values before
+  hashing.
+- [ ] **Storage and warning.** Explain that full-key mode adds roughly 50 MB of
+  payload per million distinct keys before PostgreSQL overhead. Date mode needs
+  no per-row registry. A match under either check warns that the upload may
+  double-count data and lets the user cancel or continue.
+- [ ] **Merge arithmetic.** Document the stored components each calculation needs
+  to combine contributions correctly. Reuse the existing Managed components where
+  sufficient. Review any additional storage separately. [ADR-007 proposal](../90-adr/adr-007-mergeable-generic-aggregate-states.md)
+
+The current Theiss probe uses the six G05–G10 segment projections. Its operational
+behavior is documented in [Processing API](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard).
 
 The product standard applies to every dashboard, managed or ordinary. The shipped
 capability is narrower: only the managed write contract merges additively and reports

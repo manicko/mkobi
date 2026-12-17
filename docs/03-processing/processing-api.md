@@ -175,8 +175,7 @@ an implementation detail of this page.
   exists merges the incoming additive components, while a new key inserts; a **partial
   batch is valid** and there is no channel-completeness rule. The **legacy/generic
   upload** `APPEND` is unchanged: it still replaces an existing key's finished metric
-  value, because those metrics have no stored additive components (the generic
-  mergeable state is ADR-007's, task 321). The three overlap outcomes, the grain and
+  value, because those metrics have no stored additive components. The three overlap outcomes, the grain and
   key selection and the confirmation rule are stated once under
   [Processing Modes](#processing-modes); this stage only writes the prepared batch.
   Before writing, it enforces a **stored measure-key contract**: for each
@@ -347,10 +346,12 @@ The upload pipeline automatically fetches the dashboard's `processing_config` fr
 
 #### The APPEND overlap contract (product-wide standard)
 
-This subsection is the **canonical operational rule** for APPEND overlap detection.
-Other documents summarise it and link here; none restates it in full. It applies to
-every dashboard — present and future, managed package or ordinary — with the shipped
-capability limits stated at the end of this subsection.
+This subsection documents the shipped Managed APPEND behavior. For the approved
+Managed-only target, `TRR-R13` lets each template choose a date or full-key check.
+Theiss will use date-only checking. A match under the selected policy will warn
+of possible duplication and offer Cancel upload or Append anyway. The shipped
+behavior below still uses the segment-graph probe and auto-proceeds on date-only
+overlap. [Target behavior](../90-adr/adr-007-mergeable-generic-aggregate-states.md#target-append-behavior)
 
 **APPEND adds incoming data.** A new aggregate key is inserted. A key that already
 exists merges the underlying aggregate **components**, and a derived metric is
@@ -372,13 +373,12 @@ canonical form (`StorageManager._canonicalize_dims`, via
 `utils/dimension_identity.py::render_dimension_scalar`), so an incoming numeric segment
 matches the identity it will actually be written as.
 
-**Grain and key selection.** The comparison runs at the **most detailed aggregate grain
-the dashboard declares**. The grain is a property of the dashboard definition, not a
-product-wide constant:
+**Shipped grain and key selection.** The worker selects the following aggregate projections
+from the activated package definition:
 
 | Question | Rule |
 | --- | --- |
-| Which grain decides a match? | The most detailed aggregate grain that dashboard declares — the one whose key still resolves to a single stored row. |
+| Which grain decides a match? | The stored graphs selected through a declared `segment_field`. |
 | Which dimensions define a match? | That grain's canonical key dimensions: in the current model `graph_id` plus every key in `dims`. |
 | Which charts are compared? | The charts storing rows at that grain. Charts resolved to a coarser grain are outside key matching and serve the date step only. |
 
@@ -394,8 +394,7 @@ definition must contain a chart whose dimensions equal `base_grain` for the date
 (the lookup is a bare `next(...)`, so a definition without one raises `StopIteration`
 and fails the run), and a chart with `segment_field` set for the key step — a
 definition with no segment chart runs the date step only and can never report Level 3.
-A future dashboard or package selects its own overlap grain when it is defined — see
-[Create Dashboard → Plan the overlap grain](../11-guides/create-dashboard.md#plan-the-overlap-grain).
+For the target contract, see [Create Dashboard → Plan the overlap grain](../11-guides/create-dashboard.md#plan-the-overlap-grain).
 
 **Metric values play no part in key matching.** The level is decided by keys alone.
 `GraphOverlap.identical` counts incoming rows whose whole `metrics` document equals the
@@ -483,17 +482,15 @@ bumps `reset_epoch`; a full re-import then starts from an empty dashboard. An
 incompatible data definition is recovered by reset then re-import — see
 [Clear incompatible dashboard data before uploading](#clear-incompatible-dashboard-data-before-uploading).
 
-**Shipped write contracts.** The standard above is the target for every dashboard, but
-merge capability differs by write contract today:
+**Shipped write contracts.** Merge capability differs by write contract today:
 
 - the **managed** write contract (`POST /api/v1/dashboards/{dashboard_id}/ingestion-batches`,
   published under `AggregateMergePolicy.ADDITIVE`) already implements additive component
   merging and reports the three levels;
 - the **legacy upload**
   (`POST /api/v1/upload/{dashboard_id}?mode=append`) and an **ordinary dashboard** still
-  replace an existing key's finished metric value, because those rows store no additive
-  components (`TRR-R5`, [ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md)).
-  They run no overlap detection, so none of the three levels applies to them yet.
+  replace an existing key's finished metric value. This compatibility path has no
+  overlap check. `TRR-R10` governs its planned retirement.
 
 ### Managed batch stage and timing
 

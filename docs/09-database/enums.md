@@ -229,7 +229,7 @@ class UploadMode(StrEnum):
 | Value       | Description                                  |
 | ----------- | -------------------------------------------- |
 | `overwrite` | Replace all existing data for the dashboard  |
-| `append`    | Add to existing data: the managed path merges the incoming **additive components** into an existing key and inserts a new key; generic/legacy APPEND still replaces by key (the generic component state is ADR-007's). An aggregated-key match at the dashboard's overlap grain raises the possible-double-counting warning; a date-only overlap publishes with an informational notice. See [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard). |
+| `append`    | Add to existing data: the managed path merges the incoming **additive components** into an existing key and inserts a new key; the shipped legacy APPEND still replaces by key. An aggregated-key match at the dashboard's overlap grain raises the possible-double-counting warning; a date-only overlap publishes with an informational notice. See [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard). |
 
 **Not a PostgreSQL ENUM** — used as an API query parameter.
 
@@ -639,10 +639,9 @@ class AggregateMergePolicy(StrEnum):
 
 **Not a PostgreSQL ENUM** — declared in `src/mkobi/models/enums.py` and selected
 by the write contract. Server-only: the frontend consumes it only as a generated
-wire type. The generic mergeable-state design that would extend `additive` beyond
-the managed contract is
-[ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md); the product-wide
-APPEND overlap standard this policy serves is decision-register `TRR-R8`.
+wire type. The Managed-only direction and shared APPEND warning rule are recorded
+in `TRR-R10` and `TRR-R11`. [ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md)
+describes the proposed storage and identity contract.
 
 ---
 

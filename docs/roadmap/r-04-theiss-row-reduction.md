@@ -29,7 +29,7 @@ rework, ingestion observability and performance investigation triggered by the D
 The rulings are the rows `TRR-R1` to `TRR-R6` of [the decision register](../00-overview/decision-register.md).
 The measurements, the rejected alternatives and the consequences are [ADR-008](../90-adr/adr-008-theiss-row-reduction-grain-and-collapse.md);
 [ADR-006](../90-adr/adr-006-graph-identity-and-shared-host-graphs.md) owns the shared-graph identity
-and [ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md) the generic mergeable state.
+and [ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md) records the current Managed-only storage proposal.
 
 What the shipped product does is owned by the domain documents and is not restated here:
 [processing API](../03-processing/processing-api.md), [data flow](../00-overview/data-flow.md),
@@ -82,5 +82,6 @@ covers the December 10 findings and expanded gates. The task queue owns mileston
 
 Codex independently verifies the delivered behavior. A failing gate returns the applicable work to its owner for
 rework. DeepSeek owns the research and implementation in the addendum. The stored-grain reduction, the
-collapsed graphs, the managed additive APPEND and the generic mergeable state proposed by
-[ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md) belong to `TRR-01`.
+collapsed graphs and the managed additive APPEND belong to `TRR-01`. The Product Owner
+rejected the generic merge proposal underlying task 338. The proposed task disposition
+and successor scope are in [ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md).
