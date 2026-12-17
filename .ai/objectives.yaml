@@ -750,6 +750,71 @@ objectives:
     authority: TRR-R8
     approved_by: maintainer
     approved_at: 2026-12-10
+  - actor: planner
+    date: 2026-12-17
+    rationale: Record the approved template-selected overlap check and distinct reset operation.
+    kind: replacement
+    state: approved
+    criterion: C1
+    replacement: >-
+      APPEND adds and Reset data is a separate operation. For intersecting period bounds, compare identities in the intersection under the template policy. Theiss compares exact represented dates. A hit warns of possible duplication and offers Cancel upload or Append anyway.
+    classification: clarifies
+    change_class: product-intent
+    authority: TRR-R15
+    approved_by: maintainer
+    approved_at: 2026-12-17
+  - actor: planner
+    date: 2026-12-17
+    rationale: Generic replacement remains historical after retirement of the Generic product path.
+    kind: replacement
+    state: approved
+    criterion: C3
+    replacement: >-
+      Managed APPEND merges additively with per-component proof. The managed merge and its mathematical correctness are independent of the overlap warning.
+    classification: clarifies
+    change_class: product-intent
+    authority: TRR-R14
+    approved_by: maintainer
+    approved_at: 2026-12-17
+  - actor: planner
+    date: 2026-12-17
+    rationale: The approved cheap range check precedes the template identity check.
+    kind: replacement
+    state: approved
+    criterion: C4
+    replacement: >-
+      Verify that disjoint stored and incoming period bounds skip the identity check, and that intersecting bounds limit exact dates or declared-key comparison to the intersection. Record the query and its work with evidence from task 451. Historical segment timing remains traceable.
+    classification: clarifies
+    change_class: product-intent
+    authority: TRR-R15
+    approved_by: maintainer
+    approved_at: 2026-12-17
+  - actor: planner
+    date: 2026-12-17
+    rationale: Confirmation follows the selected policy hit.
+    kind: replacement
+    state: approved
+    criterion: C5
+    replacement: >-
+      A hit under the template policy stops in AWAITING_CONFIRMATION with a required digest. Re-evaluate the check on a changed revision and return a refreshed report as problem+json for stale confirmation. A no-hit APPEND can proceed.
+    classification: clarifies
+    change_class: product-intent
+    authority: TRR-R15
+    approved_by: maintainer
+    approved_at: 2026-12-17
+  - actor: planner
+    date: 2026-12-17
+    rationale: Verify the approved policy on the reference template.
+    kind: replacement
+    state: approved
+    criterion: C8
+    replacement: >-
+      Verify disjoint ranges, intersecting bounds without a hit and an exact date hit on Theiss through the managed path. Cancellation preserves the previous publication. Explicit continuation publishes additive totals equal to a single full load.
+    classification: clarifies
+    change_class: product-intent
+    authority: TRR-R15
+    approved_by: maintainer
+    approved_at: 2026-12-17
 - id: OBJ-007
   statement: 'Theiss dashboard follow-ups
 
@@ -1089,13 +1154,12 @@ objectives:
   amendments: []
   continuation:
     kind: pending_decision
-    title: Resolve the supported full-dashboard capacity after task 365's measured limit
+    title: Decide the next capacity action after the task 365 architecture audit
     owner: maintainer
     decision_request: >-
-      Confirm whether 10x within 30 seconds remains the supported product requirement.
-      Task 365 measured 70.36 seconds at best and 90.76 seconds at the median with an
-      extended deadline. Keeping the requirement needs a new improvement hypothesis.
-      Changing it needs an approved amendment before verification records acceptance.
+      Review the structural evidence from task 365 before deciding whether another
+      capacity measurement is warranted. The 10x outcome remains unverified. Any
+      change to the requirement needs an approved amendment.
 - id: OBJ-012
   statement: 'A visible dimension notice is a separate decision (OI-5), not an accident of the coverage
     formatter. Under the shipped rule `missing_dimension_facts` disappears from the screen because its
@@ -2368,4 +2432,49 @@ objectives:
   - source: .ai/plans/108-development-docker-resource-lifecycle.md
     section: Findings and baseline evidence
     findings: [DR-01, DR-02, DR-03, DR-04, DR-05, DR-06, DR-07, DR-08, DR-09, DR-10, DR-11, DR-12]
+  amendments: []
+- id: OBJ-027
+  statement: Create and run dashboards exclusively from validated registered templates
+  owner: tech-lead
+  milestone: MD-01
+  kind: product
+  scope: >-
+    Extend the existing template package, registry and development tooling. Cut over
+    to required release-bound creation at the database, backend, API and Admin.
+    Retire the Generic product paths, retain shared infrastructure, and replace the
+    disposable test dashboard with a seeded managed Demo. Theiss is the reference
+    template and uses date-only APPEND. Full-key storage and the performance audits
+    remain outside this objective.
+  state: active
+  criteria:
+  - id: C1
+    statement: >-
+      The shared contract, registry and scaffold validate trusted versioned releases,
+      including processor resolution and complete resources in installed artifacts.
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: >-
+      Theiss retains its documented calculations and warns on exact shared dates.
+      A distinct minimal Demo uses the same managed lifecycle and reproducible
+      synthetic data without depending on Theiss fields.
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: >-
+      The database, callable, API and Admin require a trusted template from the first
+      write. Retire Generic-only paths, preserve shared components, and replace
+      only the identified disposable instance.
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: >-
+      Required CI compliance covers every registered release and integrated independent
+      verification proves the cutover on a disposable environment.
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: docs/90-adr/adr-009-dashboard-template-package.md
+    section: Approved transition
+    findings: [TRR-R14]
   amendments: []

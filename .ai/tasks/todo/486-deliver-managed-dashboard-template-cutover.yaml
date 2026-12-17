@@ -1,0 +1,52 @@
+id: '486'
+title: "Deliver Managed-only Dashboard Template Packages"
+type: batch
+status: pending
+priority: high
+risk: high
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: tech-lead
+depends_on: []
+source_reference: .ai/plans/109-managed-dashboard-template-cutover.md
+source_section: "Approved delivery"
+source_findings:
+  - "TRR-R10"
+  - "TRR-R13"
+  - "TRR-R14"
+  - "TRR-R15"
+description: "Coordinate one direct Managed-only cutover from the approved ADR-009. Admit the reviewed package contract, shift creation to release-backed provisioning, retire Generic product entry points, and independently accept the resulting combined behavior."
+acceptance_criteria:
+  - "C1: The shared validator and reviewed registry prove a scaffolded package and every eligible release in source and the actual wheel."
+  - "C2: A distinct managed demo provides deterministic synthetic data. Theiss retains its managed behavior and shows exact-date risk with cancel and acknowledged continuation."
+  - "C3: Every newly persisted dashboard has a trusted release at first write. An empty database or the exact approved disposable fixture can cut over to the demo. Any other retained dashboard stops the cutover before mutation. Blank creation disappears from API and Admin."
+  - "C4: The existing required CI checks template compliance. Codex independently validates the pinned result with bounded representative evidence."
+acceptance_evidence:
+  - "494 integrated validation report mapping C1–C4 to the pinned release, database, API and rendered evidence."
+tests_to_run: []
+documentation_impact:
+  affected:
+    - path: docs/90-adr/adr-009-dashboard-template-package.md
+      action: "Record package authoring, registry admission and release obligations."
+    - path: docs/11-guides/create-dashboard.md
+      action: "Explain the required template selection and new demo data path."
+    - path: docs/07-frontend/upload-ui.md
+      action: "Record date-mode APPEND decisions and copy."
+batch_context:
+  objectives:
+    - "OBJ-027"
+  acceptance_criteria:
+    - "C1: The shared validator and reviewed registry prove a scaffolded package and every eligible release in source and the actual wheel."
+    - "C2: A distinct managed demo provides deterministic synthetic data. Theiss retains its managed behavior and shows exact-date risk with cancel and acknowledged continuation."
+    - "C3: Every newly persisted dashboard has a trusted release at first write. An empty database or the exact approved disposable fixture can cut over to the demo. Any other retained dashboard stops the cutover before mutation. Blank creation disappears from API and Admin."
+    - "C4: The existing required CI checks template compliance. Codex independently validates the pinned result with bounded representative evidence."
+  constraints:
+    - "Use the existing Managed lifecycle, PostgreSQL, CLI and CI. One coordinated cutover; replace only the known disposable seed. Fail closed on other unbound data."
+    - "No Generic compatibility layer, source-row store, per-row Theiss registry, or aggregate-state redesign. Independent read-only audits do not gate delivery."
+  findings:
+    - "ADR-009 audit at 3bd0457ce87c66e4e59e57b23ccee48c3d790c21: trusted Theiss package exists; release-bound creation, scaffold and common CI compliance are missing."
+  decisions:
+    - "TRR-R10, TRR-R13, TRR-R14 and TRR-R15."
+  expected_evidence:
+    - "494 integrated validation report mapping C1–C4 to the pinned release, database, API and rendered evidence."
+  updates: []

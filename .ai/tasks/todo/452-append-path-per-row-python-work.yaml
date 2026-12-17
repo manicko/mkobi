@@ -1,38 +1,77 @@
 id: '452'
 
-title: "Backlog: the APPEND path's per-row Python work (probe and merge)"
+title: Audit APPEND probe and merge batching
 
 
-# Deliberately not milestone work: a measured follow-up queued for sizing, not part of any
-# registered milestone.
-roadmap_milestone:
+roadmap_milestone: TRR-01
+objective: OBJ-006
 
 executor: DeepSeek
 status: pending
+type: audit
+risk: low
 
 priority: medium
 
 depends_on: []
 
-source_reference: .ai/research/390-publication-reference-profile.md
+source_reference: .ai/research/po-append-and-managed-read-audits.md
 
-source_section: "P5 - the append path's per-row cost against the fresh path's"
+source_section: 452 APPEND probe and merge
+source_findings: [TRR-R15, P5]
 
-description: >-
-  Deliberately not milestone work. The append arm's `store_ms` excess over the fresh arm is
-  +247 s, and it is decomposed: the stored-row probe is 132.2 us/row (36.2 % of the excess),
-  the merge is 248.4 us/row (68.0 %), and the in-place update premium is ~3.5 us/row (0.95 %).
+# historical_description: >-
+#   Deliberately not milestone work. The append arm's `store_ms` excess over the fresh arm is
+#   +247 s, and it is decomposed: the stored-row probe is 132.2 us/row (36.2 % of the excess),
+#   the merge is 248.4 us/row (68.0 %), and the in-place update premium is ~3.5 us/row (0.95 %).
 
-acceptance_criteria:
-  - >-
-    The probe and merge shares are either reduced by a mechanism whose before/after is measured
-    against `449`'s reference profile on both arms, or recorded as accepted with those shares
-    and the reason.
-  - >-
-    The additive merge's arithmetic and the per-row value-and-count validation keep their
-    meaning; no test, contract or coverage is touched to move the share.
+# historical_acceptance_criteria:
+#   - >-
+#     The probe and merge shares are either reduced by a mechanism whose before/after is measured
+#     against `449`'s reference profile on both arms, or recorded as accepted with those shares
+#     and the reason.
+#   - >-
+#     The additive merge's arithmetic and the per-row value-and-count validation keep their
+#     meaning; no test, contract or coverage is touched to move the share.
 
 out_of_scope:
   - >-
     Implementing anything: this entry records the measured decomposition and the decision it
     needs.
+
+description: >-
+  Map how current publication probes stored rows, validates, transforms and merges aggregates,
+  for APPEND and the Fresh control. Identify actual batch sizes, SQL round trips, row-local work,
+  copies, repeated transformations and the conditions that skip work.
+acceptance_criteria:
+  - >-
+    Trace each stage from the worker into its processor and repository, with query shapes and
+    observed cardinality of calls. Name any N+1, conversions or repeated validation that has a
+    falsifiable witness and identify necessary invariant checks separately.
+  - >-
+    Use a small local isolated test or reproducible script with stubs or spies that distinguishes
+    per-part, per-graph and per-row operations and verifies outcome stability for existing and new
+    keys, including additive value/count validation. Do not start Docker, PostgreSQL or the app.
+  - >-
+    Cite the historical approximately 247 s Fresh–APPEND difference in 449 and the profiling
+    report. Account for the overlap in the reported 36.2%, 68.0% and 0.95% shares. Do not infer
+    current query plans, latency or independent causal shares from call counts.
+  - >-
+    Compare keeping the existing path with the simplest viable batching changes, using existing
+    SQL or Polars seams where appropriate. Return a concise verdict and one disposition per
+    material finding. Suggest implementation only for proven issues and retain fences and semantics.
+acceptance_evidence:
+  - .ai/research/452-append-probe-and-merge-audit.md with the call evidence, runnable local check, trade-offs and residual dispositions.
+tests_to_run: []
+documentation_impact:
+  affected:
+    - path: .ai/research/452-append-probe-and-merge-audit.md
+      action: Record current architecture and scoped evidence with the historical P5 reference.
+amendments:
+  - actor: planner
+    date: '2026-12-17'
+    field: scope_and_acceptance
+    rationale: >-
+      PO ruling recorded in .ai/research/po-append-and-managed-read-audits.md,
+      section 452 APPEND probe and merge. Supersedes the original reduce-or-accept criteria
+      at 3bd0457c. Implementation, live services and timing campaigns are outside this audit.

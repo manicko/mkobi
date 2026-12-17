@@ -1,0 +1,60 @@
+id: '488'
+title: "Admit typed template packages through the trusted registry"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: DeepSeek
+batch_parent: '486'
+depends_on:
+  - "487"
+source_reference: .ai/plans/109-managed-dashboard-template-cutover.md
+source_section: "Approved delivery"
+source_findings:
+  - "TRR-R10"
+  - "TRR-R14"
+description: "Make the existing package loader the complete admission gate. Validate declared source fields/identity, metrics, projection references, processor versions, retained grain and optional capabilities. Use reviewed hooks for Theiss-specific behavior and preserve the core lifecycle. Bind catalog eligibility to a validated release and use the same resource inclusion rule for every registered package."
+files:
+  - path: src/mkobi/dashboard_packages/models.py
+    targets:
+      - type: contract
+        name: "DashboardPackageDefinition and resource validation"
+  - path: src/mkobi/dashboard_packages/registry.py
+    targets:
+      - type: contract
+        name: "trusted registration and hook lookup"
+  - path: src/mkobi/dashboard_packages/catalog.py
+    targets:
+      - type: contract
+        name: "creatable releases"
+  - path: src/mkobi/data/processing/package_batch.py
+    targets:
+      - type: contract
+        name: "shared prepare path and template hook boundary"
+  - path: src/mkobi/models/dashboard_package.py
+    targets:
+      - type: contract
+        name: "retained-data and release identity"
+  - path: pyproject.toml
+    targets:
+      - type: contract
+        name: "package data inclusion"
+  - path: tests/dashboard_packages/test_resource_contracts.py
+    targets:
+      - type: contract
+        name: "package validation and negative controls"
+acceptance_criteria:
+  - "Admit only explicit registered keys with complete resources, typed supported capabilities and resolvable hooks. Reject malformed, missing, conflicting or Theiss-coupled shared declarations with attributable errors."
+  - "Keep exact release identity distinct from existing definition and retained-data fingerprints. A stored-graph mapping edit affects the release digest. Keep existing definition-change and reset fences."
+  - "Build the wheel and load registry releases from an isolated installed-artifact path. Prove missing packaged resources or unregistered hooks fail admission. Existing Theiss package semantics remain covered."
+acceptance_evidence:
+  - "Resource and hook negative cases, fingerprint expectations, and a real isolated wheel result with full release digest."
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_resource_contracts.py"
+  - ".\\Makefile.ps1 lint"
+documentation_impact:
+  affected:
+    - path: docs/90-adr/adr-009-dashboard-template-package.md
+      action: "Document the package manifest, approved hooks, compatibility fingerprint and immutable release identity."

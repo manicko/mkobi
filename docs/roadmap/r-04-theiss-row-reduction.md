@@ -26,10 +26,10 @@ dashboard follow-ups the reduction did not cover: the independent verification o
 read-scope and aggregate-parity fixes reported against the Theiss dashboard, plus the follow-up
 rework, ingestion observability and performance investigation triggered by the December 10 report.
 
-The rulings are the rows `TRR-R1` to `TRR-R6` of [the decision register](../00-overview/decision-register.md).
+The rulings are the `TRR` rows of [the decision register](../00-overview/decision-register.md).
 The measurements, the rejected alternatives and the consequences are [ADR-008](../90-adr/adr-008-theiss-row-reduction-grain-and-collapse.md);
 [ADR-006](../90-adr/adr-006-graph-identity-and-shared-host-graphs.md) owns the shared-graph identity
-and [ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md) records the current Managed-only storage proposal.
+and [ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md) owns the APPEND policy. [ADR-009](../90-adr/adr-009-dashboard-template-package.md) owns the direct Managed-only cutover.
 
 What the shipped product does is owned by the domain documents and is not restated here:
 [processing API](../03-processing/processing-api.md), [data flow](../00-overview/data-flow.md),
@@ -39,7 +39,7 @@ and the [managed package-query API](../02-dashboards/dashboards-managed-query-ap
 ## TRR-01
 
 Carries the reduction of the Theiss stored-grain and the additive APPEND contract for managed
-dashboards, including the overlap levels and the reset path that replaces them. This page carries no
+dashboards, including period bounds, template-specific identity checks and reset. This page carries no
 state and restates no condition:
 
 - [`roadmap.yaml`](../../.ai/roadmap.yaml) — the `TRR-01` row: status, owner, `review_by` and every
@@ -58,6 +58,12 @@ the batch surface.
 carries the dispatch order and dependency edges, the rulings it is bound by, the batch artefact
 register and the exit criteria this milestone is accepted against. It decomposes into nineteen
 tasks; the task queue is the only record of their state, joined through `roadmap_milestone`.
+
+## MD-01
+
+The Product Owner approved direct Managed-only creation on 2026-12-17. Every dashboard must be bound to a validated registered template. The disposable development dashboard is replaced by a minimal managed Demo with seeded synthetic data. Theiss is the reference package and uses date-only APPEND.
+
+The release sequence is contract and registry, scaffold and package fixtures, enforced creation and Generic retirement, then integrated CI acceptance. Tasks 365, 451 and 452 are independent audits. [ADR-009](../90-adr/adr-009-dashboard-template-package.md), [delivery plan](../../.ai/plans/109-managed-dashboard-template-cutover.md).
 
 ## TRR-02
 
@@ -83,5 +89,4 @@ covers the December 10 findings and expanded gates. The task queue owns mileston
 Codex independently verifies the delivered behavior. A failing gate returns the applicable work to its owner for
 rework. DeepSeek owns the research and implementation in the addendum. The stored-grain reduction, the
 collapsed graphs and the managed additive APPEND belong to `TRR-01`. The Product Owner
-rejected the generic merge proposal underlying task 338. The proposed task disposition
-and successor scope are in [ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md).
+rejected the generic merge proposal underlying task 338. Task 338 is cancelled. [ADR-007](../90-adr/adr-007-mergeable-generic-aggregate-states.md) and [ADR-009](../90-adr/adr-009-dashboard-template-package.md) record the approved scope.

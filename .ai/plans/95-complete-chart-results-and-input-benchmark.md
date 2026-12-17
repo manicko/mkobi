@@ -1,5 +1,7 @@
 # Plan 95 — Complete chart results and matched old/new input benchmark
 
+Task 365 now follows the [PO read-only audit instructions](../research/po-append-and-managed-read-audits.md#365-managed-read-architecture). The 10×/30 s claim remains open under 362.
+
 | Field | Value |
 | --- | --- |
 | Plan | 95 (this branch holds 85–93; `94` is taken twice on `feat/react`, so our plan takes the next integer) |

@@ -1,0 +1,56 @@
+id: '490'
+title: "Use represented dates for Theiss APPEND warnings"
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: DeepSeek
+batch_parent: '486'
+depends_on:
+  - "488"
+source_reference: .ai/plans/109-managed-dashboard-template-cutover.md
+source_section: "Approved delivery"
+source_findings:
+  - "TRR-R13"
+  - "TRR-R15"
+description: "Implement Theiss date-only APPEND through the trusted template policy and the existing batch overlap/report/confirmation path. A range check comes first. Compare exact represented dates inside an intersection. Reuse the same core service for API and UI decisions."
+files:
+  - path: src/mkobi/dashboard_packages/theiss
+    targets:
+      - type: contract
+        name: "explicit APPEND policy declaration"
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: contract
+        name: "overlap evaluation during preparation and publication"
+  - path: src/mkobi/db/repositories/ingestion_batch_repo.py
+    targets:
+      - type: contract
+        name: "published overlap scope and bound confirmation"
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - type: contract
+        name: "typed overlap report and digest"
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: contract
+        name: "confirm/cancel lifecycle"
+  - path: frontend/src/features/dashboards/ui
+    targets:
+      - type: contract
+        name: "managed upload warning and controls"
+acceptance_criteria:
+  - "In date mode, disjoint ranges exit without evaluating exact dates. An intersection without exact dates in common proceeds normally. A represented date in common yields a distinct typed possible-duplication warning; no full-key, segment or hash probe runs."
+  - "Warning tells the user that some dates already exist and appending may duplicate data. Existing Cancel upload stops publication, and Append anyway requires the confirmation bound to the current overlap evidence and publication revision."
+  - "Cover load and confirm/cancel through the programmatic entry point and the UI mapping, including stale confirmation and atomic publication. Reuse existing data and lock boundaries. Full-key checking and its persistence remain outside this task."
+acceptance_evidence:
+  - "Date-only classification and call-count checks, fresh/confirmed state transitions and control tests for both warning actions."
+tests_to_run:
+  - ".\\Makefile.ps1 test-select -k 'append and (overlap or confirm)'"
+  - ".\\Makefile.ps1 fe-test"
+documentation_impact:
+  affected:
+    - path: docs/07-frontend/upload-ui.md
+      action: "Describe exact-date possible-duplication warnings and both actions."

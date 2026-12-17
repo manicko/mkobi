@@ -68,13 +68,14 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | 0 | Acceptance gate: no open task; 21 delivered task(s) await acceptance |
 | [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 7 delivered task(s) await acceptance |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
-| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 2 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
-| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 4 | 478 - Reset the managed weekly zoom when the accepted week domain changes |
+| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 3 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
+| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 4 | 365 - Audit Managed read-path Single Pass behavior |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 3 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Maintainer to confirm the admissible PERF-01 negative-control evidence. |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
+| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 9 | 486 - Deliver Managed-only Dashboard Template Packages |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
@@ -92,8 +93,9 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 7 delivered task(s) await acceptance |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | active 1 | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
-| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 2 / 1 / 1 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
-| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 4 / 1 / 2 | 478 - Reset the managed weekly zoom when the accepted week domain changes |
+| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 3 / 3 / 0 | 448 - Make a corpus-scale APPEND startable: the append-overlap pass must not outlive the execution lease |
+| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | active 1 | 9 / 1 / 0 | 486 - Deliver Managed-only Dashboard Template Packages |
+| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 4 / 2 / 1 | 365 - Audit Managed read-path Single Pass behavior |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | active 2 | 0 / 0 / 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 3 / 2 / 0 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
@@ -115,6 +117,7 @@ flowchart TD
     m_M03["M03 · Hosted CI, dependency reports and release qualification · blocked"]
     m_MAINT_01["MAINT-01 · Test environment and queue hygiene · in-progress"]
     m_MAINT_02["MAINT-02 · Bounded Docker storage and worktree resource lifecycle · planned"]
+    m_MD_01["MD-01 · Managed-only dashboard templates · planned"]
     m_MNT_01["MNT-01 · Mandatory gate closure · planned"]
     m_MNT_02["MNT-02 · Hosted CI verification on the integrated branch · planned"]
     m_PA_ING_05["PA-ING-05 · Ingestion correctness and typed boundaries · in-progress"]
@@ -148,6 +151,7 @@ flowchart TD
     o_OBJ_024["OBJ-024 · active"]
     o_OBJ_025["OBJ-025 · active"]
     o_OBJ_026["OBJ-026 · active"]
+    o_OBJ_027["OBJ-027 · active"]
     m_DAI_01 --> o_OBJ_008
     m_DAI_02 --> o_OBJ_023
     m_DAI_02 --> o_OBJ_024
@@ -155,6 +159,7 @@ flowchart TD
     m_IA_01 --> o_OBJ_004
     m_M03 --> o_OBJ_005
     m_MAINT_02 --> o_OBJ_026
+    m_MD_01 --> o_OBJ_027
     m_MNT_01 --> o_OBJ_019
     m_MNT_02 --> o_OBJ_020
     m_PA_ING_05 --> o_OBJ_002
@@ -169,8 +174,8 @@ flowchart TD
     m_TRR_02 --> o_OBJ_012
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class m_DAI_01,m_DAI_02,m_EB_01,m_IA_01,m_M03,m_MAINT_01,m_MAINT_02,m_MNT_01,m_MNT_02,m_PA_ING_05,m_PA_ING_06,m_PA_ING_07,m_TRR_01,m_TRR_02 milestone
-    class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016,o_OBJ_017,o_OBJ_018,o_OBJ_019,o_OBJ_020,o_OBJ_021,o_OBJ_022,o_OBJ_023,o_OBJ_024,o_OBJ_025,o_OBJ_026 objective
+    class m_DAI_01,m_DAI_02,m_EB_01,m_IA_01,m_M03,m_MAINT_01,m_MAINT_02,m_MD_01,m_MNT_01,m_MNT_02,m_PA_ING_05,m_PA_ING_06,m_PA_ING_07,m_TRR_01,m_TRR_02 milestone
+    class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016,o_OBJ_017,o_OBJ_018,o_OBJ_019,o_OBJ_020,o_OBJ_021,o_OBJ_022,o_OBJ_023,o_OBJ_024,o_OBJ_025,o_OBJ_026,o_OBJ_027 objective
 ```
 
 ## Milestone hierarchies
@@ -419,7 +424,7 @@ flowchart TD
     d_OBJ_010["decision · Base-key confirmation: implicit only, so the ledger holds the question until an owner rules"]
     g_external_338_0["blocked_by · Maintainer to formally retire superseded Generic scope."]
     m_TRR_01["TRR-01 · Theiss row reduction and additive APPEND · in-progress"]
-    o_OBJ_006["OBJ-006 · active · C1 (amended)"]
+    o_OBJ_006["OBJ-006 · active · C1 (amended), C3 (amended), C4 (amended), C5 (amended), C8 (amended)"]
     o_OBJ_009["OBJ-009 · active"]
     o_OBJ_010["OBJ-010 · active"]
     o_OBJ_013["OBJ-013 · rejected"]
@@ -442,11 +447,13 @@ flowchart TD
     t_335["335 · done · implementation"]
     t_336["336 · done · verification"]
     t_337["337 · done · verification"]
-    t_338["338 · blocked · implementation"]
+    t_338["338 · cancelled · implementation"]
     t_339["339 · superseded · implementation"]
     t_364["364 · done · research"]
     t_366["366 · done · implementation"]
     t_448["448 · ready · bugfix"]
+    t_451["451 · ready · audit"]
+    t_452["452 · ready · audit"]
     d_OBJ_009 -.-> o_OBJ_009
     d_OBJ_010 -.-> o_OBJ_010
     g_external_338_0 -.-> t_338
@@ -478,6 +485,8 @@ flowchart TD
     o_OBJ_006 --> t_339
     o_OBJ_006 --> t_364
     o_OBJ_006 --> t_366
+    o_OBJ_006 --> t_451
+    o_OBJ_006 --> t_452
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef cancelled fill:#eeeeee,stroke:#9e9e9e,color:#424242
     classDef decision fill:#dcfce7,stroke:#16a34a,color:#000000
@@ -486,22 +495,82 @@ flowchart TD
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_338_0 blocker
-    class t_339 cancelled
+    class t_338,t_339 cancelled
     class d_OBJ_009,d_OBJ_010 decision
     class t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_364,t_366 done
     class m_TRR_01 milestone
     class o_OBJ_006,o_OBJ_009,o_OBJ_010,o_OBJ_013 objective
-    class t_338,t_448 task
+    class t_448,t_451,t_452 task
+```
+
+### MD-01 · Managed-only dashboard templates
+
+```mermaid
+flowchart TD
+    b_486["486 · batch · ready · tech-lead"]
+    m_MD_01["MD-01 · Managed-only dashboard templates · planned"]
+    o_OBJ_027["OBJ-027 · active"]
+    t_487["487 · pending · research"]
+    t_488["488 · pending · implementation"]
+    t_489["489 · pending · implementation"]
+    t_490["490 · pending · implementation"]
+    t_491["491 · pending · implementation"]
+    t_492["492 · pending · implementation"]
+    t_493["493 · pending · implementation"]
+    t_494["494 · pending · verification"]
+    b_486 ==> t_487
+    b_486 ==> t_488
+    b_486 ==> t_489
+    b_486 ==> t_490
+    b_486 ==> t_491
+    b_486 ==> t_492
+    b_486 ==> t_493
+    b_486 ==> t_494
+    m_MD_01 --> o_OBJ_027
+    o_OBJ_027 --> b_486
+    classDef batch fill:#cffafe,stroke:#0891b2,color:#000000
+    classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
+    classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
+    class b_486 batch
+    class m_MD_01 milestone
+    class o_OBJ_027 objective
+    class t_487,t_488,t_489,t_490,t_491,t_492,t_493,t_494 task
+```
+
+#### Batch 486 internal order
+
+```mermaid
+flowchart LR
+    t_487["487 · pending · research"]
+    t_488["488 · pending · implementation"]
+    t_489["489 · pending · implementation"]
+    t_490["490 · pending · implementation"]
+    t_491["491 · pending · implementation"]
+    t_492["492 · pending · implementation"]
+    t_493["493 · pending · implementation"]
+    t_494["494 · pending · verification"]
+    t_487 --> t_488
+    t_487 --> t_491
+    t_487 --> t_492
+    t_488 --> t_489
+    t_488 --> t_490
+    t_489 --> t_491
+    t_490 --> t_491
+    t_491 --> t_492
+    t_492 --> t_493
+    t_493 --> t_494
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
+    class t_487,t_488,t_489,t_490,t_491,t_492,t_493,t_494 task
 ```
 
 ### TRR-02 · Theiss dashboard follow-ups
 
 ```mermaid
 flowchart TD
-    d_OBJ_011["decision · Resolve the supported full-dashboard capacity after task 365's measured limit"]
+    d_OBJ_011["decision · Decide the next capacity action after the task 365 architecture audit"]
     d_OBJ_012["decision · Visible dimension notice: the machine-readable count exists, the visible one is undecided"]
-    g_blocker_362["blocked · prerequisite 365 is blocked: prerequisite 375 is a research task whose research_verdict is not recorded, so its dependent is not released"]
-    g_blocker_365["blocked · prerequisite 375 is a research task whose research_verdict is not recorded, so its dependent is not released"]
+    g_external_362_0["blocked_by · Product Owner decision on the capacity verification method and objective after audit 365."]
     m_TRR_02["TRR-02 · Theiss dashboard follow-ups · in-progress"]
     o_OBJ_007["OBJ-007 · active"]
     o_OBJ_011["OBJ-011 · active"]
@@ -535,13 +604,12 @@ flowchart TD
     t_361["361 · done · verification"]
     t_362["362 · blocked · verification"]
     t_363["363 · done · implementation"]
-    t_365["365 · blocked · implementation"]
+    t_365["365 · ready · audit"]
     t_368["368 · done · implementation"]
     t_478["478 · ready · bugfix"]
     d_OBJ_011 -.-> o_OBJ_011
     d_OBJ_012 -.-> o_OBJ_012
-    g_blocker_362 -.-> t_362
-    g_blocker_365 -.-> t_365
+    g_external_362_0 -.-> t_362
     m_TRR_02 --> o_OBJ_007
     m_TRR_02 --> o_OBJ_011
     m_TRR_02 --> o_OBJ_012
@@ -585,7 +653,7 @@ flowchart TD
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class g_blocker_362,g_blocker_365 blocker
+    class g_external_362_0 blocker
     class t_216,t_309,t_314,t_359,t_360 cancelled
     class d_OBJ_011,d_OBJ_012 decision
     class t_315,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_358,t_361,t_363,t_368 done
@@ -901,10 +969,42 @@ A criterion is listed only when an approved replacement moved its effective text
 ### OBJ-006/C1
 
 - Classification: clarifies
-- Authority: TRR-R8
-- Approved by: maintainer on 2026-12-10
+- Authority: TRR-R15
+- Approved by: maintainer on 2026-12-17
 - Admitted: The retained-grain specification, the decision register and every contract, operator, schema, index, data-flow, frontend and reference document state APPEND adds and RESET + LOAD replaces, with three overlap levels and no channel-completeness rule
-- Effective: The retained-grain specification, the decision register and every contract, operator, schema, index, data-flow, frontend and reference document state **one upload operation, APPEND** with three overlap levels: Level 2 — dates overlap, no matching key — publishes with an informational notice and no confirmation; Level 3 — at least one aggregated key matches at the segment-graph level — warns of possible double counting with exactly **Append anyway** or **Cancel**. The level is decided by keys, metric values are diagnostics only, and no correction or rewrite is classified or routed; `Reset data` is a separate operation. (Amended by maintainer ruling, 2026-12-10.)
+- Effective: APPEND adds and Reset data is a separate operation. For intersecting period bounds, compare identities in the intersection under the template policy. Theiss compares exact represented dates. A hit warns of possible duplication and offers Cancel upload or Append anyway.
+
+### OBJ-006/C3
+
+- Classification: clarifies
+- Authority: TRR-R14
+- Approved by: maintainer on 2026-12-17
+- Admitted: Managed APPEND merges additively with per-component proof; legacy and generic APPEND still replace and a test pins the asymmetry
+- Effective: Managed APPEND merges additively with per-component proof. The managed merge and its mathematical correctness are independent of the overlap warning.
+
+### OBJ-006/C4
+
+- Classification: clarifies
+- Authority: TRR-R15
+- Approved by: maintainer on 2026-12-17
+- Admitted: Overlap detection is set-based at the segment-graph grain, its plan is recorded, and its wall-clock meets the pre-registered bound or the batch reports that it does not
+- Effective: Verify that disjoint stored and incoming period bounds skip the identity check, and that intersecting bounds limit exact dates or declared-key comparison to the intersection. Record the query and its work with evidence from task 451. Historical segment timing remains traceable.
+
+### OBJ-006/C5
+
+- Classification: clarifies
+- Authority: TRR-R15
+- Approved by: maintainer on 2026-12-17
+- Admitted: Level 3 stops in AWAITING_CONFIRMATION with a required digest and re-confirms when the revision moved; a stale digest returns the refreshed report as problem+json; Level 2 auto-proceed exists only after the merge
+- Effective: A hit under the template policy stops in AWAITING_CONFIRMATION with a required digest. Re-evaluate the check on a changed revision and return a refreshed report as problem+json for stale confirmation. A no-hit APPEND can proceed.
+
+### OBJ-006/C8
+
+- Classification: clarifies
+- Authority: TRR-R15
+- Approved by: maintainer on 2026-12-17
+- Admitted: The APPEND path is verified end to end: every level loads, duplication never permanently blocks, Append anyway completes an additive load, and the appended totals equal a single full load
+- Effective: Verify disjoint ranges, intersecting bounds without a hit and an exact date hit on Theiss through the managed path. Cancellation preserves the previous publication. Explicit continuation publishes additive totals equal to a single full load.
 
 ### OBJ-019/C1
 
@@ -920,6 +1020,7 @@ A criterion is listed only when an approved replacement moved its effective text
 flowchart LR
     g_external_282_0["blocked_by · Nothing external blocks this task's own behavioural gate. The two remaining outstanding inputs — plan 11's reserve derivation (how the 4 GiB defau…"]
     g_external_338_0["blocked_by · Maintainer to formally retire superseded Generic scope."]
+    g_external_362_0["blocked_by · Product Owner decision on the capacity verification method and objective after audit 365."]
     g_external_413_0["blocked_by · Maintainer to confirm the admissible PERF-01 negative-control evidence."]
     g_external_435_0["blocked_by · The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readines…"]
     g_external_458_0["blocked_by · Task 367 — the `test-acceptance` entry point and the acceptance override this procedure extends, which do not exist until that task lands; this is…"]
@@ -1004,7 +1105,7 @@ flowchart LR
     t_335["335 · done · implementation"]
     t_336["336 · done · verification"]
     t_337["337 · done · verification"]
-    t_338["338 · blocked · implementation"]
+    t_338["338 · cancelled · implementation"]
     t_340["340 · done · research"]
     t_341["341 · done · implementation"]
     t_342["342 · done · research"]
@@ -1030,7 +1131,7 @@ flowchart LR
     t_362["362 · blocked · verification"]
     t_363["363 · done · implementation"]
     t_364["364 · done · research"]
-    t_365["365 · blocked · implementation"]
+    t_365["365 · ready · audit"]
     t_366["366 · done · implementation"]
     t_367["367 · done · implementation"]
     t_368["368 · done · implementation"]
@@ -1094,8 +1195,17 @@ flowchart LR
     t_483["483 · done · implementation"]
     t_484["484 · done · verification"]
     t_485["485 · done · documentation"]
+    t_487["487 · pending · research"]
+    t_488["488 · pending · implementation"]
+    t_489["489 · pending · implementation"]
+    t_490["490 · pending · implementation"]
+    t_491["491 · pending · implementation"]
+    t_492["492 · pending · implementation"]
+    t_493["493 · pending · implementation"]
+    t_494["494 · pending · verification"]
     g_external_282_0 -.-> t_282
     g_external_338_0 -.-> t_338
+    g_external_362_0 -.-> t_362
     g_external_413_0 -.-> t_413
     g_external_435_0 -.-> t_435
     g_external_458_0 -.-> t_458
@@ -1208,9 +1318,7 @@ flowchart LR
     t_341 --> t_358
     t_342 --> t_343
     t_342 --> t_362
-    t_342 --> t_365
     t_343 --> t_362
-    t_343 --> t_365
     t_344 --> t_315
     t_344 --> t_345
     t_345 --> t_363
@@ -1262,15 +1370,12 @@ flowchart LR
     t_373 --> t_376
     t_373 --> t_377
     t_373 --> t_379
-    t_374 --> t_365
     t_374 --> t_376
     t_374 --> t_377
     t_374 --> t_378
     t_374 --> t_379
     t_374 --> t_380
-    t_375 --> t_365
     t_375 --> t_376
-    t_376 --> t_365
     t_376 --> t_382
     t_377 --> t_382
     t_378 --> t_382
@@ -1352,16 +1457,26 @@ flowchart LR
     t_483 --> t_484
     t_483 --> t_485
     t_485 --> t_484
+    t_487 --> t_488
+    t_487 --> t_491
+    t_487 --> t_492
+    t_488 --> t_489
+    t_488 --> t_490
+    t_489 --> t_491
+    t_490 --> t_491
+    t_491 --> t_492
+    t_492 --> t_493
+    t_493 --> t_494
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef cancelled fill:#eeeeee,stroke:#9e9e9e,color:#424242
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class g_external_282_0,g_external_338_0,g_external_413_0,g_external_435_0,g_external_458_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0 blocker
-    class t_216,t_309,t_314,t_359,t_360 cancelled
+    class g_external_282_0,g_external_338_0,g_external_362_0,g_external_413_0,g_external_435_0,g_external_458_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0 blocker
+    class t_216,t_309,t_314,t_338,t_359,t_360 cancelled
     class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_315,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_358,t_361,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436,t_456,t_457,t_458,t_460,t_462,t_463,t_464,t_465,t_466,t_467,t_468,t_469,t_470,t_471,t_472,t_473,t_474,t_475,t_476,t_477,t_480,t_481,t_482,t_483,t_484,t_485 done
     class g_receipt_210_1,g_receipt_216_0,g_receipt_216_1 gate
-    class t_210,t_252,t_316,t_338,t_362,t_365,t_382,t_413,t_414,t_435,t_443,t_446,t_447,t_448,t_449,t_450,t_478 task
+    class t_210,t_252,t_316,t_362,t_365,t_382,t_413,t_414,t_435,t_443,t_446,t_447,t_448,t_449,t_450,t_478,t_487,t_488,t_489,t_490,t_491,t_492,t_493,t_494 task
 ```
 
 ## Legend
@@ -1386,7 +1501,6 @@ Colour is an entity cue; the label carries the state.
 
 ## Integrity findings
 
-- **continuity** · `OBJ-006` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-023` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-024` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-026` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.

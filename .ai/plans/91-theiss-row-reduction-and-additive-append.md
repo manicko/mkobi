@@ -1,5 +1,7 @@
 # 91 — Theiss row reduction and additive APPEND
 
+The current APPEND policy follows TRR-R13 and TRR-R15. Tasks 451 and 452 use the [PO audit instructions](../research/po-append-and-managed-read-audits.md).
+
 ## Header
 
 | Field | Value |

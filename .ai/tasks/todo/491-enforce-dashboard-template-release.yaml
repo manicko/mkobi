@@ -1,0 +1,54 @@
+id: '491'
+title: "Enforce a trusted template release on every dashboard row"
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: DeepSeek
+batch_parent: '486'
+depends_on:
+  - "487"
+  - "489"
+  - "490"
+source_reference: .ai/plans/109-managed-dashboard-template-cutover.md
+source_section: "Delivery order and split rationale"
+source_findings:
+  - "TRR-R14"
+description: "Add the immutable PostgreSQL release projection of the validated repository registry and enforce the required foreign key from dashboards. Change package apply to insert the trusted release on the first write. Install over an empty DB or replace the approved disposable seed with the registered demo. Make any remaining HTTP blank-create caller fail safely through the existing service boundary until 492 deletes it."
+files:
+  - path: src/mkobi/db/models/dashboard.py
+    targets:
+      - type: contract
+        name: "Dashboard template release reference"
+  - path: src/mkobi/services/dashboard_package_service.py
+    targets:
+      - type: contract
+        name: "package apply transaction and immutable release binding"
+  - path: src/mkobi/services/dashboard_service.py
+    targets:
+      - type: contract
+        name: "unbound creation path and shared metadata mutators"
+  - path: src/mkobi/db/seeders/test_media_dash.py
+    targets:
+      - type: contract
+        name: "legacy seed entry point"
+  - path: src/mkobi/db
+    targets:
+      - type: contract
+        name: "registered release projection and versioned schema migration"
+acceptance_criteria:
+  - "Upgrade an empty database or match the single approved disposable fixture by authoritative identity, even if it is already Managed. Fail before any mutation if any other retained dashboard or pending Generic job exists. No backfill or compatibility route. Run the new demo fixture through package apply and managed publication."
+  - "Direct SQL rejects missing, null and unknown release references. Removing a referenced release or editing immutable release metadata through ordinary application writes fails. Keep catalog releases immutable and admitted by the deployment/migration authority."
+  - "Successful create inserts with a release from the first write; failures roll back dashboard, access and owned resources together. Preserve authorized metadata and access edits and existing Managed reset behavior. Document deployment ordering and the one recorded disposable replacement precondition."
+  - "The pre-existing Generic HTTP route imports cleanly until 492, executes the service's typed refusal without mutating state, and has focused proof. Other authorized operations remain callable."
+acceptance_evidence:
+  - "Versioned migration with fresh and empty-current schemas, recognized disposable, unexpected Generic and Managed instances, and pending Generic jobs; rollback, constraint and seed ownership evidence on scoped PostgreSQL."
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_package_provisioning_api.py"
+  - ".\\Makefile.ps1 migration-check"
+documentation_impact:
+  affected:
+    - path: docs/90-adr/adr-009-dashboard-template-package.md
+      action: "Record deployment sequencing, release registration authority and direct-cutover preflight."

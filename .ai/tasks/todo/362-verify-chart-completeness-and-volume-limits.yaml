@@ -5,8 +5,11 @@ executor: Codex
 verification_owner: Codex
 validate_gate: pending
 type: verification
-status: pending
+status: blocked
 priority: high
+blocked_by:
+  - '365'
+  - Product Owner decision on the capacity verification method and objective after audit 365.
 
 depends_on:
   - "342"
@@ -215,3 +218,19 @@ g1_addendum:
     finding, not as a blocked ruling.
 
 objective: OBJ-007
+
+documentation_impact:
+  no_impact_reason: Verification records evidence and any capacity decision. The task changes no behavior or user guidance.
+
+unblocked: >-
+  365 must first record a read architecture audit and a separate timing verdict. If further
+  load verification is warranted, the PO must approve a sound bounded method. If none is
+  warranted, return for a PO disposition of the outstanding capacity criterion. Architecture
+  evidence alone cannot satisfy the existing 10x/30 s claim and does not authorize reruns.
+amendments:
+  - actor: planner
+    date: '2026-12-17'
+    field: dispatch
+    rationale: >-
+      The PO read-audit decision for 365 pauses load verification pending that audit and the
+      applicable PO decision. The original completeness and 10x acceptance criteria remain intact.

@@ -12,7 +12,7 @@
 # Accepted history is frozen in `docs/roadmap/archive/<year>.md`; it is never re-edited, only appended.
 
 version: 1
-updated: 2026-12-16
+updated: 2026-12-17
 
 # Track to document mapping. `render` builds the milestone link as `<doc>#<milestone id, lowercased>`.
 tracks:
@@ -113,11 +113,23 @@ milestones:
       - "C1 · OBJ-006/C1 - APPEND-vs-RESET documentation"
       - "C2 · OBJ-006/C2 - Theiss definition, no source_channel"
       - "C3 · OBJ-006/C3 - managed APPEND additive merge"
-      - "C4 · OBJ-006/C4 - set-based segment overlap detection"
-      - "C5 · OBJ-006/C5 - Level 3 confirmation and digest"
+      - "C4 · OBJ-006/C4 - bounded period and template identity checks"
+      - "C5 · OBJ-006/C5 - policy-hit confirmation and digest"
       - "C6 · OBJ-006/C6 - idempotency and atomicity by tests"
       - "C7 · OBJ-006/C7 - clean gate set at pinned revision"
       - "C8 · OBJ-006/C8 - end-to-end APPEND verification"
+
+  - id: MD-01
+    track: trr
+    title: Managed-only dashboard templates
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/109-managed-dashboard-template-cutover.md
+    accepts_when:
+      - "C1 · OBJ-027/C1 - validated package contract, registry and scaffold"
+      - "C2 · OBJ-027/C2 - Theiss reference, date-only APPEND and managed Demo"
+      - "C3 · OBJ-027/C3 - required template binding and Generic retirement"
+      - "C4 · OBJ-027/C4 - CI compliance and integrated acceptance"
 
   - id: TRR-02
     track: trr

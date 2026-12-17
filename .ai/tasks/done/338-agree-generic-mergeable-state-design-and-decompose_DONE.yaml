@@ -4,7 +4,7 @@ roadmap_milestone: TRR-01
 executor: Codex
 verification_owner: Codex
 type: implementation
-status: blocked
+status: cancelled
 validate_gate: pending
 priority: high
 depends_on: ['321']
@@ -108,3 +108,13 @@ objective: OBJ-006
 
 # Queue review at c8a18c73
 # Product Owner rejected the Generic merge approach under TRR-R10 and recorded date-only Theiss APPEND in TRR-R13. Retain this record for formal disposition. The old decomposition must not be dispatched.
+
+closure:
+  state: cancelled
+  closed_by: maintainer
+  closed_at: '2026-12-17'
+  revision: 3bd0457ce87c66e4e59e57b23ccee48c3d790c21
+  evidence:
+    - docs/90-adr/adr-007-mergeable-generic-aggregate-states.md
+    - docs/90-adr/adr-009-dashboard-template-package.md
+    - Product Owner decision TRR-R14 rejects Generic delivery and approves direct Managed-only cutover.
