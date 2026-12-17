@@ -10,7 +10,253 @@ executor: DeepSeek
 
 type: research
 
-status: pending
+
+status: done
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-17
+  revision: 933cc0e5130423799142500429231dd9c90e7952
+  evidence:
+    - >-
+      P1: the durable reference profile is
+      `.ai/research/390-publication-reference-profile.md` at HEAD (291 lines; content
+      added by `7607bdcff783c2f7889df116b48193879a3e32a8` and renamed into the
+      contract path by `933cc0e5130423799142500429231dd9c90e7952`, both ancestors
+      of this line; the record's `source_reference: 76d4d62c` and its revision
+      `081309ed` are pre-rebase provenance, mapped here to `7607bdcf`/`933cc0e5`
+      as plan 109 §6 records). §1 (lines 19-32) is the environment manifest:
+      host AMD Ryzen 7 250 / 16 logical CPUs / 15,645 MiB, worker cgroup
+      0.5 CPU / 512 MiB / swap 1 GiB, db cgroup 1 CPU / 1 GiB, PostgreSQL 19.0
+      settings (`shared_buffers=128MB`, `work_mem=4MB`,
+      `effective_cache_size=4GB`, `jit=off`, statement logging off), the
+      11-member `.csv.gz` corpus (34,220,706 bytes) matching 386's recorded
+      sha256 manifest with 0 mismatches, the accepted policy, the frozen
+      instrument plus declared temporary loggers, the fresh-dashboard reset
+      proof and quiescence. §3 arm A (lines 81-111) and §4 arm B (lines
+      113-136) report each arm's whole-run figures with denominators:
+      `store_ms` 243,569.8 / 490,983.5 ms, publication window
+      246,897.3 / 684,515.1 ms, preparation 31,553.9 / 35,516.6+38,549.2 ms,
+      `options_ms` 3,237.9 / 869.5 ms, `overlap_ms` 6.3 / 192,437.1 ms, T1
+      290.908 / 957.358 s, finalize-to-terminal wall 292.271 / 956.107 s, peak
+      RSS 348.1 / 468.9 MiB. §3 line 99 explicitly cites
+      `.ai/research/386-publication-architecture.md` §6.3 and
+      `.ai/research/386-publication-validation.md` §5.4(a)` for the internal
+      split rather than re-deriving it; the new measurements this profile owns
+      are §5 (P4), §6 (P5), §7 (P6) and §2 (P3) only.
+    - >-
+      P2: §4 arm B (lines 113-136) records that the APPEND arm starts from the
+      dashboard arm A produced (`48b80ed7-66c0-475d-93a6-26866fb7205b`,
+      677,349 stored rows at revision 1), with no reset between the arms; the
+      batch stops in `AWAITING_CONFIRMATION` with `level: key_overlap` and
+      digest `f91c9f97…`, the confirmation `POST …/load` echoing generation,
+      warning revision and digest is accepted, and the run reaches terminal
+      `completed` with revision 2 (one increment), one `publication_committed`
+      commit and 677,349 rows / 8 graphs (the unique-key count), traversing the
+      path `448` criterion 1 established. The per-key doubling is compared
+      against **arm A's own values** in the same run set (line 134): pre-append
+      snapshot of arm A's stored identity and metrics vs post-append state,
+      floats at twelve significant decimal digits and strings/nulls/keys/lists
+      exact - compared 677,349, mismatches 0, one-sided 0, 8 graphs, every
+      measure value, observation count and joint count exactly doubled. Line
+      136 names the substitute states that do not satisfy P2 (the 389
+      acceptance dashboard, the 389 slice of 80,688 rows, any dashboard built
+      by another route, any dashboard whose revision is not arm A's 1, a first
+      publication onto an empty dashboard).
+    - >-
+      P3: §2 (lines 34-79) records the duty cycle as a headline result. One
+      long uninstrumented fixed workload in the worker container at its
+      declared cgroup, run before the arms (bracket 1: 163 repetitions /
+      601.099 s, floor 2.699 s, median 3.008 s, mean 3.687 s, lost to bursts
+      26.80 % against the floor, 57 bursts of mean 5.084 s at 5.69/min,
+      correction factor 1.366) and after them (bracket 2: 149 repetitions /
+      600.236 s, floor 2.700 s, median 3.594 s, mean 4.028 s, lost 32.96 %,
+      59 bursts of mean 5.402 s at 5.90/min, correction factor 1.492); the
+      brackets disagree by 9.25 % on the mean and that disagreement is carried
+      as the uncertainty of every derived correction. §2.3 (lines 58-71)
+      reports the measured figures as the value of record (`PERF-R8`) with
+      derived corrected figures beside them only (arm A `store_ms` 243,569.8
+      ms vs corrected 178,308 / 170,447 ms; arm B 490,983.5 ms vs 329,076 /
+      343,584 ms; T1 290.908 / 957.358 s vs 212.96 / 203.58 s and 641.66 /
+      669.95 s), and §2.4 (lines 73-79) states the correction applied per
+      comparison (arm A/B ratio unchanged at 2.016 under the shared factor,
+      1.845 under adjacent brackets -> reported 1.85-2.02; in-arm
+      decompositions none; against 386's window not comparable). The
+      inadmissibility of the minimum-of-three probe is cited to `446` Phase E
+      criterion E5 and `.ai/research/386-publication-window-protocol.md` §4a
+      rather than re-argued. The raw duty-cycle logs under `.ai/tmp/390/` are
+      purged (no 449/390 scratch at HEAD; plan 109 F8); the record and commit
+      `7607bdcf` carry the figures.
+    - >-
+      P4: §5 (lines 138-163) records the staging decode-versus-construction
+      split measured directly. §5.1 names the method: `iter_prepared_graph_chunks`
+      was temporarily instrumented (reverted in §8), decode timed around
+      `next(iterator)` with `CSVLoader.checked_batches`, construction around the
+      frame loop and per-row `aggregate_record`, with the generator `yield`
+      outside both timers; §5.2's four determinations are arm A store decode
+      3,300.5 ms / construction 90,544.7 ms over 677,349 rows (decode 3.5 %,
+      construction 133.7 µs/row), arm B overlap attempt 1 2,096.1 /
+      92,196.2 ms (2.2 %, 136.1 µs/row), attempt 2 2,408.3 / 105,225.6 ms
+      (2.2 %, 155.4 µs/row) and B store 3,945.2 / 82,591.5 ms (4.6 %,
+      121.9 µs/row). §5.3 (line 161) states the explicit verdict: the 14-28 %
+      record-construction estimate is CONFIRMED and the 70 %-decode falsifier
+      does not fire (construction 95.4-97.8 %, decode 2.2-4.6 %; construction
+      37.2 % of arm A's `store_ms`, staging + construction 38.5 % against
+      386's recorded 37.30 %), with the admission/refusal consequence stated
+      at line 163. The raw captures under `.ai/tmp/390/` are purged; the
+      record and commit `7607bdcf` are durable.
+    - >-
+      P5: §6 (lines 165-196) prices the append path's per-row cost against the
+      fresh path's. §6.1 reproduces the ratio: `store_ms` per stored row arm A
+      359.6 µs vs arm B 724.9 µs = 2.016x (reproducing 386's 1.96-2.14x at
+      80,688 rows), with the duty-cycle-corrected ratio 1.85-2.02 explained by
+      the decomposition. §6.2 (lines 175-186) separates the parts by
+      instrumentation: stored-row probe arm B 89,549.8 ms (132.2 µs/row),
+      Δ +89,549.6 ms = 36.2 % of the excess; merge 168,269.0 ms
+      (248.4 µs/row), Δ +168,269.0 ms = 68.0 %; in-place update `execute`
+      premium +2,351.3 ms (0.95 %); document build -4,487.5 ms (-1.81 %);
+      additive check -2,580.3 ms (-1.04 %); staging read -7,308.5 ms
+      (-2.95 %); total Δ +247,413.7 ms; the 1,619.9 ms (0.65 %) sum-to-total
+      difference is reported unattributed. §6.3 declares the in-place update
+      inseparable from index maintenance and the client-side encode inside the
+      same `execute` call, records the premium as an upper bound, and names
+      the measurements that would separate them (`EXPLAIN (ANALYZE, BUFFERS)`
+      of one flush's upsert, `pg_stat_user_indexes.idx_tup_write` deltas
+      around a single flush, an explicit client-encode timer); §6.4 records
+      arm A/B peak RSS 348.1 / 468.9 MiB (+120.8 MiB, inside 512 MiB) and
+      leaves the difference unattributed with the candidate named for a
+      successor memory profile. The raw captures under `.ai/tmp/390/` are
+      purged; the record and commit `7607bdcf` are durable.
+    - >-
+      P6: §7 (lines 198-245) records the untimed publication remainder as a
+      span on both arms. §7.1 gives the arithmetic: publication window
+      246,897.3 / 684,515.1 ms minus `store_ms` 243,569.8 / 490,983.5 ms,
+      `options_ms` 3,237.9 / 869.5 ms and `overlap_ms` 6.3 / 192,437.1 ms =
+      remainder **83.4 ms (0.034 %)** on arm A and **225.0 ms (0.033 %)** on
+      arm B. §7.2 itemises where the boundaries allow: advisory lock + target
+      read 20.0 / 17.2 ms, heartbeat stop 0.5 / 0.3 ms, post-stop renewal
+      2.8 / 3.7 ms, `store_overlap_report` persistence 43.4 / 68.7 ms,
+      `enter_publication` CAS 5.7 / 7.8 ms, `complete_publication` CAS
+      20.3 / 18.8 ms, deadline CAS 0.8 / 1.2 ms and `await db.commit()`
+      26.8 / 24.5 ms; `finished_at` is stamped inside `complete_publication`,
+      so the commit lies after the window, and the pre-stamp items sum to
+      72.4 / 97.5 ms, leaving an explicit unattributed residual of **11.0 ms**
+      (arm A, 0.004 % of the window) and **127.5 ms** (~128 ms, arm B,
+      0.019 %). §7.3 decomposes the finalize-to-terminal wall and §7.4
+      corrects 386's "~76 s" reading: the difference is preparation, queue and
+      settle, not an untimed publication cost (~0.1-0.2 s). The raw captures
+      under `.ai/tmp/390/` are purged; the record and commit `7607bdcf` are
+      durable.
+    - >-
+      P7: §8 (lines 247-256) records that nothing ships: the temporary
+      instrumentation was removed from
+      `src/mkobi/data/processing/package_batch.py`,
+      `src/mkobi/workers/ingestion_batch_worker.py` and
+      `src/mkobi/data/storage/manager.py`, and the delivered tree was proved
+      identical to `081309ed` by `git diff --quiet -- src tests` exiting 0 and
+      an empty `git status --porcelain -- src tests`; the delivered image was
+      rebuilt (`sha256:96c2e04e…`) and the stack restored to it. The change set
+      is the research record, the task record and `.ai/tmp/390/` only; the
+      gate at the delivered tree reports publication + stage timing 82 passed,
+      package suite 1,922 passed / 5 environment skips / 1 deselected, lint
+      clean (389 files), typecheck clean (162 files) and `check` passed; commit
+      `7607bdcf` records the same tree-clean check and its diff adds only the
+      research file (291 insertions), while `933cc0e5` is the pure rename (0
+      line changes). The `.ai/tmp/390/` artefacts listed in record §11 are
+      purged at HEAD (plan 109 F8); the record and commits are durable.
+    - >-
+      P8: §9 (lines 258-278) records what each number licenses and refuses:
+      the admission/refusal table per measurement (arm A split, P4, P5, P6, P3,
+      arm B); the corrections to figures inherited from 386 - the append
+      1.96-2.14x becomes 2.016x and is decomposed, `386` §1.3's `execute_ms`
+      client-encode label stands with the separation named as next
+      measurement, the 1.686 host-to-container bridge reproduces only the
+      construction component and is not a staging estimator, and the "~76 s
+      untimed remainder" is corrected to ~0.1-0.2 s; the explicit no-licence
+      statement (measures only; no `L3`, `L4`, index, schema or resource; any
+      change must pass its own pre-registered protocol and spread); and the
+      reference relationship - the index-block decision must be measured
+      against this profile and name the path (fresh or APPEND) on each claim,
+      and may not re-open 386's split. The profile record's old task numbers
+      (390/389/388 in its header and §9) are its pre-rebase naming for this
+      line's 449/448/447 (plan 109 §6 maps `76d4d62c` -> `7607bdcf`/`933cc0e5`);
+      no provenance field was rewritten. The profile ships nothing and licenses
+      nothing, its P1-P8 coverage is complete, and its material findings are
+      disposed in `residual_items`, so the research verdict is `go`; no
+      amendment or milestone change is owed by this closure.
+research_verdict: go
+residual_items:
+  - id: "W-4"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Verified by the profile: the append path that 386's W-4 said was unmeasured
+      is measured on both arms at revision 933cc0e5130423799142500429231dd9c90e7952
+      in .ai/research/390-publication-reference-profile.md §4 (arm B lines 113-136:
+      revision 2, 677,349 rows, 677,349 keys compared with 0 mismatches /
+      0 one-sided, every additive leaf doubled) and §6 (P5 lines 165-196: probe
+      36.2 %, merge 68.0 %, update premium 0.95 % of the excess). No further
+      change is needed for W-4 itself.
+  - id: "D-4"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Verified by the profile: the staging decode-versus-construction split is
+      measured directly at revision 933cc0e5130423799142500429231dd9c90e7952 in
+      .ai/research/390-publication-reference-profile.md §5 (lines 138-163): decode
+      2.2-4.6 %, construction 95.4-97.8 %, 133.7 µs/row on arm A; the 14-28 %
+      record-construction estimate is CONFIRMED and the 70 %-decode falsifier does
+      not fire. No further change is needed for D-4.
+  - id: "A-4"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Verified by the profile: the untimed publication remainder is measured as a
+      span at revision 933cc0e5130423799142500429231dd9c90e7952 in
+      .ai/research/390-publication-reference-profile.md §7 (lines 198-245): 83.4 ms
+      (arm A) and 225.0 ms (arm B); the "~76 s" reading is corrected to preparation,
+      queue and settle. No further change is needed for A-4.
+  - id: "untimed-publication-remainder"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Verified and measured at revision 933cc0e5130423799142500429231dd9c90e7952:
+      .ai/research/390-publication-reference-profile.md §7 (P6) records the
+      remainder 83.4 / 225.0 ms, the itemised commit/lock/CAS timings, and the
+      explicit unattributed residual 11.0 ms (arm A) and 127.5 ms (arm B); it is
+      not the largest hidden cost (386's "~76 s" corrected). No further change is
+      needed for the finding.
+  - id: "duty-cycle"
+    disposition: verified_no_change
+    owner: "tech-lead"
+    detail: >-
+      Verified and measured at revision 933cc0e5130423799142500429231dd9c90e7952:
+      .ai/research/390-publication-reference-profile.md §2 (P3 lines 34-79)
+      records the two brackets (floor 2.699 / 2.700 s, lost 26.80 % / 32.96 %,
+      correction 1.366 / 1.492, mean disagreement 9.25 %) as a headline figure,
+      with measured values of record and derived corrections beside them. No
+      further change is needed for the finding.
+  - id: "append-per-row-cost"
+    disposition: "new task"
+    owner: "maintainer"
+    detail: >-
+      The measured append-path per-row cost (probe 132.2 µs/row = 36.2 % of the
+      excess, merge 248.4 µs/row = 68.0 %, update premium 0.95 %, recorded at
+      revision 933cc0e5130423799142500429231dd9c90e7952 in
+      .ai/research/390-publication-reference-profile.md §6) is carried forward by
+      backlog entry task 452 (APPEND path's per-row Python work: probe and merge).
+  - id: "append-confirmation-repeat-pass"
+    disposition: "new task"
+    owner: "maintainer"
+    detail: >-
+      The profile's arm B records the overlap pass running twice (warning attempt
+      and confirmed retry), overlap_ms 192,437.1 ms on the confirmed attempt and
+      ~192-194 s per pass within a 957.358 s append wall at revision
+      933cc0e5130423799142500429231dd9c90e7952
+      (.ai/research/390-publication-reference-profile.md §4 lines 115-136 and
+      §7.3); the measured follow-up is carried by backlog entry task 451 (the
+      APPEND confirmation pays the overlap pass twice), whose queue review notes
+      TRR-R13's future date-only Theiss route.
 
 priority: high
 
