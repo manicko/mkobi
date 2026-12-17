@@ -1,0 +1,92 @@
+id: '453'
+
+title: "Backlog: the readiness presence answer for a key carried elsewhere scans the whole table"
+
+
+# Deliberately not milestone work: the GIN ruling `PERF-R10` accepted this cost, and this entry
+# queues the follow-up decision rather than a milestone deliverable.
+roadmap_milestone:
+
+executor: DeepSeek
+
+status: done
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-17
+  revision: 54527dfd68a1bc8a6e47eb3470c06969e0ca6f15
+  evidence:
+    - >-
+      Criterion 1: the cost is accepted as documented, with the branch's
+      reachability stated. `PERF-R10` in
+      `docs/00-overview/decision-register.md` line 131, added by
+      `54527dfd68a1bc8a6e47eb3470c06969e0ca6f15` (an ancestor of HEAD; status
+      `active`, maintainer ruling 2026-12-14), records the measured whole-table
+      scan on the delivery store at the reachable shape - a key absent from the
+      probed dashboard but carried by 269,892 corpus rows is a Seq Scan of the
+      whole table, 777,350 tuples, 3.6-4.2 s - and keeps the GIN for the live
+      empty-bitmap answer; the row says the two arms the GIN does not serve stay
+      as measured instead of being credited to it. The branch's reachability is
+      documented at `src/mkobi/services/effective_filters.py` line 43 ("field the
+      vocabulary is silent about pays its own aggregate presence statement"),
+      line 267 ("The degraded evidence is required exactly when the vocabulary
+      is silent"), lines 288-289 (the aggregate presence probe is required when
+      the option vocabulary is silent) and lines 361-369 (`filter_fields_readiness`
+      issues the presence probe only for fields the grouped vocabulary probe did
+      not name); at `docs/09-database/indexes.md` lines 94-113 (the three-answer
+      table and `PERF-R10`, with the vocabulary-silent condition at line 97);
+      and at `src/mkobi/db/repositories/aggregated_data_repo.py` lines 826-848
+      and `dimension_presence_statement` docstring lines 889-900 (commits
+      `3f6b1684`/`b3832edc`, citing `PERF-R10`). The record's own queue review
+      lines 40-41 states that `PERF-R10` already accepts the measured
+      whole-table scan and that this entry remains a backlog assessment; no new
+      evidence changing reachability or impact exists at HEAD, and
+      `out_of_scope` lines 36-38 forbids implementing anything. No scratch
+      exists for this entry (`.ai/tmp` has no 453 directory), and no
+      implementation was authorised or performed.
+    - >-
+      Criterion 2: the probe's four verdicts (`ready`, `no_data`,
+      `dimension_absent`, `generation_mixed`) keep their meaning, and
+      `PERF-R10` is cited rather than reversed. The verdict vocabulary and rule
+      are defined unchanged in `src/mkobi/services/effective_filters.py`
+      (`filter_readiness` lines 240-290 and `filter_fields_readiness` lines
+      323-379); closing this record edits no source, test or ruling.
+      `PERF-R10` remains `active` in `docs/00-overview/decision-register.md`
+      line 131, and it is cited at `docs/09-database/indexes.md` lines 111-113,
+      `docs/09-database/schema-processing.md` lines 90-97 and
+      `src/mkobi/db/repositories/aggregated_data_repo.py` lines 831, 848 and 899;
+      the four verdicts are pinned by
+      `tests/test_aggregated_dims_index_gate.py` lines 705 and 798
+      (`test_data_service_seam_keeps_the_four_verdicts` and
+      `test_detail_read_seam_publishes_the_same_verdicts`). No ruling was
+      reversed, amended or silently superseded by this closure.
+
+priority: low
+
+depends_on: []
+
+source_reference: docs/00-overview/decision-register.md
+
+source_section: "PERF-R10 - the GIN is kept because a live answer uses it, not because it was declared"
+
+description: >-
+  Deliberately not milestone work. When the readiness probe asks about a key carried elsewhere,
+  the answer costs a whole-table scan - 777,350 tuples, 3.6-4.2 s - and the GIN does not help
+  that branch. `PERF-R10` accepted the cost because the branch is reachable only when a
+  vocabulary is unpublished.
+
+acceptance_criteria:
+  - >-
+    Either the cost is accepted as documented, with the branch's reachability stated, or a
+    per-dashboard presence index or sidecar is planned with its measured target and its cost to
+    the write path.
+  - >-
+    The probe's four verdicts (`ready`, `no_data`, `dimension_absent`, `generation_mixed`) keep
+    their meaning, and `PERF-R10`'s ruling is cited rather than reversed silently.
+
+out_of_scope:
+  - >-
+    Implementing anything: this entry records the measured cost and the decision it needs.
+
+# Queue review at c8a18c73
+# PERF-R10 already accepts the measured whole-table scan on this branch of readiness. Reopen the performance decision only if new evidence changes its reachability or impact. This entry remains a backlog assessment.
