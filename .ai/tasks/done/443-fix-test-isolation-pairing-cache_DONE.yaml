@@ -4,7 +4,159 @@ roadmap_milestone: MAINT-01
 objective: OBJ-030
 executor: DeepSeek
 type: implementation
-status: pending
+status: done
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-17
+  revision: b401ea0bdcbd5f1895d4fc434d01521b84379bf5
+  evidence:
+    - >-
+      Criterion 1: the pre-fix reproduction and `--setup-show` closure are
+      recorded in the delivery commit message
+      `b401ea0bdcbd5f1895d4fc434d01521b84379bf5`: reproduced at `217c8d00`
+      (pre-rebase provenance, not an ancestor of this line), in a session
+      collecting `tests/dashboard_packages/test_theiss_grain_parity.py`, then
+      `tests/test_aggregate_row_caps.py`, then
+      `tests/dashboard_packages/test_batch_preparation.py`, the second
+      preparation test failed with `assert 0 == 1` (0 resolutions, 1 distinct
+      tuple) and `--setup-show` listed only `_auto_mock_redis`,
+      `_reset_config_cache`, `event_loop_policy` and `monkeypatch` in its
+      closure, omitting `_clear_pairing_cache`; the same test passed alone (2
+      passed) and in a same-directory pair (7 passed). `docs/06-backend/testing.md`
+      lines 464-467 record the measured mixed-session 0/1 closure at `ee0b35da`.
+      The pre-fix run log itself is not retained: `.ai/tmp` holds no 443
+      scratch, so the delivery commit message and the document are the durable
+      sources (plan 109 F8).
+    - >-
+      Criterion 2: the mechanism is recorded with collection and identity
+      evidence in the `b401ea0b` commit message and in the fixture docstring at
+      `tests/conftest.py` lines 915-948 and `docs/06-backend/testing.md`
+      lines 454-464: under pytest 9.1.0 autouse fixtures are registered per
+      node object, and that session created two Dir nodes for
+      `/app/tests/dashboard_packages` (ids `...046160` and `...932256`); the
+      directory conftest was loaded once for the first node (it is the key in
+      `FixtureManager._node_autousenames`, and
+      `_arg2fixturedefs['_clear_pairing_cache']` has baseid
+      `tests/dashboard_packages`), while the items were attached to the second
+      node, so the fixture was absent from their closure. The root Dir node was
+      created once and shared by both items, which is why the root autouse
+      fixtures still applied, and why the same tests pass alone and inside the
+      package. The raw collection scratch is purged; these durable texts carry
+      the identity evidence.
+    - >-
+      Criterion 3: the `b401ea0b` diff touches exactly three files
+      (`docs/06-backend/testing.md` +33, `tests/conftest.py` +36,
+      `tests/dashboard_packages/conftest.py` +20/-17): `tests/conftest.py`
+      lines 915-948 declare the autouse `_clear_pairing_cache` at the root,
+      clearing `package_batch._pairing` before and after every test, and
+      `tests/dashboard_packages/conftest.py` lines 26-29 drop the duplicate and
+      point at the root. No test module, test body, assertion, mark, skip,
+      deselect or selection changed, and the fixture's effect is identical
+      (`package_batch._pairing.cache_clear()` before and after).
+    - >-
+      Criterion 4: the post-fix measured totals are recorded in the `b401ea0b`
+      commit message: the recorded reproduction command runs 8 passed with
+      `_clear_pairing_cache` in every selected item's closure; the second mixed
+      pairing (grain_parity + test_data_validator + batch_preparation) runs 8
+      passed where it failed 1/7 before; `tests/dashboard_packages` remains
+      1922 passed, 5 skipped, 1 deselected. `docs/06-backend/testing.md`
+      lines 467-475 records the regression command and the requirement that the
+      `--setup-show` closure list `_clear_pairing_cache` on every selected item.
+      The raw post-fix logs are purged from `.ai/tmp`; the delivery commit
+      message is the durable source.
+    - >-
+      Criterion 7: the run container's exit status and memory fact are recorded
+      in the `b401ea0b` commit message and `docs/06-backend/testing.md`
+      lines 476-484: run `383-full` on 2026-12-13 exited `137` with
+      `OOMKilled=true` and `memory.peak` 1,073,741,824 B (exactly `1G`) after
+      62 min 06 s at 3,247 passed / 6 failed / 10 skipped, dying mid-test at
+      `tests/test_data_worker.py::TestReconcilerLoop::test_shutdown_waits_for_the_offloaded_sweep_before_the_lease_is_released`
+      with no pytest summary; `memory.peak` reached the ceiling at 15:19:28Z,
+      43 minutes in, and the container stayed at or above 900 MiB for its last
+      ~21 minutes. The ceiling is `docker/docker-compose.test.yml`
+      (`test-app` -> `deploy.resources.limits.memory: 1G`); raising it belongs
+      to task 381/450, not to this isolation change. What memory could and
+      could not explain: commit `4738869d` records that the growth was the
+      unrestored `UPLOAD__DATA_VOLUME_BUDGET_BYTES` override producing a
+      TypeError storm (~135/s, 85,513 tracebacks in 10m32s, +575 MB anon) that
+      drove the one-process gate into its OOM kill, not a cache; `b401ea0b`
+      records the "hang" as that OOM kill at the container limit.
+    - >-
+      Criterion 8: commit `4738869d` changes
+      `tests/test_config.py::TestSettingsBase.clean_env` to raise
+      `UPLOAD__DATA_VOLUME_BUDGET_BYTES` through `monkeypatch.setenv`
+      (`tests/test_config.py` lines 199-237 at HEAD), so the override is undone
+      in the fixture's ordered teardown and the prior harness value (`0`) is
+      restored instead of the key being deleted, and adds
+      `tests/test_data_worker.py::the_harness_volume_budget_is_still_zero_after_earlier_modules`
+      (`tests/test_data_worker.py` lines 53-70) asserting a later module
+      observes `"0"` in `os.environ` and
+      `get_config().upload.data_volume_budget_bytes == 0`. Commit `939d23ed`
+      adds the ordered pair `TestHarnessSettingsEnvironmentIsolation` /
+      `TestHarnessSettingsEnvironmentIsolationAfter` in `tests/test_config.py`,
+      and the closed record
+      `.ai/tasks/done/432-restore-a-green-full-test-all-by-isolating-the-reconciler-loop-cause_DONE.yaml`
+      records the integrated correction.
+    - >-
+      Criterion 9: commit `4738869d` aligns every `TestReconcilerLoop`
+      `file_sweep` stub with the sweep's budgeted contract, accepting
+      `budget_bytes=None, staged=None, entry_budget=None, seconds_budget=None`
+      with assertions unchanged (`tests/test_data_worker.py` lines 443-449,
+      492-498, 861-867, 977-983, 1043-1049, 1133-1139, 1268-1274, 1375-1381 at
+      HEAD). Its message records that the reproducer went from the hang and
+      85,513 TypeErrors in 10m32s to 587 passed, 5 skipped in 52.00 s, so the
+      `budget_bytes` `TypeError` is gone; the raw reproducer log is purged and
+      the commit message, diff and record `432` are the durable sources.
+    - >-
+      Criterion 10: the recorded mixed-session run is in the `4738869d` commit
+      message: `tests/test_config.py` before `tests/test_data_worker.py` in one
+      process -> 587 passed, 5 skipped in 52.00 s with lint and typecheck clean,
+      replacing the pre-fix hang and TypeError storm. The closed record
+      `.ai/tasks/done/432-restore-a-green-full-test-all-by-isolating-the-reconciler-loop-cause_DONE.yaml`
+      records the control readings and states that the eight failures this
+      task owns - the six `TestReconcilerLoop` tests and the rest - are
+      reconciled to zero, while `939d23ed` pins the ordered observer pair that
+      fails under a raw `os.environ` write. The scratch run logs are purged;
+      these durable records are cited instead.
+    - >-
+      Criterion 11: the selection and diff review are recorded durably: the
+      `b401ea0b` diff is confined to `tests/conftest.py`,
+      `tests/dashboard_packages/conftest.py` and `docs/06-backend/testing.md`
+      and its message states that no test body, assertion, mark, skip, deselect
+      or selection changed; `4738869d` states "The stubs accept the budgeted
+      contract with their assertions unchanged. Test-only; no product
+      behaviour changes"; record `432`'s closure records that no marker, skip,
+      retry, `-n`/xdist or ordering setting was added and `pyproject.toml`
+      keeps `fail_under = 65`; and `b401ea0b` leaves the 1 GiB ceiling in
+      `docker/docker-compose.test.yml` unchanged, assigning its raising to
+      task 381/450.
+    - >-
+      Criterion 5: the `b401ea0b` diff to `docs/06-backend/testing.md` (+33) is
+      the quoted addition at HEAD lines 454-484 under "Isolation and
+      Migrations": the pairing-cache invariant ("the pairing cache is cleared
+      around every test that asserts it is cold, in any session shape"), the
+      exact regression command
+      `.\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_grain_parity.py tests/test_aggregate_row_caps.py tests/dashboard_packages/test_batch_preparation.py --setup-show -k "pairing_resolution or resolves_each_distinct or grain_parity_per_scope or shared_graph"`,
+      the requirement that the `--setup-show` closure list `_clear_pairing_cache`
+      on every selected item, the statement that the earlier P4 workaround
+      ("run those modules inside the package or alone") is no longer required,
+      and the exit `137` / `OOMKilled=true` / 1,073,741,824 B fact. Plan 109
+      §5.2 records this documentation obligation as landed in `b401ea0b`.
+    - >-
+      Criterion 6: the delivery run's own lint/typecheck transcript is not
+      retained (the `.ai/tmp` scratch is purged). The durable evidence that the
+      delivered conftests pass the repository gates is the retained full-tree
+      report `.ai/tasks/validation/108-development-docker-resource-lifecycle.md`
+      (committed in `34672386`, a descendant of `b401ea0b`), row 6:
+      `.\Makefile.ps1 check` exited 0 with "check passed: lint, typecheck,
+      fe-lint, fe-test, fe-build, migration-check", `ruff check` and
+      `ruff format --check` passed and mypy reported "Success: no issues found
+      in 162 source files" at pinned revision
+      `a6be791a7045c54b9b4801e7ae8b0154e648b7f1`. Both delivered conftests are
+      byte-identical between `b401ea0b` and that tested revision (no commit has
+      touched them since `b401ea0b`), and `Makefile.ps1` runs lint over
+      `src/ tests/ alembic/...` and typecheck over `src/ alembic/env.py`.
 priority: high
 depends_on: []
 
