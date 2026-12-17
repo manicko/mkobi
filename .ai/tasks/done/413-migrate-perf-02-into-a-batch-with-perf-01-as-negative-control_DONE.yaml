@@ -1,7 +1,7 @@
 id: '413'
 title: "Migrate PERF-02's monolithic task into a batch and prove PERF-01 stays independent"
 type: implementation
-status: blocked
+status: cancelled
 priority: medium
 risk: high
 roadmap_milestone: EB-01
@@ -341,3 +341,13 @@ documentation_impact:
 
 # Queue review at c8a18c73
 # Reviewed at c8a18c73 on feat/react. The PERF line and commit 59192ae4 are integrated. The written twelve-record PERF-01 negative control is not present in the live queue. Use the preserved evidence or an approved amendment before dispatch.
+
+closure:
+  state: cancelled
+  closed_by: maintainer
+  closed_at: '2026-12-17'
+  revision: 7a3a87d8bb8a680fbaf46eac26bd60c09b155439
+  evidence:
+    - >-
+      Maintainer direction on 2026-12-17 cancelled the PERF-02 migration and its
+      negative control as redundant. The execution-batch mechanism already exists.

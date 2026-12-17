@@ -76,7 +76,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | 2 | 497 - Implement the Docker Compose Watch candidate lane for the frontend development server |
-| [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Maintainer to confirm the admissible PERF-01 negative-control evidence. |
+| [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 1 | 414 blocked - prerequisite 413 is cancelled and never satisfies a dependent |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 9 | 486 - Deliver Managed-only Dashboard Template Packages |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
@@ -104,7 +104,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | active 1 | 2 / 1 / 0 | 497 - Implement the Docker Compose Watch candidate lane for the frontend development server |
-| [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Maintainer to confirm the admissible PERF-01 negative-control evidence. |
+| [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 1 / 0 / 1 | 414 blocked - prerequisite 413 is cancelled and never satisfies a dependent |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 1 | 1 / 0 / 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
 
@@ -501,27 +501,23 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    g_blocker_414["blocked · prerequisite 413 is blocked: external blocker: Maintainer to confirm the admissible PERF-01 negative-control evidence."]
-    g_blocker_OBJ_014["blocked · EB-01 continuation (corrected 2026-12-14 under the maintainer instruction): task 413 is the only open work serving this objective and it remains bloc…"]
-    g_external_413_0["blocked_by · Maintainer to confirm the admissible PERF-01 negative-control evidence."]
+    g_blocker_414["blocked · prerequisite 413 is cancelled and never satisfies a dependent"]
+    g_blocker_OBJ_014["blocked · Task 414 depends on the cancelled migration (missing: Task 413 was cancelled as redundant on 2026-12-17. Task 414 still requires that migration as pa…"]
     m_EB_01["EB-01 · Execution batches for coordinated decision cycles · in-progress"]
     o_OBJ_014["OBJ-014 · active"]
-    t_413["413 · blocked · implementation"]
     t_414["414 · blocked · verification"]
     g_blocker_414 -.-> t_414
     g_blocker_OBJ_014 -.-> o_OBJ_014
-    g_external_413_0 -.-> t_413
     m_EB_01 --> o_OBJ_014
-    o_OBJ_014 --> t_413
     o_OBJ_014 --> t_414
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class g_blocker_414,g_blocker_OBJ_014,g_external_413_0 blocker
+    class g_blocker_414,g_blocker_OBJ_014 blocker
     class m_EB_01 milestone
     class o_OBJ_014 objective
-    class t_413,t_414 task
+    class t_414 task
 ```
 
 ### MNT-01 · Mandatory gate closure
@@ -645,14 +641,13 @@ A criterion is listed only when an approved replacement moved its effective text
 ```mermaid
 flowchart LR
     g_external_362_0["blocked_by · Product Owner decision on the capacity verification method and objective after audit 365."]
-    g_external_413_0["blocked_by · Maintainer to confirm the admissible PERF-01 negative-control evidence."]
     g_external_435_0["blocked_by · The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readines…"]
     g_milestone_M03["blocked · Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs"]
+    g_prerequisite_414_8["blocked · prerequisite 413 is cancelled and never satisfies a dependent"]
     t_210["210 · blocked · verification"]
     t_252["252 · blocked · implementation"]
     t_362["362 · blocked · verification"]
     t_365["365 · ready · audit"]
-    t_413["413 · blocked · implementation"]
     t_414["414 · blocked · verification"]
     t_435["435 · blocked · verification"]
     t_487["487 · pending · research"]
@@ -666,13 +661,12 @@ flowchart LR
     t_497["497 · ready · implementation"]
     t_498["498 · pending · implementation"]
     g_external_362_0 -.-> t_362
-    g_external_413_0 -.-> t_413
     g_external_435_0 -.-> t_435
     g_milestone_M03 -.-> t_210
     g_milestone_M03 -.-> t_252
+    g_prerequisite_414_8 -.-> t_414
     t_210 --> t_252
     t_365 --> t_362
-    t_413 --> t_414
     t_487 --> t_488
     t_487 --> t_491
     t_487 --> t_492
@@ -686,8 +680,8 @@ flowchart LR
     t_497 --> t_498
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class g_external_362_0,g_external_413_0,g_external_435_0,g_milestone_M03 blocker
-    class t_210,t_252,t_362,t_365,t_413,t_414,t_435,t_487,t_488,t_489,t_490,t_491,t_492,t_493,t_494,t_497,t_498 task
+    class g_external_362_0,g_external_435_0,g_milestone_M03,g_prerequisite_414_8 blocker
+    class t_210,t_252,t_362,t_365,t_414,t_435,t_487,t_488,t_489,t_490,t_491,t_492,t_493,t_494,t_497,t_498 task
 ```
 
 ## Legend
@@ -717,6 +711,7 @@ Colour is an entity cue; the label carries the state.
 - **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `187` prerequisite `186` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
+- **dependency** · `414` prerequisite `413` — is cancelled and never satisfies a dependent. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **milestone-continuation** · `DAI-02` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `IA-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `MAINT-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
