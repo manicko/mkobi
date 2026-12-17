@@ -1,6 +1,7 @@
 id: '450'
 title: "Raise the test-app container memory so the full gate runs in one process"
 roadmap_milestone: MAINT-01
+objective: OBJ-030
 executor: DeepSeek
 type: implementation
 status: pending

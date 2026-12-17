@@ -1,6 +1,7 @@
 id: '445'
 title: "Decide whether _ScopeCensus.covered_facts is architecturally needed"
 roadmap_milestone: MAINT-01
+objective: OBJ-030
 executor: Codex
 type: research
 status: cancelled

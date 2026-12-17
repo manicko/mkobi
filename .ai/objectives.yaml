@@ -2478,3 +2478,258 @@ objectives:
     section: Approved transition
     findings: [TRR-R14]
   amendments: []
+
+- id: OBJ-028
+  statement: >-
+    Dashboard performance and single-pass architecture for every existing and future dashboard
+    template: record the canonical transformation and derived completeness as mandatory rules,
+    reuse one materialised transformation per upload member, and measure, audit and bound the
+    preparation, publication and read-path costs under the recorded limits.
+  owner: tech-lead
+  milestone: PERF-01
+  kind: product
+  scope: >-
+    The PERF-01 claims and the dashboard templates they govern: D1 and D2 as mandatory rules and
+    every conflicting document, aggregate-row budget accounting, the once-per-member canonical
+    transformation and bounded-memory variant, blank-value diagnostics, the full-import baseline
+    and its recorded environment, publication stored-row probing and additive validation, read-path
+    reduction counts and derived completeness, cross-template compliance, and the T1/T2
+    before-and-after comparison. It does not absorb product behaviour outside those claims,
+    PERF-02's publication capacity work, MAINT-01's environment work, or any milestone acceptance
+    state.
+  state: active
+  criteria:
+  - id: C1
+    statement: >-
+      D1 (single canonical transformation) and D2 (derived completeness) are recorded as mandatory
+      rules for every existing and future dashboard template, with the rejected alternative and the
+      memory escape hatch stated, and every conflicting document superseded rather than silently
+      rewritten
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: >-
+      Aggregate-row budget accounting compares the admitted ceiling against the aggregate rows the
+      batch will publish, not against the sum of its member and merged passes, intermediate work
+      stays bounded by the existing intermediate budget, a regression test pins it, and an
+      already-admitted batch keeps its outcome
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: >-
+      The canonical transformation executes exactly once per upload member and its materialised
+      result is reused across every aggregate reduction, with numerical parity at the documented
+      tolerance and peak worker resident memory measured under the shipped 512 MiB worker memory
+      limit; an admission budget raised to admit the corpus is recorded separately and is never the
+      remedy, and the chunked bounded-memory variant must be proven if the whole-member frame does
+      not fit
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: >-
+      Blank-value diagnostics are vectorised with byte-identical counters and samples
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: >-
+      A measured full-import baseline separates preparation from publication on the unmodified
+      implementation under a recorded execution policy and resource limits, and every later
+      comparison reuses that recorded environment
+    mandatory: true
+    requires_discovery: false
+  - id: C6
+    statement: >-
+      Publication performs no stored-row probe for a graph that provably has no stored rows, per-row
+      additive value-and-count validation stays in force because it is store-independent and the
+      only write-time enforcement of that invariant, and the improvement is measured independently
+      rather than asserted
+    mandatory: true
+    requires_discovery: false
+  - id: C7
+    statement: >-
+      The read path counts each reduction exactly once and derives the completeness census and
+      missing-dimension counts from that same result, holding the G01/G07 witnesses, exact
+      observed-equals-applicable semantics and one bounded refusal-path query, and every chart that
+      keeps a separate population statement carries a stated reason why exact derivation is not
+      provable
+    mandatory: true
+    requires_discovery: false
+  - id: C8
+    statement: >-
+      Cross-template compliance with D1/D2 is audited on every shipped template and the generic
+      path, and every violation is either tasked or accepted with a recorded rationale
+    mandatory: true
+    requires_discovery: false
+  - id: C9
+    statement: >-
+      T1 and T2 are compared before and after under identical conditions, reporting absolute
+      timings, percentage improvements, peak memory and residual bottlenecks, with measured
+      improvements distinguished from estimates
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/roadmap.yaml
+    section: "Milestones: PERF-01 Dashboard performance and single-pass architecture, status accepted, and its nine accepts_when items"
+    findings: []
+  - source: docs/roadmap/archive/2026.md
+    section: "Accepted: PERF-01 Dashboard performance and single-pass architecture, last revision of the accepting record at df0d98c9"
+    findings: []
+  amendments: []
+  continuation:
+    kind: acceptance_gate
+    title: "PERF-01 outcome review: reconcile the derived criteria with the accepted milestone's archived evidence at a pinned revision before any achievement write"
+    owner: tech-lead
+
+- id: OBJ-029
+  statement: >-
+    Publication phase capacity: re-derive the publication phase's dominant term from measurement,
+    decide the publication changes on that evidence without forbidden substitutes, reuse the
+    recorded PERF-01 environment, and record the effect, the residual and any unreproduced
+    observation at the recorded scale.
+  owner: tech-lead
+  milestone: PERF-02
+  kind: product
+  scope: >-
+    The publication phase of the managed import that PERF-01 measured: the measured internal split
+    of publication_committed.store_ms and its statement and index evidence at the recorded scale,
+    measurement-selected changes with before/after at one policy and container envelope, the
+    forbidden-substitute boundary, the T1 effect report, the fixture-scale bimodality observation,
+    reuse of the PERF-01 measurement environment, and the precondition that task 447 resumes only
+    after the test gate is restored. It does not absorb the PERF-01 read-path contract, the test
+    environment of MAINT-01, or any milestone acceptance state.
+  state: active
+  criteria:
+  - id: C1
+    statement: >-
+      The publication phase's dominant term is re-derived from measurement: the internal split of
+      `publication_committed.store_ms` into document assembly, the upsert itself and index
+      maintenance, with the statement and index evidence at the recorded scale
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: >-
+      Every applied change is selected from that measurement and carries its own before/after at
+      the same scope, policy and container envelope, with the rejected candidates named and the
+      measurement that rejected each
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: >-
+      No forbidden substitute is used: completeness, exactness, atomicity, idempotency and the
+      APPEND additive semantics keep their meaning, and no timeout, cap, CPU, memory or budget
+      increase is offered as the remedy
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: >-
+      The T1 effect is reported absolutely and in percent with the run-to-run spread as the
+      significance threshold, and whatever is not accelerated is listed with its measured share of
+      the budget
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: >-
+      The publication bimodality recorded at fixture scale is either explained at corpus scale or
+      recorded as not reproduced there, with the observation attached
+    mandatory: true
+    requires_discovery: false
+  - id: C6
+    statement: >-
+      The PERF-01 measurement environment is reused verbatim, or a re-pin records why it moved and
+      keeps every before/after inside one environment
+    mandatory: true
+    requires_discovery: false
+  - id: C7
+    statement: >-
+      Task `447` resumes only after the test gate is restored - `443` landed, with `450` applied or
+      withdrawn as a no-op - and no index-block ruling is measured against a gate that cannot
+      complete
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/roadmap.yaml
+    section: "Milestones: PERF-02 Publication phase capacity, status accepted, and its seven accepts_when items"
+    findings: []
+  - source: .ai/plans/97-publication-capacity-and-test-environment.md
+    section: PERF-02 goal, ordering and evidence base
+    findings: []
+  - source: .ai/research/386-publication-validation.md
+    section: Phase C validation and decision record
+    findings: []
+  amendments: []
+  continuation:
+    kind: blocker
+    title: "PERF-02 outcome review waits on the missing validation verdict and the closure of its open records"
+    owner: validator
+    missing_input: "The independent validation verdict .ai/tasks/validation/perf-02-verification.md does not exist at this revision, and open records 446, 447 and 449 await closure under the accepted milestone."
+
+- id: OBJ-030
+  statement: >-
+    Test environment and queue hygiene: restore and prove the full test gate and the session
+    isolation contract, decide the test-environment optimisation and the documentation and
+    dead-field rulings, and ensure every delivered task in the milestone is backed by evidence at a
+    pinned revision.
+  owner: tech-lead
+  milestone: MAINT-01
+  kind: maintenance
+  maintenance_justification: >-
+    Routine maintenance of the development environment and planning queue; these repairs restore
+    gates and documented behaviour the repository already promises without deciding product
+    behaviour.
+  scope: >-
+    The development test environment and queue-hygiene claims of MAINT-01: the shipped test
+    container's full test gate and its bounded alternatives, the mixed-session test-isolation
+    defect, the test-environment optimisation decision, the commands.md documentation defect, the
+    _ScopeCensus.covered_facts necessity ruling, and the pinned-revision evidence rule including no
+    raised limit, cap or timeout as a substitute for a fix. It does not absorb product performance
+    work under PERF-01 or PERF-02, the APPEND work of TRR-01, or any milestone acceptance state.
+  state: active
+  criteria:
+  - id: C1
+    statement: >-
+      The full test gate runs in the shipped test container, or the limitation is resolved and its
+      resulting command recorded, or the residual is bounded with evidence and a named owner
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: >-
+      The test-isolation defect carries a recorded reproducer, a diagnosis, and a fix or an
+      explicit bound, and the mixed-session failure no longer depends on fixture closure by accident
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: >-
+      The test-environment optimisation options are researched, a product-owner decision is
+      recorded, and the chosen option is applied or explicitly deferred with that decision named
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: >-
+      The `commands.md` documentation defect is verified against the source of truth and corrected,
+      or closed with the stated reason it is not a defect
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: >-
+      The necessity of `_ScopeCensus.covered_facts` is decided from its actual consumers and the
+      decision is applied, not left as a dead field with no ruling
+    mandatory: true
+    requires_discovery: false
+  - id: C6
+    statement: >-
+      Every delivered task is backed by evidence at a pinned revision, and no limit, cap or timeout
+      is raised as a substitute for a fix
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/roadmap.yaml
+    section: "Milestones: MAINT-01 Test environment and queue hygiene, status in-progress, and its six accepts_when items"
+    findings: []
+  - source: .ai/plans/97-publication-capacity-and-test-environment.md
+    section: MAINT-01 goal and lane order
+    findings: []
+  amendments: []
+  continuation:
+    kind: acceptance_gate
+    title: "MAINT-01 acceptance review: after task 454 and the open records settle, file .ai/tasks/validation/maint-01-verification.md and prove the six criteria at a pinned revision"
+    owner: tech-lead

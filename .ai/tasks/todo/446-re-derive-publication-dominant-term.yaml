@@ -1,6 +1,7 @@
 id: '446'
 title: "Audit, research, decide and apply the publication phase's dominant term"
 roadmap_milestone: PERF-02
+objective: OBJ-029
 executor: DeepSeek
 type: implementation
 status: pending

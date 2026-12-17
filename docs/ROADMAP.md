@@ -98,13 +98,13 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 4 / 2 / 1 | 365 - Audit Managed read-path Single Pass behavior |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | active 2 | 0 / 0 / 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
-| [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | none | 3 / 2 / 0 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
+| [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | active 1 | 3 / 2 / 0 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Maintainer to confirm the admissible PERF-01 negative-control evidence. |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 1 | 1 / 0 / 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
 
-Non-milestone and deferred work: OBJ-001 (achieved), OBJ-015 (achieved), OBJ-016 (achieved), OBJ-017 (achieved), OBJ-018 (achieved), OBJ-021 (achieved), OBJ-022 (achieved).
+Non-milestone and deferred work: OBJ-001 (achieved), OBJ-015 (achieved), OBJ-016 (achieved), OBJ-017 (achieved), OBJ-018 (achieved), OBJ-021 (achieved), OBJ-022 (achieved), OBJ-028 (active), OBJ-029 (active).
 
 ## Global milestone map
 
@@ -152,12 +152,16 @@ flowchart TD
     o_OBJ_025["OBJ-025 · active"]
     o_OBJ_026["OBJ-026 · active"]
     o_OBJ_027["OBJ-027 · active"]
+    o_OBJ_028["OBJ-028 · active"]
+    o_OBJ_029["OBJ-029 · active"]
+    o_OBJ_030["OBJ-030 · active"]
     m_DAI_01 --> o_OBJ_008
     m_DAI_02 --> o_OBJ_023
     m_DAI_02 --> o_OBJ_024
     m_EB_01 --> o_OBJ_014
     m_IA_01 --> o_OBJ_004
     m_M03 --> o_OBJ_005
+    m_MAINT_01 --> o_OBJ_030
     m_MAINT_02 --> o_OBJ_026
     m_MD_01 --> o_OBJ_027
     m_MNT_01 --> o_OBJ_019
@@ -175,7 +179,7 @@ flowchart TD
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     class m_DAI_01,m_DAI_02,m_EB_01,m_IA_01,m_M03,m_MAINT_01,m_MAINT_02,m_MD_01,m_MNT_01,m_MNT_02,m_PA_ING_05,m_PA_ING_06,m_PA_ING_07,m_TRR_01,m_TRR_02 milestone
-    class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016,o_OBJ_017,o_OBJ_018,o_OBJ_019,o_OBJ_020,o_OBJ_021,o_OBJ_022,o_OBJ_023,o_OBJ_024,o_OBJ_025,o_OBJ_026,o_OBJ_027 objective
+    class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016,o_OBJ_017,o_OBJ_018,o_OBJ_019,o_OBJ_020,o_OBJ_021,o_OBJ_022,o_OBJ_023,o_OBJ_024,o_OBJ_025,o_OBJ_026,o_OBJ_027,o_OBJ_028,o_OBJ_029,o_OBJ_030 objective
 ```
 
 ## Milestone hierarchies
@@ -782,20 +786,28 @@ flowchart LR
 
 ```mermaid
 flowchart TD
+    g_acceptance_OBJ_030["acceptance · MAINT-01 acceptance review: after task 454 and the open records settle, file .ai/tasks/validation/maint-01-verification.md and prove the six crite…"]
     m_MAINT_01["MAINT-01 · Test environment and queue hygiene · in-progress"]
+    o_OBJ_030["OBJ-030 · active"]
     t_443["443 · ready · implementation"]
     t_444["444 · ready · implementation"]
     t_445["445 · cancelled · research"]
     t_450["450 · pending · implementation"]
-    m_MAINT_01 --> t_443
-    m_MAINT_01 --> t_444
-    m_MAINT_01 --> t_445
-    m_MAINT_01 --> t_450
+    g_acceptance_OBJ_030 -.-> o_OBJ_030
+    m_MAINT_01 --> o_OBJ_030
+    o_OBJ_030 --> t_443
+    o_OBJ_030 --> t_444
+    o_OBJ_030 --> t_445
+    o_OBJ_030 --> t_450
     classDef cancelled fill:#eeeeee,stroke:#9e9e9e,color:#424242
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
+    classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class t_445 cancelled
+    class g_acceptance_OBJ_030 gate
     class m_MAINT_01 milestone
+    class o_OBJ_030 objective
     class t_443,t_444,t_450 task
 ```
 

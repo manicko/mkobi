@@ -182,15 +182,15 @@ milestones:
     status: accepted
     owner: tech-lead
     accepts_when:
-      - D1 (single canonical transformation) and D2 (derived completeness) are recorded as mandatory rules for every existing and future dashboard template, with the rejected alternative and the memory escape hatch stated, and every conflicting document superseded rather than silently rewritten
-      - Aggregate-row budget accounting compares the admitted ceiling against the aggregate rows the batch will publish, not against the sum of its member and merged passes, intermediate work stays bounded by the existing intermediate budget, a regression test pins it, and an already-admitted batch keeps its outcome
-      - The canonical transformation executes exactly once per upload member and its materialised result is reused across every aggregate reduction, with numerical parity at the documented tolerance and peak worker resident memory measured under the shipped 512 MiB worker memory limit; an admission budget raised to admit the corpus is recorded separately and is never the remedy, and the chunked bounded-memory variant must be proven if the whole-member frame does not fit
-      - Blank-value diagnostics are vectorised with byte-identical counters and samples
-      - A measured full-import baseline separates preparation from publication on the unmodified implementation under a recorded execution policy and resource limits, and every later comparison reuses that recorded environment
-      - Publication performs no stored-row probe for a graph that provably has no stored rows, per-row additive value-and-count validation stays in force because it is store-independent and the only write-time enforcement of that invariant, and the improvement is measured independently rather than asserted
-      - The read path counts each reduction exactly once and derives the completeness census and missing-dimension counts from that same result, holding the G01/G07 witnesses, exact observed-equals-applicable semantics and one bounded refusal-path query, and every chart that keeps a separate population statement carries a stated reason why exact derivation is not provable
-      - Cross-template compliance with D1/D2 is audited on every shipped template and the generic path, and every violation is either tasked or accepted with a recorded rationale
-      - T1 and T2 are compared before and after under identical conditions, reporting absolute timings, percentage improvements, peak memory and residual bottlenecks, with measured improvements distinguished from estimates
+      - "C1 · OBJ-028/C1 - canonical rule pair recorded"
+      - "C2 · OBJ-028/C2 - admitted-ceiling row budget"
+      - "C3 · OBJ-028/C3 - single-pass reuse proof"
+      - "C4 · OBJ-028/C4 - vectorised blank diagnostics"
+      - "C5 · OBJ-028/C5 - baseline environment reused"
+      - "C6 · OBJ-028/C6 - probe-free empty graph"
+      - "C7 · OBJ-028/C7 - single-count census derivation"
+      - "C8 · OBJ-028/C8 - template compliance audit outcome"
+      - "C9 · OBJ-028/C9 - T1/T2 comparison record"
 
   - id: PERF-02
     track: perf
@@ -200,13 +200,13 @@ milestones:
     plan: .ai/plans/97-publication-capacity-and-test-environment.md
     review_by: 2026-12-24
     accepts_when:
-      - "The publication phase's dominant term is re-derived from measurement: the internal split of `publication_committed.store_ms` into document assembly, the upsert itself and index maintenance, with the statement and index evidence at the recorded scale"
-      - Every applied change is selected from that measurement and carries its own before/after at the same scope, policy and container envelope, with the rejected candidates named and the measurement that rejected each
-      - "No forbidden substitute is used: completeness, exactness, atomicity, idempotency and the APPEND additive semantics keep their meaning, and no timeout, cap, CPU, memory or budget increase is offered as the remedy"
-      - The T1 effect is reported absolutely and in percent with the run-to-run spread as the significance threshold, and whatever is not accelerated is listed with its measured share of the budget
-      - The publication bimodality recorded at fixture scale is either explained at corpus scale or recorded as not reproduced there, with the observation attached
-      - The PERF-01 measurement environment is reused verbatim, or a re-pin records why it moved and keeps every before/after inside one environment
-      - Task `447` resumes only after the test gate is restored - `443` landed, with `450` applied or withdrawn as a no-op - and no index-block ruling is measured against a gate that cannot complete
+      - "C1 · OBJ-029/C1 - dominant-term split measurement"
+      - "C2 · OBJ-029/C2 - measurement-selected changes only"
+      - "C3 · OBJ-029/C3 - no forbidden substitutes"
+      - "C4 · OBJ-029/C4 - spread-bounded effect report"
+      - "C5 · OBJ-029/C5 - bimodality observation attached"
+      - "C6 · OBJ-029/C6 - verbatim environment reuse"
+      - "C7 · OBJ-029/C7 - restored-gate precondition"
 
   - id: MAINT-01
     track: maint
@@ -216,12 +216,12 @@ milestones:
     plan: .ai/plans/97-publication-capacity-and-test-environment.md
     review_by: 2026-12-27
     accepts_when:
-      - The full test gate runs in the shipped test container, or the limitation is resolved and its resulting command recorded, or the residual is bounded with evidence and a named owner
-      - The test-isolation defect carries a recorded reproducer, a diagnosis, and a fix or an explicit bound, and the mixed-session failure no longer depends on fixture closure by accident
-      - The test-environment optimisation options are researched, a product-owner decision is recorded, and the chosen option is applied or explicitly deferred with that decision named
-      - The `commands.md` documentation defect is verified against the source of truth and corrected, or closed with the stated reason it is not a defect
-      - The necessity of `_ScopeCensus.covered_facts` is decided from its actual consumers and the decision is applied, not left as a dead field with no ruling
-      - Every delivered task is backed by evidence at a pinned revision, and no limit, cap or timeout is raised as a substitute for a fix
+      - "C1 · OBJ-030/C1 - full-gate container outcome"
+      - "C2 · OBJ-030/C2 - isolation reproducer and diagnosis"
+      - "C3 · OBJ-030/C3 - environment options decision"
+      - "C4 · OBJ-030/C4 - command-reference defect disposition"
+      - "C5 · OBJ-030/C5 - dead-field necessity ruling"
+      - "C6 · OBJ-030/C6 - pinned-revision evidence only"
 
   - id: MAINT-02
     track: maint

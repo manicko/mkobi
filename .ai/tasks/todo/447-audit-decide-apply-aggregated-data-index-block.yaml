@@ -1,6 +1,7 @@
 id: '447'
 title: "Audit the aggregated_data index block, decide it, and apply only what the decision licenses"
 roadmap_milestone: PERF-02
+objective: OBJ-029
 executor: DeepSeek
 type: implementation
 status: pending

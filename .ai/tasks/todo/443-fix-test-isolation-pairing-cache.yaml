@@ -1,6 +1,7 @@
 id: '443'
 title: "Diagnose and fix the mixed-session defect that hangs `test-fresh`"
 roadmap_milestone: MAINT-01
+objective: OBJ-030
 executor: DeepSeek
 type: implementation
 status: pending

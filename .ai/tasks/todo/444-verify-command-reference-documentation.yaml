@@ -1,6 +1,7 @@
 id: '444'
 title: "Verify the command-reference defect and correct it in both the SSOT and the mirror"
 roadmap_milestone: MAINT-01
+objective: OBJ-030
 executor: DeepSeek
 type: implementation
 status: pending
