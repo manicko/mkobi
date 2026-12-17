@@ -36,7 +36,7 @@ a member to its parent or between siblings. The dependency graph and each
 per-batch internal graph draw scheduling only: a solid ``-->`` for a live task
 prerequisite, and a dashed ``-.->`` for a non-task gate (an external
 ``blocked_by``, a milestone blocker, an unresolved reference, or a retired
-prerequisite that an archive receipt satisfies). Membership and scheduling are
+prerequisite that still prevents dispatch). Membership and scheduling are
 both solid because they live in different diagrams; orchestration is thick so a
 reader never has to infer it.
 
@@ -145,9 +145,7 @@ CLASS_MEANING = {
     "batch": "teal: a batch parent that dispatches its members",
     "decision": "green: a decision that gates a continuation",
     "blocker": "red: an owned blocker or an unresolved reference",
-    "gate": "dashed white: an external gate, receipt or planned stage",
-    "done": "green-grey: a delivered or accepted task",
-    "cancelled": "grey: a cancelled or superseded task",
+    "gate": "dashed white: a pending gate or planned stage",
 }
 
 #: Node ids Mermaid treats as grammar, never as an entity.
@@ -354,8 +352,7 @@ def task_state(graph: planning_graph.TaskGraph, record: TaskRecord) -> str:
     """Return the state a task node labels.
 
     A cancelled or superseded task keeps its terminal name rather than the
-    readiness answer, because a cancelled record is history that must stay
-    visible. A record delivered under ``done/`` reads ``done`` even when its
+    readiness answer. A record delivered under ``done/`` reads ``done`` even when its
     declared status is stale (that contradiction is the ``done-status``
     warning). Every other record labels the shared readiness answer.
     """
@@ -443,8 +440,8 @@ def _milestone_tasks(
     graph: planning_graph.TaskGraph,
     milestone_id: str,
 ) -> list[TaskRecord]:
-    """Return every task that claims ``milestone_id``, ordered deterministically."""
-    return _sort_tasks(graph.milestone_tasks(milestone_id))
+    """Return open tasks in the milestone, ordered deterministically."""
+    return _sort_tasks(graph.open_tasks(milestone_id=milestone_id))
 
 
 def _milestone_objectives(
@@ -930,7 +927,7 @@ def _render_internal_batch_graphs(
     """Return one internal scheduling graph per batch parent in ``records``.
 
     The graph uses the dependency convention, not the hierarchy one: a member's
-    sibling prerequisite is a solid ``-->`` (a cancelled one is dashed) and an
+    open sibling prerequisite is a solid ``-->`` and an
     external ``blocked_by`` is a dashed ``-.->`` gate. Only the batch's own
     members appear and no parent-to-member orchestration edge is drawn, so a
     reader sees the order of the cycle without reading the hierarchy.
@@ -951,27 +948,23 @@ def _render_internal_batch_graphs(
             for member in graph.children_of(parent.id)
             if member.id in present
         ]
+        if not members:
+            continue
         member_ids = {member.id for member in members}
+        sibling_ids = {member.id for member in graph.children_of(parent.id)}
         diagram = _Diagram("LR")
         for member in members:
             member_node = _dependency_task_node(diagram, graph, member)
-            for resolution in graph.prerequisites.get(member.id, ()):
-                if (
-                    resolution.resolved
-                    and resolution.kind == "task"
-                    and resolution.receipt is None
-                    and resolution.target in member_ids
-                ):
-                    source = graph.tasks.get(resolution.target or "")
-                    if source is None:
-                        continue
+            prerequisites = graph.prerequisites.get(member.id, ())
+            for index, resolution in enumerate(prerequisites):
+                if resolution.target not in sibling_ids:
+                    continue
+                if resolution.resolved and resolution.target in member_ids:
+                    source = graph.tasks[resolution.target]
                     source_node = _dependency_task_node(diagram, graph, source)
-                    arrow = (
-                        "-.->"
-                        if source.status.strip().lower() in CANCELLED_STATES
-                        else "-->"
-                    )
-                    diagram.edge(source_node, arrow, member_node)
+                    diagram.edge(source_node, "-->", member_node)
+                else:
+                    _inactive_prerequisite_gate(diagram, graph, member, resolution, index)
             for index, text in enumerate(_external_blockers(member)):
                 gate = diagram.node(
                     "gate",
@@ -1142,72 +1135,58 @@ def _dependency_task_node(
     )
 
 
+def _inactive_prerequisite_gate(
+    diagram: _Diagram,
+    graph: planning_graph.TaskGraph,
+    dependent: TaskRecord,
+    resolution: planning_graph.Resolution,
+    index: int,
+) -> None:
+    """Show why a closed or unresolved prerequisite still prevents dispatch."""
+    state, detail = planning_graph.prerequisite_state(graph, dependent, resolution)
+    if state == "satisfied":
+        return
+    node = diagram.node(
+        "gate",
+        f"prerequisite_{dependent.id}_{index}",
+        f"{state} · {detail or resolution.reference}",
+        "blocker" if state == "blocked" else "gate",
+    )
+    dependent_node = _dependency_task_node(diagram, graph, dependent)
+    diagram.edge(node, "-.->", dependent_node)
+
+
 def render_dependency_graphs(
     corpus: Corpus,
     graph: planning_graph.TaskGraph,
 ) -> list[str]:
     """Return the scheduling graph: prerequisite -> dependent.
 
-    A live task prerequisite is a solid edge. A cancelled or superseded
-    prerequisite is dashed and carries its terminal class, so it can never read
-    as satisfied. A reference resolved by an archive receipt is a dashed receipt
-    gate; a reference that resolves to nothing is a dashed unresolved blocker.
+    An open task prerequisite is a solid edge. A closed or unresolved
+    prerequisite appears only as a gate while it still prevents dispatch.
     An external ``blocked_by`` and a milestone blocker are dashed gates. A
     member's external gate is drawn in the batch's internal graph instead, so
     the dependency graph never attributes a batch's gate to one member. No
     membership or orchestration edge appears here.
     """
     diagram = _Diagram("LR")
-    for dependent in _sort_tasks(list(graph.tasks.values())):
-        dependent_node: str | None = None
-        for index, resolution in enumerate(
-            graph.prerequisites.get(dependent.id, ())
-        ):
-            if (
-                resolution.resolved
-                and resolution.kind == "task"
-                and resolution.target is not None
-            ):
-                target = graph.tasks.get(resolution.target)
-                if target is None:
-                    continue
-                if dependent_node is None:
-                    dependent_node = _dependency_task_node(
-                        diagram, graph, dependent
-                    )
-                source = _dependency_task_node(diagram, graph, target)
-                arrow = (
-                    "-.->"
-                    if target.status.strip().lower() in CANCELLED_STATES
-                    else "-->"
-                )
-                diagram.edge(source, arrow, dependent_node)
-                continue
-            if dependent_node is None:
+    active = {record.id: record for record in graph.open_tasks()}
+    for dependent in _sort_tasks(list(active.values())):
+        prerequisites = graph.prerequisites.get(dependent.id, ())
+        for index, resolution in enumerate(prerequisites):
+            target = active.get(resolution.target or "")
+            if resolution.resolved and resolution.kind == "task" and target is not None:
+                source_node = _dependency_task_node(diagram, graph, target)
                 dependent_node = _dependency_task_node(diagram, graph, dependent)
-            if resolution.receipt is not None:
-                entry = resolution.receipt
-                node = diagram.node(
-                    "gate",
-                    f"receipt_{dependent.id}_{index}",
-                    f"receipt \u00b7 {resolution.reference} \u00b7 {entry.outcome}",
-                    "gate",
-                )
+                diagram.edge(source_node, "-->", dependent_node)
             else:
-                node = diagram.node(
-                    "gate",
-                    f"unresolved_{dependent.id}_{index}",
-                    f"unresolved \u00b7 {resolution.reference}",
-                    "blocker",
-                )
-            diagram.edge(node, "-.->", dependent_node)
+                _inactive_prerequisite_gate(diagram, graph, dependent, resolution, index)
         for index, text in enumerate(_external_blockers(dependent)):
             if dependent.batch_parent is not None:
                 # A member's external gate belongs to its batch's internal graph,
                 # never to the member as an independent dependency.
                 continue
-            if dependent_node is None:
-                dependent_node = _dependency_task_node(diagram, graph, dependent)
+            dependent_node = _dependency_task_node(diagram, graph, dependent)
             node = diagram.node(
                 "gate",
                 f"external_{dependent.id}_{index}",
@@ -1245,17 +1224,14 @@ def render_dependency_graphs(
 def _batch_present(graph: planning_graph.TaskGraph) -> bool:
     """Return whether the graph holds any batch parent with members."""
     return any(
-        graph.batch_children.get(record.id) for record in graph.tasks.values()
+        graph.batch_children.get(record.id) for record in graph.open_tasks()
     )
 
 
 def render_legend(graph: planning_graph.TaskGraph) -> list[str]:
     """Return the palette and state legend, one line each.
 
-    The batch entity and the three distinct edge classes are stated only when a
-    batch exists. A batch-free corpus therefore renders byte-identically to the
-    pinned baseline: the extra lines describe a level the document does not
-    contain, so they would be noise rather than a legend.
+    The batch entity and its edge conventions appear only when a batch is open.
     """
     batch_present = _batch_present(graph)
     lines = [
@@ -1270,8 +1246,7 @@ def render_legend(graph: planning_graph.TaskGraph) -> list[str]:
         lines.append(f"- `{klass}` \u2014 {meaning}.")
     lines.append(
         "- Task states: `pending`, `ready`, `blocked`, `in_progress`, "
-        "`awaiting_acceptance`, `awaiting_decision`, `done`, `accepted`, "
-        "`cancelled`, `superseded`."
+        "`awaiting_acceptance`, `awaiting_decision`."
     )
     if batch_present:
         lines.extend((

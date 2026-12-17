@@ -293,7 +293,10 @@ def _composite_repository(tmp_path: Path, *, prose: str = "") -> Path:
         ("todo", _task("004", objective="OBJ-001", status="cancelled")),
         ("todo", _task("005", objective=["OBJ-001", "OBJ-002"])),
         ("todo", _task("007", roadmap_milestone="M1")),
-        ("done", _task("008", roadmap_milestone="M2", objective="OBJ-003")),
+        (
+            "done",
+            _task("008", roadmap_milestone="M2", objective="OBJ-003", depends_on=["001"]),
+        ),
         ("todo", _task("009", objective="OBJ-001", depends_on=["004"])),
         (
             "todo",
@@ -315,6 +318,17 @@ def _composite_repository(tmp_path: Path, *, prose: str = "") -> Path:
         (
             "todo",
             _task("006", roadmap_milestone="M3", blocked_by=["External approval"]),
+        ),
+        (
+            "todo",
+            _task(
+                "012",
+                objective="OBJ-001",
+                type="verification",
+                verifies=["003"],
+                depends_on=["003"],
+                blocked_by=["Live test data"],
+            ),
         ),
     ]
     return _repository(
@@ -362,29 +376,29 @@ def test_composite_hierarchy_node_and_edge_sets(
         "o_OBJ_002",
         "t_001",
         "t_002",
-        "t_003",
-        "t_004",
         "t_005",
         "t_007",
         "t_009",
         "t_011",
+        "t_012",
         "g_acceptance_OBJ_002",
         "g_blocker_009",
+        "g_external_012_0",
     }
     expected_edges = {
         ("m_M1", "-->", "o_OBJ_001"),
         ("m_M1", "-->", "o_OBJ_002"),
         ("m_M1", "-->", "t_007"),
         ("o_OBJ_001", "-->", "t_001"),
-        ("o_OBJ_001", "-->", "t_003"),
-        ("o_OBJ_001", "-->", "t_004"),
         ("o_OBJ_001", "-->", "t_005"),
         ("o_OBJ_001", "-->", "t_009"),
         ("o_OBJ_001", "-->", "t_011"),
+        ("o_OBJ_001", "-->", "t_012"),
         ("o_OBJ_002", "-->", "t_002"),
         ("o_OBJ_002", "-->", "t_005"),
         ("g_acceptance_OBJ_002", "-.->", "o_OBJ_002"),
         ("g_blocker_009", "-.->", "t_009"),
+        ("g_external_012_0", "-.->", "t_012"),
     }
     assert set(view.nodes) == expected_nodes
     assert len(view.nodes) == len(set(view.nodes)), "a node is defined twice"
@@ -437,10 +451,10 @@ def test_dependency_graph_uses_scheduling_edges_only(
     view = planning_render.diagram_view(planning_render.mermaid_diagrams(lines)[0])
     assert ("t_001", "-->", "t_002") in view.edges
     assert ("t_001", "-->", "t_010") in view.edges, "cross-milestone edge"
-    assert ("t_004", "-.->", "t_009") in view.edges
-    assert ("t_004", "-->", "t_009") not in view.edges, (
-        "a cancelled prerequisite never satisfies a dependent"
-    )
+    assert ("g_prerequisite_009_0", "-.->", "t_009") in view.edges
+    assert "prerequisite 004 is cancelled" in "\n".join(lines)
+    assert {"t_003", "t_004", "t_008"}.isdisjoint(view.nodes)
+    assert ("g_external_012_0", "-.->", "t_012") in view.edges
     assert ("g_external_006_0", "-.->", "t_006") in view.edges
     assert ("g_milestone_M3", "-.->", "t_006") in view.edges
     assert not any(node.startswith(("m_", "o_")) for node in view.nodes), (
@@ -460,7 +474,6 @@ def test_m2_decision_node_is_backed_by_the_stored_continuation(
     assert set(view.nodes) == {
         "m_M2",
         "o_OBJ_003",
-        "t_008",
         "t_010",
         "d_OBJ_003",
     }
@@ -735,8 +748,8 @@ def test_stale_region_fails_check(
     assert _render(roadmap, root) == 0
     _write(
         root,
-        ".ai/tasks/todo/012-extra.yaml",
-        _dump(_task("012", objective="OBJ-001")),
+        ".ai/tasks/todo/013-extra.yaml",
+        _dump(_task("013", objective="OBJ-001")),
     )
     findings = roadmap.run_checks(root)
     assert any(finding.check == "roadmap-tree" for finding in findings)
@@ -873,7 +886,7 @@ def test_live_check_reports_no_tree_failure(
 #: helper refuses a stale pin with ``RENDER-PIN-STALE``. The rule is stated once
 #: in the ``Closure`` clause of ``docs/00-overview/development-process.md``; this
 #: constant carries the value, not the contract.
-LIVE_REGION_SHA256 = "f39dd89e835b4b09c6c12a4de830887eded8293837aaf44c10a9b2140712ad0a"
+LIVE_REGION_SHA256 = "decdb706163fe0849d21d36c2ec458d0545694dac03d6bef0f75a4e54b8fda22"
 
 
 def _batch_parent(**overrides: Any) -> dict[str, Any]:
@@ -1135,6 +1148,12 @@ def test_all_members_terminal_render_the_acceptance_gate(
     assert "acceptance" in continuation.text.lower()
     rendered = planning_render.render_next_actions(graph, [graph.milestones["M1"]])
     assert rendered == [continuation.text]
+    lines = planning_render.render_milestone_hierarchy(graph, graph.milestones["M1"])
+    diagrams = planning_render.mermaid_diagrams(lines)
+    assert len(diagrams) == 1
+    view = planning_render.diagram_view(diagrams[0])
+    assert "b_010" in view.nodes
+    assert {"t_011", "t_012", "t_013", "t_014"}.isdisjoint(view.nodes)
 
 
 def test_batch_legend_states_the_three_edge_classes(

@@ -1292,6 +1292,13 @@ def readiness(graph: TaskGraph, task_id: str) -> Readiness:
     return global_readiness(graph, task_id)
 
 
+def prerequisite_state(
+    graph: TaskGraph, dependent: TaskRecord, resolution: Resolution
+) -> tuple[str, str | None]:
+    """Return readiness's state and reason for one prerequisite."""
+    return _satisfaction(graph, resolution, frozenset({dependent.id}), dependent)
+
+
 def ready_tasks(
     graph: TaskGraph,
     *,

@@ -34,13 +34,15 @@ the answer for a reader who wants the order, because it carries what a table can
 (which tasks belong to which milestone, and which objective a milestone serves) and the dependency
 graph (which task releases which, which input is an external gate, and which prerequisite the queue
 cannot resolve). The integrity findings beneath the tree name every contradiction the renderer found,
-with the owner who resolves it.
+with the owner who resolves it. The diagrams show open tasks and outstanding gates.
+Delivered, cancelled and superseded tasks leave the diagrams. Any remaining verification
+appears as an open verification task or acceptance gate. A closed prerequisite still
+appears as a blocker if it prevents open work from starting.
 
 The legend the tree ends with fixes the palette: purple is a milestone, amber an objective, light blue
 an open task and green a decision, while red marks an owned blocker or an unresolved reference. Colour
 is an entity cue and the label carries the state, so a reader without colour loses nothing: a blocked
-entity is labelled `blocked`, a terminal one `done` or `accepted`, and a cancelled or superseded one
-`cancelled` or `superseded`. Only the label is normative.
+entity is labelled `blocked`.
 
 ## Regenerating the generated regions
 
@@ -196,47 +198,11 @@ flowchart TD
     g_acceptance_OBJ_002["acceptance · PA-ING-05 acceptance review: prove the eight accepts_when items at a pinned revision and record whether the milestone is awaiting acceptance or ab…"]
     m_PA_ING_05["PA-ING-05 · Ingestion correctness and typed boundaries · in-progress"]
     o_OBJ_002["OBJ-002 · active"]
-    t_259["259 · done · implementation"]
-    t_260["260 · done · implementation"]
-    t_261["261 · done · implementation"]
-    t_262["262 · done · implementation"]
-    t_263["263 · done · implementation"]
-    t_264["264 · done · implementation"]
-    t_265["265 · done · implementation"]
-    t_266["266 · done · operational"]
-    t_267["267 · done · implementation"]
-    t_268["268 · done · implementation"]
-    t_269["269 · done · implementation"]
-    t_270["270 · done · implementation"]
-    t_271["271 · done · verification"]
-    t_272["272 · done · implementation"]
-    t_284["284 · done · implementation"]
-    t_291["291 · done · implementation"]
-    t_297["297 · done · implementation"]
     g_acceptance_OBJ_002 -.-> o_OBJ_002
     m_PA_ING_05 --> o_OBJ_002
-    o_OBJ_002 --> t_259
-    o_OBJ_002 --> t_260
-    o_OBJ_002 --> t_261
-    o_OBJ_002 --> t_262
-    o_OBJ_002 --> t_263
-    o_OBJ_002 --> t_264
-    o_OBJ_002 --> t_265
-    o_OBJ_002 --> t_266
-    o_OBJ_002 --> t_267
-    o_OBJ_002 --> t_268
-    o_OBJ_002 --> t_269
-    o_OBJ_002 --> t_270
-    o_OBJ_002 --> t_271
-    o_OBJ_002 --> t_272
-    o_OBJ_002 --> t_284
-    o_OBJ_002 --> t_291
-    o_OBJ_002 --> t_297
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class t_259,t_260,t_261,t_262,t_263,t_264,t_265,t_266,t_267,t_268,t_269,t_270,t_271,t_272,t_284,t_291,t_297 done
     class g_acceptance_OBJ_002 gate
     class m_PA_ING_05 milestone
     class o_OBJ_002 objective
@@ -247,62 +213,14 @@ flowchart TD
 ```mermaid
 flowchart TD
     g_blocker_OBJ_003["blocked · PA-ING-06 blocker: task 282 is the only open task and it is blocked; nothing else is ready (missing: A live constrained-volume stack (the real non-ro…"]
-    g_external_282_0["blocked_by · Nothing external blocks this task's own behavioural gate. The two remaining outstanding inputs — plan 11's reserve derivation (how the 4 GiB defau…"]
-    g_external_458_0["blocked_by · Task 367 — the `test-acceptance` entry point and the acceptance override this procedure extends, which do not exist until that task lands; this is…"]
     m_PA_ING_06["PA-ING-06 · Ingestion capacity, locks and residence · in-progress"]
     o_OBJ_003["OBJ-003 · active"]
-    t_273["273 · done · implementation"]
-    t_274["274 · done · implementation"]
-    t_275["275 · done · implementation"]
-    t_276["276 · done · implementation"]
-    t_277["277 · done · implementation"]
-    t_278["278 · done · implementation"]
-    t_279["279 · done · implementation"]
-    t_280["280 · done · implementation"]
-    t_281["281 · done · implementation"]
-    t_282["282 · done · verification"]
-    t_283["283 · done · implementation"]
-    t_293["293 · done · operational"]
-    t_294["294 · done · implementation"]
-    t_295["295 · done · implementation"]
-    t_317["317 · done · implementation"]
-    t_318["318 · done · implementation"]
-    t_367["367 · done · implementation"]
-    t_456["456 · done · implementation"]
-    t_457["457 · done · research"]
-    t_458["458 · done · implementation"]
-    t_460["460 · done · implementation"]
     g_blocker_OBJ_003 -.-> o_OBJ_003
-    g_external_282_0 -.-> t_282
-    g_external_458_0 -.-> t_458
     m_PA_ING_06 --> o_OBJ_003
-    m_PA_ING_06 --> t_367
-    m_PA_ING_06 --> t_456
-    m_PA_ING_06 --> t_457
-    m_PA_ING_06 --> t_458
-    m_PA_ING_06 --> t_460
-    o_OBJ_003 --> t_273
-    o_OBJ_003 --> t_274
-    o_OBJ_003 --> t_275
-    o_OBJ_003 --> t_276
-    o_OBJ_003 --> t_277
-    o_OBJ_003 --> t_278
-    o_OBJ_003 --> t_279
-    o_OBJ_003 --> t_280
-    o_OBJ_003 --> t_281
-    o_OBJ_003 --> t_282
-    o_OBJ_003 --> t_283
-    o_OBJ_003 --> t_293
-    o_OBJ_003 --> t_294
-    o_OBJ_003 --> t_295
-    o_OBJ_003 --> t_317
-    o_OBJ_003 --> t_318
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class g_blocker_OBJ_003,g_external_282_0,g_external_458_0 blocker
-    class t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_293,t_294,t_295,t_317,t_318,t_367,t_456,t_457,t_458,t_460 done
+    class g_blocker_OBJ_003 blocker
     class m_PA_ING_06 milestone
     class o_OBJ_003 objective
 ```
@@ -311,56 +229,17 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    b_471["471 · batch · done · tech-lead"]
     g_stage_OBJ_025["planned · PLAN handoff for managed Import Monitor batch 471 (trigger: After independent acceptance of DAI-02 batch 467, dispatch PA-ING-07 batch 471 and run it…"]
     m_PA_ING_07["PA-ING-07 · Shared managed Import Monitor · in-progress"]
     o_OBJ_025["OBJ-025 · active"]
-    t_472["472 · done · research"]
-    t_473["473 · done · implementation"]
-    t_474["474 · done · implementation"]
-    t_475["475 · done · verification"]
-    t_476["476 · done · implementation"]
-    t_477["477 · done · implementation"]
-    b_471 ==> t_472
-    b_471 ==> t_473
-    b_471 ==> t_474
-    b_471 ==> t_475
-    b_471 ==> t_476
-    b_471 ==> t_477
     g_stage_OBJ_025 -.-> o_OBJ_025
     m_PA_ING_07 --> o_OBJ_025
-    o_OBJ_025 --> b_471
-    classDef batch fill:#cffafe,stroke:#0891b2,color:#000000
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class b_471 batch
-    class t_472,t_473,t_474,t_475,t_476,t_477 done
     class g_stage_OBJ_025 gate
     class m_PA_ING_07 milestone
     class o_OBJ_025 objective
-```
-
-#### Batch 471 internal order
-
-```mermaid
-flowchart LR
-    t_472["472 · done · research"]
-    t_473["473 · done · implementation"]
-    t_474["474 · done · implementation"]
-    t_475["475 · done · verification"]
-    t_476["476 · done · implementation"]
-    t_477["477 · done · implementation"]
-    t_472 --> t_473
-    t_473 --> t_474
-    t_474 --> t_475
-    t_474 --> t_476
-    t_476 --> t_475
-    t_476 --> t_477
-    t_477 --> t_475
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    class t_472,t_473,t_474,t_475,t_476,t_477 done
 ```
 
 ### IA-01 · Identity and access remediation
@@ -370,21 +249,11 @@ flowchart TD
     g_acceptance_OBJ_004["acceptance · IA-01 acceptance review: prove the five accepts_when items at a pinned revision and record whether the milestone is awaiting acceptance or abandon…"]
     m_IA_01["IA-01 · Identity and access remediation · in-progress"]
     o_OBJ_004["OBJ-004 · active"]
-    t_287["287 · done · implementation"]
-    t_289["289 · done · implementation"]
-    t_290["290 · done · implementation"]
-    t_296["296 · done · implementation"]
     g_acceptance_OBJ_004 -.-> o_OBJ_004
     m_IA_01 --> o_OBJ_004
-    o_OBJ_004 --> t_287
-    o_OBJ_004 --> t_289
-    o_OBJ_004 --> t_290
-    o_OBJ_004 --> t_296
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class t_287,t_289,t_290,t_296 done
     class g_acceptance_OBJ_004 gate
     class m_IA_01 milestone
     class o_OBJ_004 objective
@@ -398,28 +267,18 @@ flowchart TD
     g_milestone_M03["blocked · Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs"]
     m_M03["M03 · Hosted CI, dependency reports and release qualification · blocked"]
     o_OBJ_005["OBJ-005 · active"]
-    t_208["208 · done · implementation"]
-    t_209["209 · done · implementation"]
     t_210["210 · blocked · verification"]
-    t_248["248 · done · implementation"]
-    t_251["251 · done · implementation"]
     t_252["252 · blocked · implementation"]
     g_blocker_OBJ_005 -.-> o_OBJ_005
     g_milestone_M03 -.-> m_M03
     m_M03 --> o_OBJ_005
-    o_OBJ_005 --> t_208
-    o_OBJ_005 --> t_209
     o_OBJ_005 --> t_210
-    o_OBJ_005 --> t_248
-    o_OBJ_005 --> t_251
     o_OBJ_005 --> t_252
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_blocker_OBJ_005,g_milestone_M03 blocker
-    class t_208,t_209,t_248,t_251 done
     class m_M03 milestone
     class o_OBJ_005 objective
     class t_210,t_252 task
@@ -431,82 +290,26 @@ flowchart TD
 flowchart TD
     d_OBJ_009["decision · Exact-replay warning: no task, no register row and no gate has ever owned O3"]
     d_OBJ_010["decision · Base-key confirmation: implicit only, so the ledger holds the question until an owner rules"]
-    g_external_338_0["blocked_by · Maintainer to formally retire superseded Generic scope."]
     m_TRR_01["TRR-01 · Theiss row reduction and additive APPEND · in-progress"]
     o_OBJ_006["OBJ-006 · active · C1 (amended), C3 (amended), C4 (amended), C5 (amended), C8 (amended)"]
     o_OBJ_009["OBJ-009 · active"]
     o_OBJ_010["OBJ-010 · active"]
     o_OBJ_013["OBJ-013 · rejected"]
-    t_319["319 · done · implementation"]
-    t_320["320 · done · implementation"]
-    t_321["321 · done · research"]
-    t_322["322 · done · implementation"]
-    t_323["323 · done · implementation"]
-    t_324["324 · done · implementation"]
-    t_325["325 · done · implementation"]
-    t_326["326 · done · implementation"]
-    t_327["327 · done · implementation"]
-    t_328["328 · done · implementation"]
-    t_329["329 · done · implementation"]
-    t_330["330 · done · implementation"]
-    t_331["331 · done · implementation"]
-    t_332["332 · done · implementation"]
-    t_333["333 · done · implementation"]
-    t_334["334 · done · implementation"]
-    t_335["335 · done · implementation"]
-    t_336["336 · done · verification"]
-    t_337["337 · done · verification"]
-    t_338["338 · cancelled · implementation"]
-    t_339["339 · superseded · implementation"]
-    t_364["364 · done · research"]
-    t_366["366 · done · implementation"]
-    t_448["448 · done · bugfix"]
     t_451["451 · ready · audit"]
     t_452["452 · ready · audit"]
     d_OBJ_009 -.-> o_OBJ_009
     d_OBJ_010 -.-> o_OBJ_010
-    g_external_338_0 -.-> t_338
     m_TRR_01 --> o_OBJ_006
     m_TRR_01 --> o_OBJ_009
     m_TRR_01 --> o_OBJ_010
     m_TRR_01 --> o_OBJ_013
-    m_TRR_01 --> t_448
-    o_OBJ_006 --> t_319
-    o_OBJ_006 --> t_320
-    o_OBJ_006 --> t_321
-    o_OBJ_006 --> t_322
-    o_OBJ_006 --> t_323
-    o_OBJ_006 --> t_324
-    o_OBJ_006 --> t_325
-    o_OBJ_006 --> t_326
-    o_OBJ_006 --> t_327
-    o_OBJ_006 --> t_328
-    o_OBJ_006 --> t_329
-    o_OBJ_006 --> t_330
-    o_OBJ_006 --> t_331
-    o_OBJ_006 --> t_332
-    o_OBJ_006 --> t_333
-    o_OBJ_006 --> t_334
-    o_OBJ_006 --> t_335
-    o_OBJ_006 --> t_336
-    o_OBJ_006 --> t_337
-    o_OBJ_006 --> t_338
-    o_OBJ_006 --> t_339
-    o_OBJ_006 --> t_364
-    o_OBJ_006 --> t_366
     o_OBJ_006 --> t_451
     o_OBJ_006 --> t_452
-    classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
-    classDef cancelled fill:#eeeeee,stroke:#9e9e9e,color:#424242
     classDef decision fill:#dcfce7,stroke:#16a34a,color:#000000
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class g_external_338_0 blocker
-    class t_338,t_339 cancelled
     class d_OBJ_009,d_OBJ_010 decision
-    class t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_364,t_366,t_448 done
     class m_TRR_01 milestone
     class o_OBJ_006,o_OBJ_009,o_OBJ_010,o_OBJ_013 objective
     class t_451,t_452 task
@@ -584,88 +387,26 @@ flowchart TD
     o_OBJ_007["OBJ-007 · active"]
     o_OBJ_011["OBJ-011 · active"]
     o_OBJ_012["OBJ-012 · active"]
-    t_216["216 · cancelled · verification"]
-    t_309["309 · cancelled · verification"]
-    t_314["314 · cancelled · verification"]
-    t_315["315 · done · verification"]
     t_316["316 · ready · verification"]
-    t_340["340 · done · research"]
-    t_341["341 · done · implementation"]
-    t_342["342 · done · research"]
-    t_343["343 · done · implementation"]
-    t_344["344 · done · implementation"]
-    t_345["345 · done · implementation"]
-    t_346["346 · done · research"]
-    t_347["347 · done · implementation"]
-    t_348["348 · done · research"]
-    t_349["349 · done · research"]
-    t_350["350 · done · implementation"]
-    t_351["351 · done · implementation"]
-    t_352["352 · done · implementation"]
-    t_353["353 · done · research"]
-    t_354["354 · done · implementation"]
-    t_355["355 · done · research"]
-    t_356["356 · done · implementation"]
-    t_357["357 · done · research"]
-    t_358["358 · done · verification"]
-    t_359["359 · cancelled · verification"]
-    t_360["360 · cancelled · verification"]
-    t_361["361 · done · verification"]
     t_362["362 · blocked · verification"]
-    t_363["363 · done · implementation"]
     t_365["365 · ready · audit"]
-    t_368["368 · done · implementation"]
-    t_478["478 · done · bugfix"]
     d_OBJ_011 -.-> o_OBJ_011
     d_OBJ_012 -.-> o_OBJ_012
     g_external_362_0 -.-> t_362
     m_TRR_02 --> o_OBJ_007
     m_TRR_02 --> o_OBJ_011
     m_TRR_02 --> o_OBJ_012
-    o_OBJ_007 --> t_216
-    o_OBJ_007 --> t_309
-    o_OBJ_007 --> t_314
-    o_OBJ_007 --> t_315
     o_OBJ_007 --> t_316
-    o_OBJ_007 --> t_340
-    o_OBJ_007 --> t_341
-    o_OBJ_007 --> t_342
-    o_OBJ_007 --> t_343
-    o_OBJ_007 --> t_344
-    o_OBJ_007 --> t_345
-    o_OBJ_007 --> t_346
-    o_OBJ_007 --> t_347
-    o_OBJ_007 --> t_348
-    o_OBJ_007 --> t_349
-    o_OBJ_007 --> t_350
-    o_OBJ_007 --> t_351
-    o_OBJ_007 --> t_352
-    o_OBJ_007 --> t_353
-    o_OBJ_007 --> t_354
-    o_OBJ_007 --> t_355
-    o_OBJ_007 --> t_356
-    o_OBJ_007 --> t_357
-    o_OBJ_007 --> t_358
-    o_OBJ_007 --> t_359
-    o_OBJ_007 --> t_360
-    o_OBJ_007 --> t_361
     o_OBJ_007 --> t_362
-    o_OBJ_007 --> t_363
     o_OBJ_007 --> t_365
-    o_OBJ_007 --> t_368
-    o_OBJ_007 --> t_478
     o_OBJ_011 --> t_365
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
-    classDef cancelled fill:#eeeeee,stroke:#9e9e9e,color:#424242
     classDef decision fill:#dcfce7,stroke:#16a34a,color:#000000
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_362_0 blocker
-    class t_216,t_309,t_314,t_359,t_360 cancelled
     class d_OBJ_011,d_OBJ_012 decision
-    class t_315,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_358,t_361,t_363,t_368,t_478 done
     class m_TRR_02 milestone
     class o_OBJ_007,o_OBJ_011,o_OBJ_012 objective
     class t_316,t_362,t_365 task
@@ -677,40 +418,12 @@ flowchart TD
 flowchart TD
     m_DAI_01["DAI-01 · Dashboard interaction architecture and filter performance · in-progress"]
     o_OBJ_008["OBJ-008 · active"]
-    t_369["369 · done · implementation"]
-    t_370["370 · done · implementation"]
-    t_371["371 · done · implementation"]
-    t_372["372 · done · implementation"]
-    t_373["373 · done · implementation"]
-    t_374["374 · done · implementation"]
-    t_375["375 · done · research"]
-    t_376["376 · done · implementation"]
-    t_377["377 · done · implementation"]
-    t_378["378 · done · implementation"]
-    t_379["379 · done · documentation"]
-    t_380["380 · done · documentation"]
-    t_381["381 · done · documentation"]
     t_382["382 · ready · verification"]
     m_DAI_01 --> o_OBJ_008
-    o_OBJ_008 --> t_369
-    o_OBJ_008 --> t_370
-    o_OBJ_008 --> t_371
-    o_OBJ_008 --> t_372
-    o_OBJ_008 --> t_373
-    o_OBJ_008 --> t_374
-    o_OBJ_008 --> t_375
-    o_OBJ_008 --> t_376
-    o_OBJ_008 --> t_377
-    o_OBJ_008 --> t_378
-    o_OBJ_008 --> t_379
-    o_OBJ_008 --> t_380
-    o_OBJ_008 --> t_381
     o_OBJ_008 --> t_382
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381 done
     class m_DAI_01 milestone
     class o_OBJ_008 objective
     class t_382 task
@@ -720,71 +433,15 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    b_461["461 · batch · done · tech-lead"]
-    b_467["467 · batch · done · tech-lead"]
     m_DAI_02["DAI-02 · Shared dashboard presentation and upload feedback · in-progress"]
     o_OBJ_023["OBJ-023 · active"]
     o_OBJ_024["OBJ-024 · active"]
-    t_462["462 · done · research"]
-    t_463["463 · done · implementation"]
-    t_464["464 · done · implementation"]
-    t_465["465 · done · implementation"]
-    t_466["466 · done · verification"]
-    t_468["468 · done · research"]
-    t_469["469 · done · implementation"]
-    t_470["470 · done · verification"]
-    b_461 ==> t_462
-    b_461 ==> t_463
-    b_461 ==> t_464
-    b_461 ==> t_465
-    b_461 ==> t_466
-    b_467 ==> t_468
-    b_467 ==> t_469
-    b_467 ==> t_470
     m_DAI_02 --> o_OBJ_023
     m_DAI_02 --> o_OBJ_024
-    o_OBJ_023 --> b_461
-    o_OBJ_024 --> b_467
-    classDef batch fill:#cffafe,stroke:#0891b2,color:#000000
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class b_461,b_467 batch
-    class t_462,t_463,t_464,t_465,t_466,t_468,t_469,t_470 done
     class m_DAI_02 milestone
     class o_OBJ_023,o_OBJ_024 objective
-```
-
-#### Batch 461 internal order
-
-```mermaid
-flowchart LR
-    t_462["462 · done · research"]
-    t_463["463 · done · implementation"]
-    t_464["464 · done · implementation"]
-    t_465["465 · done · implementation"]
-    t_466["466 · done · verification"]
-    t_462 --> t_463
-    t_463 --> t_464
-    t_463 --> t_466
-    t_464 --> t_465
-    t_464 --> t_466
-    t_465 --> t_466
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    class t_462,t_463,t_464,t_465,t_466 done
-```
-
-#### Batch 467 internal order
-
-```mermaid
-flowchart LR
-    t_468["468 · done · research"]
-    t_469["469 · done · implementation"]
-    t_470["470 · done · verification"]
-    t_468 --> t_469
-    t_469 --> t_470
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    class t_468,t_469,t_470 done
 ```
 
 ### MAINT-01 · Test environment and queue hygiene
@@ -794,23 +451,11 @@ flowchart TD
     g_acceptance_OBJ_030["acceptance · MAINT-01 acceptance review: after task 454 and the open records settle, file .ai/tasks/validation/maint-01-verification.md and prove the six crite…"]
     m_MAINT_01["MAINT-01 · Test environment and queue hygiene · in-progress"]
     o_OBJ_030["OBJ-030 · active"]
-    t_443["443 · done · implementation"]
-    t_444["444 · done · implementation"]
-    t_445["445 · cancelled · research"]
-    t_450["450 · done · implementation"]
     g_acceptance_OBJ_030 -.-> o_OBJ_030
     m_MAINT_01 --> o_OBJ_030
-    o_OBJ_030 --> t_443
-    o_OBJ_030 --> t_444
-    o_OBJ_030 --> t_445
-    o_OBJ_030 --> t_450
-    classDef cancelled fill:#eeeeee,stroke:#9e9e9e,color:#424242
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class t_445 cancelled
-    class t_443,t_444,t_450 done
     class g_acceptance_OBJ_030 gate
     class m_MAINT_01 milestone
     class o_OBJ_030 objective
@@ -820,60 +465,13 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    b_479["479 · batch · done · tech-lead"]
     m_MAINT_02["MAINT-02 · Bounded Docker storage and worktree resource lifecycle · planned"]
     o_OBJ_026["OBJ-026 · active"]
-    t_480["480 · done · research"]
-    t_481["481 · done · documentation"]
-    t_482["482 · done · implementation"]
-    t_483["483 · done · implementation"]
-    t_484["484 · done · verification"]
-    t_485["485 · done · documentation"]
-    b_479 ==> t_480
-    b_479 ==> t_481
-    b_479 ==> t_482
-    b_479 ==> t_483
-    b_479 ==> t_484
-    b_479 ==> t_485
     m_MAINT_02 --> o_OBJ_026
-    o_OBJ_026 --> b_479
-    classDef batch fill:#cffafe,stroke:#0891b2,color:#000000
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class b_479 batch
-    class t_480,t_481,t_482,t_483,t_484,t_485 done
     class m_MAINT_02 milestone
     class o_OBJ_026 objective
-```
-
-#### Batch 479 internal order
-
-```mermaid
-flowchart LR
-    t_480["480 · done · research"]
-    t_481["481 · done · documentation"]
-    t_482["482 · done · implementation"]
-    t_483["483 · done · implementation"]
-    t_484["484 · done · verification"]
-    t_485["485 · done · documentation"]
-    t_480 --> t_481
-    t_480 --> t_482
-    t_480 --> t_483
-    t_480 --> t_484
-    t_480 --> t_485
-    t_481 --> t_482
-    t_481 --> t_483
-    t_481 --> t_484
-    t_481 --> t_485
-    t_482 --> t_483
-    t_482 --> t_484
-    t_482 --> t_485
-    t_483 --> t_484
-    t_483 --> t_485
-    t_485 --> t_484
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    class t_480,t_481,t_482,t_483,t_484,t_485 done
 ```
 
 ### MAINT-03 · Frontend development container idle CPU and Vite watch bounds
@@ -883,22 +481,16 @@ flowchart TD
     g_stage_OBJ_031["planned · Docker Compose Watch lane: the owner ruling of 2026-12-17 resolved the OBJ-031/C1 decision in favour of option (1); deliver the candidate lane (496,…"]
     m_MAINT_03["MAINT-03 · Frontend development container idle CPU and Vite watch bounds · in-progress"]
     o_OBJ_031["OBJ-031 · active · C3 (amended), C5 (amended)"]
-    t_495["495 · done · implementation"]
-    t_496["496 · done · research"]
     t_497["497 · ready · implementation"]
     t_498["498 · pending · implementation"]
     g_stage_OBJ_031 -.-> o_OBJ_031
     m_MAINT_03 --> o_OBJ_031
-    o_OBJ_031 --> t_495
-    o_OBJ_031 --> t_496
     o_OBJ_031 --> t_497
     o_OBJ_031 --> t_498
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class t_495,t_496 done
     class g_stage_OBJ_031 gate
     class m_MAINT_03 milestone
     class o_OBJ_031 objective
@@ -914,37 +506,19 @@ flowchart TD
     g_external_413_0["blocked_by · Maintainer to confirm the admissible PERF-01 negative-control evidence."]
     m_EB_01["EB-01 · Execution batches for coordinated decision cycles · in-progress"]
     o_OBJ_014["OBJ-014 · active"]
-    t_405["405 · done · audit"]
-    t_406["406 · done · implementation"]
-    t_407["407 · done · implementation"]
-    t_408["408 · done · implementation"]
-    t_409["409 · done · implementation"]
-    t_410["410 · done · implementation"]
-    t_411["411 · done · documentation"]
-    t_412["412 · done · documentation"]
     t_413["413 · blocked · implementation"]
     t_414["414 · blocked · verification"]
     g_blocker_414 -.-> t_414
     g_blocker_OBJ_014 -.-> o_OBJ_014
     g_external_413_0 -.-> t_413
     m_EB_01 --> o_OBJ_014
-    o_OBJ_014 --> t_405
-    o_OBJ_014 --> t_406
-    o_OBJ_014 --> t_407
-    o_OBJ_014 --> t_408
-    o_OBJ_014 --> t_409
-    o_OBJ_014 --> t_410
-    o_OBJ_014 --> t_411
-    o_OBJ_014 --> t_412
     o_OBJ_014 --> t_413
     o_OBJ_014 --> t_414
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_blocker_414,g_blocker_OBJ_014,g_external_413_0 blocker
-    class t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412 done
     class m_EB_01 milestone
     class o_OBJ_014 objective
     class t_413,t_414 task
@@ -957,21 +531,11 @@ flowchart TD
     g_acceptance_OBJ_019["acceptance · MNT-01 acceptance review: prove both gate readings exit 0 at a pinned revision and that the attribution names the mechanism, then record whether t…"]
     m_MNT_01["MNT-01 · Mandatory gate closure · planned"]
     o_OBJ_019["OBJ-019 · active · C1 (amended)"]
-    t_432["432 · done · implementation"]
-    t_433["433 · done · implementation"]
-    t_434["434 · done · implementation"]
-    t_436["436 · done · implementation"]
     g_acceptance_OBJ_019 -.-> o_OBJ_019
     m_MNT_01 --> o_OBJ_019
-    o_OBJ_019 --> t_432
-    o_OBJ_019 --> t_433
-    o_OBJ_019 --> t_434
-    o_OBJ_019 --> t_436
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    class t_432,t_433,t_434,t_436 done
     class g_acceptance_OBJ_019 gate
     class m_MNT_01 milestone
     class o_OBJ_019 objective
@@ -1080,183 +644,17 @@ A criterion is listed only when an approved replacement moved its effective text
 
 ```mermaid
 flowchart LR
-    g_external_282_0["blocked_by · Nothing external blocks this task's own behavioural gate. The two remaining outstanding inputs — plan 11's reserve derivation (how the 4 GiB defau…"]
-    g_external_338_0["blocked_by · Maintainer to formally retire superseded Generic scope."]
     g_external_362_0["blocked_by · Product Owner decision on the capacity verification method and objective after audit 365."]
     g_external_413_0["blocked_by · Maintainer to confirm the admissible PERF-01 negative-control evidence."]
     g_external_435_0["blocked_by · The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readines…"]
-    g_external_458_0["blocked_by · Task 367 — the `test-acceptance` entry point and the acceptance override this procedure extends, which do not exist until that task lands; this is…"]
     g_milestone_M03["blocked · Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs"]
-    g_receipt_210_1["receipt · 234 · done"]
-    g_receipt_216_0["receipt · 214 · done"]
-    g_receipt_216_1["receipt · 215 · done"]
-    g_unresolved_028_0["unresolved · 098"]
-    g_unresolved_106_0["unresolved · 105"]
-    g_unresolved_154_0["unresolved · 153"]
-    g_unresolved_187_0["unresolved · 186"]
-    t_028["028 · done · implementation"]
-    t_106["106 · done · unknown"]
-    t_154["154 · done · unknown"]
-    t_187["187 · done · verification"]
-    t_208["208 · done · implementation"]
-    t_209["209 · done · implementation"]
     t_210["210 · blocked · verification"]
-    t_216["216 · cancelled · verification"]
-    t_248["248 · done · implementation"]
-    t_251["251 · done · implementation"]
     t_252["252 · blocked · implementation"]
-    t_259["259 · done · implementation"]
-    t_260["260 · done · implementation"]
-    t_262["262 · done · implementation"]
-    t_263["263 · done · implementation"]
-    t_264["264 · done · implementation"]
-    t_265["265 · done · implementation"]
-    t_267["267 · done · implementation"]
-    t_268["268 · done · implementation"]
-    t_269["269 · done · implementation"]
-    t_270["270 · done · implementation"]
-    t_271["271 · done · verification"]
-    t_273["273 · done · implementation"]
-    t_274["274 · done · implementation"]
-    t_275["275 · done · implementation"]
-    t_276["276 · done · implementation"]
-    t_277["277 · done · implementation"]
-    t_278["278 · done · implementation"]
-    t_279["279 · done · implementation"]
-    t_280["280 · done · implementation"]
-    t_281["281 · done · implementation"]
-    t_282["282 · done · verification"]
-    t_283["283 · done · implementation"]
-    t_284["284 · done · implementation"]
-    t_289["289 · done · implementation"]
-    t_290["290 · done · implementation"]
-    t_293["293 · done · operational"]
-    t_294["294 · done · implementation"]
-    t_295["295 · done · implementation"]
-    t_296["296 · done · implementation"]
-    t_301["301 · done · implementation"]
-    t_302["302 · done · implementation"]
-    t_306["306 · done · implementation"]
-    t_307["307 · done · research"]
-    t_308["308 · done · implementation"]
-    t_309["309 · cancelled · verification"]
-    t_310["310 · done · implementation"]
-    t_311["311 · done · research"]
-    t_312["312 · done · research"]
-    t_313["313 · done · research"]
-    t_314["314 · cancelled · verification"]
-    t_315["315 · done · verification"]
-    t_316["316 · ready · verification"]
-    t_318["318 · done · implementation"]
-    t_319["319 · done · implementation"]
-    t_320["320 · done · implementation"]
-    t_321["321 · done · research"]
-    t_322["322 · done · implementation"]
-    t_323["323 · done · implementation"]
-    t_324["324 · done · implementation"]
-    t_325["325 · done · implementation"]
-    t_326["326 · done · implementation"]
-    t_327["327 · done · implementation"]
-    t_328["328 · done · implementation"]
-    t_329["329 · done · implementation"]
-    t_330["330 · done · implementation"]
-    t_331["331 · done · implementation"]
-    t_332["332 · done · implementation"]
-    t_333["333 · done · implementation"]
-    t_334["334 · done · implementation"]
-    t_335["335 · done · implementation"]
-    t_336["336 · done · verification"]
-    t_337["337 · done · verification"]
-    t_338["338 · cancelled · implementation"]
-    t_340["340 · done · research"]
-    t_341["341 · done · implementation"]
-    t_342["342 · done · research"]
-    t_343["343 · done · implementation"]
-    t_344["344 · done · implementation"]
-    t_345["345 · done · implementation"]
-    t_346["346 · done · research"]
-    t_347["347 · done · implementation"]
-    t_348["348 · done · research"]
-    t_349["349 · done · research"]
-    t_350["350 · done · implementation"]
-    t_351["351 · done · implementation"]
-    t_352["352 · done · implementation"]
-    t_353["353 · done · research"]
-    t_354["354 · done · implementation"]
-    t_355["355 · done · research"]
-    t_356["356 · done · implementation"]
-    t_357["357 · done · research"]
-    t_358["358 · done · verification"]
-    t_359["359 · cancelled · verification"]
-    t_360["360 · cancelled · verification"]
-    t_361["361 · done · verification"]
     t_362["362 · blocked · verification"]
-    t_363["363 · done · implementation"]
-    t_364["364 · done · research"]
     t_365["365 · ready · audit"]
-    t_366["366 · done · implementation"]
-    t_367["367 · done · implementation"]
-    t_368["368 · done · implementation"]
-    t_369["369 · done · implementation"]
-    t_370["370 · done · implementation"]
-    t_371["371 · done · implementation"]
-    t_372["372 · done · implementation"]
-    t_373["373 · done · implementation"]
-    t_374["374 · done · implementation"]
-    t_375["375 · done · research"]
-    t_376["376 · done · implementation"]
-    t_377["377 · done · implementation"]
-    t_378["378 · done · implementation"]
-    t_379["379 · done · documentation"]
-    t_380["380 · done · documentation"]
-    t_381["381 · done · documentation"]
-    t_382["382 · ready · verification"]
-    t_405["405 · done · audit"]
-    t_406["406 · done · implementation"]
-    t_407["407 · done · implementation"]
-    t_408["408 · done · implementation"]
-    t_409["409 · done · implementation"]
-    t_410["410 · done · implementation"]
-    t_411["411 · done · documentation"]
-    t_412["412 · done · documentation"]
     t_413["413 · blocked · implementation"]
     t_414["414 · blocked · verification"]
-    t_434["434 · done · implementation"]
     t_435["435 · blocked · verification"]
-    t_436["436 · done · implementation"]
-    t_443["443 · done · implementation"]
-    t_446["446 · done · implementation"]
-    t_447["447 · done · implementation"]
-    t_448["448 · done · bugfix"]
-    t_449["449 · done · research"]
-    t_450["450 · done · implementation"]
-    t_456["456 · done · implementation"]
-    t_457["457 · done · research"]
-    t_458["458 · done · implementation"]
-    t_460["460 · done · implementation"]
-    t_462["462 · done · research"]
-    t_463["463 · done · implementation"]
-    t_464["464 · done · implementation"]
-    t_465["465 · done · implementation"]
-    t_466["466 · done · verification"]
-    t_467["467 · done · batch"]
-    t_468["468 · done · research"]
-    t_469["469 · done · implementation"]
-    t_470["470 · done · verification"]
-    t_471["471 · done · batch"]
-    t_472["472 · done · research"]
-    t_473["473 · done · implementation"]
-    t_474["474 · done · implementation"]
-    t_475["475 · done · verification"]
-    t_476["476 · done · implementation"]
-    t_477["477 · done · implementation"]
-    t_478["478 · done · bugfix"]
-    t_480["480 · done · research"]
-    t_481["481 · done · documentation"]
-    t_482["482 · done · implementation"]
-    t_483["483 · done · implementation"]
-    t_484["484 · done · verification"]
-    t_485["485 · done · documentation"]
     t_487["487 · pending · research"]
     t_488["488 · pending · implementation"]
     t_489["489 · pending · implementation"]
@@ -1265,263 +663,16 @@ flowchart LR
     t_492["492 · pending · implementation"]
     t_493["493 · pending · implementation"]
     t_494["494 · pending · verification"]
-    t_496["496 · done · research"]
     t_497["497 · ready · implementation"]
     t_498["498 · pending · implementation"]
-    g_external_282_0 -.-> t_282
-    g_external_338_0 -.-> t_338
     g_external_362_0 -.-> t_362
     g_external_413_0 -.-> t_413
     g_external_435_0 -.-> t_435
-    g_external_458_0 -.-> t_458
     g_milestone_M03 -.-> t_210
     g_milestone_M03 -.-> t_252
-    g_receipt_210_1 -.-> t_210
-    g_receipt_216_0 -.-> t_216
-    g_receipt_216_1 -.-> t_216
-    g_unresolved_028_0 -.-> t_028
-    g_unresolved_106_0 -.-> t_106
-    g_unresolved_154_0 -.-> t_154
-    g_unresolved_187_0 -.-> t_187
-    t_208 --> t_251
-    t_208 --> t_252
-    t_209 --> t_251
     t_210 --> t_252
-    t_248 --> t_210
-    t_259 --> t_260
-    t_259 --> t_262
-    t_260 --> t_267
-    t_262 --> t_263
-    t_262 --> t_264
-    t_262 --> t_265
-    t_263 --> t_264
-    t_267 --> t_268
-    t_267 --> t_269
-    t_268 --> t_269
-    t_268 --> t_270
-    t_269 --> t_270
-    t_270 --> t_271
-    t_270 --> t_279
-    t_271 --> t_282
-    t_271 --> t_284
-    t_273 --> t_275
-    t_273 --> t_295
-    t_274 --> t_275
-    t_274 --> t_294
-    t_274 --> t_295
-    t_275 --> t_278
-    t_276 --> t_277
-    t_276 --> t_278
-    t_277 --> t_281
-    t_278 --> t_281
-    t_278 --> t_282
-    t_279 --> t_280
-    t_279 --> t_282
-    t_279 --> t_283
-    t_280 --> t_282
-    t_281 --> t_282
-    t_283 --> t_280
-    t_289 --> t_290
-    t_289 --> t_296
-    t_295 --> t_293
-    t_301 --> t_306
-    t_301 --> t_345
-    t_302 --> t_310
-    t_302 --> t_314
-    t_302 --> t_347
-    t_306 --> t_315
-    t_306 --> t_344
-    t_307 --> t_308
-    t_308 --> t_309
-    t_310 --> t_316
-    t_310 --> t_355
-    t_310 --> t_356
-    t_311 --> t_302
-    t_312 --> t_306
-    t_312 --> t_344
-    t_313 --> t_310
-    t_313 --> t_355
-    t_318 --> t_282
-    t_319 --> t_322
-    t_319 --> t_324
-    t_319 --> t_327
-    t_320 --> t_325
-    t_321 --> t_338
-    t_322 --> t_323
-    t_322 --> t_324
-    t_322 --> t_325
-    t_322 --> t_328
-    t_323 --> t_334
-    t_323 --> t_336
-    t_324 --> t_325
-    t_325 --> t_326
-    t_325 --> t_335
-    t_326 --> t_327
-    t_326 --> t_335
-    t_327 --> t_329
-    t_327 --> t_337
-    t_328 --> t_327
-    t_328 --> t_329
-    t_328 --> t_337
-    t_329 --> t_330
-    t_329 --> t_334
-    t_329 --> t_337
-    t_330 --> t_331
-    t_330 --> t_333
-    t_330 --> t_337
-    t_331 --> t_332
-    t_331 --> t_333
-    t_331 --> t_337
-    t_332 --> t_333
-    t_332 --> t_337
-    t_333 --> t_334
-    t_335 --> t_323
-    t_335 --> t_336
-    t_340 --> t_341
-    t_340 --> t_358
-    t_341 --> t_344
-    t_341 --> t_358
-    t_342 --> t_343
-    t_342 --> t_362
-    t_343 --> t_362
-    t_344 --> t_315
-    t_344 --> t_345
-    t_345 --> t_363
-    t_346 --> t_314
-    t_346 --> t_347
-    t_347 --> t_314
-    t_347 --> t_356
-    t_348 --> t_368
-    t_349 --> t_350
-    t_349 --> t_351
-    t_349 --> t_352
-    t_349 --> t_359
-    t_350 --> t_351
-    t_350 --> t_352
-    t_350 --> t_359
-    t_351 --> t_359
-    t_352 --> t_354
-    t_352 --> t_359
-    t_353 --> t_354
-    t_353 --> t_361
-    t_354 --> t_361
-    t_355 --> t_316
-    t_355 --> t_356
-    t_356 --> t_316
-    t_356 --> t_478
-    t_357 --> t_360
-    t_364 --> t_366
     t_365 --> t_362
-    t_367 --> t_282
-    t_367 --> t_458
-    t_367 --> t_460
-    t_369 --> t_372
-    t_369 --> t_373
-    t_369 --> t_376
-    t_369 --> t_377
-    t_369 --> t_379
-    t_370 --> t_371
-    t_370 --> t_372
-    t_370 --> t_378
-    t_371 --> t_372
-    t_371 --> t_373
-    t_371 --> t_378
-    t_371 --> t_380
-    t_372 --> t_373
-    t_372 --> t_374
-    t_372 --> t_378
-    t_372 --> t_380
-    t_373 --> t_374
-    t_373 --> t_376
-    t_373 --> t_377
-    t_373 --> t_379
-    t_374 --> t_376
-    t_374 --> t_377
-    t_374 --> t_378
-    t_374 --> t_379
-    t_374 --> t_380
-    t_375 --> t_376
-    t_376 --> t_382
-    t_377 --> t_382
-    t_378 --> t_382
-    t_379 --> t_381
-    t_379 --> t_382
-    t_380 --> t_381
-    t_380 --> t_382
-    t_381 --> t_382
-    t_405 --> t_406
-    t_405 --> t_411
-    t_405 --> t_414
-    t_406 --> t_407
-    t_406 --> t_410
-    t_406 --> t_411
-    t_406 --> t_413
-    t_406 --> t_414
-    t_407 --> t_408
-    t_407 --> t_410
-    t_407 --> t_411
-    t_407 --> t_413
-    t_407 --> t_414
-    t_408 --> t_409
-    t_408 --> t_411
-    t_408 --> t_413
-    t_408 --> t_414
-    t_409 --> t_411
-    t_409 --> t_413
-    t_409 --> t_414
-    t_410 --> t_411
-    t_410 --> t_413
-    t_410 --> t_414
-    t_411 --> t_412
-    t_411 --> t_414
-    t_412 --> t_414
     t_413 --> t_414
-    t_434 --> t_436
-    t_443 --> t_447
-    t_443 --> t_450
-    t_446 --> t_447
-    t_448 --> t_447
-    t_448 --> t_449
-    t_449 --> t_447
-    t_450 --> t_447
-    t_456 --> t_282
-    t_456 --> t_460
-    t_457 --> t_458
-    t_458 --> t_282
-    t_458 --> t_460
-    t_460 --> t_282
-    t_462 --> t_463
-    t_463 --> t_464
-    t_463 --> t_466
-    t_464 --> t_465
-    t_464 --> t_466
-    t_465 --> t_466
-    t_467 --> t_471
-    t_468 --> t_469
-    t_469 --> t_470
-    t_472 --> t_473
-    t_473 --> t_474
-    t_474 --> t_475
-    t_474 --> t_476
-    t_476 --> t_475
-    t_476 --> t_477
-    t_477 --> t_475
-    t_478 --> t_316
-    t_480 --> t_481
-    t_480 --> t_482
-    t_480 --> t_483
-    t_480 --> t_484
-    t_480 --> t_485
-    t_481 --> t_482
-    t_481 --> t_483
-    t_481 --> t_484
-    t_481 --> t_485
-    t_482 --> t_483
-    t_482 --> t_484
-    t_482 --> t_485
-    t_483 --> t_484
-    t_483 --> t_485
-    t_485 --> t_484
     t_487 --> t_488
     t_487 --> t_491
     t_487 --> t_492
@@ -1532,18 +683,11 @@ flowchart LR
     t_491 --> t_492
     t_492 --> t_493
     t_493 --> t_494
-    t_496 --> t_497
     t_497 --> t_498
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
-    classDef cancelled fill:#eeeeee,stroke:#9e9e9e,color:#424242
-    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class g_external_282_0,g_external_338_0,g_external_362_0,g_external_413_0,g_external_435_0,g_external_458_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0 blocker
-    class t_216,t_309,t_314,t_338,t_359,t_360 cancelled
-    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_315,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_358,t_361,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436,t_443,t_446,t_447,t_448,t_449,t_450,t_456,t_457,t_458,t_460,t_462,t_463,t_464,t_465,t_466,t_467,t_468,t_469,t_470,t_471,t_472,t_473,t_474,t_475,t_476,t_477,t_478,t_480,t_481,t_482,t_483,t_484,t_485,t_496 done
-    class g_receipt_210_1,g_receipt_216_0,g_receipt_216_1 gate
-    class t_210,t_252,t_316,t_362,t_365,t_382,t_413,t_414,t_435,t_487,t_488,t_489,t_490,t_491,t_492,t_493,t_494,t_497,t_498 task
+    class g_external_362_0,g_external_413_0,g_external_435_0,g_milestone_M03 blocker
+    class t_210,t_252,t_362,t_365,t_413,t_414,t_435,t_487,t_488,t_489,t_490,t_491,t_492,t_493,t_494,t_497,t_498 task
 ```
 
 ## Legend
@@ -1556,10 +700,8 @@ Colour is an entity cue; the label carries the state.
 - `batch` — teal: a batch parent that dispatches its members.
 - `decision` — green: a decision that gates a continuation.
 - `blocker` — red: an owned blocker or an unresolved reference.
-- `gate` — dashed white: an external gate, receipt or planned stage.
-- `done` — green-grey: a delivered or accepted task.
-- `cancelled` — grey: a cancelled or superseded task.
-- Task states: `pending`, `ready`, `blocked`, `in_progress`, `awaiting_acceptance`, `awaiting_decision`, `done`, `accepted`, `cancelled`, `superseded`.
+- `gate` — dashed white: a pending gate or planned stage.
+- Task states: `pending`, `ready`, `blocked`, `in_progress`, `awaiting_acceptance`, `awaiting_decision`.
 - Membership (`-->`): a milestone or objective holds its children; drawn only in the milestone hierarchy.
 - Orchestration (`==>`): a batch parent is the dispatch entry for each member; drawn only in the hierarchy, from the parent to its members.
 - Scheduling (`-->`): a task cannot start before another; drawn only in the dependency graph and each batch's internal graph.
