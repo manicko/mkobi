@@ -6549,18 +6549,23 @@ class TestUploadBudgetAndRotationSettings(TestSettingsBase):
 
 
 class TestFrontendDevWatchAndPollingPolicy:
-    """The frontend dev server's polling source and watch bounds are pinned.
+    """The frontend dev server's watch lane, polling switch and bounds are pinned.
 
-    Docker Desktop's Windows FUSE bind mounts deliver no inotify events, so the
-    dev container polls the watched tree. The polling switch has one source
-    (the dev Compose service environment); the Vite watch interval and the
-    ignored non-reactive artifacts live in ``frontend/vite.config.ts``
-    ``server.watch``.
+    Native Docker Compose Watch (`develop.watch`) is the candidate lane's single
+    file-synchronisation source: the source bind mounts are removed and narrow
+    sync/rebuild rules carry the frontend tree into the container filesystem.
+    During the bounded candidate phase the polling switch has one declaration
+    (the dev Compose service environment) defaulting to off; the Vite watch
+    bounds and ignored non-reactive artifacts stay in ``frontend/vite.config.ts``
+    ``server.watch`` until the cutover removes the polling path.
     """
 
     def test_polling_environment_has_one_source(self) -> None:
         environment = _service("override", "frontend").get("environment", {})
-        assert environment.get("CHOKIDAR_USEPOLLING") == "true"
+        assert environment.get("CHOKIDAR_USEPOLLING") == (
+            "${MKOBI_FRONTEND_CHOKIDAR_USEPOLLING:-false}"
+        )
+        assert _interpolation_default(environment["CHOKIDAR_USEPOLLING"]) == "false"
         assert "WATCHPACK_POLLING" not in environment
 
         dockerfile = (_DOCKER_DIR / "Dockerfile.frontend.dev").read_text(
@@ -6568,6 +6573,92 @@ class TestFrontendDevWatchAndPollingPolicy:
         )
         assert "CHOKIDAR_USEPOLLING" not in dockerfile
         assert "WATCHPACK_POLLING" not in dockerfile
+
+    def test_compose_watch_rules_sync_narrow_paths_and_exclusions(self) -> None:
+        frontend = _service("override", "frontend")
+        watch = (frontend.get("develop") or {}).get("watch")
+        assert isinstance(watch, list), "services.frontend.develop.watch is required"
+        assert watch == [
+            {
+                "action": "sync",
+                "path": "../frontend/src",
+                "target": "/app/src",
+                "initial_sync": True,
+                "ignore": ["**/coverage/**", "**/dist/**", "**/.ai/**"],
+            },
+            {
+                "action": "sync",
+                "path": "../frontend/public",
+                "target": "/app/public",
+                "initial_sync": True,
+                "ignore": ["**/coverage/**", "**/dist/**", "**/.ai/**"],
+            },
+            {
+                "action": "sync",
+                "path": "../frontend/index.html",
+                "target": "/app/index.html",
+                "initial_sync": True,
+            },
+            {
+                "action": "sync",
+                "path": "../frontend/tsconfig.app.json",
+                "target": "/app/tsconfig.app.json",
+                "initial_sync": True,
+            },
+            {
+                "action": "sync",
+                "path": "../frontend/tsconfig.json",
+                "target": "/app/tsconfig.json",
+                "initial_sync": True,
+            },
+            {
+                "action": "sync",
+                "path": "../frontend/tsconfig.node.json",
+                "target": "/app/tsconfig.node.json",
+                "initial_sync": True,
+            },
+            {
+                "action": "sync+restart",
+                "path": "../frontend/vite.config.ts",
+                "target": "/app/vite.config.ts",
+                "initial_sync": True,
+            },
+            {
+                "action": "sync",
+                "path": "../frontend/eslint.config.js",
+                "target": "/app/eslint.config.js",
+                "initial_sync": True,
+            },
+            {
+                "action": "rebuild",
+                "path": "../frontend/package.json",
+            },
+            {
+                "action": "rebuild",
+                "path": "../frontend/package-lock.json",
+            },
+        ]
+        for rule in watch:
+            assert rule["path"].startswith("../frontend/"), rule
+            assert rule["path"] != "../frontend", rule
+            for artifact in ("coverage", "dist", ".ai"):
+                assert artifact not in rule["path"], rule
+
+    def test_frontend_volumes_drop_source_mounts_and_keep_cache(self) -> None:
+        frontend = _service("override", "frontend")
+        volumes = frontend.get("volumes") or []
+        assert volumes == ["frontend_vite_cache:/app/node_modules/.vite"]
+        assert frontend["ports"] == ["127.0.0.1:${FRONTEND_HOST_PORT:-5173}:5173"]
+        assert frontend["healthcheck"]["test"] == [
+            "CMD",
+            "wget",
+            "-q",
+            "-O",
+            "/dev/null",
+            "http://127.0.0.1:5173/",
+        ]
+        assert frontend["logging"]["options"]["max-size"] == "10m"
+        assert frontend["logging"]["options"]["max-file"] == "3"
 
     def test_vite_watch_bounds_and_ignored_artifacts(self) -> None:
         vite_config = _REPO_ROOT / "frontend" / "vite.config.ts"

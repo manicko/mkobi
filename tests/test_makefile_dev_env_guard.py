@@ -262,8 +262,19 @@ def _invoke_up_harness() -> str:
     source = _read_makefile()
     func = _slice_block(source, "function Invoke-Up", "\nfunction Invoke-Down")
     return (
+        "$DevProject = 'mkobi'\n"
         "$DevCompose = @('-p', 'mkobi', '--env-file', '.env')\n"
         "$UpTimeout = 180\n"
+        "function Stop-DevComposeWatch {\n"
+        "    param([string] $Project)\n"
+        '    Write-Host "STOP_WATCH=$Project"\n'
+        "    return [ordered]@{ Stopped = 0; Failed = `$false }\n"
+        "}\n"
+        "function Start-DevComposeWatch {\n"
+        "    param([string[]] $Compose)\n"
+        "    Write-Host \"START_WATCH=$($Compose -join '|')\"\n"
+        "    return $true\n"
+        "}\n"
         f"{func}\n"
     )
 
@@ -447,3 +458,5 @@ Write-Output "EXIT=$LASTEXITCODE"
     assert "did not become healthy" not in combined, combined
     assert "not a health timeout" not in combined, combined
     assert "EXIT=0" in result.stdout, combined
+    assert "STOP_WATCH=mkobi" in result.stdout, combined
+    assert "START_WATCH=-p|mkobi|--env-file|.env" in result.stdout, combined

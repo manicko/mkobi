@@ -809,3 +809,262 @@ def test_worktree_purge_deletes_branch_integrated_into_non_head_target(
     assert "proven an ancestor of recorded target 'disposable'" in output
     assert not _branch_exists(repo, "feature")
     assert _branch_exists(repo, "disposable")
+
+
+# ---------------------------------------------------------------------------
+# Docker Compose Watch candidate lane lifecycle contracts
+# ---------------------------------------------------------------------------
+
+
+def _makefile_function(start_marker: str, end_marker: str) -> str:
+    """Return the shipping function text between two markers."""
+    source = _MAKEFILE.read_text(encoding="utf-8")
+    start = source.find(start_marker)
+    if start < 0:
+        pytest.fail(f"marker not found in Makefile.ps1: {start_marker!r}")
+    end = source.find(end_marker, start)
+    if end < 0:
+        pytest.fail(f"end marker not found after {start_marker!r}: {end_marker!r}")
+    return source[start:end]
+
+
+def _run_harness(tmp_path: Path, script: str) -> subprocess.CompletedProcess[str]:
+    harness = tmp_path / "watch-lane-harness.ps1"
+    harness.write_text(script, encoding="utf-8")
+    return _run_in(tmp_path, str(harness))
+
+
+def _output_value(output: str, prefix: str) -> str:
+    for line in output.splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix) :]
+    pytest.fail(f"missing {prefix!r} in output:\n{output}")
+
+
+def test_compose_watch_process_match_is_project_scoped_for_wrapper_and_child(
+    tmp_path: Path,
+) -> None:
+    """Both process names match only the derived project and the watch action."""
+    func = _makefile_function(
+        "function Test-ComposeWatchProcessCommandLine",
+        "\nfunction Get-DevComposeWatchProcesses",
+    )
+    script = (
+        func
+        + r"""
+$project = 'mkobi-mkobi-wt497-1a2b3c4d'
+$wrapper = '"C:\Program Files\Docker\Docker\resources\bin\docker.exe" compose -p ' + $project + ' --env-file C:\repo\.env -f C:\repo\docker\docker-compose.yml -f C:\repo\docker\docker-compose.override.yml watch --no-up frontend'
+$child = '"C:\Program Files\Docker\Docker\resources\bin\docker-compose.exe" compose -p ' + $project + ' --env-file C:\repo\.env -f C:\repo\docker\docker-compose.yml watch --no-up frontend'
+$otherProject = '"C:\Program Files\Docker\Docker\resources\bin\docker.exe" compose -p mkobi watch --no-up frontend'
+$prefixProject = '"C:\Program Files\Docker\Docker\resources\bin\docker.exe" compose -p ' + $project + '2 watch --no-up frontend'
+$attachedUp = '"C:\Program Files\Docker\Docker\resources\bin\docker.exe" compose -p ' + $project + ' up --remove-orphans --watch'
+$plainUp = '"C:\Program Files\Docker\Docker\resources\bin\docker.exe" compose -p ' + $project + ' up -d --wait'
+Write-Output "WRAPPER=$(Test-ComposeWatchProcessCommandLine -CommandLine $wrapper -Project $project)"
+Write-Output "CHILD=$(Test-ComposeWatchProcessCommandLine -CommandLine $child -Project $project)"
+Write-Output "OTHER=$(Test-ComposeWatchProcessCommandLine -CommandLine $otherProject -Project $project)"
+Write-Output "PREFIX=$(Test-ComposeWatchProcessCommandLine -CommandLine $prefixProject -Project $project)"
+Write-Output "ATTACHED=$(Test-ComposeWatchProcessCommandLine -CommandLine $attachedUp -Project $project)"
+Write-Output "PLAIN=$(Test-ComposeWatchProcessCommandLine -CommandLine $plainUp -Project $project)"
+"""
+    )
+    result = _run_harness(tmp_path, script)
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert _output_value(result.stdout, "WRAPPER=") == "True", output
+    assert _output_value(result.stdout, "CHILD=") == "True", output
+    assert _output_value(result.stdout, "OTHER=") == "False", output
+    assert _output_value(result.stdout, "PREFIX=") == "False", output
+    assert _output_value(result.stdout, "ATTACHED=") == "False", output
+    assert _output_value(result.stdout, "PLAIN=") == "False", output
+
+
+def test_lifecycle_commands_stop_and_start_watch_around_compose_calls(
+    tmp_path: Path,
+) -> None:
+    """Down/restart/dev-watch keep their Compose calls and manage the watcher."""
+    down = _makefile_function("function Invoke-Down", "\nfunction Invoke-Restart")
+    restart = _makefile_function("function Invoke-Restart", "\nfunction Invoke-Build")
+    devwatch = _makefile_function(
+        "function Invoke-DevWatch", "\nfunction Invoke-TestUp"
+    )
+    script = (
+        r"""
+$DevProject = 'mkobi-mkobi-wt497-1a2b3c4d'
+$DevCompose = @('-p', $DevProject, '--env-file', '.env', '-f', 'docker/docker-compose.yml', '-f', 'docker/docker-compose.override.yml')
+$DevCleanupCompose = @('-p', $DevProject, '--env-file', '.env.example', '-f', 'docker/docker-compose.yml', '-f', 'docker/docker-compose.override.yml')
+$script:events = @()
+$script:composeExit = 0
+$script:stopFailed = $false
+function Stop-DevComposeWatch {
+    param([string] $Project)
+    $script:events += "STOP:$Project"
+    return [ordered]@{ Stopped = 1; Failed = $script:stopFailed }
+}
+function Start-DevComposeWatch {
+    param([string[]] $Compose)
+    $script:events += "START:$($Compose -join ',')"
+    return $true
+}
+function Initialize-RedisSecrets {
+    param([string] $Target)
+    $script:events += "SECRETS:$Target"
+}
+function Invoke-CleanupCompose {
+    param([string[]] $Compose, [string[]] $Arguments)
+    $script:events += "DOWN:$($Arguments -join ',')"
+    return [ordered]@{ ExitCode = 0; Output = @() }
+}
+function docker {
+    param([Parameter(ValueFromRemainingArguments=$true)] $CommandArgs)
+    $script:events += "DOCKER:$($CommandArgs -join ',')"
+    $global:LASTEXITCODE = $script:composeExit
+}
+"""
+        + down
+        + "\n"
+        + restart
+        + "\n"
+        + devwatch
+        + r"""
+Invoke-Down
+Write-Output "DOWN_EXIT=$LASTEXITCODE"
+Write-Output "DOWN_EVENTS=$($script:events -join ';')"
+$script:events = @()
+Invoke-Restart
+Write-Output "RESTART_EXIT=$LASTEXITCODE"
+Write-Output "RESTART_EVENTS=$($script:events -join ';')"
+$script:events = @()
+$script:composeExit = 2
+Invoke-Restart
+Write-Output "RESTART_FAIL_EXIT=$LASTEXITCODE"
+Write-Output "RESTART_FAIL_EVENTS=$($script:events -join ';')"
+$script:events = @()
+$script:composeExit = 0
+Invoke-DevWatch
+Write-Output "DEVWATCH_EVENTS=$($script:events -join ';')"
+$script:events = @()
+$script:stopFailed = $true
+Invoke-Down
+Write-Output "DOWN_STOP_FAIL_EXIT=$LASTEXITCODE"
+Write-Output "DOWN_STOP_FAIL_EVENTS=$($script:events -join ';')"
+$script:events = @()
+Invoke-Restart
+Write-Output "RESTART_STOP_FAIL_EXIT=$LASTEXITCODE"
+Write-Output "RESTART_STOP_FAIL_EVENTS=$($script:events -join ';')"
+"""
+    )
+    result = _run_harness(tmp_path, script)
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    project = "mkobi-mkobi-wt497-1a2b3c4d"
+    compose_args = (
+        f"compose,-p,{project},--env-file,.env,-f,docker/docker-compose.yml,"
+        "-f,docker/docker-compose.override.yml"
+    )
+
+    assert _output_value(result.stdout, "DOWN_EXIT=") == "0", output
+    assert _output_value(result.stdout, "DOWN_EVENTS=") == (
+        f"STOP:{project};DOWN:down,--remove-orphans"
+    ), output
+
+    assert _output_value(result.stdout, "RESTART_EXIT=") == "0", output
+    assert _output_value(result.stdout, "RESTART_EVENTS=") == (
+        f"STOP:{project};DOCKER:{compose_args},restart,app,rq-worker,frontend;"
+        f"START:-p,{project},--env-file,.env,-f,docker/docker-compose.yml,"
+        "-f,docker/docker-compose.override.yml"
+    ), output
+
+    assert _output_value(result.stdout, "RESTART_FAIL_EXIT=") == "2", output
+    assert _output_value(result.stdout, "RESTART_FAIL_EVENTS=") == (
+        f"STOP:{project};DOCKER:{compose_args},restart,app,rq-worker,frontend"
+    ), output
+
+    assert _output_value(result.stdout, "DEVWATCH_EVENTS=") == (
+        f"SECRETS:dev;STOP:{project};DOCKER:{compose_args},up,--remove-orphans,--watch"
+    ), output
+    assert _output_value(result.stdout, "DOWN_STOP_FAIL_EXIT=") == "1", output
+    assert _output_value(result.stdout, "DOWN_STOP_FAIL_EVENTS=") == (
+        f"STOP:{project};DOWN:down,--remove-orphans"
+    ), output
+    assert _output_value(result.stdout, "RESTART_STOP_FAIL_EXIT=") == "1", output
+    assert _output_value(result.stdout, "RESTART_STOP_FAIL_EVENTS=") == (
+        f"STOP:{project}"
+    ), output
+
+
+def test_project_cleanup_stops_abandoned_dev_watch_without_a_docker_resource(
+    tmp_path: Path,
+) -> None:
+    """Dev cleanup stops an abandoned project-scoped client; other projects do not."""
+    cleanup = _makefile_function(
+        "function Invoke-ProjectCleanup", "\nfunction Write-CleanupResults"
+    )
+    script = (
+        r"""
+$script:events = @()
+$script:state = 'absent'
+$script:stopCount = 1
+$script:stopFailed = $false
+function Get-ComposeProjectResourceState {
+    param([string] $Project)
+    return $script:state
+}
+function Stop-DevComposeWatch {
+    param([string] $Project)
+    $script:events += "STOP:$Project"
+    return [ordered]@{ Stopped = $script:stopCount; Failed = $script:stopFailed }
+}
+function Invoke-CleanupCompose {
+    param([string[]] $Compose, [string[]] $Arguments)
+    $script:events += "CLEANUP:$($Arguments -join ',')"
+    return [ordered]@{ ExitCode = 0; Output = @() }
+}
+"""
+        + cleanup
+        + r"""
+$project = 'mkobi-mkobi-wt497-1a2b3c4d'
+$r = Invoke-ProjectCleanup -Name 'dev' -Project $project -Compose @('-p', $project) -ProjectKind 'dev'
+Write-Output "ABSENT_DEV_RESULT=$($r.Result)"
+Write-Output "ABSENT_DEV_EVENTS=$($script:events -join ';')"
+$script:events = @()
+$r = Invoke-ProjectCleanup -Name 'test' -Project 'mkobi-test-lane' -Compose @('-p', 'mkobi-test-lane') -ProjectKind 'test'
+Write-Output "ABSENT_TEST_RESULT=$($r.Result)"
+Write-Output "ABSENT_TEST_EVENTS=$($script:events -join ';')"
+$script:events = @()
+$script:state = 'found'
+$r = Invoke-ProjectCleanup -Name 'dev' -Project $project -Compose @('-p', $project) -ProjectKind 'dev'
+Write-Output "FOUND_DEV_RESULT=$($r.Result)"
+Write-Output "FOUND_DEV_EVENTS=$($script:events -join ';')"
+$script:events = @()
+$script:state = 'absent'
+$script:stopFailed = $true
+$r = Invoke-ProjectCleanup -Name 'dev' -Project $project -Compose @('-p', $project) -ProjectKind 'dev'
+Write-Output "STOP_FAILED_RESULT=$($r.Result)"
+Write-Output "STOP_FAILED_FAILED=$($r.Failed)"
+Write-Output "STOP_FAILED_EVENTS=$($script:events -join ';')"
+"""
+    )
+    result = _run_harness(tmp_path, script)
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    project = "mkobi-mkobi-wt497-1a2b3c4d"
+
+    assert _output_value(result.stdout, "ABSENT_DEV_RESULT=") == "removed", output
+    assert _output_value(result.stdout, "ABSENT_DEV_EVENTS=") == (f"STOP:{project}"), (
+        output
+    )
+    assert _output_value(result.stdout, "ABSENT_TEST_RESULT=") == (
+        "nothing to remove"
+    ), output
+    assert _output_value(result.stdout, "ABSENT_TEST_EVENTS=") == "", output
+    assert _output_value(result.stdout, "FOUND_DEV_RESULT=") == "removed", output
+    assert _output_value(result.stdout, "FOUND_DEV_EVENTS=") == (
+        f"STOP:{project};CLEANUP:down,--remove-orphans"
+    ), output
+    assert _output_value(result.stdout, "STOP_FAILED_RESULT=") == (
+        "failed (watch stop)"
+    ), output
+    assert _output_value(result.stdout, "STOP_FAILED_FAILED=") == "True", output
+    assert _output_value(result.stdout, "STOP_FAILED_EVENTS=") == (f"STOP:{project}"), (
+        output
+    )

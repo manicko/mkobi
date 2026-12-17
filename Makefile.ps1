@@ -1393,6 +1393,105 @@ function Invoke-StackInfo {
 # Stack lifecycle (dev)
 # ---------------------------------------------------------------------------
 
+function Test-ComposeWatchProcessCommandLine {
+    # Stateless identity check for a project-scoped Compose Watch client. A
+    # watch session is two host processes: the docker.exe CLI wrapper and its
+    # docker-compose.exe child. Both carry the exact derived `-p <project>`
+    # token and the `watch` action, so matching by those tokens finds and stops
+    # both without a registry, PID file, lease or state store.
+    param([string] $CommandLine, [string] $Project)
+    if ([string]::IsNullOrWhiteSpace($CommandLine) -or [string]::IsNullOrWhiteSpace($Project)) { return $false }
+    $projectPattern = '(?:^|\s)(?:-p|--project-name)(?:\s+|=)["'']?' + [regex]::Escape($Project) + '["'']?(?=\s|$)'
+    $composePattern = '(?:^|\s)compose(?=\s|$)'
+    $watchPattern = '(?:^|\s)watch(?=\s|$)'
+    return ($CommandLine -match $composePattern) -and
+        ($CommandLine -match $projectPattern) -and
+        ($CommandLine -match $watchPattern)
+}
+
+function Get-DevComposeWatchProcesses {
+    # Read-only host-process lookup scoped by the derived Compose project. It
+    # returns both process names a watch session creates and degrades to no
+    # matches on a host without Win32_Process, never treating a failed query
+    # as a reason to stop anything else.
+    param([string] $Project)
+    if ([string]::IsNullOrWhiteSpace($Project)) { return @() }
+    try {
+        $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'docker.exe' OR Name = 'docker-compose.exe'" -ErrorAction Stop)
+    }
+    catch {
+        return @()
+    }
+    $found = @()
+    foreach ($process in $processes) {
+        if (Test-ComposeWatchProcessCommandLine -CommandLine ([string]$process.CommandLine) -Project $Project) {
+            $found += $process
+        }
+    }
+    return $found
+}
+
+function Stop-DevComposeWatch {
+    # Stop every matching watch process for the project (wrapper and child),
+    # tolerating zero matches so cleanup and `up` are idempotent. Returns the
+    # number of matched processes stopped and whether any matching process
+    # remained, so a failed stop fails its calling path instead of reporting
+    # silent success.
+    param([string] $Project)
+    $matches = @(Get-DevComposeWatchProcesses -Project $Project)
+    $stopped = $matches.Count
+    if ($matches.Count -eq 0) {
+        return [ordered]@{ Stopped = 0; Failed = $false }
+    }
+    foreach ($process in $matches) {
+        Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction SilentlyContinue
+    }
+    $deadline = (Get-Date).AddSeconds(5)
+    while ((Get-Date) -lt $deadline) {
+        $remaining = @(Get-DevComposeWatchProcesses -Project $Project)
+        if ($remaining.Count -eq 0) { break }
+        foreach ($process in $remaining) {
+            Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    $remaining = @(Get-DevComposeWatchProcesses -Project $Project)
+    if ($remaining.Count -gt 0) {
+        Write-Host "Could not stop the Compose Watch client for project '$Project' ($($remaining.Count) process(es) still running)." -ForegroundColor Red
+        return [ordered]@{ Stopped = $stopped; Failed = $true }
+    }
+    return [ordered]@{ Stopped = $stopped; Failed = $false }
+}
+
+function Start-DevComposeWatch {
+    # Start one hidden detached native Compose Watch client against the
+    # already-healthy stack (`watch --no-up frontend`). Compose v5.8.1 has no
+    # watch detach flag, so the native client is launched as a host OS process;
+    # it holds no container or daemon resource and is stopped by the helpers
+    # above. No shell is used, so checkout paths with spaces stay exact.
+    param([string[]] $Compose)
+    if (-not $Compose -or $Compose.Count -eq 0) { return $false }
+    $arguments = @('compose') + @($Compose) + @('watch', '--no-up', 'frontend')
+    $quoted = @()
+    foreach ($argument in $arguments) {
+        $text = [string]$argument
+        if ($text -match '[\s"]') { $quoted += '"' + ($text -replace '"', '\"') + '"' }
+        else { $quoted += $text }
+    }
+    try {
+        $process = Start-Process -FilePath 'docker' -ArgumentList ($quoted -join ' ') -WorkingDirectory $CheckoutRoot -WindowStyle Hidden -PassThru -ErrorAction Stop
+    }
+    catch {
+        Write-Host "Could not start the Compose Watch client: $($_.Exception.Message)" -ForegroundColor Red
+        return $false
+    }
+    if ($null -eq $process) {
+        Write-Host 'Could not start the Compose Watch client.' -ForegroundColor Red
+        return $false
+    }
+    return $true
+}
+
 function Invoke-Up {
     # Provision this stack's Redis secret before any container is created; the
     # Redis service reads its ``requirepass`` config at startup and the app and
@@ -1414,6 +1513,18 @@ function Invoke-Up {
     $upExit = $LASTEXITCODE
     if ($upExit -eq 0) {
         $upOutput | ForEach-Object { Write-Host $_ }
+        # After the stack is healthy, replace any stale project-scoped watch
+        # client with one hidden detached native Compose Watch process. `up`
+        # keeps its return contract: it does not attach to the watch stream.
+        $stopResult = Stop-DevComposeWatch -Project $DevProject
+        if ($stopResult.Failed) {
+            $global:LASTEXITCODE = 1
+            return
+        }
+        if (-not (Start-DevComposeWatch -Compose $DevCompose)) {
+            $global:LASTEXITCODE = 1
+            return
+        }
         return
     }
 
@@ -1468,13 +1579,37 @@ function Invoke-Up {
 }
 
 function Invoke-Down {
+    # `down` does not terminate a Compose Watch client; stop the project-scoped
+    # client(s) first (including an abandoned one with no containers), then run
+    # the existing env-independent teardown and keep its exit code. A failed
+    # stop fails the command unless the teardown itself already failed.
+    $stopResult = Stop-DevComposeWatch -Project $DevProject
     $result = Invoke-CleanupCompose -Compose $DevCleanupCompose -Arguments @('down', '--remove-orphans')
     $result.Output | ForEach-Object { Write-Host $_ }
-    $global:LASTEXITCODE = $result.ExitCode
+    $exitCode = $result.ExitCode
+    if ($exitCode -eq 0 -and $stopResult.Failed) { $exitCode = 1 }
+    $global:LASTEXITCODE = $exitCode
 }
 
 function Invoke-Restart {
+    # Restart the selected services in place, then replace the project-scoped
+    # watch client so it reattaches to the restarted containers. A failed stop
+    # aborts before restarting so two watchers never run, and a non-zero restart
+    # keeps its existing failure semantics and starts no watcher.
+    $stopResult = Stop-DevComposeWatch -Project $DevProject
+    if ($stopResult.Failed) {
+        $global:LASTEXITCODE = 1
+        return
+    }
     docker compose @DevCompose restart app rq-worker frontend
+    $restartExit = $LASTEXITCODE
+    if ($restartExit -eq 0) {
+        if (-not (Start-DevComposeWatch -Compose $DevCompose)) {
+            $global:LASTEXITCODE = 1
+            return
+        }
+    }
+    $global:LASTEXITCODE = $restartExit
 }
 
 function Invoke-Build {
@@ -1510,7 +1645,15 @@ function Invoke-Exec {
 
 function Invoke-DevWatch {
     Initialize-RedisSecrets -Target 'dev'
-    docker compose @DevCompose up --remove-orphans
+    # Attached dev-watch streams container logs and Compose watch events in one
+    # foreground process; stop any detached background client first so two
+    # watchers never run for the same project.
+    $stopResult = Stop-DevComposeWatch -Project $DevProject
+    if ($stopResult.Failed) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    docker compose @DevCompose up --remove-orphans --watch
 }
 
 # ---------------------------------------------------------------------------
@@ -4088,7 +4231,10 @@ function Invoke-ProjectCleanup {
     # protected persistent volumes; isolated scope treats declared project
     # volumes as environment-owned disposable), and keeps the label-guarded
     # external staging volume contract intact. A project with no resources is
-    # skipped and reported, never failed.
+    # skipped and reported, never failed. The dev project's abandoned Compose
+    # Watch client is stopped through the stateless process helper
+    # independently of the Docker resource probe, and a failed stop is recorded
+    # as a project failure.
     param(
         [string] $Name,
         [string] $Project,
@@ -4104,6 +4250,13 @@ function Invoke-ProjectCleanup {
         [ValidateSet('primary', 'isolated')][string] $VolumeScope = 'primary'
     )
     $result = [ordered]@{ Name = $Name; Result = 'nothing to remove'; Failed = $false }
+    $watchStopped = 0
+    $watchFailed = $false
+    if ($ProjectKind -eq 'dev') {
+        $watchResult = Stop-DevComposeWatch -Project $Project
+        $watchStopped = [int]$watchResult.Stopped
+        $watchFailed = [bool]$watchResult.Failed
+    }
     $state = Get-ComposeProjectResourceState -Project $Project
     if ($state -eq 'probe-failed') {
         Write-Host "  $Name`: resource probe failed; nothing was removed for it." -ForegroundColor Red
@@ -4183,7 +4336,13 @@ function Invoke-ProjectCleanup {
         }
         if (@($volumeResult.Removed).Count -gt 0) { $didWork = $true }
     }
-    if ($didWork) { $result.Result = 'removed' }
+    if ($watchFailed) {
+        Write-Host "  $Name`: Compose Watch client could not be stopped." -ForegroundColor Red
+        $result.Result = 'failed (watch stop)'
+        $result.Failed = $true
+        return $result
+    }
+    if ($didWork -or $watchStopped -gt 0) { $result.Result = 'removed' }
     return $result
 }
 

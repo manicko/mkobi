@@ -377,13 +377,15 @@ class TestFrontendDependencyCaching:
         assert _NPM_CACHE_MOUNT in stage.instructions[npm_ci]
         joined = "\n".join(stage.instructions)
         assert "EXPOSE 5173" in joined
-        # Polling is a development runtime policy with one declaration, in the
-        # dev Compose service environment, never baked into the image; the
-        # unused WATCHPACK_POLLING variable is gone from both files.
+        # Polling is a development runtime policy with one bounded declaration,
+        # in the dev Compose service environment, never baked into the image;
+        # the unused WATCHPACK_POLLING variable is gone from both files.
         assert "CHOKIDAR_USEPOLLING" not in joined
         assert "WATCHPACK_POLLING" not in joined
         environment = _override_frontend_environment()
-        assert environment.get("CHOKIDAR_USEPOLLING") == "true"
+        assert environment.get("CHOKIDAR_USEPOLLING") == (
+            "${MKOBI_FRONTEND_CHOKIDAR_USEPOLLING:-false}"
+        )
         assert "WATCHPACK_POLLING" not in environment
         assert 'CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]' in joined
 

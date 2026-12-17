@@ -19,7 +19,7 @@ related:
 | Session location and terminal state | OpenCode. Move the session at a turn boundary and close terminals using the source directory before removal. |
 | Branch attachment and local environment | Native OpenCode. Desktop runs `git worktree add --detach <dir> <ref>`, so the checkout starts detached. The project startup command (`commands.start`) then runs `Makefile.ps1 worktree-init` in that worktree; it attaches a branch only when the checkout is detached, then provisions local `.env` and locked dependencies. |
 | Review, commit, pre-merge checks and integration | Git and Worktrunk CLI. `worktree-finish` runs the explicit stages `rebase` (`git-wt step rebase -- <target>`, no hooks, target unchanged) → `check` → full Python `test` on the rebased tip → `push` (`git-wt step push -- <target>`, fast-forward) → `evidence` → `fullclean`. It creates no merge commit or squash (the source branch's individual commits are preserved) and keeps the worktree. There are no `pre-start` or `pre-remove` hooks. A manual `git-wt merge --no-commit --no-squash --no-remove -- <target>` still runs the single `pre-merge` hook (`Makefile.ps1 check`). Use an explicit target and keep the worktree. |
-| Runtime cleanup | Operator, explicitly before removal; native Desktop removal runs no Makefile cleanup and no repository guard. Cleanup is env-independent and uses the declarative lifecycle engine (`.ai/tools/docker_resource_lifecycle.ps1` with `docker/resource-lifecycle.json`): `clean` removes containers and networks for the checkout's dev, test and acceptance projects through the scoped Compose down plan and keeps every volume (including the external acceptance staging volume); `fullclean --yes --worktree-only` checks ownership and integration and removes containers, networks, project-labeled images through `down --rmi local` plus the explicit owned-tag fallback, and all declared project-owned volumes of an isolated checkout (PostgreSQL, Redis, app data, caches and staging) after project-label verification, while unclassified, foreign and unlabelled volumes are preserved and the label-guarded external acceptance staging volume follows its own guard; it never passes `-v` or `--rmi all` and runs no global or build-cache prune. Primary-checkout protected persistent volumes remain protected in primary/default scope. `worktree-purge` deletes the branch after removal. |
+| Runtime cleanup | Operator, explicitly before removal; native Desktop removal runs no Makefile cleanup and no repository guard. Cleanup is env-independent and uses the declarative lifecycle engine (`.ai/tools/docker_resource_lifecycle.ps1` with `docker/resource-lifecycle.json`): `down`, `clean`, `fullclean` and `worktree-finish` first stop the dev project's project-scoped Compose Watch host process (both `docker.exe` wrapper and `docker-compose.exe` child) through a stateless process lookup even when no Docker resource remains; `clean` removes containers and networks for the checkout's dev, test and acceptance projects through the scoped Compose down plan and keeps every volume (including the external acceptance staging volume); `fullclean --yes --worktree-only` checks ownership and integration and removes containers, networks, project-labeled images through `down --rmi local` plus the explicit owned-tag fallback, and all declared project-owned volumes of an isolated checkout (PostgreSQL, Redis, app data, caches and staging) after project-label verification, while unclassified, foreign and unlabelled volumes are preserved and the label-guarded external acceptance staging volume follows its own guard; it never passes `-v` or `--rmi all` and runs no global or build-cache prune. Primary-checkout protected persistent volumes remain protected in primary/default scope. `worktree-purge` deletes the branch after removal. |
 
 ## OpenCode setup and routine workflow
 
@@ -388,6 +388,15 @@ Cleanup across the three projects is env-independent:
   when all three succeeded, `1` naming the failed project(s) otherwise.
 - If `.env.example` is missing while a dev (or test) teardown is actually
   needed, that project fails (non-zero) rather than reporting success.
+- The dev project's Compose Watch client (`docker compose ... watch --no-up
+  frontend`) is a project-scoped host process with a `docker.exe` wrapper and a
+  `docker-compose.exe` child and owns no Docker resource. `down`, `clean`,
+  `fullclean` and `worktree-finish` stop both by stateless `Win32_Process`
+  command-line matching (`compose`, `-p <project>` and `watch`) before the
+  existing teardown, even when only an abandoned client remains. No registry,
+  PID file, lease or Worktrunk hook is added; `worktree-init` still never
+  starts Docker, and `.config/wt.toml` keeps only its existing `pre-merge`
+  hook.
 
 Task completion and cleanup completion are strictly separate gates (ruling
 `DRL-9`). `worktree-finish` preserves its stage names, exit codes and gate; a

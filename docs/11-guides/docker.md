@@ -1003,15 +1003,34 @@ teardown and is never modified. The additive lifecycle/audit commands are in
   Windows, Docker Desktop's gRPC-FUSE bind mounts deliver no inotify events, so
   the dev `app` service also sets `WATCHFILES_FORCE_POLLING=true` and
   `WATCHFILES_POLL_DELAY_MS=400`; without those, reload never fires.
-- **Frontend:** Vite dev server with hot module replacement. The dev `frontend`
-  service sets `CHOKIDAR_USEPOLLING` in `docker/docker-compose.override.yml` for
-  the same reason; it is the single polling source, and
-  `docker/Dockerfile.frontend.dev` declares no polling `ENV`.
-  `frontend/vite.config.ts` sets `server.watch.interval` and
-  `server.watch.binaryInterval` to 1000 ms (Chokidar's default 100 ms poll over
-  the watched tree idles the container at 60-70 % CPU) and `server.watch.ignored`
-  excludes non-reactive artifacts (`**/coverage/**`, `**/dist/**`,
-  `**/.ai/**`) while configuration files and resources Vite needs stay watched.
+- **Frontend:** Vite dev server with hot module replacement. Native Docker
+  Compose Watch is the single file-synchronisation source:
+  `docker/docker-compose.override.yml` declares `services.frontend.develop.watch`
+  as narrow `sync` rules for `src`, `public`, `index.html`, `tsconfig*.json` and
+  `eslint.config.js`, `sync+restart` for `vite.config.ts`, and `rebuild` rules
+  for `package.json` and `package-lock.json`. Each sync rule uses
+  `initial_sync: true`, the directory rules ignore `**/coverage/**`,
+  `**/dist/**` and `**/.ai/**`, and no broad `../frontend` initial sync is
+  declared. The eight host source bind mounts are removed so synced files land
+  on the container filesystem (the copied image tree), where kernel inotify
+  works; only the `frontend_vite_cache` volume remains, and `node_modules` stays
+  built into the image. `docker/Dockerfile.frontend.dev` declares no polling
+  `ENV`. During the bounded candidate phase `CHOKIDAR_USEPOLLING` is the single
+  polling declaration, written as
+  `${MKOBI_FRONTEND_CHOKIDAR_USEPOLLING:-false}` so it renders `false` by
+  default; the switch is a bounded temporary fallback for the candidate phase,
+  not a baseline selector (the polling baseline is the recorded `eded8685`
+  result or a temporary isolated worktree at `eded8685` under the same 120 s
+  method, because the removed bind mounts mean toggling the candidate does not
+  reproduce it). `frontend/vite.config.ts` keeps its
+  1000 ms `server.watch.interval`/`binaryInterval` timers (inert while polling
+  is off) and its `server.watch.ignored` exclusions (`**/coverage/**`,
+  `**/dist/**`, `**/.ai/**`); the timers and polling switch are removed at the
+  final cutover. `Makefile.ps1` starts the hidden detached native
+  `docker compose watch --no-up frontend` client after a healthy `up`, keeps
+  `restart` re-creating it, stops both the `docker.exe` wrapper and
+  `docker-compose.exe` child on `down`/`clean`/`fullclean`/`worktree-finish`,
+  and runs `dev-watch` attached with `up --remove-orphans --watch`.
 
 ### Frontend Development
 
@@ -1438,10 +1457,12 @@ that fixed `edge` address. The template is the shipped production config; a
 - A single unnamed stage from the pinned `node:24-alpine` digest, not a named
   Dockerfile stage; copies package files, runs `npm ci` with a native
   `/root/.npm` cache mount, then copies `frontend/` and starts Vite. It declares
-  no polling `ENV`: the dev Compose service environment is the single source
-  (`CHOKIDAR_USEPOLLING`), while the 1000 ms watch interval and the ignored
-  non-reactive artifacts are configured in `frontend/vite.config.ts`
-  `server.watch`.
+  no polling `ENV`: the dev Compose service environment is the single bounded
+  polling declaration (`CHOKIDAR_USEPOLLING` interpolated from
+  `MKOBI_FRONTEND_CHOKIDAR_USEPOLLING`, default `false`), while the Compose
+  Watch rules live in `docker/docker-compose.override.yml` and the 1000 ms watch
+  interval and ignored non-reactive artifacts are configured in
+  `frontend/vite.config.ts` `server.watch` until the cutover.
 
 > **Layer cache contract.** The build-efficiency regression
 > (`tests/test_docker_build_efficiency.py`) pins the stage contracts, pinned
@@ -1571,8 +1592,10 @@ when Node.js/Vite accesses files.
 
 **Fix already in place:** the `frontend` service builds from a dedicated image,
 `docker/Dockerfile.frontend.dev`, which installs `node_modules` inside the image
-at build time and mounts only individual source files for hot reload. Source
-mounts are the problem, so a `node_modules` volume is not used.
+at build time. The host source bind mounts are removed: Compose Watch syncs
+changed files into the container filesystem (where inotify delivers events)
+instead of mounting Windows source paths, and a `node_modules` volume is not
+used.
 
 If the symptom persists, clear the Vite cache volume:
 

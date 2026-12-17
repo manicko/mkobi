@@ -133,21 +133,72 @@ services:
       # local machine.
       - "127.0.0.1:${FRONTEND_HOST_PORT:-5173}:5173"
     environment:
-      # Single source for Vite/Chokidar polling: Docker Desktop's Windows FUSE
-      # bind mounts deliver no inotify events, so polling is required. The dev
-      # image declares no polling ENV and the watch bounds live in
-      # frontend/vite.config.ts server.watch.
-      CHOKIDAR_USEPOLLING: "true"
-    # Mount source code for hot reload (node_modules built into image)
+      # Bounded candidate-lane switch: the dev image declares no polling ENV
+      # and this is the single polling declaration. Unset (the default) renders
+      # "false", so Chokidar watches the container filesystem by inotify while
+      # the Compose Watch rules below synchronise changed files. The switch is
+      # a temporary fallback for the candidate phase, not a baseline selector:
+      # the polling baseline is the recorded eded8685 measurement (or a
+      # temporary isolated worktree at that revision) under the same method.
+      # Task 498 removes this switch with the polling path.
+      CHOKIDAR_USEPOLLING: "${MKOBI_FRONTEND_CHOKIDAR_USEPOLLING:-false}"
+    # Native Docker Compose Watch is the single file-synchronisation source:
+    # the eight host source bind mounts were removed so synced files land on
+    # the container filesystem (the copied image tree at /app), where Linux
+    # inotify delivers events without polling. Paths resolve from docker/ (the
+    # directory of the first compose file). Narrow rules avoid a broad
+    # initial_sync that would copy ignored or host-only trees such as
+    # node_modules; configuration inputs stay synchronised, and package
+    # manifests rebuild the image.
+    develop:
+      watch:
+        - action: sync
+          path: ../frontend/src
+          target: /app/src
+          initial_sync: true
+          ignore:
+            - "**/coverage/**"
+            - "**/dist/**"
+            - "**/.ai/**"
+        - action: sync
+          path: ../frontend/public
+          target: /app/public
+          initial_sync: true
+          ignore:
+            - "**/coverage/**"
+            - "**/dist/**"
+            - "**/.ai/**"
+        - action: sync
+          path: ../frontend/index.html
+          target: /app/index.html
+          initial_sync: true
+        - action: sync
+          path: ../frontend/tsconfig.app.json
+          target: /app/tsconfig.app.json
+          initial_sync: true
+        - action: sync
+          path: ../frontend/tsconfig.json
+          target: /app/tsconfig.json
+          initial_sync: true
+        - action: sync
+          path: ../frontend/tsconfig.node.json
+          target: /app/tsconfig.node.json
+          initial_sync: true
+        - action: sync+restart
+          path: ../frontend/vite.config.ts
+          target: /app/vite.config.ts
+          initial_sync: true
+        - action: sync
+          path: ../frontend/eslint.config.js
+          target: /app/eslint.config.js
+          initial_sync: true
+        - action: rebuild
+          path: ../frontend/package.json
+        - action: rebuild
+          path: ../frontend/package-lock.json
+    # node_modules stays built into the image (there are no host source bind
+    # mounts); only the Vite dependency-optimisation cache is a project volume.
     volumes:
-      - ../frontend/src:/app/src
-      - ../frontend/public:/app/public
-      - ../frontend/index.html:/app/index.html
-      - ../frontend/tsconfig.app.json:/app/tsconfig.app.json
-      - ../frontend/tsconfig.json:/app/tsconfig.json
-      - ../frontend/tsconfig.node.json:/app/tsconfig.node.json
-      - ../frontend/vite.config.ts:/app/vite.config.ts
-      - ../frontend/eslint.config.js:/app/eslint.config.js
       - frontend_vite_cache:/app/node_modules/.vite
     # Dev-tier readiness probe: wget ships with the node:24-alpine base image via
     # busybox (same pattern as the nginx healthcheck in the base file). Vite
