@@ -1,0 +1,150 @@
+id: '495'
+title: "Bound Vite watch polling and idle CPU of the frontend development container"
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: MAINT-03
+objective: OBJ-031
+executor: implementor
+depends_on: []
+source_reference: .ai/plans/110-frontend-dev-container-idle-cpu.md
+source_section: "Single execution unit and task 495"
+source_findings: []
+description: >-
+  Implement the approved solution (1)-(5) for the frontend development container's idle CPU:
+  set `server.watch.interval` and `server.watch.binaryInterval` to 1000 ms in
+  `frontend/vite.config.ts`; audit the watched surface and add `server.watch.ignored` entries for
+  artifacts whose changes can never require a dev-server reaction, including `**/coverage/**`,
+  without excluding configuration files or resources Vite needs; exclude coverage from
+  `.dockerignore`; remove the unused `WATCHPACK_POLLING` variable; and eliminate the env
+  duplication between `docker/Dockerfile.frontend.dev` and `docker/docker-compose.override.yml`
+  so polling policy has one source. Planned single source: the `services.frontend.environment`
+  block of `docker/docker-compose.override.yml` carries the `CHOKIDAR_USEPOLLING` enable switch
+  and the Dockerfile carries no polling `ENV`; a different single source is acceptable only when
+  this task records why and still leaves exactly one declaration. Keep the `server` host, port
+  and `/api` proxy, `optimizeDeps`, `build` and `test` configurations intact; keep the pinned base
+  digest, stage ordering, npm cache mount, port exposure and dev command; keep the Compose mounts,
+  port binding, log options, cache volume and healthcheck unchanged. Update the tests that pin the
+  replaced env lines and the `.dockerignore` hygiene contract, and update the owning documentation.
+  Before and after the change, measure idle CPU over 120 seconds with one recorded method (not a
+  single `docker stats` snapshot) targeting mean < 5 % and P95 < 10 %, verify HMR on an
+  existing-file edit at <= 1.5 s in at least 95 % of checks plus creation, deletion and rename, and
+  verify several isolated worktrees in parallel with the frontend load summed across worktrees.
+  Re-verify the installed Vite/Chokidar behaviour and measure the actual watched file counts at the
+  tested revision; the approver's external Vite 8.0.10 / Chokidar 3.6.0 findings are not repository
+  evidence. Add zero dependencies. If the targets cannot be met, record the measurement with its
+  owner and re-entry; do not enable Docker Compose Watch and do not add a task for it in this run.
+changes:
+  - action: modify_code
+    description: >-
+      In `frontend/vite.config.ts` `defineConfig` `server`, add a `watch` contract setting
+      `interval` and `binaryInterval` to 1000 and `ignored` for non-reactive artifacts including
+      `**/coverage/**`; leave `host`, `port`, the `/api` proxy, `optimizeDeps`, `build` and `test`
+      untouched.
+  - action: modify_config
+    description: >-
+      In `docker/docker-compose.override.yml` `services.frontend.environment`, keep the single
+      authoritative `CHOKIDAR_USEPOLLING` switch and remove `WATCHPACK_POLLING`; keep mounts, port
+      binding, log options, cache volume and healthcheck unchanged.
+  - action: modify_config
+    description: >-
+      In `docker/Dockerfile.frontend.dev`, remove the duplicated polling `ENV` lines
+      (`CHOKIDAR_USEPOLLING` and `WATCHPACK_POLLING`) so the polling policy has one source; keep
+      the pinned base digest, stage ordering, npm cache mount, port exposure and dev command.
+  - action: modify_config
+    description: >-
+      In `.dockerignore`, exclude frontend coverage (for example `frontend/coverage/`) without
+      changing the required lockfile or Compose protections.
+  - action: modify_tests
+    description: >-
+      Update `tests/test_docker_build_efficiency.py`
+      `TestFrontendDependencyCaching::test_frontend_dev_image_contract_and_cache_mount` from the
+      duplicated `ENV` assertions to the single-source/no-`WATCHPACK_POLLING` contract and assert
+      the coverage exclusion; keep the `TestDockerignoreContextHygiene` lockfile and Compose
+      protections. Update any structural assertion in `tests/test_config.py` or
+      `.ai/tools/verify_deployment_config.py` the edited Compose/Dockerfile files invalidate, and
+      add focused regression proof only where existing coverage does not read the new contract.
+  - action: modify_docs
+    description: >-
+      Update `docs/11-guides/docker.md` `## Development Workflow` -> `### Hot Reload` frontend
+      paragraph and the `frontend dev image` description with the single polling source, the
+      1000 ms Vite watch interval and the watched-surface exclusions. In
+      `.ai/tools/generate_config_catalog.py` remove `WATCHPACK_POLLING` from the owned exclusion
+      text, keep `CHOKIDAR_USEPOLLING` only if it remains a live variable, and regenerate the
+      generated block of `docs/99-reference/configuration-reference.md` through the generator,
+      never by hand. Record the assessment decision on the historical `docs/SPEC.md` row 3.11 and
+      leave the row untouched when it is historical.
+files:
+  - path: frontend/vite.config.ts
+    targets:
+      - type: configuration_key
+        name: "server.watch"
+  - path: docker/Dockerfile.frontend.dev
+    targets:
+      - type: contract
+        name: "dev image build and runtime environment contract"
+  - path: docker/docker-compose.override.yml
+    targets:
+      - type: configuration_key
+        name: "services.frontend.environment"
+  - path: .dockerignore
+    targets:
+      - type: configuration
+        name: "frontend artifact exclusion list"
+  - path: tests/test_docker_build_efficiency.py
+    targets:
+      - type: contract
+        name: "TestFrontendDependencyCaching.test_frontend_dev_image_contract_and_cache_mount"
+      - type: contract
+        name: "TestDockerignoreContextHygiene"
+  - path: tests/test_config.py
+    targets:
+      - type: contract
+        name: "deployment configuration structural contracts"
+  - path: .ai/tools/verify_deployment_config.py
+    targets:
+      - type: contract
+        name: "deployment configuration verification"
+  - path: docs/11-guides/docker.md
+    targets:
+      - type: contract
+        name: "Development Workflow / Hot Reload frontend guidance"
+  - path: docs/99-reference/configuration-reference.md
+    targets:
+      - type: contract
+        name: "generated configuration reference exclusion block"
+  - path: .ai/tools/generate_config_catalog.py
+    targets:
+      - type: contract
+        name: "configuration catalog exclusion text"
+acceptance_criteria:
+  - "C1: Before and after the change, measured at one pinned revision over 120 seconds with the same recorded method and raw samples, the frontend development container's idle CPU satisfies mean < 5 % and P95 < 10 %; the evidence records method, sample count, mean and P95, and is not a single `docker stats` snapshot."
+  - "C2: HMR on an existing-file edit is verified at <= 1.5 s in at least 95 % of checks, and creation, deletion and rename events are verified; several isolated worktrees run in parallel correctly with the frontend container load measured and summed across worktrees."
+  - "C3: `frontend/vite.config.ts` `server.watch.interval` and `server.watch.binaryInterval` are 1000 ms, `WATCHPACK_POLLING` is removed from `docker/Dockerfile.frontend.dev` and `docker/docker-compose.override.yml`, `CHOKIDAR_USEPOLLING` is declared in exactly one of those two files (or another recorded single source), and no dependency is added."
+  - "C4: The measured watched-surface audit records watched roots and file counts before and after, `server.watch.ignored` excludes artifacts whose changes can never require a dev-server reaction including `**/coverage/**` while configuration files and resources Vite needs stay watched, `.dockerignore` excludes coverage from the build context while keeping the required lockfile and Compose protections, and the configuration reference, catalog and generator text stay in sync."
+  - "C5: Tests and the owning documentation are updated and repository checks pass at a pinned revision, with no change to environment lifecycle, `Makefile.ps1`, Worktrunk, CORS/proxy/healthcheck behaviour, frontend application code, vitest or build behaviour, dependency manifests, container CPU limits or host-side Vite; the historical `docs/SPEC.md` row 3.11 assessment decision is recorded."
+acceptance_evidence:
+  - "Before and after 120-second idle CPU transcripts with raw measurement data: method, sample count, mean and P95 at the recording revision, from the running frontend development container."
+  - "HMR timing table for existing-file edit, creation, deletion and rename at the tested revision, with the pass fraction against <= 1.5 s in at least 95 % of checks."
+  - "Parallel isolated-worktree procedure and summed frontend container load across the worktrees at the tested revision."
+  - "Watched-surface audit: watched roots and watched-file counts before/after, the `server.watch.ignored` entries, confirmation that configuration files and Vite-required resources are still watched, and the installed Vite/Chokidar behaviour re-verified at the tested revision."
+  - "Command transcript and exit codes for the selected tests, `config-check --offline` regeneration check and the aggregate `check` gate, plus the documentation diff and the recorded `docs/SPEC.md` row 3.11 assessment decision."
+  - "Unrun or blocked items are reported with their owner and re-entry condition, never reported as passed."
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/test_docker_build_efficiency.py tests/test_config.py"
+  - ".\\Makefile.ps1 config-check --offline"
+  - ".\\Makefile.ps1 check"
+out_of_scope:
+  - "Environment lifecycle changes, `Makefile.ps1`, Worktrunk, CORS/proxy/healthcheck behaviour, frontend application code under `frontend/src`, vitest or build behaviour, and dependency manifests: zero new dependencies."
+  - "Frontend container CPU limit, running Vite on the host, and Docker Compose Watch configuration or a task for it: the first two are rejected and Compose Watch is a reserved fallback only if the targets are not met."
+  - "Editing the historical `docs/SPEC.md` row 3.11 text, or hand-editing the generated block of `docs/99-reference/configuration-reference.md` instead of regenerating it through `.ai/tools/generate_config_catalog.py`."
+  - "Unrelated open tasks and milestones, including `MAINT-02`/`OBJ-026` development-lifecycle work."
+documentation_impact:
+  affected:
+    - path: docs/11-guides/docker.md
+      action: "Update the Hot Reload frontend guidance and frontend dev image description with the single polling source, 1000 ms watch interval and watched-surface exclusions."
+    - path: docs/99-reference/configuration-reference.md
+      action: "Regenerate the generated block through the generator after the owned exclusion text removes WATCHPACK_POLLING."
+    - path: .ai/tools/generate_config_catalog.py
+      action: "Update the owned exclusion text; remove WATCHPACK_POLLING and keep CHOKIDAR_USEPOLLING only if it remains a live variable."

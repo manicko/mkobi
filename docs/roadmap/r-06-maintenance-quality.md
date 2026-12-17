@@ -105,6 +105,16 @@ records the gate-completion carve-out, and both are linked rather than restated.
 - [The generated roadmap](../ROADMAP.md) - the milestone hierarchy, open tasks and dependency graph.
 - [Worktree development](../11-guides/worktree-development.md), [Docker guide](../11-guides/docker.md) and [Import capacity and container resources](../11-guides/docker-capacity.md) - the operational guidance and declarative configuration contract the work updates.
 
+## MAINT-03
+
+`MAINT-03` is the frontend development container idle-CPU milestone on the `MAINT` track: the Vite polling watcher burns idle CPU through Docker Desktop's Windows FUSE mount, and the milestone bounds the watched surface, the poll interval and the measurement that proves the bound. This section is navigation only; milestone state, owner, review date, acceptance conditions, objective criteria and execution order are read at their sources:
+
+- [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) - the `MAINT-03` row: identity, state, owner, review date, plan and acceptance claims.
+- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) - objective `OBJ-031`, its scope, criteria and maintenance justification.
+- [Plan 110 - Frontend development container idle CPU and Vite watch bounds](../../.ai/plans/110-frontend-dev-container-idle-cpu.md) - the approved requirement, evidence, constraints, measurement design and acceptance mapping.
+- [The generated roadmap](../ROADMAP.md) - the milestone hierarchy, open tasks and dependency graph.
+- [Docker guide](../11-guides/docker.md) - the hot-reload and dev-image operational guidance the work updates.
+
 ## Navigation
 
 - [Roadmap entry point](../ROADMAP.md) - the generated view for every current milestone.
