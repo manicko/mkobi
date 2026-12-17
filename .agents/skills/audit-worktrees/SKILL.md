@@ -33,7 +33,7 @@ its sessions: the Git branch, the worktree registration and directory, native
 OpenCode agent sessions, Docker resources (containers, networks, volumes, images
 and the shared build-cache disposition) and temporary artifacts (including
 `.ai/tmp` and project-declared ephemeral paths). Persistent application data and
-Qdrant remain protected and excluded from every target.
+unmanaged persistent volumes remain protected and excluded from every target.
 
 This skill owns orchestration, safety boundaries, evidence judgement and report
 presentation. It consumes the single read-only inventory/classification
@@ -92,8 +92,9 @@ clean, merge, rebase, cherry-pick, create backup refs, or change Git
 configuration. Do not modify source code, run experimental code, start new
 worktrees, or run `docker` removal/prune commands. Do not delete OpenCode
 sessions or temporary artifacts. Do not build, bootstrap or recreate Docker
-BuildKit builders. Do not modify Compose projects or persistent data. Qdrant is
-not investigated, listed as a target, measured against budgets or deleted.
+BuildKit builders. Do not modify Compose projects or persistent data. Unmanaged
+persistent data is not investigated, listed as a target, measured against
+budgets or deleted.
 
 Use `GIT_OPTIONAL_LOCKS=0` or `git --no-optional-locks` for status checks to avoid
 optional index writes. Do not expose secret values from local files. All cleanup
@@ -322,8 +323,8 @@ Use the mechanism's per-environment Docker facts and apply the same conservatism
   third-party, legacy-protected or policy-protected images), the BuildKit builder
   container/state and protected persistent volumes are `KEEP_ACTIVE`; unowned,
   label-ambiguous, in-use or multi-environment resources are
-  `RETAIN_FOR_PHASE_2`. Qdrant is excluded before classification and is never an
-  audit target.
+  `RETAIN_FOR_PHASE_2`. Unmanaged persistent data is excluded before
+  classification and is never an audit target.
 - Ownership comes from native Compose project/service labels, `working_dir`
   where it exists and the declarative ownership declarations. Containers, images
   and networks without `working_dir` require project/owner pre-flight; never infer
@@ -338,10 +339,13 @@ Use the mechanism's per-environment Docker facts and apply the same conservatism
   supplemental read-only `docker buildx du` / `docker buildx inspect` and must
   record any unrun observation as a coverage gap. Never recommend a manual
   global or builder prune.
-- Volumes are protected unless explicitly classified disposable by policy.
-  Persistent application data volumes and paths (`backups/`, `data/tmp_uploads/`)
-  stay protected; the label-guarded acceptance staging volume is not removed by
-  an audit.
+- Volume disposition is declarative and scope-aware: primary/default scope keeps
+  protected persistent volumes and unclassified volumes protected, while an
+  isolated linked or derived checkout's declared project-owned volumes
+  (PostgreSQL, Redis, app data, caches and staging) are environment-owned
+  disposable resources for terminal cleanup after project-label verification.
+  Foreign, unlabelled and unmanaged persistent volumes stay protected in every
+  scope; the label-guarded acceptance staging volume is not removed by an audit.
 - Agent sessions are classified from native state and ownership evidence.
   Busy/suspended sessions keep the environment active; missing directories and
   old session age are not inactivity proof. Only an explicit whole-environment
@@ -424,7 +428,10 @@ success and a second run is safe). It refuses a busy or suspended active session
 and verifies complete removal of the whole environment across its
 environment-owned surfaces — branch, worktree registration and directory,
 session ownership evidence, Docker containers/networks/volumes/images for the
-environment's declared projects and temporary artifacts. The result reports its
+environment's declared projects (including all declared project-owned volumes of
+a confirmed orphaned isolated environment after project-label verification, while
+foreign, unlabelled and unmanaged persistent volumes stay protected) and
+temporary artifacts. The result reports its
 `Completeness` with `Scope: environment-owned-surfaces`, the checked surface list,
 `SharedBuildCacheRetained: true` and `SharedBuildCacheDisposition:
 native-gc-managed-retained`, plus the shared cache `BuildCache` disposition
@@ -447,7 +454,7 @@ Compose project label and no referencing container; it skips absent entries as
 already-clean success, performs exact `docker image rm <tag>` / `docker network rm
 <name>` without force, verifies absence and makes a second run mutation-free.
 Base/third-party images, the BuildKit builder state, persistent data, `backups/`,
-active-session environments and Qdrant are never candidates.
+active-session environments and unmanaged persistent data are never candidates.
 
 ## 7. Deliver one consolidated report
 
@@ -491,9 +498,8 @@ Report per environment the resource classes, ownership facts, volume
 disposition, shared build-cache disposition (native-GC-managed/retained; observed
 usage only if separately queried read-only, otherwise mark unobserved) and
 temporary-artifact entries with protected/candidate status and reasons. Do not
-list Qdrant or protected secret
-contents, and never propose an item outside the declarative ownership/allowlist
-policy as confirmed.
+list unmanaged persistent volumes or protected secret contents, and never
+propose an item outside the declarative ownership/allowlist policy as confirmed.
 
 ### Agent sessions
 
@@ -525,8 +531,8 @@ worktree, agent session, Docker resources and temporary artifacts, including
 `.ai/tmp` and declared ephemeral paths), relative staleness is assessed for every
 branch and worktree item (or explicitly marked unknown), every cleanup
 recommendation is evidence-backed and independently validated, protected
-completion evidence/persistent data/Qdrant are retained, and ambiguous work is
-retained for Phase 2. The final result is a concise recommendation report, not a
+completion evidence, persistent data and unmanaged persistent volumes are
+retained, and ambiguous work is retained for Phase 2. The final result is a concise recommendation report, not a
 cleanup execution or a full repository archaeology exercise.
 
 ## Planning handoff

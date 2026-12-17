@@ -42,10 +42,13 @@ integration evidence (`refs/mkobi/integrated/<sanitized-branch>` and
 `fullclean` run; it cleans only this checkout's dev, test and acceptance
 projects through the declarative scoped plan (`docker compose down --rmi local --remove-orphans`
 with the declared profiles, never `-v`, never `--rmi all`, plus the explicit
-owned-tag fallback and only declaratively disposable volumes).
-Declared protected persistent volumes and Qdrant are preserved, no per-finish
-build-cache or daemon-global prune runs, and the finish report must state when
-any project remains or fails. Resume-only cleanup after recorded success is
+owned-tag fallback and project-owned volumes according to the declared scope
+disposition: an isolated checkout's declared project volumes — PostgreSQL, Redis,
+app data, caches and staging — are removed after project-label verification).
+Primary-checkout protected persistent volumes and foreign, unlabelled and
+unclassified volumes are preserved; unmanaged persistent data is never targeted.
+No per-finish build-cache or daemon-global prune runs, and the finish report must
+state when any project remains or fails. Resume-only cleanup after recorded success is
 `pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 fullclean --yes --worktree-only`;
 explicit task cancellation/abandonment uses the same command with
 `--allow-unmerged`. Both are explicit entry paths that never re-run or bypass
@@ -137,8 +140,10 @@ protected persistent-data path; it protects reuse and
 active environments and is idempotent. It verifies removal across the
 environment-owned surfaces (branch, worktree registration and directory, session
 ownership evidence, Docker containers/networks/volumes/images for the
-environment's declared projects and temporary artifacts) and reports incomplete
-cleanup non-zero, never as success. The shared BuildKit build cache is reported
+environment's declared projects — including all declared project-owned volumes
+of a confirmed orphaned isolated environment after project-label verification,
+while foreign, unlabelled and unmanaged persistent volumes are preserved — and
+temporary artifacts) and reports incomplete cleanup non-zero, never as success. The shared BuildKit build cache is reported
 with `Disposition: native-gc-managed-retained`, `Ownership: shared`,
 `Retained: true`, `Removed: false` and cleanup `Completeness` `Scope:
 environment-owned-surfaces`; cleanup neither removes it nor treats its retention

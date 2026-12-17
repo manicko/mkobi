@@ -44,14 +44,14 @@ description: >-
   reference or check/test surface that enumerates skills or links, and assess how its read-only
   safety boundaries, tech-lead orchestration, independent validator check for destructive
   recommendations, confidence threshold and Phase 2 retention extend to Docker resources and
-  temporary artifacts. Qdrant storage is out of scope and must not be investigated or deleted;
+  temporary artifacts. Unmanaged persistent storage is out of scope and must not be investigated or deleted;
   persistent application data must be preserved generally. Do not run a global prune on every finish
   and do not perform destructive cleanup during research.
 acceptance_criteria:
   - Record a reproducible per-owner baseline at the pinned revision covering all 178 images (66.64 GB, 51.71 GB reclaimable), 1082 build cache records (78 GB, 56.63 GB shared), the WSL2 VHD exceeding 160 GB, worktree-specific image groups, volumes and persistence classification, with commands and raw outputs.
   - Identify the actual BuildKit builders and drivers in use, the native GC/configuration mechanism and configurable budgets per driver, and record a feasibility verdict for `docker compose down --rmi local` and safe explicit removal of tagged owned images, including the build-only `tools`, `frontend`, `test-migrate` and `test-app` services.
   - Inventory existing owner labels, working_dir checks, worktree/session mechanisms, integration evidence, locks and races relevant to deletion; state with evidence whether a new lease, heartbeat or state registry is necessary, and reject a new primitive when native mechanisms suffice.
-  - Inventory previously accumulated resources lacking owner labels with a safe, allowlisted, idempotent cleanup route; confirm no persistent application data or Qdrant is targeted and no per-finish global prune is required.
+  - Inventory previously accumulated resources lacking owner labels with a safe, allowlisted, idempotent cleanup route; confirm no persistent application data or unmanaged persistent data is targeted and no per-finish global prune is required.
   - Measure unique-layer growth and cache reuse for the current builds at the pinned inputs; attribute the dominant layer-growth causes and compare Dockerfile/dependency/shared-image reuse options with isolation and reproducibility constraints.
   - Record Docker VM and physical Windows disk free-space observations, pressure risks and the separate host-level VHDX maintenance boundary.
   - Record a unified per-environment inventory across branches, worktrees, agent sessions, Docker resources and temporary artifacts (including `.ai/tmp` and project-declared ephemeral paths), grouped by owner/worktree/session, with native facts and orphan classification; baseline `.agents/skills/audit-git-stale/SKILL.md`, its live references (including `.agents/skills/plan-tasks/SKILL.md`) and skill-link/check surfaces, and identify the classification/safety extensions for `audit-worktrees` and whole-environment cleanup completeness.
@@ -65,7 +65,7 @@ tests_to_run:
   - .\Makefile.ps1 test-select tests/test_makefile_worktree_finish_gate.py tests/test_makefile_cleanup_isolation.py tests/test_makefile_worktree_isolation.py tests/test_makefile_worktree_provisioning.py tests/test_planning_docs.py
   - .\Makefile.ps1 check
 out_of_scope:
-  - Destructive cleanup, image or volume deletion, global prune, Qdrant investigation or deletion, product code, database schema and unrelated documentation.
+  - Destructive cleanup, image or volume deletion, global prune, unmanaged persistent data investigation or deletion, product code, database schema and unrelated documentation.
   - Transforming the skill, recording final architecture decisions or implementing the lifecycle mechanism; tasks 485, 481 and 482 own those.
 documentation_impact:
   no_impact_reason: Research evidence is recorded under .ai/research/ and in the task closure; tasks 481 and 485 own the decision-register rulings and normative documentation.
@@ -182,7 +182,7 @@ residual_items:
   - id: "DR-04"
     disposition: "new task"
     owner: "implementor"
-    detail: "Carried by task 482 (with 481 ruling). One safe idempotent allowlisted legacy cleanup for the inventoried unlabeled built resources: exact images `mkobi-frontend:node24-q`, `mkobi-frontend-dev:node24-q`, `mkobi/codex-gate:6728938`, `mkobi/nginx:plotly4-q`, `mkobi/nginx:node24-q` (4.44 GB nominal) and unlabeled zero-container networks `mkobi-b07-d28dc1a3_default`, `mkobi-b07-d28dc1a3-parity_default`; preflight label/owner/in-use checks, skip absent, no force, no global prune; protect base images, builder state, persistent volumes, backups, and Qdrant. Evidence: report §7."
+    detail: "Carried by task 482 (with 481 ruling). One safe idempotent allowlisted legacy cleanup for the inventoried unlabeled built resources: exact images `mkobi-frontend:node24-q`, `mkobi-frontend-dev:node24-q`, `mkobi/codex-gate:6728938`, `mkobi/nginx:plotly4-q`, `mkobi/nginx:node24-q` (4.44 GB nominal) and unlabeled zero-container networks `mkobi-b07-d28dc1a3_default`, `mkobi-b07-d28dc1a3-parity_default`; preflight label/owner/in-use checks, skip absent, no force, no global prune; protect base images, builder state, persistent volumes, backups, and unmanaged persistent data. Evidence: report §7."
   - id: "DR-05"
     disposition: "new task"
     owner: "implementor"
@@ -194,11 +194,11 @@ residual_items:
   - id: "DR-07"
     disposition: "new task"
     owner: "docs-specialist"
-    detail: "Carried by task 485 (after 480/481/482/483). Document resulting architecture, declarative config contract, native Compose/BuildKit/Worktrunk/OpenCode boundary, completion-vs-cleanup separation, persistent-data/Qdrant protection, disk-pressure/VHDX boundary and unified lifecycle as mandatory engineering rule across worktree/Docker/capacity guides, development-process rule and command references. Evidence: report §3–§9."
+    detail: "Carried by task 485 (after 480/481/482/483). Document resulting architecture, declarative config contract, native Compose/BuildKit/Worktrunk/OpenCode boundary, completion-vs-cleanup separation, persistent and unmanaged persistent data protection, disk-pressure/VHDX boundary and unified lifecycle as mandatory engineering rule across worktree/Docker/capacity guides, development-process rule and command references. Evidence: report §3–§9."
   - id: "DR-08"
     disposition: "new task"
     owner: "independent-validator"
-    detail: "Carried by task 484 (after 480/481/482/483/485). Independent pinned verification must measure bounded storage growth/retained cache efficiency across repeated worktree sessions, legacy cleanup idempotency, failed/cancelled/interruption finish semantics, concurrent-session protection, persistent-data/Qdrant preservation, VM+host disk-pressure checks, absence of per-finish global prune, unified five-surface read-only audit, whole-environment cleanup completeness with non-zero incomplete outcomes, and transformed skill/link/check updates; reproducible shipped tests and pinned report required. Evidence: report §9–§11 and parent AC7/AC9/AC10/AC11."
+    detail: "Carried by task 484 (after 480/481/482/483/485). Independent pinned verification must measure bounded storage growth/retained cache efficiency across repeated worktree sessions, legacy cleanup idempotency, failed/cancelled/interruption finish semantics, concurrent-session protection, persistent and unmanaged persistent data preservation, VM+host disk-pressure checks, absence of per-finish global prune, unified five-surface read-only audit, whole-environment cleanup completeness with non-zero incomplete outcomes, and transformed skill/link/check updates; reproducible shipped tests and pinned report required. Evidence: report §9–§11 and parent AC7/AC9/AC10/AC11."
   - id: "DR-09"
     disposition: "new task"
     owner: "implementor"
@@ -206,7 +206,7 @@ residual_items:
   - id: "DR-10"
     disposition: "new task"
     owner: "implementor"
-    detail: "Carried by task 482. Implement explicit operator-authorised whole-environment batch cleanup with preflight/confirmation, active-session and persistent-data/Qdrant protection, idempotency and completeness verification across branch, worktree registration/directory, session ownership evidence, Docker containers/networks/volumes/images/build cache and temporary artifacts; incomplete cleanup reports non-zero and never claims success after leaving a surface behind; reuse native Worktrunk/OpenCode/Git/Compose facts; no new lease/heartbeat/registry. Evidence: report §5 and §9."
+    detail: "Carried by task 482. Implement explicit operator-authorised whole-environment batch cleanup with preflight/confirmation, active-session and persistent and unmanaged persistent data protection, idempotency and completeness verification across branch, worktree registration/directory, session ownership evidence, Docker containers/networks/volumes/images/build cache and temporary artifacts; incomplete cleanup reports non-zero and never claims success after leaving a surface behind; reuse native Worktrunk/OpenCode/Git/Compose facts; no new lease/heartbeat/registry. Evidence: report §5 and §9."
   - id: "DR-11"
     disposition: "new task"
     owner: "docs-specialist"
@@ -240,7 +240,7 @@ closure:
   revision: c237c2b0025794e19b4a829c29d50108f65c7ed8
   evidence:
     - "Durable research report `.ai/research/480-docker-resource-lifecycle.md` is a byte-identical copy of `.ai/tmp/477/report.md` (SHA-256 6d53c9a17830b370a13ab5344a51dd902f8e2eb2d96b192b49fec98acbd1f2c6); verdict go-with-changes with residual_items DR-01 through DR-12 each disposed as new task naming its delivering task id and evidence."
-    - "Pinned baseline and research evidence at revision c237c2b0025794e19b4a829c29d50108f65c7ed8: report sections 1-12 and raw read-only probes under `.ai/tmp/477/` (docker-system-df-final.txt, docker-system-df-v.txt, docker-images.jsonl, docker-image-inventory.json, docker-containers.jsonl, docker-volumes.jsonl, docker-networks.jsonl, docker-buildx-ls.txt, buildx-inspect-default.txt, buildx-inspect-desktop-linux.txt, buildx-du-verbose-desktop-linux.txt, compose-config-images-*.txt, layer-analysis.txt, history-*.txt, opencode-session-summary.txt, environment-ephemeral-inventory.json, host-disks-final.txt, vhdx-probe-final.txt, docker-vm-df-final.txt). Live per-owner baseline recorded as 205 images / 75.9 GB (59.58 GB reclaimable), 21 build-cache records / 1.137 GB, and docker_data.vhdx 159,784,108,032 B, with historical plan-108 counts reconciled as not Git-reproducible. No destructive Docker operation, prune, image/volume deletion or Qdrant probe was performed."
+    - "Pinned baseline and research evidence at revision c237c2b0025794e19b4a829c29d50108f65c7ed8: report sections 1-12 and raw read-only probes under `.ai/tmp/477/` (docker-system-df-final.txt, docker-system-df-v.txt, docker-images.jsonl, docker-image-inventory.json, docker-containers.jsonl, docker-volumes.jsonl, docker-networks.jsonl, docker-buildx-ls.txt, buildx-inspect-default.txt, buildx-inspect-desktop-linux.txt, buildx-du-verbose-desktop-linux.txt, compose-config-images-*.txt, layer-analysis.txt, history-*.txt, opencode-session-summary.txt, environment-ephemeral-inventory.json, host-disks-final.txt, vhdx-probe-final.txt, docker-vm-df-final.txt). Live per-owner baseline recorded as 205 images / 75.9 GB (59.58 GB reclaimable), 21 build-cache records / 1.137 GB, and docker_data.vhdx 159,784,108,032 B, with historical plan-108 counts reconciled as not Git-reproducible. No destructive Docker operation, prune, image/volume deletion or unmanaged persistent data probe was performed."
     - "Regression set `.venv\\Scripts\\python.exe -m pytest -q --no-cov tests/test_makefile_worktree_finish_gate.py tests/test_makefile_cleanup_isolation.py tests/test_makefile_worktree_isolation.py tests/test_makefile_worktree_provisioning.py tests/test_planning_docs.py` at c237c2b0025794e19b4a829c29d50108f65c7ed8: 106 passed in 196.97s, exit 0 (log `.ai/tmp/477/pytest-477-regression.txt`)."
     - "`.venv\\Scripts\\python.exe .ai/tools/roadmap.py check` at c237c2b0025794e19b4a829c29d50108f65c7ed8: 0 fail, 52 warn, exit 0 (log `.ai/tmp/477/roadmap-check.txt`)."
     - "`.\\Makefile.ps1 test-select` was not run (it provisions/mutates a Docker test stack under the read-only research scope; the .venv regression equivalent was run instead) and `.\\Makefile.ps1 check` was not run (host/frontend Docker builds and migration checks outside the read-only research window); neither unrun check is reported as passed."

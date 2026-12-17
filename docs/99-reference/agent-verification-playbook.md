@@ -1104,7 +1104,7 @@ docker volume  ls --filter name=mkobi-088 --format '{{.Name}}'    # prints nothi
 
 `mkobi-088-candidate` is the 088 disposable project name, and the `mkobi-088-`
 prefix is required; the driver refuses to touch `mkobi`, `mkobi-test`,
-`mkobi-test-tqpilot-*`, `mko-bazuna-*` or `qdrant`.
+`mkobi-test-tqpilot-*`, `mko-bazuna-*` or a foreign service.
 
 **Scope.** This is release-adjacent evidence for the same-dashboard rollback
 milestone, not release approval: the data is synthetic, it closes no gate, and it

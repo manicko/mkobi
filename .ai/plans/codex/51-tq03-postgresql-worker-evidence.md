@@ -119,13 +119,13 @@ Restoration after teardown (§9):
 docker compose -p mkobi start db redis app rq-worker frontend
 ```
 
-Foreign projects were **not** touched: `code_base` and `qdrant` ran throughout.
+Foreign projects were **not** touched: `code_base` and a foreign service ran throughout.
 
 ### 3.3 State during the measurement window
 
 | Observation | Value |
 |---|---|
-| Running containers | `qdrant` only (1–2% CPU), plus `code_base` |
+| Running containers | a foreign service only (1–2% CPU), plus `code_base` |
 | Host load (12×3 s) | avg **7.9%**, max **17%**, min **3%** |
 | Per-sample load (`load_before` → `load_after`) | recorded in every `*.meta.json`; range 1–13% throughout |
 
@@ -307,7 +307,7 @@ no `rq:*` keys, `DBSIZE 0`. Full before/after capture in
 | Stop isolated stack | `docker compose -p mkobi-test-tq111 -f docker/docker-compose.test.yml -f <scratch>/reuse-image.yml down -v` (with `TEST_DB_HOST_PORT=25434`, `TEST_REDIS_HOST_PORT=26381`, `TEST_APP_HOST_PORT=28001`) | containers, network, and both named volumes removed |
 | Leftover check | `docker ps -a --filter name=mkobi-test-tq111`, `docker network ls`, `docker volume ls`, `docker images --filter reference=mkobi-test-tq111*` | **no containers, no networks, no volumes, no images** |
 | Restore dev stack | `docker compose -p mkobi start db redis app rq-worker frontend` | all five services `Up (healthy)` again; `mkobi-migrate-1` re-ran and exited 0 |
-| Foreign projects | untouched throughout | `code_base`, `qdrant` still running |
+| Foreign projects | untouched throughout | `code_base` and a foreign service still running |
 
 The shared `mkobi-test` stack was not running when the window began and was not
 touched; the isolated stack used its own project name, ports, network, and volumes.

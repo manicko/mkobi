@@ -59,7 +59,7 @@ The general 082 seeder refused its obsolete one-CSV V1/V2 retained-contract assu
 
 **174 reopened:** blank creation also navigated to `/dashboard/e2fd7ab3-110d-4707-b77b-953f5e58b3c7`. The agreed contract preserves Admin completion for blank mode. The shared `onCreated(id)` routes both modes into an unconditional navigate. Correct that boundary and add a mode-specific regression; no requirement decision is missing. Narrow-width, multi-page/stale-search and composite recovery acceptance remain to finish after the correction; green component cases are not presented as those live results.
 
-The stopped owned project was retired with its exact compose file/project using `down -v --remove-orphans`. Subsequent project-label container, volume and network listings are empty. No user dev/test/Qdrant resources or real uploads were changed. Reviewed outcomes and dependency history remain here; accepted 170–173 are removed from the active roadmap graph.
+The stopped owned project was retired with its exact compose file/project using `down -v --remove-orphans`. Subsequent project-label container, volume and network listings are empty. No user dev/test/unmanaged persistent data resources or real uploads were changed. Reviewed outcomes and dependency history remain here; accepted 170–173 are removed from the active roadmap graph.
 
 ## Batch 62 acceptance at 4cfcd3cc
 

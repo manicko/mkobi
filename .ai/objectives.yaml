@@ -2381,7 +2381,7 @@ objectives:
   milestone: MAINT-02
   kind: maintenance
   maintenance_justification: Development-infrastructure maintenance; no product behaviour changes.
-  scope: The development working environment and its shared lifecycle across Git branches, worktrees, agent sessions, Docker Compose/BuildKit resources and temporary artifacts, including the unified read-only audit skill transformed from `audit-git-stale` to `audit-worktrees` and the explicit operator-authorised whole-environment batch cleanup. Common mechanisms live in reusable development-process infrastructure and MKOBI-specific resource declarations and retention policies in declarative configuration. It does not absorb product behaviour, application code under src/ or frontend/, database schema, unrelated docs, or Qdrant storage; Qdrant is not investigated or deleted and persistent application data is preserved.
+  scope: The development working environment and its shared lifecycle across Git branches, worktrees, agent sessions, Docker Compose/BuildKit resources and temporary artifacts, including the unified read-only audit skill transformed from `audit-git-stale` to `audit-worktrees` and the explicit operator-authorised whole-environment batch cleanup. Common mechanisms live in reusable development-process infrastructure and MKOBI-specific resource declarations and retention policies in declarative configuration. It does not absorb product behaviour, application code under src/ or frontend/, database schema, unrelated docs, or unmanaged persistent storage; unmanaged persistent data is not investigated or deleted and persistent application data is preserved.
   state: active
   criteria:
   - id: C1
@@ -2397,7 +2397,7 @@ objectives:
     mandatory: true
     requires_discovery: false
   - id: C4
-    statement: Owned per-worktree images, build cache and development stacks are removed through native Compose and BuildKit mechanisms with configurable budgets and explicit ownership; no global prune runs on every finish; legacy resources without owner labels are cleaned once by a safe idempotent procedure; persistent application data, including Qdrant, is preserved and Qdrant is not investigated or deleted.
+    statement: Owned per-worktree images, build cache and development stacks are removed through native Compose and BuildKit mechanisms with configurable budgets and explicit ownership; no global prune runs on every finish; legacy resources without owner labels are cleaned once by a safe idempotent procedure; persistent application data, including unmanaged persistent data, is preserved and unmanaged persistent data is not investigated or deleted.
     mandatory: true
     requires_discovery: false
   - id: C5

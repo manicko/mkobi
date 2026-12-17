@@ -14,7 +14,7 @@
 
 ## 1. Window proof (start and end)
 
-`docker ps` at both ends shows only the expected projects: the `code_base` project (its sole container is `qdrant`, label `com.docker.compose.project=code_base`), this worktree's `mkobi-neon-pixel-926ae853` (app, rq-worker, redis, db) and `mkobi-test-neon-pixel-926ae853` (test-db, test-redis). The only additional container is `buildx_buildkit_default` — an idle Docker build-cache builder (0.01 % CPU, ~10 MiB, no compose project, up 31 h); recorded, not a foreign workload.
+`docker ps` at both ends shows only the expected projects: the `code_base` project (its sole container is a foreign unmanaged service, label `com.docker.compose.project=code_base`), this worktree's `mkobi-neon-pixel-926ae853` (app, rq-worker, redis, db) and `mkobi-test-neon-pixel-926ae853` (test-db, test-redis). The only additional container is `buildx_buildkit_default` — an idle Docker build-cache builder (0.01 % CPU, ~10 MiB, no compose project, up 31 h); recorded, not a foreign workload.
 
 | | START `2026-12-12T17:03:46Z` | END `2026-12-12T18:10:42Z` |
 |---|---|---|

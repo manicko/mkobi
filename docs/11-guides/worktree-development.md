@@ -19,7 +19,7 @@ related:
 | Session location and terminal state | OpenCode. Move the session at a turn boundary and close terminals using the source directory before removal. |
 | Branch attachment and local environment | Native OpenCode. Desktop runs `git worktree add --detach <dir> <ref>`, so the checkout starts detached. The project startup command (`commands.start`) then runs `Makefile.ps1 worktree-init` in that worktree; it attaches a branch only when the checkout is detached, then provisions local `.env` and locked dependencies. |
 | Review, commit, pre-merge checks and integration | Git and Worktrunk CLI. `worktree-finish` runs the explicit stages `rebase` (`git-wt step rebase -- <target>`, no hooks, target unchanged) → `check` → full Python `test` on the rebased tip → `push` (`git-wt step push -- <target>`, fast-forward) → `evidence` → `fullclean`. It creates no merge commit or squash (the source branch's individual commits are preserved) and keeps the worktree. There are no `pre-start` or `pre-remove` hooks. A manual `git-wt merge --no-commit --no-squash --no-remove -- <target>` still runs the single `pre-merge` hook (`Makefile.ps1 check`). Use an explicit target and keep the worktree. |
-| Runtime cleanup | Operator, explicitly before removal; native Desktop removal runs no Makefile cleanup and no repository guard. Cleanup is env-independent and uses the declarative lifecycle engine (`.ai/tools/docker_resource_lifecycle.ps1` with `docker/resource-lifecycle.json`): `clean` removes containers and networks for the checkout's dev, test and acceptance projects through the scoped Compose down plan and keeps every volume (including the external acceptance staging volume); `fullclean --yes --worktree-only` checks ownership and integration and removes containers, networks, project-labeled images through `down --rmi local` plus the explicit owned-tag fallback, and only declaratively disposable volumes, while declared protected persistent volumes and the label-guarded external acceptance staging volume follow their own guards; it never passes `-v` or `--rmi all` and runs no global or build-cache prune. `worktree-purge` deletes the branch after removal. |
+| Runtime cleanup | Operator, explicitly before removal; native Desktop removal runs no Makefile cleanup and no repository guard. Cleanup is env-independent and uses the declarative lifecycle engine (`.ai/tools/docker_resource_lifecycle.ps1` with `docker/resource-lifecycle.json`): `clean` removes containers and networks for the checkout's dev, test and acceptance projects through the scoped Compose down plan and keeps every volume (including the external acceptance staging volume); `fullclean --yes --worktree-only` checks ownership and integration and removes containers, networks, project-labeled images through `down --rmi local` plus the explicit owned-tag fallback, and all declared project-owned volumes of an isolated checkout (PostgreSQL, Redis, app data, caches and staging) after project-label verification, while unclassified, foreign and unlabelled volumes are preserved and the label-guarded external acceptance staging volume follows its own guard; it never passes `-v` or `--rmi all` and runs no global or build-cache prune. Primary-checkout protected persistent volumes remain protected in primary/default scope. `worktree-purge` deletes the branch after removal. |
 
 ## OpenCode setup and routine workflow
 
@@ -207,11 +207,15 @@ Run from the worktree root or with an absolute script path:
 `worktree-finish` keeps its explicit stage names and exit codes and its cleanup
 stage is scoped to this checkout's projects: `docker compose down --rmi local
 --remove-orphans` with the declared profiles, the explicit owned-tag fallback,
-and only declaratively disposable volumes. It never passes `-v` or `--rmi all`,
-never runs a daemon-global or build-cache prune, and preserves declared protected
-persistent data and Qdrant. The generic engine is
-`.ai/tools/docker_resource_lifecycle.ps1`; MKOBI's declarations and defaults live
-in `docker/resource-lifecycle.json` (schema contract in [Docker Guide](docker.md#declarative-resource-lifecycle-configuration)).
+and project-owned volumes according to the declared scope disposition. For an
+isolated linked or derived checkout, terminal cleanup removes all declared
+project-owned volumes (PostgreSQL, Redis, app data, caches and staging) after
+project-label verification; primary/default scope keeps protected persistent
+volumes, and foreign, unlabelled and unclassified volumes are always preserved. It
+never passes `-v` or `--rmi all`, and never runs a daemon-global or build-cache
+prune. The generic engine is `.ai/tools/docker_resource_lifecycle.ps1`; MKOBI's
+declarations and defaults live in `docker/resource-lifecycle.json` (schema
+contract in [Docker Guide](docker.md#declarative-resource-lifecycle-configuration)).
 
 `init` never starts Docker. It is safe to re-run:
 
@@ -356,15 +360,20 @@ Cleanup across the three projects is env-independent:
   builder, third-party and declared protected images) are never touched.
 - Volume policy is declarative and is an intentional change from the previous
   `-v` behavior: `clean` never passes `-v` and never removes the external
-  acceptance staging volume; `fullclean` also omits `-v`, removes only volumes
-  declared disposable by `docker/resource-lifecycle.json` after verifying their
-  project label, and additionally removes the external acceptance staging volume
-  through its label-guarded helper when it exists. Protected patterns
-  (`*_postgres*_data`, `*postgres*`, `*_app_data`, `*_redis*_data`,
-  `buildx_buildkit_*_state`) and every unclassified volume are preserved by
-  default; the shipped disposable patterns are `*_vite_cache` and
-  `*_acceptance_live_staging`. Protected persistent volumes therefore survive
-  `fullclean` (ruling `DRL-1`), and Qdrant is excluded from every cleanup path. If
+  acceptance staging volume; `fullclean` also omits `-v`, removes project-owned
+  volumes only after verifying their `com.docker.compose.project` label, and
+  additionally removes the external acceptance staging volume through its
+  label-guarded helper when it exists. `docker/resource-lifecycle.json` declares
+  the disposition per scope in `persistent_data.scope_volume_dispositions`:
+  `primary` uses pattern classification (protected patterns `*_postgres*_data`,
+  `*postgres*`, `*_app_data`, `*_redis*_data`, `buildx_buildkit_*_state` and
+  unclassified volumes are preserved; disposable patterns are `*_vite_cache` and
+  `*_acceptance_live_staging`); `isolated` treats all declared project volume
+  patterns (both lists) as environment-owned disposable resources because each
+  isolated checkout's dev, test and acceptance projects and volumes are unique to
+  that worktree. Unclassified, foreign and unlabelled volumes remain protected in
+  both scopes, so primary-checkout persistent data stays protected by default
+  (ruling `DRL-1`, corrected for isolated scope by `DRL-14`). If
   the derived staging volume exists but its label is absent/different or
   inspection fails, it is preserved and the acceptance project is reported failed
   (non-zero) with a refusal naming the volume and label. A foreign volume is never
@@ -405,9 +414,12 @@ without touching Docker, and it rejects the primary checkout before that query.
 It checks all three project owners before taking any stack down. `clean` removes
 containers and networks and keeps every volume (including the external staging
 volume); `fullclean` removes scoped containers, networks, project-labeled images
-and only declaratively disposable volumes, preserves protected persistent
-volumes, and removes the external acceptance staging volume under its label
-guard. `--check` behavior and its output are unchanged.
+and all declared project-owned volumes for this isolated checkout (PostgreSQL,
+Redis, app data, caches and staging) after project-label verification, preserves
+foreign, unlabelled and unclassified volumes, and removes the external acceptance
+staging volume under its label guard. Primary-checkout protected persistent
+volumes remain protected by default. `--check` behavior and its output are
+unchanged.
 
 The same command also refuses a clean but unmerged or dirty linked worktree
 before any Docker query. It proceeds only when the source tip is an ancestor of
@@ -427,8 +439,8 @@ environment-owned); and temporary artifacts including `.ai/tmp` and declared
 ephemeral paths (`.venv`, `frontend/node_modules`, `frontend/dist` as declared
 rebuildable paths, with `.env`, `.opencode/plugins/worktrunk.ts`,
 `docker/secrets`, `backups/`, `data/tmp_uploads/` and the protected evidence
-patterns kept protected). Persistent data and Qdrant remain protected and
-excluded. The mechanism consumes native Git, Worktrunk, OpenCode, Docker and
+patterns kept protected). Unmanaged persistent data and foreign or unlabelled
+volumes remain protected and excluded. The mechanism consumes native Git, Worktrunk, OpenCode, Docker and
 filesystem facts and adds no custom session tracker, heartbeats, lease or second
 environment registry; native OpenCode `busy` and `suspended` states (both active;
 `idle` inactive) plus Docker running state determine active-session protection,
@@ -469,8 +481,13 @@ persistent-data path, protects reuse/active environments and persistent data, an
 is idempotent (absent resources are success). It verifies complete removal of the
 whole environment across its environment-owned surfaces — branch, worktree
 registration and directory, session ownership evidence, Docker
-containers/networks/volumes/images for the environment's declared projects and
-temporary artifacts — using the native Git/Worktrunk/OpenCode/Compose mechanisms.
+containers/networks/volumes/images for the environment's declared projects,
+including all declared project-owned persistent volumes of the confirmed orphaned
+isolated environment after project-label verification, and temporary artifacts —
+using the native Git/Worktrunk/OpenCode/Compose mechanisms. Foreign, unlabelled,
+unmanaged and primary/shared persistent volumes stay protected; a protected
+project-labelled volume that remains is reported as a residual rather than a
+complete removal.
 The shared BuildKit build cache is reported with its structured disposition
 (`Ownership: shared`, `Manager: native-buildkit-gc`, `Disposition:
 native-gc-managed-retained`, `Retained: true`, `Removed: false`, `GlobalPrune:
@@ -522,8 +539,8 @@ containers for networks); absent entries are already-clean success, mutated labe
 or in-use resources are blocked or preserved. Execution is only exact `docker
 image rm <tag>` / `docker network rm <name>` without force, verified absent, and a
 second run performs zero mutations. Base/third-party images, the BuildKit builder
-state, persistent volumes, `backups/`, active-session environments and Qdrant are
-never candidates, and no global prune is called (ruling `DRL-2`).
+state, persistent volumes, `backups/`, active-session environments and unmanaged
+persistent data are never candidates, and no global prune is called (ruling `DRL-2`).
 
 ### Host disk budget and VHDX boundary
 
@@ -538,7 +555,8 @@ The Docker WSL data VHDX host path is configurable and its file size is reported
 separately from the free-space thresholds. VHDX compaction or shrinking is a
 separate host-level operation with its own trigger, preflight and operator
 authorisation; finish and lifecycle cleanup never compact, move, resize or delete
-the VHDX, and Qdrant is never measured or targeted (ruling `DRL-4`).
+the VHDX, and unmanaged persistent data is never measured or targeted (ruling
+`DRL-4`).
 
 ## Removing a worktree safely
 

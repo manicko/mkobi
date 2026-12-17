@@ -271,14 +271,14 @@ C:/py_dev/mkobi/.worktrees/shiny-island        5e924263 [worktree/mkobi-shiny-is
 C:/Users/Om/.local/share/kilo/worktree-pool/mkobi-0ca5e751105b/amusing-teller  b18749bb (detached HEAD)
 ```
 
-The five live stacks belonging to the main checkout and to `gentle-planet` (`mkobi-app-1` … `mkobi-gentle-planet-f484d788-frontend-1`, `buildx_buildkit_default`, `qdrant`) were up throughout and were never addressed.
+The five live stacks belonging to the main checkout and to `gentle-planet` (`mkobi-app-1` … `mkobi-gentle-planet-f484d788-frontend-1`, `buildx_buildkit_default` and a foreign service) were up throughout and were never addressed.
 
 ### 6.4 Docker volumes and containers
 
 | Inventory | Before | After |
 | --- | --- | --- |
-| Volumes | 10: `buildx_buildkit_default_state`, `code_base_qdrant_data`, `mkobi-gentle-planet-f484d788_{app_data,frontend_vite_cache,postgres19_data,redis8_data}`, `mkobi_{app_data,frontend_vite_cache,postgres19_data,redis8_data}` | **the same 10** |
-| Containers | 14 (5 `mkobi-*`, 5 `mkobi-gentle-planet-*`, `buildx_buildkit_default`, `qdrant`, …) | **the same 14**, same health states |
+| Volumes | 10: `buildx_buildkit_default_state`, `code_base_foreign_data`, `mkobi-gentle-planet-f484d788_{app_data,frontend_vite_cache,postgres19_data,redis8_data}`, `mkobi_{app_data,frontend_vite_cache,postgres19_data,redis8_data}` | **the same 10** |
+| Containers | 14 (5 `mkobi-*`, 5 `mkobi-gentle-planet-*`, `buildx_buildkit_default`, a foreign service, …) | **the same 14**, same health states |
 | Loop devices | `loop0`, `loop1` (Docker Desktop ISO cache) | **`loop0`, `loop1` only** — `loop2` detached |
 | Networks matching `research` | — | **none** |
 | Mounts containing `398` in the VM | — | **0** |

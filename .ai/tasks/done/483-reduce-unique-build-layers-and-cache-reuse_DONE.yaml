@@ -27,7 +27,7 @@ description: >-
   and record the result; do not claim absolute cache invariance. Serialized after 482 because both
   touch Compose build/image declarations and shared Docker build inputs; use native BuildKit cache
   behavior and the budgets configured by 482 rather than a custom cache manager or global prune. Do
-  not change product behaviour, application code, database schema, Qdrant or unrelated docs.
+  not change product behaviour, application code, database schema, unmanaged persistent data or unrelated docs.
 acceptance_criteria:
   - 'Before/after measurements at the same pinned revision, input set and build driver record per-build unique layer bytes, reused layer bytes, cache-hit/reuse efficiency, image sizes and build duration; the dominant unique-layer causes and the applied changes are quantified, with any unmeasured value reported as unmeasured rather than estimated as fact.'
   - 'Changes are confined to Docker build inputs and preserve every stage contract (frontend-builder, base, prod-base, dev, test, prod, frontend-nginx and the frontend dev image), pinned digest/integrity checks, runtime contents, non-root user, healthcheck/build commands and worktree image-tag isolation; no product code or database schema changes.'
@@ -40,7 +40,7 @@ tests_to_run:
   - .\Makefile.ps1 test-fast
   - .\Makefile.ps1 check
 out_of_scope:
-  - Product code/behaviour, database schema, Qdrant, unrelated documentation, custom cache manager or global prune, and lifecycle cleanup semantics owned by 482.
+  - Product code/behaviour, database schema, unmanaged persistent data, unrelated documentation, custom cache manager or global prune, and lifecycle cleanup semantics owned by 482.
 documentation_impact:
   no_impact_reason: Task 485 documents the measured build-cache and layer-reuse contract; this task changes build inputs and evidence only.
 files:
@@ -205,7 +205,7 @@ closure:
       images passed: import mkobi in dev/prod/test, uid/gid 100/101, curl 7.88,
       alembic/uvicorn/venv/dist/compose/.dockerignore/node_modules present, no
       /root/.cache/uv in prod, no npm cache in frontend-dev. No compose build
-      declarations, product code, schema, Qdrant or documentation were changed.
+      declarations, product code, schema, unmanaged persistent data or documentation were changed.
     - >-
       Regression and check results. .Makefile.ps1 test-select
       tests/test_docker_build_efficiency.py tests/test_config.py

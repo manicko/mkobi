@@ -195,14 +195,20 @@ dev image installs it at build time, which is also what avoids the Windows
 SIGBUS fault described under Troubleshooting.
 
 Volume cleanup is declarative, not implied by `-v`. `docker/resource-lifecycle.json`
-protects `*_postgres*_data`, `*postgres*`, `*_app_data`, `*_redis*_data` and
-`buildx_buildkit_*_state`, and protects any unclassified volume by default; the
+declares the disposition per scope in `persistent_data.scope_volume_dispositions`.
+In primary/default scope it protects `*_postgres*_data`, `*postgres*`, `*_app_data`,
+`*_redis*_data`, `buildx_buildkit_*_state` and any unclassified volume; the
 shipped disposable patterns are `*_vite_cache` and `*_acceptance_live_staging`.
-`clean` passes no `-v` and keeps every volume; `fullclean` also omits `-v` and
-removes only declared disposable volumes after verifying their project label.
-The external acceptance staging volume is removed only by its
-`com.mkobi.acceptance.worktree` label guard. Qdrant is excluded from every
-cleanup path and persistent application data is preserved (ruling `DRL-1`).
+In isolated scope (linked, nested or derived checkout) all declared project
+volume patterns are environment-owned disposable resources for that checkout's
+unique dev/test/acceptance projects, because those volumes cannot belong to a
+live primary stack; each removal still verifies the volume's
+`com.docker.compose.project` label. Foreign, unlabelled and unclassified volumes
+remain protected in every scope. `clean` passes no `-v` and keeps every volume;
+`fullclean` also omits `-v`. The external acceptance staging volume is removed
+only by its `com.mkobi.acceptance.worktree` label guard. Persistent data of the
+primary checkout and unmanaged foreign persistent data are preserved (rulings
+`DRL-1` and `DRL-14`).
 
 ### Networks
 
@@ -276,9 +282,9 @@ cache manager,
 scheduler, lease, heartbeat, session tracker, environment registry or worktree
 manager. It never calls `docker system prune`, `docker builder prune`,
 `docker image prune` or `docker volume prune`, never uses `docker compose down
---rmi all`, and never removes build cache through Compose cleanup. Qdrant is
-excluded from the entire lifecycle: it is not investigated, listed as a target,
-measured against budgets or deleted.
+--rmi all`, and never removes build cache through Compose cleanup. Unmanaged
+persistent data is excluded from the entire lifecycle: it is not investigated,
+listed as a target, measured against budgets or deleted.
 
 The single read-only five-surface audit implementation is
 `.\Makefile.ps1 docker-lifecycle audit [--json]` (callable
@@ -342,8 +348,9 @@ and units; a future project supplies its own declaration with the same schema.
 | `disk.host.drives` | `[C, D]` | Host drives checked separately; below budget reports `refusal: disk-pressure:host:<drive>` |
 | `disk.vhdx.path` / `maintenance` | `D:\00-Docker\DockerDesktopWSL\disk\docker_data.vhdx` / `separate-host-operation` | Configurable host VHDX path; size reported separately from free-space thresholds and maintenance stays outside cleanup |
 | `disk.observations` | `revision: c237c2b0025794e19b4a829c29d50108f65c7ed8`; `docker_vm_free_gib: 879.0`; `host_c_free_gib: 246.37`; `host_d_free_gib: 230.43`; `docker_data_vhdx_bytes: 159784108032` | Provenance observations recorded from research baseline, not thresholds |
-| `persistent_data.protected_volume_patterns` | `[*_postgres*_data, *postgres*, *_app_data, *_redis*_data, buildx_buildkit_*_state]` | Volumes preserved by default; unclassified volumes are also protected |
-| `persistent_data.disposable_volume_patterns` | `[*_vite_cache, *_acceptance_live_staging]` | Only volumes eligible for generic disposable removal after project-label verification |
+| `persistent_data.scope_volume_dispositions` | `primary: pattern-classification`; `isolated: declared-project-volumes-disposable` | Scope-based project-volume disposition: primary uses the protected/disposable patterns below; isolated terminal cleanup removes declared project-owned volumes after project-label verification |
+| `persistent_data.protected_volume_patterns` | `[*_postgres*_data, *postgres*, *_app_data, *_redis*_data, buildx_buildkit_*_state]` | Primary/default scope volumes preserved by default; unclassified volumes are protected in every scope |
+| `persistent_data.disposable_volume_patterns` | `[*_vite_cache, *_acceptance_live_staging]` | Primary/default disposable patterns; in isolated scope both pattern lists are environment-owned disposable after project-label verification |
 | `persistent_data.protected_paths` | `[backups, data/tmp_uploads, docker/secrets]` | Checkout paths that block whole-environment cleanup and are preserved |
 | `temporary_artifacts.roots` | `[.ai/tmp]` | Declared temporary-artifact roots inventoried per environment |
 | `temporary_artifacts.ephemeral_paths` | `.venv` (`rebuildable`), `frontend/node_modules` (`rebuildable`), `frontend/dist` (`rebuildable`), `.env` (`protected`), `.opencode/plugins/worktrunk.ts` (`protected`), `docker/secrets` (`protected`) | Declared ephemeral disposition per checkout |
@@ -363,8 +370,10 @@ missing engine as `refusal: lifecycle-engine-missing`, and any schema defect as
 `persistent_data`, `temporary_artifacts`, `concurrency`, `legacy_cleanup`);
 `dev`/`test`/`acceptance` declarations for compose files, cleanup profiles,
 cleanup services and build-only services; non-empty strings and arrays; valid
-project-template scopes (`primary`, `isolated`); image dispositions (`protected`,
-`ephemeral`, `legacy`); ephemeral dispositions (`rebuildable`, `protected`);
+project-template scopes (`primary`, `isolated`); volume scope dispositions
+(`primary: pattern-classification`, `isolated: declared-project-volumes-disposable`);
+image dispositions (`protected`, `ephemeral`, `legacy`); ephemeral dispositions
+(`rebuildable`, `protected`);
 legacy `label_match` values (`keys`, `exact`, `prefix`); boolean `gc`,
 `builder.use`, policy `all` and numeric positive budgets; positive lock timeout;
 and supported byte-budget units. Disk `{value, unit}` budgets accept positive
@@ -450,7 +459,7 @@ VM/host disk budgets and VHDX boundary are documented in
 | Materialise/verify declared BuildKit builder and policy | `.\Makefile.ps1 docker-lifecycle buildkit-bootstrap` |
 | Declared Docker VM/host free-space report (VHDX size separate) | `.\Makefile.ps1 docker-lifecycle disk-budget [--json]` |
 | Remove containers/networks, keep volumes | `.\Makefile.ps1 clean` |
-| Remove scoped images and disposable volumes (prompts) | `.\Makefile.ps1 fullclean` |
+| Remove scoped images and project-owned volumes (prompts) | `.\Makefile.ps1 fullclean` |
 
 `clean` and `fullclean` are env-independent and scoped to the checkout's
 development, test and acceptance projects only. `clean` removes containers and
@@ -459,10 +468,12 @@ volume). `fullclean` uses the scoped plan (`down --rmi local --remove-orphans`
 with declared profiles, no `-v`), removes project-labeled images through the
 explicit owned-tag fallback (exact refs from `docker compose config --images`,
 project/service label verification, exact `docker image rm`, no force, absent as
-idempotent success, in-use preserved with a warning), removes only declared
-disposable volumes after ownership verification, and removes the external
-acceptance staging volume under its label guard. Neither target runs a
-daemon-global prune, so resources of other Compose projects stay untouched.
+idempotent success, in-use preserved with a warning), removes project-owned
+volumes according to the scope disposition after ownership verification (all
+declared project volumes of an isolated checkout; only disposable patterns in
+primary/default scope), and removes the external acceptance staging volume under
+its label guard. Neither target runs a daemon-global prune, so resources of other
+Compose projects stay untouched.
 Cleanup is serialised by the existing per-checkout file lock; no new lease,
 heartbeat or registry exists. The finish/cleanup separation, resume-only cleanup
 (`fullclean --yes --worktree-only`) and explicit cancellation
@@ -480,8 +491,11 @@ classifications and present protected persistent-data paths, protects reuse/acti
 environments and persistent data, is idempotent (absent resources are success),
 and verifies complete removal across the environment-owned surfaces: branch,
 worktree registration/directory, session ownership evidence, Docker
-containers/networks/volumes/images for the environment's declared projects and
-temporary artifacts. The shared BuildKit build cache is reported with its
+containers/networks/volumes/images for the environment's declared projects
+(including all declared project-owned volumes of a confirmed orphaned isolated
+environment after project-label verification, while primary/shared, foreign,
+unlabelled and unmanaged persistent volumes stay protected) and temporary
+artifacts. The shared BuildKit build cache is reported with its
 structured disposition (`Ownership: shared`, `Manager: native-buildkit-gc`,
 `Disposition: native-gc-managed-retained`, `Retained: true`, `Removed: false`,
 `GlobalPrune: false`) and cleanup `Completeness` (`Scope:
@@ -508,8 +522,8 @@ and changed labels or in-use resources are blocked/preserved. Execution is only
 exact `docker image rm <tag>` or `docker network rm <name>` without force,
 followed by an absence verification; a second run performs zero mutations. Base
 and third-party images, BuildKit builder state, persistent volumes, `backups/`,
-active-session environments and Qdrant are never candidates; no global prune is
-called (ruling `DRL-2`).
+active-session environments and unmanaged persistent data are never candidates;
+no global prune is called (ruling `DRL-2`).
 
 ## Prerequisites
 
@@ -714,9 +728,11 @@ module through the Dockerfile `test` stage against those services:
   credentials; never `docker/secrets/acceptance.env`). `clean` and `fullclean`
   also remove that project with the acceptance ownership protection: `clean`
   keeps every volume including the external staging volume, while `fullclean`
-  uses the scoped plan without `-v`, removes only declaratively disposable
-  volumes, preserves declared protected persistent volumes, and removes the
-  external staging volume under its `com.mkobi.acceptance.worktree` label guard.
+  uses the scoped plan without `-v`, removes project-owned volumes according to
+  the scope disposition (isolated scope treats declared project volumes as
+  disposable; primary scope preserves declared protected persistent volumes), and
+  removes the external staging volume under its
+  `com.mkobi.acceptance.worktree` label guard.
   Keep the printed preflight, the `docker compose config` render and the
   `docker inspect` output as the run's evidence; nothing is written into the
   repository.
@@ -964,9 +980,11 @@ checkout's development, test and acceptance projects (`mkobi`, `mkobi-test` and
 `mkobi-acceptance` in the primary checkout, with derived names elsewhere).
 `clean` removes containers and networks and keeps every volume (including the
 external acceptance staging volume); `fullclean` prompts, uses `down --rmi local
---remove-orphans` without `-v` plus the explicit owned-tag fallback, removes only
-declared disposable volumes, preserves declared protected persistent volumes, and
-removes the labelled acceptance staging volume under its
+--remove-orphans` without `-v` plus the explicit owned-tag fallback, removes
+project-owned volumes according to the scope disposition (all declared project
+volumes for an isolated checkout; declared disposable patterns only in
+primary/default scope, which keeps protected persistent volumes), and removes the
+labelled acceptance staging volume under its
 `com.mkobi.acceptance.worktree` guard. Neither target runs a daemon-global
 prune, so images and volumes belonging to other Compose projects on
 the same daemon are left untouched, and neither removes build cache (the shared

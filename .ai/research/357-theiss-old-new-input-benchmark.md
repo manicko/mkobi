@@ -38,7 +38,7 @@ Every number in this report is produced by one of the commands below; each secti
 
 Parsing rule used everywhere: the production reader shape (Polars, `separator=";"`, header row, all columns `Utf8`, `infer_schema=False`, UTF-8 with BOM tolerated) for counts and aggregates; raw bytes were preserved only when emitting slice members. **A naive `split(";")` is wrong on this data** — quoted fields contain `;` (266 of the first 2,000 lines of `_1`; `diagnose_parse.py`), which misaligns the trailing columns; on the 8-date slice that cut the eligible count roughly in half (7,337 naive vs 14,197 Polars). Every count in this report is either Polars-based or CSV-module-based.
 
-Environment facts (C1, C12): Python 3.13.14, Polars 2.2.0, Docker server reachable. **A foreign test stack was already running** (`mkobi-test-quick-star-65844d62-test-db-1`, `…-test-redis-1`, up 12 minutes) plus `buildx_buildkit_default` and an unrelated `qdrant`. Per the slot rule I did not touch it and did not measure against it.
+Environment facts (C1, C12): Python 3.13.14, Polars 2.2.0, Docker server reachable. **A foreign test stack was already running** (`mkobi-test-quick-star-65844d62-test-db-1`, `…-test-redis-1`, up 12 minutes) plus `buildx_buildkit_default` and an an unrelated foreign service. Per the slot rule I did not touch it and did not measure against it.
 
 ---
 

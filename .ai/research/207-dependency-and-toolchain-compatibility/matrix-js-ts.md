@@ -587,7 +587,7 @@ legs — they must be unaffected (they use `--prefix frontend`).
   (TS 7) — no TS 6 baseline was measured, so no speedup figure is claimed.
 
 **Environment caveat for whoever re-runs this:** the host is shared and stateful (dev stack running,
-foreign `qdrant` container, other worktrees). Every experiment above ran in
+foreign service container, other worktrees). Every experiment above ran in
 `C:\Users\Om\AppData\Local\Temp\opencode\207-lock\{ci-test,install-test,bump-test,fresh-test,update-test,root-ci}`
 — separate directories, no repository mutation, no Docker use. `npm ci` there pulled from the
 network (≈3 min for 628 packages) and `git diff --no-index` was used only for line counts.

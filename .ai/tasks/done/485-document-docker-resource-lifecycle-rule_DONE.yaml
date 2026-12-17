@@ -38,7 +38,7 @@ description: >-
   cleanup completeness contract (all surfaces, active/reuse untouched, incomplete non-zero) and the
   rest of the delivered architecture: generic mechanism versus MKOBI declarations, resource/image
   ownership and retention classes, build-cache budgets per actual builder/driver, protected
-  persistent data and Qdrant exclusion, VM/host disk-pressure budgets, legacy cleanup allowlist and
+  persistent data and unmanaged persistent data exclusion, VM/host disk-pressure budgets, legacy cleanup allowlist and
   host-level VHDX operation. Update worktree-development, Docker and Docker-capacity guidance, the
   development process rule, finish command, and mirror/SSOT command references. Cite decision-register
   row ids recorded by 481 and never duplicate their text; no product-behaviour changes or unrelated
@@ -46,7 +46,7 @@ description: >-
 acceptance_criteria:
   - 'The transformed `.agents/skills/audit-worktrees/SKILL.md` carries the renamed skill id/name, title and content; `.agents/skills/audit-git-stale/` is removed; every live reference is updated, including `.agents/skills/plan-tasks/SKILL.md`, and no stale live reference to `audit-git-stale` remains; skill-link/check surfaces and related tests pass.'
   - 'The transformed skill preserves strict read-only safety boundaries, tech-lead orchestration, independent validator check for every destructive recommendation, confidence threshold and Phase 2 retention of ambiguous items, consumes native Git/Worktrunk/OpenCode/Docker facts, audits branches, worktrees, agent sessions, Docker resources and temporary artifacts (including `.ai/tmp` and declared ephemeral paths) per environment grouped by owner/worktree/session, and never reports only Docker or only Git.'
-  - 'The guides state the delivered lifecycle accurately: native Compose/BuildKit/Git/Worktrunk mechanisms, scoped removal, no per-finish global prune, shared-cache budgets and bounded-growth/retained-efficiency acceptance, completion-vs-cleanup gate, resume-only cleanup after success or explicit cancellation, one-time safe legacy cleanup, protected persistent data/Qdrant exclusion and VM/host free-space checks with host VHDX maintenance kept separate.'
+  - 'The guides state the delivered lifecycle accurately: native Compose/BuildKit/Git/Worktrunk mechanisms, scoped removal, no per-finish global prune, shared-cache budgets and bounded-growth/retained-efficiency acceptance, completion-vs-cleanup gate, resume-only cleanup after success or explicit cancellation, one-time safe legacy cleanup, protected persistent data/unmanaged persistent data exclusion and VM/host free-space checks with host VHDX maintenance kept separate.'
   - 'The single working-environment lifecycle model, native-coordination boundary, read-only audit versus explicit operator-authorised batch cleanup with preflight/confirmation/active-session protection/idempotency, and whole-environment completeness contract are documented consistently across the skill and guides; incomplete cleanup reporting non-zero and reuse/active environment protection are explicit.'
   - 'The declarative configuration contract is documented with its keys, ownership/retention meanings, budget units/defaults, temporary-artifact roots and validation/refusal behavior matching the implemented schema from 482; it distinguishes reusable common mechanisms from MKOBI-specific declarations.'
   - '`docs/00-overview/development-process.md` records the mandatory engineering rule for future projects and cites the decision-register rows recorded by 481 without rewriting them; the worktree, Docker and capacity guides agree; `.opencode/commands/finish.md`, `.ai/context/commands.md` and `.kilo/rules/commands.md` describe the finish/cleanup/resume and audit/cleanup contract consistently, with any pre-existing mirror/SSOT drift recorded and unrelated commands untouched.'
@@ -57,7 +57,7 @@ tests_to_run:
   - .\Makefile.ps1 test-select tests/test_planning_docs.py tests/test_planning_acceptance.py tests/test_roadmap_render.py
   - .\Makefile.ps1 check
 out_of_scope:
-  - Product behaviour documentation, application code, database schema, Qdrant investigation, decision-register row edits owned by 481, and implementation changes owned by 482/483.
+  - Product behaviour documentation, application code, database schema, unmanaged persistent data investigation, decision-register row edits owned by 481, and implementation changes owned by 482/483.
 documentation_impact:
   affected:
     - path: .agents/skills/audit-worktrees/SKILL.md
@@ -174,7 +174,7 @@ closure:
       `docs/11-guides/docker.md` (generic mechanism vs MKOBI declarations, full
       declarative configuration contract with keys/defaults/units/refusals, native
       Compose/BuildKit coordination, scoped `down --rmi local` without `-v` or
-      `--rmi all`, never global prune, protected persistent data and Qdrant
+      `--rmi all`, never global prune, protected persistent data and unmanaged persistent data
       exclusion, DRL-13 dedicated `docker-container` builder, task 483 measured
       layer/cache results, cleanup/audit commands);
       `docs/11-guides/docker-capacity.md` (Docker VM 10GiB and host 20GiB per-drive
@@ -234,7 +234,7 @@ closure:
       agree between the two files.
     - >-
       Scope: no product/application code under `src/` or `frontend/`, no product
-      behaviour, database schema/migrations or Qdrant changes, no additional source
+      behaviour, database schema/migrations or unmanaged persistent data changes, no additional source
       or test edits outside this documentation/skill deliverable, and
       `docs/00-overview/decision-register.md` was not modified by task 485 (DRL-13
       was already committed at c977cf44).

@@ -42,7 +42,7 @@ description: >-
   prove scoped owned removal and that no global prune runs on every finish; exercise legacy cleanup
   twice to prove safe idempotency; exercise failed, cancelled and interrupted finish semantics and
   the resume-only cleanup path; exercise concurrent worktree sessions and deletion races; prove
-  persistent application data and Qdrant are untouched and that Qdrant is not investigated or
+  persistent application data and unmanaged persistent data are untouched and that unmanaged persistent data is not investigated or
   deleted; prove VM and physical Windows disk pressure checks behave with declared budgets and host
   VHDX maintenance remains a separate host-level operation; verify the documentation and declarative
   configuration contract against the shipped behavior. Verify the unified read-only working-
@@ -60,20 +60,20 @@ description: >-
 acceptance_criteria:
   - 'One independent report at the tested pinned revision maps parent AC1-AC11 and OBJ-026 C1-C11 to commands, exit codes, fixtures and observed evidence; any unrun or blocked item is reported with owner and re-entry, never passed by omission.'
   - 'Repeated worktree development/test sessions show measured Docker storage (images, build cache, WSL2 VHD and free space inside VM and on the Windows host) remains within declared budgets with retained cache reuse efficiency; before/after layer and cache measurements from 483 are independently checked under identical inputs and reported as bounded growth, not absolute cache invariance.'
-  - 'Owned removal uses only native mechanisms and explicit ownership; command traces prove no global prune on finish, fullclean or lifecycle paths; parallel worktree sessions remain isolated; legacy cleanup is safe, allowlisted and idempotent on a second run; persistent application data and Qdrant are unchanged and Qdrant is never deleted.'
+  - 'Owned removal uses only native mechanisms and explicit ownership; command traces prove no global prune on finish, fullclean or lifecycle paths; parallel worktree sessions remain isolated; legacy cleanup is safe, allowlisted and idempotent on a second run; persistent application data and unmanaged persistent data are unchanged and unmanaged persistent data is never deleted.'
   - 'Failed check/test/push and interrupted runs leave images/cache/terminal environments untouched; cleanup is authorized only by recorded mandatory success or explicit cancellation; resume-only cleanup completes without rerunning mandatory stages; concurrent deletion is protected by existing mechanisms or a 480/481-justified primitive.'
   - 'VM and host disk-pressure checks refuse/fail safely at declared bounds; VHDX maintenance is verified as a separate host-level operation and not part of finish; documentation, decision-register citations and declarative configuration are consistent with the shipped implementation and pass repository checks.'
   - 'The unified audit is read-only/report-only and accounts for every surface (branch, worktree, agent session, Docker resources and temporary artifacts) per environment, grouped by owner/worktree/session, with native facts and ambiguous items retained for Phase 2.'
   - 'Whole-environment batch cleanup is independently exercised for a confirmed orphan: preflight and confirmation are required, active-session/persistent data are protected, every surface is verified removed, a reused/active environment is untouched, and an intentionally incomplete removal reports non-zero with the residual surface named rather than success.'
   - 'The transformed `.agents/skills/audit-worktrees/SKILL.md` exists with the renamed id/name/title/content, `.agents/skills/audit-git-stale/` is gone, live references including `.agents/skills/plan-tasks/SKILL.md` resolve, and skill-link/check surfaces pass; read-only safety, tech-lead orchestration, independent validator check, confidence thresholds and Phase 2 retention are preserved.'
 acceptance_evidence:
-  - Independent durable validation report under .ai/tasks/validation/108-development-docker-resource-lifecycle.md pinned to the tested revision with the complete AC1-AC11/objective C1-C11 mapping, measured storage and cache data, command logs, concurrency/race evidence, failure/cancellation/interruption and resume-only traces, legacy idempotency runs, unified five-surface audit and whole-environment cleanup completeness/non-zero incomplete evidence, persistent-data/Qdrant preservation proof, disk-pressure observations, no-global-prune traces, transformed skill/link check results and documentation check results.
+  - Independent durable validation report under .ai/tasks/validation/108-development-docker-resource-lifecycle.md pinned to the tested revision with the complete AC1-AC11/objective C1-C11 mapping, measured storage and cache data, command logs, concurrency/race evidence, failure/cancellation/interruption and resume-only traces, legacy idempotency runs, unified five-surface audit and whole-environment cleanup completeness/non-zero incomplete evidence, persistent and unmanaged persistent data preservation proof, disk-pressure observations, no-global-prune traces, transformed skill/link check results and documentation check results.
 tests_to_run:
   - .\Makefile.ps1 test-select tests/test_docker_resource_lifecycle.py tests/test_docker_build_efficiency.py tests/test_makefile_worktree_finish_gate.py tests/test_makefile_cleanup_isolation.py tests/test_makefile_worktree_isolation.py tests/test_makefile_worktree_provisioning.py tests/test_planning_docs.py tests/test_planning_acceptance.py tests/test_roadmap_render.py
   - .\Makefile.ps1 test-all
   - .\Makefile.ps1 check
 out_of_scope:
-  - Implementation, architecture-record edits, documentation and skill edits, product code/schema, Qdrant investigation or deletion, and accepting its own result or the parent.
+  - Implementation, architecture-record edits, documentation and skill edits, product code/schema, unmanaged persistent data investigation or deletion, and accepting its own result or the parent.
 documentation_impact:
   no_impact_reason: The independent verification report is evidence under .ai/tasks/validation/ and task 485 owns the documentation and skill paths; this task edits no documentation.
 failure_action: Return the failing lifecycle, build, documentation, skill or configuration seam to its owning member for rework and rerun the integrated verification at a new pinned revision.
@@ -193,7 +193,7 @@ closure:
       `legacy-cleanup --yes` intentionally pending after acceptance (owner operator/Tech Lead;
       re-entry after explicit authorisation).
     - >-
-      Qdrant untouched and not probed: no Qdrant investigation, target, probe or deletion; protected
+      Unmanaged persistent data untouched and not probed: no unmanaged persistent data investigation, target, probe or deletion; protected
       persistent volumes preserved and the live volume set unchanged (15 volumes); active stacks
       untouched. This lane accepts neither its own verification result nor parent batch 479; Tech
       Lead retains integrated acceptance.

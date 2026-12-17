@@ -115,7 +115,7 @@ An owned target `mkobi-b07-204205` uses actual base+development Compose plus an 
 
 The broader reported follow-ups do not justify a documentation split or architecture work here. In particular, the architecture guide's 512 MiB references describe a historical loader experiment, not necessarily the new deployment limit. Scope any later synchronization to verified stale statements rather than replacing measured history.
 
-The user's existing long-lived dev/test/Qdrant services were not reconfigured or stopped. Standard isolated tests used the existing test services; live acceptance used only the new owned project. The user's `.env`, source files and failed incident batch were not edited. Local raw evidence is ignored under `.ai/tmp/codex-204205-*`; durable outcomes are recorded here.
+The user's existing long-lived dev/test/unmanaged persistent data services were not reconfigured or stopped. Standard isolated tests used the existing test services; live acceptance used only the new owned project. The user's `.env`, source files and failed incident batch were not edited. Local raw evidence is ignored under `.ai/tmp/codex-204205-*`; durable outcomes are recorded here.
 
 ## Unsupported expanded-limit configuration
 

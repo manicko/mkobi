@@ -199,7 +199,7 @@ The tag moved in both directions and each recreate reported the corresponding
 `docker compose -p mkobi … rm -sf nginx` → exit 0. `mkobi-nginx-1` removed; port
 80 free; `docker ps` lists only pre-existing containers (`mkobi-app-1`,
 `mkobi-db-1`, `mkobi-redis-1`, `mkobi-rq-worker-1`, `mkobi-frontend-1`,
-`buildx_buildkit_default`, `qdrant`) plus a `mkobi-test` stack owned by another
+`buildx_buildkit_default` and a foreign service) plus a `mkobi-test` stack owned by another
 session, which was left untouched. `mkobi/nginx:local` now points at the
 candidate; `mkobi/nginx:edge-baseline-1.27.5` and
 `mkobi/nginx:candidate-1.30.8` are retained.

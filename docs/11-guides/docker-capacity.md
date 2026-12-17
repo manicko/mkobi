@@ -477,7 +477,7 @@ reserve and aggregate artefact budget. `docker/resource-lifecycle.json` (schema
 contract in [Docker Guide](docker.md#declarative-resource-lifecycle-configuration))
 is the single MKOBI declaration home, and the generic engine
 `.ai/tools/docker_resource_lifecycle.ps1` enforces it; neither measures or
-targets Qdrant, and neither changes product behaviour. Ruling `DRL-4` records
+targets unmanaged persistent data, and neither changes product behaviour. Ruling `DRL-4` records
 the separate VM/host budget and host-level VHDX boundary.
 
 | Scope | Declarative key | Shipped threshold | Unit / probe | Refusal behavior |

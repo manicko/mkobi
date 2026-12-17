@@ -285,7 +285,7 @@ the 210/234 handoff are documented in `docs/06-backend/configuration.md`.
 | Resolved test config | `.\Makefile.ps1 config-test` |
 | Versions + service lists | `.\Makefile.ps1 doctor` |
 | Remove containers/networks, keep volumes | `.\Makefile.ps1 clean` |
-| Remove owned images and disposable volumes (prompts) | `.\Makefile.ps1 fullclean` |
+| Remove owned images and project-owned volumes (prompts) | `.\Makefile.ps1 fullclean` |
 | Finish a linked worktree (integration gate) | `.\Makefile.ps1 worktree-finish feat/react` |
 | Resume-only cleanup after recorded success | `.\Makefile.ps1 fullclean --yes --worktree-only` |
 | Explicit cancellation cleanup | `.\Makefile.ps1 fullclean --yes --worktree-only --allow-unmerged` |
@@ -301,9 +301,12 @@ development, test and acceptance projects (`mkobi`, `mkobi-test` and
 `mkobi-acceptance` in the primary checkout, with derived names elsewhere) and
 never run a daemon-global prune. `clean` keeps every volume; `fullclean` uses
 `docker compose down --rmi local --remove-orphans` with the declared profiles,
-the explicit owned-tag fallback and only declaratively disposable volumes,
-preserves declared protected persistent volumes and Qdrant, never passes `-v` or
-`--rmi all`, and prompts before removing. The generic engine is
+the explicit owned-tag fallback and scope-based project-volume disposition
+(isolated checkout terminal cleanup removes all declared project-owned volumes —
+PostgreSQL, Redis, app data, caches and staging — after project-label verification,
+while primary/default scope keeps protected persistent volumes, foreign,
+unlabelled and unclassified volumes are preserved, and unmanaged persistent data
+is never targeted), never passes `-v` or `--rmi all`, and prompts before removing. The generic engine is
 `.ai/tools/docker_resource_lifecycle.ps1` with MKOBI declarations in
 `docker/resource-lifecycle.json`; `audit` is read-only/report-only across all five
 surfaces and is consumed by the `audit-worktrees` skill, and whole-environment

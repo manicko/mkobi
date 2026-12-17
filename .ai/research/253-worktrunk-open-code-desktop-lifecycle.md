@@ -89,7 +89,7 @@ Evidence: `preflight.txt`, `step1-config.txt`, `step3-stack-info.json`.
 - `worktree-path = "{{ repo_path }}/.worktrees/{{ branch | sanitize }}"` in
   `%APPDATA%\worktrunk\config.toml`.
 - Protected inventory recorded before mutation (`step2-docker-before.txt`): `mkobi` running(4),
-  `mkobi-test-backend-a066e32e` running(3), `code_base` running(1)/qdrant, `buildx` up. `oc-probe`
+  `mkobi-test-backend-a066e32e` running(3), `code_base` running(1) and a foreign service, `buildx` up. `oc-probe`
   was not present.
 
 ### 2. Two Desktop-created worktrees — BLOCKED
@@ -202,7 +202,7 @@ each worktree.
 | Failing-check preservation | PASS | A committed Ruff `F401` made `worktree-finish` exit 1 (`check failed: lint, fe-test`); target `253-merge-fail` stayed `33db4242`; source worktree and failing commit preserved (no `MERGE_HEAD`). |
 | Cleanup before removal | PASS | `fullclean --yes --worktree-only` exited 0 for both a normal and a malformed `.env`; `.env` restored bit-for-bit. |
 | Desktop removal (11) | FAIL (protection) | Both worktrees were removed through Desktop with **no protection prompt**. The clean-but-unmerged `lucky-circuit` (`5f6616f3`, not merged into `feat/react`) was removed too. The branch and commit were **preserved** (`worktree/mkobi-lucky-circuit-68f39df0` still points at `5f6616f3`), so no work was lost. |
-| Protected resources | PASS | `mkobi` (4), `qdrant`, `buildx` intact; no leaked containers/volumes; sibling marker survived. |
+| Protected resources | PASS | `mkobi` (4), a foreign service, `buildx` intact; no leaked containers/volumes; sibling marker survived. |
 
 **Findings:**
 
@@ -235,7 +235,7 @@ each worktree.
 - This worktree's own test stack was stopped with `test-down` (containers + network removed,
   **volumes kept**, worktree-scoped project `mkobi-test-calm-falcon-cf2b0cb9`).
 - Protected projects verified intact after cleanup: `mkobi` running(4),
-  `mkobi-test-backend-a066e32e` running(3), `code_base`/`qdrant`, `buildx` — untouched.
+  `mkobi-test-backend-a066e32e` running(3), `code_base` and a foreign service, `buildx` — untouched.
 - Tracked working tree clean; only ignored artefacts (`.ai/tmp/`, `.env`, `.venv/`,
   `frontend/node_modules/`, `frontend/dist`, `__pycache__`) present.
 

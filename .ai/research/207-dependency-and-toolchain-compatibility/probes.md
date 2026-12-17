@@ -13,7 +13,7 @@ post-run integrity checks in the producing checkout.
 | Probe date | 2026-12-03 |
 | Host runtime | Node **v24.15.0**, npm **11.12.1**, uv **0.11.28** (`ebf0f43d7 2026-07-07`), Python **3.14.0**, Docker **29.9.2 / 29.9.2**, Docker Compose **v5.6.1** |
 | Main checkout status before probe | `?? .ai/plans/80-dependency-maintenance-batch.md` only (another agent's untracked plan; not mine) |
-| Pre-existing containers | `mkobi-app-1` (**unhealthy** at start; healthy when checked later, restarted by another session, not by this probe), `mkobi-db-1`, `mkobi-redis-1`, `mkobi-rq-worker-1`, `mkobi-frontend-1`, plus foreign `buildx_buildkit_default`, `qdrant` |
+| Pre-existing containers | `mkobi-app-1` (**unhealthy** at start; healthy when checked later, restarted by another session, not by this probe), `mkobi-db-1`, `mkobi-redis-1`, `mkobi-rq-worker-1`, `mkobi-frontend-1`, plus foreign `buildx_buildkit_default` and a foreign service |
 
 Locked inputs at `b894c5c9` (sha256 of the Windows/CRLF checkout files; hashes are comparable only within
 this checkout, not against the LF blob in Git):
