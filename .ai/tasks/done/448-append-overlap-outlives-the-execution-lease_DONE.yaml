@@ -8,6 +8,7 @@ executor: DeepSeek
 
 type: bugfix
 
+
 status: done
 closure:
   state: done
@@ -166,6 +167,7 @@ closure:
       run. `.ai/research/390-publication-reference-profile.md` §4 adds the
       independent `overlap_ms` 192,437.1 ms. The raw `.ai/tmp/448/` captures are
       purged; the commit message and research records are the durable sources.
+
 priority: critical
 
 # Independent of 446. The defect is pre-existing and reproduced on the pre-446 revision
