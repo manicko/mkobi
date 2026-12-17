@@ -965,3 +965,6 @@ out_of_scope:
   - >-
     Editing `.ai/roadmap.yaml` or the `PERF-02` milestone status. Milestone state is owned by
     the roadmap and the verdict lane, not by this task.
+
+# Queue review at c8a18c73
+# Phase D already landed, as described in this task. Remaining work is evidence and governance linked to task 447. Reuse the delivered implementation.

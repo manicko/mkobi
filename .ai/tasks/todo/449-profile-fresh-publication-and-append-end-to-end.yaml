@@ -422,3 +422,6 @@ out_of_scope:
   - >-
     Editing `.ai/roadmap.yaml`, the `PERF-02` milestone status, or tasks `446`, `447` and `448`.
     Milestone state is owned by the roadmap and the verdict lane.
+
+# Queue review at c8a18c73
+# The paired corpus profile already exists in .ai/research/390-publication-reference-profile.md. It measures the current-at-that-revision segment probe and additive merge. Review that record against the acceptance criteria before scheduling another run. TRR-R13 changes the intended future Theiss overlap policy.

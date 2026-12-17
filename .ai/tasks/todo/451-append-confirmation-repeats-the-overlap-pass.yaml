@@ -7,6 +7,7 @@ title: "Backlog: the APPEND confirmation pays the overlap pass twice"
 # any registered milestone, and no milestone is claimed.
 roadmap_milestone:
 
+executor: DeepSeek
 status: pending
 
 priority: medium
@@ -36,3 +37,6 @@ acceptance_criteria:
 out_of_scope:
   - >-
     Implementing anything: this entry records the measured finding and the decision it needs.
+
+# Queue review at c8a18c73
+# The repeat-pass cost comes from the shipped segment probe, which TRR-R13 replaces for Theiss. Reassess with the date-only route before committing to a repeat-pass optimization. This entry remains a backlog assessment.

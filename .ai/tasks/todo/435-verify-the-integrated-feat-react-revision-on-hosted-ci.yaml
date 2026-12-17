@@ -6,7 +6,7 @@ priority: high
 risk: medium
 roadmap_milestone: MNT-02
 objective: OBJ-020
-executor: maintainer
+executor: Codex
 verification_owner: validator
 ownership: hosted-ci
 validate_gate: validator
@@ -108,3 +108,6 @@ documentation_impact:
     stated once in the development process's Gates clause. No workflow file is edited and no new
     document is created; the obligation lives in the MNT-02 milestone row, OBJ-020's record and this
     task, not in a second narrative.
+
+# Queue review at c8a18c73
+# The maintainer owns publication and supplies the hosted run. Codex independently reads the result after publication. A read-only Actions query at this review returned zero runs.

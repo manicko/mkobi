@@ -421,3 +421,6 @@ out_of_scope:
   - >-
     Editing `.ai/roadmap.yaml`, the `TRR-01` milestone status, or tasks `446`, `447` and `449`.
     Milestone state is owned by the roadmap and the verdict lane.
+
+# Queue review at c8a18c73
+# The lease-renewal fix and regression landed in c9f29f69. The recorded 390 profile supplies a successful corpus-scale APPEND and doubling witness. Reconcile existing evidence against this task before further implementation or replay.

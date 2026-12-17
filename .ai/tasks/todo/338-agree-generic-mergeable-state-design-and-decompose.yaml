@@ -4,10 +4,12 @@ roadmap_milestone: TRR-01
 executor: Codex
 verification_owner: Codex
 type: implementation
-status: pending
+status: blocked
 validate_gate: pending
 priority: high
 depends_on: ['321']
+blocked_by: >-
+  Maintainer to formally retire superseded Generic scope.
 source_reference: docs/90-adr/adr-007-mergeable-generic-aggregate-states.md
 source_section: 'Status, Decision, per-function table, rollout and refusal behaviour, Ruling request'
 source_findings: [TRR-5B, TRR-5A]
@@ -103,3 +105,6 @@ out_of_scope:
 tests_to_run: []
 
 objective: OBJ-006
+
+# Queue review at c8a18c73
+# Product Owner rejected the Generic merge approach under TRR-R10 and recorded date-only Theiss APPEND in TRR-R13. Retain this record for formal disposition. The old decomposition must not be dispatched.

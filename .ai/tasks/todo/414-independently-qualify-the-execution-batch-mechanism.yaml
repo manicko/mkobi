@@ -6,7 +6,7 @@ priority: high
 risk: high
 roadmap_milestone: EB-01
 objective: OBJ-014
-executor: validator
+executor: Codex
 verification_owner: validator
 
 depends_on:

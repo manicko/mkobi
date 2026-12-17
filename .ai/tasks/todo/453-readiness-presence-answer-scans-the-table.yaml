@@ -7,6 +7,7 @@ title: "Backlog: the readiness presence answer for a key carried elsewhere scans
 # queues the follow-up decision rather than a milestone deliverable.
 roadmap_milestone:
 
+executor: DeepSeek
 status: pending
 
 priority: low
@@ -35,3 +36,6 @@ acceptance_criteria:
 out_of_scope:
   - >-
     Implementing anything: this entry records the measured cost and the decision it needs.
+
+# Queue review at c8a18c73
+# PERF-R10 already accepts the measured whole-table scan on this branch of readiness. Reopen the performance decision only if new evidence changes its reachability or impact. This entry remains a backlog assessment.

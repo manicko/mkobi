@@ -10,7 +10,7 @@ title: "Retrofit the integrated PERF-01, PERF-02 and MAINT-01 milestones into th
 # derived objectives, reference-only claims and honest closure fields on their delivered tasks.
 roadmap_milestone:
 
-executor: implementor
+executor: DeepSeek
 verification_owner: validator
 ownership: planning-corpus
 type: implementation
