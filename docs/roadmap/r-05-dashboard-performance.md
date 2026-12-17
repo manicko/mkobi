@@ -60,10 +60,10 @@ the human view is generated into [ROADMAP.md](../ROADMAP.md).
 dashboard template, existing and future, across T1 and T2. Its state, owner and acceptance
 conditions are read at their source:
 
-- [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) - the `PERF-01` row: identity, state, owner and every
-  `accepts_when` condition.
-- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) - the objective ledger; no objective record for
-  `PERF-01` exists on this tree yet, so no criteria are read there today.
+- [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) - the `PERF-01` row: identity, state, owner and its
+  `accepts_when` acceptance claims, each naming a criterion of `OBJ-028`.
+- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) - `OBJ-028`, its scope and criteria; the
+  criteria the `PERF-01` claims reference.
 - [The generated roadmap](../ROADMAP.md) - the milestone hierarchy, open tasks and dependency edges.
 - [Decision register - Performance and single-pass processing](../00-overview/decision-register.md#performance-and-single-pass-processing)
   - rulings `PERF-R1`, `PERF-R2`, `PERF-R3`, `PERF-R6`, `PERF-R8`, `PERF-R9`, `PERF-R10` and
@@ -93,9 +93,9 @@ the measurement-driven decision on what to change, and the reuse of `PERF-01`'s 
 environment. Its state, owner, review date and acceptance conditions are read at their source:
 
 - [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) - the `PERF-02` row: identity, state, owner,
-  `review_by` and every `accepts_when` condition.
-- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) - the objective ledger; no objective record for
-  `PERF-02` exists on this tree yet, so no criteria are read there today.
+  `review_by` and its `accepts_when` acceptance claims, each naming a criterion of `OBJ-029`.
+- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) - `OBJ-029`, its scope and criteria; the
+  criteria the `PERF-02` claims reference.
 - [Plan 97 - Publication capacity and test environment](../../.ai/plans/97-publication-capacity-and-test-environment.md)
   - the live plan: lane order, dependency edges, fixed decisions, gates and exit criteria.
 - [The generated roadmap](../ROADMAP.md) - the milestone hierarchy, open tasks and dependency edges.

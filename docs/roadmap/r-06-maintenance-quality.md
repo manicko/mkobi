@@ -67,9 +67,9 @@ census field's necessity. Its state, owner, review date and acceptance condition
 source:
 
 - [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) - the `MAINT-01` row: identity, state, owner,
-  `review_by` and every `accepts_when` condition.
-- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) - the objective ledger; no objective record for
-  `MAINT-01` exists on this tree yet, so no criteria are read there today.
+  `review_by` and its `accepts_when` acceptance claims, each naming a criterion of `OBJ-030`.
+- [`.ai/objectives.yaml`](../../.ai/objectives.yaml) - `OBJ-030`, its scope, criteria and maintenance
+  justification; the criteria the `MAINT-01` claims reference.
 - [Plan 97 - Publication capacity and test environment](../../.ai/plans/97-publication-capacity-and-test-environment.md)
   - the live plan: lane order, dependency edges, fixed decisions, gates and exit criteria.
 - [The generated roadmap](../ROADMAP.md) - the milestone hierarchy, open tasks and dependency edges.
