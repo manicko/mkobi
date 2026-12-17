@@ -461,7 +461,7 @@ heartbeat or registry exists. The finish/cleanup separation, resume-only cleanup
 (`fullclean --yes --worktree-only`) and explicit cancellation
 (`--allow-unmerged`) contracts are in
 [Worktree development](worktree-development.md#ownership-and-cleanup) and
-[`/finish`](../../.opencode/commands/finish.md). Protected completion evidence
+`.opencode/commands/finish.md`. Protected completion evidence
 (`<primary>/.ai/tmp/worktree-integration/<key>.json`, `refs/mkobi/integrated/*`,
 active task/session evidence and research/validation evidence under `.ai/tmp`) is
 not removable temporary-artifact cleanup.
