@@ -4,7 +4,117 @@ roadmap_milestone: MAINT-01
 objective: OBJ-030
 executor: DeepSeek
 type: implementation
-status: pending
+status: done
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-17
+  revision: aaf6f2b611dd90818ab457c9958178c8ad30f9cb
+  evidence:
+    - >-
+      Criterion 1: the raised ceiling is proved by the compose diffs and the
+      recorded inspect. Commit `af3f8da1` raised
+      `services.test-app.deploy.resources.limits.memory` from `1G` to `3G` in
+      `docker/docker-compose.test.yml` (512 MiB reservation unchanged) and its
+      message records `docker inspect` of the actual `test-all` run container
+      showing `HostConfig.Memory=3221225472`; the same message and diff leave
+      `test-db` (1G), `test-redis` (256M) and `test-migrate` limits unchanged.
+      Commit `aaf6f2b6` lowered the same key from `3G` to `1536M` with the
+      reservation unchanged; at HEAD `docker/docker-compose.test.yml`
+      lines 253-258 declare `test-app` `limits.memory: 1536M` and
+      `reservations.memory: 512M`, while the sibling limits are unchanged
+      (`test-db` lines 60-66, `test-redis` lines 96-102, `test-migrate`
+      lines 153-158). The final run at 1536M completed (see Criterion 3). The
+      raw `docker inspect` capture of the final run is not retained (`.ai/tmp`
+      holds no 450 scratch, plan 109 F8); the durable inspect fact is the
+      raised-step proof in `af3f8da1`.
+    - >-
+      Criterion 2: the peaks are measured, not inferred from the 1,022 MiB
+      floor. Commit `af3f8da1` records the pre-leak peak for the covered
+      single-process gate at `d9747548` as 2,821,636,096 B (2.63 GiB), read
+      from the run container's cgroup `memory.peak`
+      (`docker exec <container> cat /sys/fs/cgroup/memory.peak`, sampled every
+      30 s with `docker stats` in parallel), with 1,071 MiB free on the Windows
+      host at the start, Docker's VM reporting 3,916 MiB total, and 3G chosen
+      as the peak plus ~14 % headroom; a disposable 2 GiB override reproduced
+      the OOM at the same point. Commit `aaf6f2b6` and
+      `docs/11-guides/docker.md` lines 609-614 record the fixed-gate peak on
+      2026-12-14 as 976,441,344 B (931 MiB), read from the run container's
+      cgroup `memory.peak` sampled every 30 s alongside `memory.current`, with
+      1536 MiB chosen as that peak plus about 65 %. The raw cgroup captures are
+      purged; the commit messages and the document are the durable sources.
+    - >-
+      Criterion 3: the completed single-process gate is recorded in the
+      `aaf6f2b6` message and `docs/11-guides/docker.md` lines 612-614:
+      `5050 passed, 139 skipped, 1 deselected` in 32 min 23 s, exit 0,
+      coverage **87.75 %** against the 65 % floor. The completed run has zero
+      failures, so the `TestReconcilerLoop` cases passed in that same process;
+      the leak fix that made them pass is `4738869d` (an ancestor of
+      `aaf6f2b6`, with the ordered observer pair added in `939d23ed`), and the
+      closed record
+      `.ai/tasks/done/432-restore-a-green-full-test-all-by-isolating-the-reconciler-loop-cause_DONE.yaml`
+      records all sixteen `TestReconcilerLoop` tests PASSED by name in a full
+      gate run, while `docs/11-guides/docker.md` lines 616-625 explain the
+      TypeError storm and the two test-layer repairs. No test was removed or
+      weakened to reach it: `aaf6f2b6` changes only `docker/docker-compose.test.yml`
+      and `docs/11-guides/docker.md`, `pyproject.toml` keeps `addopts` and
+      `fail_under = 65`, and record `436`'s closure states that no test was
+      skipped, marked, xfailed, deselected, retried or reordered (the one
+      deselected item is the pre-existing `-m 'not release'` selection). The
+      raw `test-all` log is purged; these durable sources are cited instead.
+    - >-
+      Criterion 4: commits `af3f8da1` and `aaf6f2b6` each touch only the
+      `#### Test Stack Memory` block under Quick Start -> Testing (`#testing`)
+      in `docs/11-guides/docker.md`; at HEAD lines 605-632 state the
+      **1536 MiB** ceiling with the unchanged 512 MiB reservation, the
+      **976,441,344 B (931 MiB)** peak with its cgroup `memory.peak` method,
+      the completed run `5050 passed, 139 skipped, 1 deselected` in
+      32 min 23 s at exit 0 with **87.75 %** coverage against the 65 % floor,
+      "1536 MiB is that peak plus about 65 %", the leak explanation, and the
+      explicit statement: "This is a test-harness limit approved by the
+      maintainer. It is not a product envelope and it is not a `PERF-R3`
+      precedent", with `PERF-R3` keeping its full force and no production or
+      development limit moving. Each delivery diff has a single hunk in the
+      Quick Start area; the later `## Testing` section (`#testing-1`, line
+      1006) is untouched, and `docs/06-backend/testing.md` does not duplicate
+      the value (no `1536` occurrence there), so the value has one home. Plan
+      109 §5.2 records this documentation obligation as landed in
+      `af3f8da1`/`aaf6f2b6`.
+    - >-
+      Criterion 5 (only if applicable): not the terminal disposition. The
+      `af3f8da1` attempt at 3 GiB did not complete on the maintainer's host
+      (exit 137 at ~89.5 minutes with the container below its own limit and
+      Docker's VM at 3.83 GiB total; host-level tuning named as task 382's
+      decision), but the volume-budget leak fix (`4738869d` with `939d23ed`)
+      removed the cause and the gate completed at 1536 MiB in `aaf6f2b6`, so
+      the ceiling-cannot-be-raised hand-off branch is superseded by the
+      completed gate rather than being the delivered outcome. Durable sources:
+      `af3f8da1` message, `aaf6f2b6` message and
+      `docs/11-guides/docker.md` lines 607-632; maintainer approval is
+      `PERF-R5` at `docs/00-overview/decision-register.md` line 127.
+    - >-
+      Criterion 6: the `af3f8da1` commit message records
+      `test-select tests/test_config.py` as **458 passed, 5 skipped**, with
+      lint (390 files) and typecheck (162 files) clean. The later completed
+      single-process gate at `aaf6f2b6` (5050 passed, 0 failed) runs the same
+      module, and neither delivery diff touches `tests/test_config.py`,
+      `pyproject.toml` or the compose/quality-gate wiring the suite asserts
+      about itself, so the wiring the module reads is unchanged. The raw
+      focused-run output is purged (`.ai/tmp` has no 450 scratch); the commit
+      messages and the completed-gate record are the durable sources.
+    - >-
+      Criterion 7: the fixed run's peak and the re-derived ceiling are
+      recorded in the `aaf6f2b6` message and `docs/11-guides/docker.md`
+      lines 607-614: the fixed gate peaked at 976,441,344 B (931 MiB) and the
+      ceiling was lowered from 3G to **1536M** (peak plus about 65 %), with
+      the 512 MiB reservation unchanged; the compose diff in `aaf6f2b6` shows
+      `limits.memory: 3G -> 1536M` and no sibling service limit changed. The
+      3G value paid for the `UPLOAD__DATA_VOLUME_BUDGET_BYTES` leak defect
+      (`4738869d`, explained at `docs/11-guides/docker.md` lines 616-625),
+      not for the suite, so the raise survives only at the size the fixed
+      gate needs. `PERF-R5` (decision register line 127) licenses the
+      test-stack ceiling; it is not a product envelope and not a `PERF-R3`
+      precedent.
 priority: high
 # Ordered after `443` on purpose: `443` captures the hanging run's container exit status and OOM
 # flag, which is what rules memory in or out. Raising the ceiling before that fact exists would
