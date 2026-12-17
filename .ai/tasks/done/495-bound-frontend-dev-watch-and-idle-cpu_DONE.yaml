@@ -1,7 +1,115 @@
 id: '495'
 title: "Bound Vite watch polling and idle CPU of the frontend development container"
 type: implementation
-status: pending
+status: done
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-17
+  revision: eded8685ab6d0c7be92d1630ce48a7aa79398c58
+  evidence:
+    - >-
+      C1: Idle CPU measured on the running frontend development container with one method for before
+      and after, at delivery revision eded8685ab6d0c7be92d1630ce48a7aa79398c58. Method: a single
+      docker exec shell loop inside the container reads cgroup v2 /sys/fs/cgroup/cpu.stat usage_usec
+      and /proc/uptime every 2 s; CPU% = delta usage_usec / (delta uptime seconds * 1e6) * 100. 61
+      samples yield 60 consecutive intervals over 120.28 s (before, old image and old config, 468
+      watched files) and 120.24 s (after, rebuilt image and new config, 287 watched files). BEFORE
+      mean 62.23 %, P95 65.7 %, min 45.46 %, max 66.77 %; AFTER mean 8.63 %, P95 11.59 %, min 7.07 %,
+      max 13.35 %. Raw data: .ai/tmp/495/cgroup-before.txt, cgroup-after.txt,
+      cpu-before-intervals.txt, cpu-after-intervals.txt; an initial docker stats --no-stream
+      cross-check (54 samples over 177 s) recorded mean 66 %, P95 69.06 % in
+      .ai/tmp/495/cpu-before.csv. TARGET NOT MET: mean 8.63 % exceeds 5 % and P95 11.59 % exceeds 10
+      %. Supporting isolation in the same container (Node process.cpuUsage over 20 s each): polling on
+      at 1000 ms 8.87 % (system 7.65 %), polling off 0.46 %, polling at 2000 ms 4.53 % (system 3.39
+      %); the stat-syscall cost over 347 chokidar watched entries on Docker Desktop's Windows FUSE
+      mount is non-linear with the 100 ms baseline. Owner: maintainer / Tech Lead; re-entry condition:
+      the MAINT-03 acceptance gate decides whether to author the reserved Docker Compose Watch
+      fallback or authorise a different watched-surface or interval policy; Compose Watch is not
+      enabled and no task is authored here.
+    - >-
+      C2: HMR timing: a Node Vite HMR WebSocket client (protocol vite-hmr) subscribed to
+      ws://127.0.0.1:5173/ edited frontend/src/test/setup.ts 20 times (unique comment appended per
+      check, restored byte-identical afterwards). All 20 checks delivered a client full-reload at <=
+      1.5 s (20/20 = 100 %): min 703.7 ms, max 959.2 ms, mean 930.3 ms, P95 951.4 ms. Creation,
+      deletion and rename in frontend/src verified on __hmr_probe__.ts: before creation the path
+      returned the SPA fallback (text/html), after creation it returned text/javascript containing
+      hmrProbe; after rename the old path returned the fallback and __hmr_probe_renamed__.ts returned
+      text/javascript whose sourcemap names __hmr_probe_renamed__.ts; after deletion the renamed path
+      returned the fallback. Raw: .ai/tmp/495/hmr-results.json and hmr-probe.mjs; git status for
+      frontend/src stayed clean. Parallel isolated worktrees: a detached worktree at
+      C:\Users\Om\AppData\Local\Temp\opencode\mkobi-wt495 at eded8685 was provisioned with derived
+      isolated project mkobi-mkobi-wt495-9bbdfa48 (ports app 32546, db 32547, frontend 32548, test-db
+      32549, test-redis 32550, test-app 32551); worktree-init --env-only, build and up exited 0, both
+      frontends returned HTTP 200. Concurrent 120 s cgroup sampling by the same method gave primary
+      mean 10.15 % / P95 12.57 % and worktree mean 8.44 % / P95 11.13 %; aligned per-interval summed
+      load over 60 shared intervals gave mean 18.6 %, P95 23.25 %, min 14.35 %, max 25.85 %. Editing
+      the worktree setup.ts produced a full-reload on the worktree client (triggeredBy
+      /app/src/test/setup.ts) and zero new messages on the primary client. Raw:
+      .ai/tmp/495/cgroup-parallel-primary.txt, cgroup-parallel-worktree.txt,
+      parallel-sum-intervals.txt, parallel-probe2.json. Cleanup: fullclean --yes --worktree-only exit
+      0 removed only the isolated containers, network, images and volumes; git worktree remove exit 0;
+      the other existing worktrees were untouched.
+    - >-
+      C3: frontend/vite.config.ts server.watch sets interval: 1000 and binaryInterval: 1000;
+      CHOKIDAR_USEPOLLING is declared only in docker/docker-compose.override.yml
+      services.frontend.environment as "true"; docker/Dockerfile.frontend.dev declares no polling ENV;
+      WATCHPACK_POLLING is removed from both files; host, port, /api proxy, optimizeDeps, build and
+      test stay intact; no dependency manifest changed (package.json, package-lock.json,
+      pyproject.toml and uv.lock untouched). The rebuilt container's /proc/1/environ shows only
+      CHOKIDAR_USEPOLLING=true; runtime self-inspection reports interval 1000, binaryInterval 1000,
+      usePolling true and enableBinaryInterval false (.ai/tmp/495/watched-options.json).
+    - >-
+      C4: Installed Vite 8.0.10 bundles Chokidar 3.6.0; re-verified in
+      frontend/node_modules/vite/dist/node/chunks/node.js: resolveChokidarOptions at 12438 spreads
+      server.watch and its defaults, createServer at 26039-26058 watches root + configFileDependencies
+      + env files + publicDir; Chokidar defaults interval 100 at 9432, binaryInterval 300 at 9433,
+      enableBinaryInterval at 9435; CHOKIDAR_USEPOLLING overrides usePolling at 9440-9445 and
+      CHOKIDAR_INTERVAL overrides interval at 9447-9448; the default ignored list at 12440-12447 is
+      **/.git/**, **/node_modules/**, **/test-results/**, cacheDir/** plus the configured outDir when
+      emptyOutDir; ignored globs are matched by anymatch at 9763-9767. Watched-surface audit through
+      Vite's server.watcher.getWatched(): BEFORE 468 watched files / 100 directories (coverage 181,
+      src 271, public 2, scripts 4, 10 root files; coverage_watched true, dist_watched false) in
+      .ai/tmp/495/watched-before.json; AFTER new server.watch on the same tree 287 files / 61
+      directories (coverage_watched false, .ai removed); final rebuilt container 287 files / 61
+      directories with coverage absent from the image (watched-after-config.json, watched-after.json).
+      index.html, vite.config.ts, tsconfig.json, tsconfig.app.json, tsconfig.node.json,
+      eslint.config.js, package.json and src/main.tsx all remain watched. server.watch.ignored adds
+      **/coverage/**, **/dist/** and **/.ai/** alongside the Vite defaults; .dockerignore adds
+      frontend/coverage/ while keeping frontend/dist/ unexcluded, the lockfiles included and
+      docker-compose.yml / docker-compose.override.yml unexcluded. The configuration catalog generator
+      text removes WATCHPACK_POLLING and keeps CHOKIDAR_USEPOLLING as a live variable;
+      .ai/context/config-catalog.json and docs/99-reference/configuration-reference.md were
+      regenerated through uv run --no-sync python .ai/tools/generate_config_catalog.py (exit 0);
+      config-check --offline reports offline.catalog pass and verdict clean (exit 0).
+    - >-
+      C5: tests/test_docker_build_efficiency.py updated: the frontend dev image contract test asserts
+      no polling ENV in the Dockerfile, CHOKIDAR_USEPOLLING "true" in the override environment and no
+      WATCHPACK_POLLING; TestDockerignoreContextHygiene requires frontend/coverage/ and keeps the
+      frontend/dist/, lockfile and compose protections. tests/test_config.py adds
+      TestFrontendDevWatchAndPollingPolicy pinning the single polling source and the vite.config
+      server.watch 1000 ms bounds, **/coverage/** ignored and config/resource inputs not excluded (the
+      test-app image carries no frontend/ tree, so that case skips there and passed on the host). Gate
+      transcripts and exit codes: .\Makefile.ps1 test-select tests/test_docker_build_efficiency.py
+      tests/test_config.py -> exit 0 (486 passed, 6 skipped in 56.24 s); uv run --no-sync pytest
+      tests/test_config.py::TestFrontendDevWatchAndPollingPolicy -q --no-cov -> exit 0 (2 passed);
+      .\Makefile.ps1 config-check --offline -> exit 0 (verdict clean); .\Makefile.ps1 check -> first
+      run exit 1 only at migration-check because the primary mkobi-test bidb_test database was empty
+      (relation alembic_version does not exist), remedied with the existing test-migrate one-shot
+      (docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm test-migrate, upgraded
+      to 000000000013, exit 0), then .\Makefile.ps1 check -> exit 0 (check passed: lint, typecheck,
+      fe-lint, fe-test, fe-build, migration-check; 2437 frontend tests passed). Logs:
+      .ai/tmp/495/gate-test-select.log, gate-config-check.log, gate-check.log, host-focused-test.log.
+      No change to environment lifecycle, Makefile.ps1, Worktrunk, CORS/proxy/healthcheck,
+      frontend/src application code, vitest/build behaviour, dependency manifests, container CPU
+      limits or host-side Vite; Docker Compose Watch is not configured.
+    - >-
+      Documentation and SPEC assessment: docs/11-guides/docker.md Hot Reload frontend bullet and
+      frontend dev image description state the single Compose polling source, the 1000 ms Vite watch
+      interval and the ignored non-reactive artifacts; docs/99-reference/configuration-reference.md
+      was regenerated through the generator. docs/SPEC.md row 3.11 is a date-stamped historical
+      Version History row (2026-09-30) recording the earlier Docker and task-runner remediation, not
+      live guidance; it was assessed and left untouched.
 priority: high
 risk: medium
 roadmap_milestone: MAINT-03

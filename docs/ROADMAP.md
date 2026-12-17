@@ -73,7 +73,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
-| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | 1 | 495 - Bound Vite watch polling and idle CPU of the frontend development container |
+| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 1 delivered task(s) await acceptance |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Maintainer to confirm the admissible PERF-01 negative-control evidence. |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 9 | 486 - Deliver Managed-only Dashboard Template Packages |
@@ -101,7 +101,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | active 2 | 0 / 0 / 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
-| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 495 - Bound Vite watch polling and idle CPU of the frontend development container |
+| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 1 delivered task(s) await acceptance |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Maintainer to confirm the admissible PERF-01 negative-control evidence. |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 1 | 1 / 0 / 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
@@ -883,18 +883,18 @@ flowchart TD
     g_acceptance_OBJ_031["acceptance · MAINT-03 acceptance review: after task 495 closes with its measurement evidence, file .ai/tasks/validation/maint-03-verification.md and prove OBJ-…"]
     m_MAINT_03["MAINT-03 · Frontend development container idle CPU and Vite watch bounds · in-progress"]
     o_OBJ_031["OBJ-031 · active"]
-    t_495["495 · ready · implementation"]
+    t_495["495 · done · implementation"]
     g_acceptance_OBJ_031 -.-> o_OBJ_031
     m_MAINT_03 --> o_OBJ_031
     o_OBJ_031 --> t_495
+    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
+    class t_495 done
     class g_acceptance_OBJ_031 gate
     class m_MAINT_03 milestone
     class o_OBJ_031 objective
-    class t_495 task
 ```
 
 ### EB-01 · Execution batches for coordinated decision cycles
@@ -1549,6 +1549,7 @@ Colour is an entity cue; the label carries the state.
 - **milestone-continuation** · `DAI-02` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `IA-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `MAINT-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
+- **milestone-continuation** · `MAINT-03` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-05` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-06` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-07` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
