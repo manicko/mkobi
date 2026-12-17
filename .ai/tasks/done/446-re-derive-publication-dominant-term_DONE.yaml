@@ -4,7 +4,354 @@ roadmap_milestone: PERF-02
 objective: OBJ-029
 executor: DeepSeek
 type: implementation
-status: pending
+status: done
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-17
+  revision: 80cac602046a1e9826a0ccaf89c62204f80a5541
+  evidence:
+    - >-
+      Phase A criterion A1: `.ai/research/386-publication-architecture.md` §1
+      (lines 13-33, added by `e840cfde`) maps the publication path boundary by
+      boundary - B1-B11 cover the Polars frame, JSONB document assembly,
+      `save_aggregates`/`_bulk_upsert`/`_write_set_based`, the
+      `INSERT ... ON CONFLICT DO UPDATE` on `((dims)::text)`, the seven index
+      relations including the GIN, and the single transaction under the
+      per-dashboard advisory publication lock - and states the exact `store_ms`
+      boundaries. §2 (lines 35-50) states the guarantee each boundary carries
+      (publication atomicity, idempotency, APPEND additive semantics, canonical
+      `dims` identity, no partial artefact, no partial publication) and what
+      breaking it costs and who observes it.
+    - >-
+      Phase A criterion A2: `.ai/research/386-publication-architecture.md` §3
+      (coupling) names the changes that must land together and cannot be
+      reviewed separately (flush size/bind document, `_canonicalize_dims` with
+      the conflict target and read-path filter spelling, additive
+      merge/validation/coverage contract, `graphs_empty_at_start` with the
+      lock-key discipline, timer boundaries with the stage and logging
+      contracts), and §4 lists the future debt: more templates, more rows, a
+      concurrent import, crash recovery and a restore during a load.
+    - >-
+      Phase A criterion A3: `.ai/research/386-publication-architecture.md` §5
+      records the assumptions the current design rests on and the invalidation
+      condition for each.
+    - >-
+      Phase A criterion A4: `.ai/research/386-publication-architecture.md` §6.3
+      (lines 141-176) records three complete eleven-archive runs with per-run
+      seconds, median, range and share of `store_ms` (staging + record
+      construction 37.30 %, Python write-side 29.29 % split into `validate`
+      5.90 / `addval` 9.67 / `key` 7.93 / `doc` 5.05, worker dict assembly
+      1.05 %, DB round-trip 29.18 %, DB probes 0.26 %, lease renewals 0.21 %,
+      gate query 0.001 %, unattributed remainder 2.52 %); §6.4 reconciles the
+      shares to `store_ms` with the explicit remainder; §6.5 records the
+      per-flush distribution and concludes the fixture-scale bimodality does
+      not reproduce as two discrete modes at corpus scale; §6.6 records the
+      captured upsert statement, `EXPLAIN (ANALYZE, BUFFERS)` plan,
+      `pg_stat_user_indexes`/sizes and the diagnostic index-dropped clone
+      comparison; `options_ms` and `overlap_ms` are reported separately. The
+      Phase A absolute magnitudes spread ~6x under host contention, so Phase D
+      re-established an admissible 0.51 % baseline in
+      `.ai/research/386-publication-optimisation.md` §0/§5
+      (`bd0074c6`). Corrections are attributed in `3353e013` and `9a4f788f`.
+    - >-
+      Phase A criterion A5: `.ai/research/386-publication-architecture.md` §6.1
+      (lines 110-130) is the environment manifest recorded before the first
+      measured run (AMD Ryzen 7 250, 16 logical CPUs, 16,405,360,640 bytes;
+      images, cgroup values, PostgreSQL 19 settings, the 11-member `.csv.gz`
+      corpus of 34,220,706 compressed bytes, accepted policy and fresh-dashboard
+      manual measurement protocol), with the host-contention deviation and its
+      reason stated; §6.7 records peak worker RSS (411.3 MiB anon peak, below
+      the 430.5 MiB accepted baseline) inside the 512 MiB ceiling and no swap.
+      The Phase D window manifest and per-run RSS are in
+      `.ai/research/386-publication-optimisation.md` §2/§5.
+    - >-
+      Phase A criterion A6: historical checkpoint - this is recorded as
+      historical/governance evidence, not re-verified at HEAD. The task's
+      append-only log `.ai/tmp/446/phase-a-b-tree-checks.log` and the Phase A/B
+      captures under `.ai/tmp/386` are purged: `.ai/tmp` holds no 446 or 386
+      scratch at this revision, so the two `git diff --quiet -- src tests
+      alembic` checkpoint entries have no surviving artefact. The durable
+      protocol side survives in `.ai/research/386-publication-architecture.md`
+      §6.1-§6.2 (corpus checksum, policy and cgroup readings declared as the
+      manual measurement protocol, not a test), the three lane reports exist,
+      and the Phase D gate suites in `4124e870` record
+      `test_batch_publication.py` among 236 passed. Plan 109 F8 requires
+      stating the purge rather than implying the log remains.
+    - >-
+      Phase A criterion A7: `.ai/research/386-publication-architecture.md` §7
+      (from line 247, added by `e840cfde`) is the ranked candidate list, each
+      entry naming mechanism, expected effect with arithmetic, adoption cost,
+      blast radius, verification and falsifier; its withdrawn/corrected entries
+      are attributed in `3353e013` (Phase C correction) and
+      `.ai/research/386-publication-validation.md` §1.3/§3.
+    - >-
+      Phase B criterion B1: the three lane reports
+      `.ai/research/386-publication-research/lane-{1,2,3}.md` exist (added by
+      `3353e013`). Each header declares an independent session with no view of
+      the other lanes and requires verifying Phase A (lane 1 lines 3-5, lane 2
+      lines 3-5, lane 3 lines 3-5 and 10-11). Honest gap: the verbatim brief's
+      checksum and the three recorded session identities are not present under
+      `.ai/research/386-publication-research/` at this revision (the directory
+      holds only the three reports and the Phase B scratch is purged); the
+      brief text itself is quoted in this task's `extra_context`, and the
+      session-independence statement survives only in the lane headers.
+    - >-
+      Phase B criterion B2: each lane report carries mechanisms, expected
+      effect with arithmetic, adoption cost, blast radius, verification, a
+      falsifier and an explicit do-not-take list - lane 1 §6-§7, lane 2
+      §2-§3, lane 3 §7-§8 (and §10), in
+      `.ai/research/386-publication-research/lane-{1,2,3}.md`.
+    - >-
+      Phase B criterion B3: the fixed constraints check is recorded in lane 3
+      §10 ("Constraints check (Phase B criterion B3)") - 0.5 CPU / 512 MiB
+      worker, PostgreSQL 19 with `work_mem` 4 MB, one publication transaction,
+      `dims` inside the conflict key respected by every candidate, no candidate
+      raises CPU/memory/replicas/timeouts/caps/budgets (`PERF-R3`), and no
+      completeness, exactness, atomicity, idempotency or APPEND trade - and
+      the do-not-take lists of lane 1 §7 and lane 2 §3 refuse resource
+      increases and the digest conflict key. Phase C's rejected-proposal table
+      (`386-publication-validation.md` §3, R-1 to R-13) records each
+      guarantee-for-speed proposal and its rejection reason.
+    - >-
+      Phase B criterion B4: the three lane reports are stored under
+      `.ai/research/386-publication-research/` (commit `3353e013` adds
+      `lane-1.md`, `lane-2.md`, `lane-3.md`). Honest gap: the directory
+      contains only those three files; no separate brief file, brief checksum
+      or session-identity record is stored there at HEAD, and the earlier
+      `.ai/tmp/386` scratch is purged. That part of B4's artefact set is
+      therefore recorded as missing rather than counted as present; the shared
+      brief is quoted in this task's `extra_context` lines 134-143.
+    - >-
+      Phase C criterion C1: `.ai/research/386-publication-validation.md` (added
+      by `3353e013`) carries §1 agreements (Agreement table and §1.1-§1.4), §2
+      the recorded disagreements D-1 to D-6 naming where the three lanes
+      diverged, and §3 the rejected guarantee-for-speed proposals with their
+      reasons (R-1 to R-13).
+    - >-
+      Phase C criterion C2: the documentation owner's decision-register rows
+      are durable. Commit `70bf919c` (`decision(PERF-02): rule the no-go closure
+      and the harness-ceiling carve-out`) adds `PERF-R4` and `PERF-R5` in
+      `docs/00-overview/decision-register.md` alone (its name-only diff is
+      exactly that file) and is an ancestor of the first Phase D code commit
+      `4124e870`; commit `ee14f231` adds `PERF-R6` and `PERF-R7` and the
+      architecture section. The exact licensed scope is
+      `386-publication-validation.md` §5.2 (L1-L4, §5.3 not licensed); the
+      register commit stands alone before any code commit in history.
+    - >-
+      Phase C criterion C3 (if applicable): not applicable as a terminal Phase C
+      outcome. Phase C recorded that a `no-go` was not warranted at that point
+      (`386-publication-validation.md` §0 item 4) and pre-registered the `no-go`
+      clause in §5.4; the final licence exhaustion is Phase E's outcome record
+      (`386-publication-optimisation.md` Phase E, lines 485-606), which E6
+      states is not a milestone `no-go` closure. No Phase C `no-go` statement is
+      claimed.
+    - >-
+      Phase D criterion D1: the before/after and accept/revert decisions are
+      recorded. L1 (`4124e870`) records four runs in one window - pre-change
+      `store_ms` 257,486.6 / 189,013.7 ms, guarded 217,398.6 / 180,295.4 ms -
+      with paired deltas 40.1 s (-15.6 %) and 8.7 s (-4.6 %) inside the
+      18.7 % / 26.6 % spread, reported below the measurement's resolution and
+      accepted on unreachability in E2/E7; L2 (`db34fa3e`, differential case
+      `4e758153`) records its measured effect (5.05-5.75 s, 25.8 to 17.3 us/row,
+      1.49x) and is removed by `2da579fe`; L3 and L4 were never started.
+      Recorded in `.ai/research/386-publication-optimisation.md` §§15-21 and
+      Phase E E1-E3 (lines 492-546).
+    - >-
+      Phase D criterion D2: the invariant runs and RSS are recorded in the
+      commit messages and the research record: `4124e870` reports
+      publication/preparation/timing/null + storage manager 236 passed,
+      package suite 1920 passed with 5 environment skips,
+      coverage/caps/migration policy 100 passed, ruff and mypy clean, peak RSS
+      387.7-413.9 MiB inside 512 MiB; `2da579fe` reports contract + storage
+      manager + four batch suites 264 passed, package suite 1920 passed, 5
+      environment skips, 1 deselected, coverage/caps/migration 100 passed,
+      ruff clean (389 files), mypy clean (162 files) and the four frozen gate
+      artefacts byte-identical to `df0d98c9`; `4e758153` pins the two-arm
+      differential. The frozen D0 instrument and RSS readings are in
+      `386-publication-optimisation.md` §9-§10 and §5. Raw test logs are
+      purged; commit messages are the durable source.
+    - >-
+      Phase D criterion D3: the T1 table and residual list are durable in
+      `4124e870` (pre-change T1 322.7 / 223.9 s, guarded 266.5 / 228.0 s; the
+      paired deltas are inside the spread and no phase-level effect is
+      claimed; the direct dead span 10,908.6 ms is the drift-free figure) and
+      in `386-publication-optimisation.md` §0, §5, §21 and Phase E E1/E5
+      (lines 469-482 and 560-585: shares of `store_ms`, T1 bounds by
+      `share x 0.692`, and the untimed publication remainder named unmeasured
+      with no figure assigned).
+    - >-
+      Phase D criterion D4: the Phase D diffs (`4124e870`, `db34fa3e`,
+      `4e758153`, `2da579fe`) touch only `src/mkobi/models/ingestion_batch.py`,
+      `src/mkobi/data/storage/manager.py`,
+      `tests/test_additive_coverage_contract.py` and
+      `tests/test_storage_manager.py`; no CPU/memory/timeout/cap/budget/job-
+      deadline change is present, and per-row `validate_additive_metrics` was
+      never removed (removed only the L2 dict fast path; `2da579fe` states the
+      six arms refuse 6/6 with the model's class and sentence). Rejected
+      candidates with rejecting measurements are in
+      `386-publication-validation.md` §3 and
+      `386-publication-optimisation.md` §§19-22; `PERF-R3` and
+      `PERF-R6` (decision `ee14f231`) record the prohibition.
+    - >-
+      Phase D criterion D5: documentation changed only where the ruling moved
+      the contract: `70bf919c` adds the two Phase C register rows, `ee14f231`
+      adds `PERF-R6`/`PERF-R7`, the architecture section
+      `docs/06-backend/architecture.md#one-authoritative-schema-at-the-storage-boundary-perf-r6`
+      (lines 291+) and the schema-processing source-contract note. No commit in
+      the 386 lineage `70bf919c^..80cac602` touches `.ai/roadmap.yaml`,
+      `docs/03-processing/processing-api.md` or `docs/06-backend/logging.md`;
+      the only code/test commits are the four `perf(PERF-02):` commits. The
+      measurement record is `.ai/research/386-publication-optimisation.md`
+      (lines 1-606; Phase E appended by `80cac602`).
+    - >-
+      Phase D criterion D6: no read-path or index change shipped, so D6 is
+      satisfied by absence: `386-publication-validation.md` §5.3 licenses no
+      index change, and no commit in the 386 lineage touches `alembic/` or the
+      read-path gate modules. Gate suites in `4124e870`/`2da579fe` report
+      coverage/caps/migration policy 100 passed. The `df0d98c9` baseline rows
+      are recoverable at `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md`
+      §3 ("Wide read, all 9 reads" median 2,335.750 ms; "Wide read, warm 6"
+      median 2,249.732 ms / 876,911 B; verified present in the commit object),
+      and no comparator rows were added; no migration revision was licensed
+      (E3/E6, `alembic/` untouched).
+    - >-
+      Phase D criterion D7: historical governance record, not a HEAD byte
+      proof. The task's literal baseline `6e29a20293eb2e8a1e417794fef6e059735700a7`
+      and accepted verdict `df0d98c9` are pre-rebase provenance and not
+      ancestors of this line (plan 109 §6 records the same). On this line the
+      rebased lineage carries the same classes: the standalone
+      `decision(PERF-02):` register commit `70bf919c` touches only
+      `docs/00-overview/decision-register.md`, then only
+      `research(PERF-02):` / `perf(PERF-02):` commits follow up to the final
+      governance-only `decision(PERF-02):` commit `ee14f231` (touches
+      `docs/00-overview/decision-register.md`, `docs/06-backend/architecture.md`
+      and `docs/09-database/schema-processing.md`, no `src`, `tests` or
+      `alembic`). At HEAD `tests/test_aggregate_row_caps.py` and
+      `tests/test_migration_index_policy.py` are still byte-identical to
+      `df0d98c9` (`git diff --quiet` exit 0 on those two), while
+      `tests/dashboard_packages/test_dashboard_query_coverage.py` and
+      `docs/09-database/migration-index-policy.md` carry later accepted
+      tasks 365/372/374/378 changes (`c4a8a918`..`b63b27d5`) after 386's
+      delivery, so the four-file identity is a historical delivery fact rather
+      than a HEAD fact. The deliverable tree was clean over `src tests alembic`
+      at delivery; this closure changes only the task record, roadmap render
+      and its pin.
+    - >-
+      Completion criterion G1: met as history and superseded by G2. Phase D
+      landed (`4124e870` with `db34fa3e`/`4e758153` and the removal in
+      `2da579fe`) and Phase C recorded the licensed scope
+      (`386-publication-validation.md` §5.2) with the `no-go` clause
+      pre-registered in §5.4; the task record lines 684-688 state that G1 is
+      kept unchanged as history and that G2 governs this delivery.
+    - >-
+      Phase E criterion E1: the split shares are in
+      `.ai/research/386-publication-architecture.md` §6.3 (lines 141-176) and
+      the consolidated form in `.ai/research/386-publication-validation.md`
+      §5.4(a) (line 333), with the 2.52 % unattributed remainder, the corrected
+      `execute_ms` label (annotated by `9a4f788f`) and the derived-figure
+      labels; the `Phase E` section of
+      `.ai/research/386-publication-optimisation.md` lines 469-482 quotes the
+      29.29 % total against the 28.55 % sum of its four named components and
+      records the 0.74 pp difference as left unrepaired beside pointers to the
+      two tables (added by `dd277647` and carried by `80cac602`).
+    - >-
+      Phase E criterion E2: L1 (`4124e870`) records (a) output identity over
+      the corpus's 677,349 stored rows with one sha256 per side equal
+      (`20f5ad3190960b161a42baa94611045850e01f4526f274079368364eacda09e6`)
+      and the dims-only digest pair (`f70c8aa3...`), 677,349 rows stored and
+      one revision increment; (b) the populated-graph negative control and
+      ordering proof pinned in `tests/test_storage_manager.py` lines 784, 882
+      and 1054; (c) the oracle at declared slice scope in
+      `386-publication-optimisation.md` §15 (80,688 keys, 0 mismatches, 0
+      one-sided, 322,752 measure and 161,376 pair counts zero odd, revision
+      1 -> 2, one `publication_committed` per batch, 12 flush writes) with the
+      atomicity reading after the aborted corpus-scale attempts (677,349 rows,
+      revision 1 unchanged) in §14 and commit `15e7b4bd`; (d) the non-mutation
+      contract in `src/mkobi/data/storage/manager.py` lines 1001-1003 and at the
+      consumer line 887.
+    - >-
+      Phase E criterion E3: the L2 removal is the diff of `2da579fe` (removes
+      the dict fast path, the shape predicate and the divergent messages,
+      restores `validate_additive_metrics` to `coverage_of` ->
+      `AggregateCoverage.model_validate` at
+      `src/mkobi/models/ingestion_batch.py` lines 705 and 760-762) on the
+      rebased supersession of the pre-rebase `8367c1a2`/`29c041a4` provenance
+      recorded in the research file. The one-authoritative-schema principle is
+      at `docs/06-backend/architecture.md` lines 291+
+      (`#one-authoritative-schema-at-the-storage-boundary-perf-r6`) and
+      decision-register row `PERF-R6` line 128 (commit `ee14f231`). The shared
+      invariant functions `enforce_pair_sum_parity` (line 572) and
+      `enforce_population_invariants` (line 632) remain and are called by the
+      model validators (lines 620 and 697). The three named tests exist and
+      pass at HEAD (`tests/test_additive_coverage_contract.py` lines 169, 308,
+      324; the commit `2da579fe` message records the suites green), and the
+      2.6-3.2 % differential with its 1.49x ratio is recorded beside the
+      rejection at `386-publication-optimisation.md` E3 lines 526-546 and
+      `386-publication-validation.md` §1.2. Raw test logs are purged; the diff
+      and commit message are durable.
+    - >-
+      Phase E criterion E4: `.ai/research/386-publication-optimisation.md` E4
+      lines 548-558 records L3's deferral with the 14-28 % bridge arithmetic,
+      the direct decode-versus-construction measurement reopening condition and
+      the 70 %-decode falsifier, and L4's deferral behind L3 with the ceiling
+      `min(staging, DB-busy)` and RSS readings against the 512 MiB ceiling
+      (429.5-438.4 MiB D0 reference, 387.7-413.9 MiB L1 window); it states
+      that neither was implemented, prototyped, priced as delivered or carried
+      onward as a licence (`386-publication-validation.md` §5.2/§5.3 agrees).
+    - >-
+      Phase E criterion E5: `.ai/research/386-publication-window-protocol.md`
+      §4a (lines 105-119) and §6, with
+      `.ai/research/386-publication-optimisation.md` §§17-22 (lines 341-466),
+      carry the verbatim gate reading (12.02 %), the two-direction defect
+      (false rejection of a 0.16 % run-level jitter that is 74x stricter than
+      normalized; minimum-of-three hiding 22.8 % duty-cycle loss - 96.3 s of a
+      422.9 s wall), the 18.7-26.6 % spread across identical code, the not-run
+      statement and the successor-window requirement. Added by `438dd89e`,
+      `67f2caea` and `c1a3f407`; the `.ai/tmp/386` raw captures are purged.
+    - >-
+      Phase E criterion E6: `.ai/research/386-publication-optimisation.md`
+      Phase E lines 485-606 (E1-E7, added by `80cac602`) records the four-part
+      outcome: the licence exhausted (L1 shipped, L2 built and removed, L3/L4
+      never started), the environment's ~3 % resolution limit with the 22.8 %
+      duty cycle and 18.7-26.6 % spread, the continuation inside `PERF-02`
+      through tasks 448/449/447 with the bullet-1 index evidence at the
+      recorded scale as the acceptance condition (the milestone cannot be
+      accepted before it), and the cumulative reopening condition. `PERF-R4`
+      (decision-register line 143) is cited only for its reporting requirement
+      - the split, the residual's T1 bound by `share x 0.692` (staging <= 25.8
+      %, write-side Python <= 20.3 %, DB round trip <= 20.2 %, untimed
+      remainder named unmeasured and assigned no figure) and the successors -
+      and explicitly not as a milestone closure; the same outcome is in the
+      task record lines 38-54 and 799-830.
+    - >-
+      Phase E criterion E7: the three dispositive-conflict statements are
+      recorded in the delivery record's Phase E E2 and E3
+      (`386-publication-optimisation.md` lines 504-546: L1 is accepted on
+      unreachability and output identity while its paired deltas 40.1 s and
+      8.7 s sit inside the 18.7-26.6 % spread and no phase-level effect is
+      claimed; L2 is rejected on the principle while its 2.6-3.2 % effect is
+      recorded as real; and the standing judging rule), in register row
+      `PERF-R6` line 128 (unreachable work judged by a proof of the code,
+      timing changes only above a demonstrated spread) and `PERF-R7` line 144
+      (capacity admitted only on a two-path profile with a measured duty
+      cycle), and in this task record's E7 criterion lines 832-844. The task
+      record is retained unchanged; no roadmap row or milestone status was
+      edited.
+    - >-
+      Completion criterion G2: the Phase E delivery record is
+      `.ai/research/386-publication-optimisation.md` lines 469-606, added by
+      commit `80cac602046a1e9826a0ccaf89c62204f80a5541` (that file only, 125
+      insertions, 125 lines of Phase E record; no code or measurement added).
+      Read against E1-E7 it records the split with the 2.52 % remainder, L1's
+      four proofs on unreachability/output identity, L2's removal on the
+      one-authoritative-schema principle, L3/L4 deferral with reopening
+      conditions, the window's closure with its cause, and the licence's
+      exhaustion with the environment's ~3 % resolution limit, residual and
+      successor tasks 448/449/447. Missing input named rather than counted: the
+      gate verdict `.ai/tasks/validation/perf-02-verification.md` does not
+      exist at HEAD, and the `PERF-02` milestone row is not edited by this
+      closure.
 priority: high
 depends_on: []
 
