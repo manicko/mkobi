@@ -762,6 +762,16 @@ def test_config_schema_rejects_missing_and_malformed_declarations(
         result.stdout + result.stderr
     )
 
+    bad_scope = _test_config(tmp_path)
+    bad_scope["persistent_data"]["scope_volume_dispositions"]["isolated"] = "keep-all"
+    path = _write_config(tmp_path / "bad-scope.json", bad_scope)
+    result = _run_engine(tmp_path, "Write-Output 'unexpected'\n", path)
+    assert result.returncode != 0
+    assert (
+        "refusal: config-schema: persistent_data.scope_volume_dispositions.isolated"
+        in (result.stdout + result.stderr)
+    )
+
     bad_buildkit = _test_config(tmp_path)
     bad_buildkit["buildkit"]["builder"]["driver"] = ""
     path = _write_config(tmp_path / "bad-buildkit.json", bad_buildkit)
@@ -779,7 +789,6 @@ def test_generic_engine_contains_no_project_specific_literals() -> None:
         "feat/react",
         "node24-q",
         "postgres",
-        "qdrant",
         ".ai/tmp",
         "worktree-integration",
         "docker-compose.yml",
@@ -814,9 +823,12 @@ def test_generic_engine_contains_no_project_specific_literals() -> None:
         "mkobi-b07-d28dc1a3_default",
         "mkobi-b07-d28dc1a3-parity_default",
     }
-    assert "postgres" not in json.dumps(config["persistent_data"]).lower() or True
-    # Qdrant is excluded from the lifecycle entirely: the policy does not list it.
-    assert "qdrant" not in _CONFIG.read_text(encoding="utf-8").lower()
+    assert config["persistent_data"]["scope_volume_dispositions"] == {
+        "primary": "pattern-classification",
+        "isolated": "declared-project-volumes-disposable",
+    }
+    # Foreign/unmanaged persistent volumes stay unclassified and protected by default.
+    assert "unmanaged" not in _CONFIG.read_text(encoding="utf-8").lower()
 
 
 # ---------------------------------------------------------------------------
@@ -856,7 +868,7 @@ Write-Output ("REMOVE_VOLUMES=" + $dev.RemoveVolumes)
         assert line.strip() != "-v"
 
 
-def test_disposable_volume_removal_preserves_protected_and_qdrant_placeholders(
+def test_primary_volume_removal_preserves_protected_and_unmanaged_placeholders(
     tmp_path: Path,
 ) -> None:
     config_path = _write_config(tmp_path / "config.json", _test_config(tmp_path))
@@ -872,7 +884,7 @@ def test_disposable_volume_removal_preserves_protected_and_qdrant_placeholders(
                 "Labels": {"com.docker.compose.project": project},
             },
             {
-                "Name": "mkobi_qdrant_storage",
+                "Name": "mkobi_unmanaged_persistent_data",
                 "Labels": {"com.docker.compose.project": project},
             },
             {
@@ -883,7 +895,7 @@ def test_disposable_volume_removal_preserves_protected_and_qdrant_placeholders(
     }
     env, state_path, log_path, _opencode_log, _bin = _fake_env(tmp_path, state)
     body = f"""
-$result = Remove-DisposableProjectVolumes -Config $config -Project {_ps_quote(project)}
+$result = Remove-DisposableProjectVolumes -Config $config -Project {_ps_quote(project)} -Scope 'primary'
 Write-Output ("OK=" + $result.Ok)
 Write-Output ("REMOVED=" + (@($result.Removed) -join ','))
 Write-Output ("PRESERVED=" + (@($result.Preserved | ForEach-Object {{ $_.Name }}) -join ','))
@@ -898,7 +910,7 @@ Write-Output ("PRESERVED=" + (@($result.Preserved | ForEach-Object {{ $_.Name }}
     ]
     assert "mkobi_postgres19_data" in preserved
     assert "mkobi_app_data" in preserved
-    assert "mkobi_qdrant_storage" in preserved
+    assert "mkobi_unmanaged_persistent_data" in preserved
     events = _events(log_path)
     removals = [
         event["argv"] for event in events if event["argv"][:2] == ["volume", "rm"]
@@ -910,7 +922,7 @@ Write-Output ("PRESERVED=" + (@($result.Preserved | ForEach-Object {{ $_.Name }}
     assert remaining == {
         "mkobi_postgres19_data",
         "mkobi_app_data",
-        "mkobi_qdrant_storage",
+        "mkobi_unmanaged_persistent_data",
     }
     all_argv = [event["argv"] for event in events]
     assert not any("prune" in argv for argv in all_argv)
@@ -1283,7 +1295,7 @@ def _makefile_event(log_path: Path) -> list[dict[str, Any]]:
     return _events(log_path)
 
 
-def test_fullclean_uses_scoped_rmi_local_preserves_protected_volumes_and_fallback(
+def test_fullclean_uses_scoped_rmi_local_removes_isolated_volumes_and_fallback(
     tmp_path: Path,
 ) -> None:
     _repo, linked = _makefile_checkout(tmp_path)
@@ -1334,7 +1346,7 @@ def test_fullclean_uses_scoped_rmi_local_preserves_protected_volumes_and_fallbac
                 "Labels": {"com.docker.compose.project": dev},
             },
             {
-                "Name": "mkobi_qdrant_storage",
+                "Name": "mkobi_unmanaged_persistent_data",
                 "Labels": {"com.docker.compose.project": dev},
             },
             {
@@ -1380,15 +1392,102 @@ def test_fullclean_uses_scoped_rmi_local_preserves_protected_volumes_and_fallbac
     image_rms = [argv for argv in all_argv if argv[:2] == ["image", "rm"]]
     assert image_rms == [["image", "rm", owned_ref]]
     volume_rms = [argv for argv in all_argv if argv[:2] == ["volume", "rm"]]
-    assert volume_rms == [["volume", "rm", "mkobi_frontend_vite_cache"]]
+    assert volume_rms == [
+        ["volume", "rm", "mkobi_postgres19_data"],
+        ["volume", "rm", "mkobi_app_data"],
+        ["volume", "rm", "mkobi_frontend_vite_cache"],
+    ]
     remaining = json.loads(state_path.read_text(encoding="utf-8"))
     remaining_volumes = {volume["Name"] for volume in remaining["volumes"]}
-    assert remaining_volumes == {
-        "mkobi_postgres19_data",
-        "mkobi_app_data",
-        "mkobi_qdrant_storage",
-    }
+    assert remaining_volumes == {"mkobi_unmanaged_persistent_data"}
     assert remaining["images"] and remaining["images"][0]["Refs"] == [base_ref]
+
+
+def test_isolated_fullclean_removes_retained_worktree_volumes_regression(
+    tmp_path: Path,
+) -> None:
+    """Regression: isolated terminal cleanup removes retained worktree project volumes.
+
+    Observed defect: isolated worktree cleanup retained *_postgres*_data,
+    *_app_data and *_redis*_data volumes because it applied global protected
+    patterns. Isolated terminal cleanup must instead remove every declared
+    project-owned volume for this checkout's projects after label verification,
+    while foreign, unlabelled and unmanaged project volumes stay untouched.
+    """
+    repo, linked = _makefile_checkout(tmp_path, "repo-regression")
+    info = _stack_info(linked)
+    dev = info["dev_project"]
+    test = info["test_project"]
+    acceptance = info["acceptance_project"]
+    owned_volumes = [
+        (f"{test}_test_postgres19_data", test),
+        (f"{test}_test_redis_data", test),
+        (f"{dev}_postgres19_data", dev),
+        (f"{dev}_app_data", dev),
+        (f"{dev}_redis_data", dev),
+        (f"{dev}_frontend_vite_cache", dev),
+        (f"{acceptance}_acceptance_live_staging", acceptance),
+    ]
+    state = {
+        "volumes": [
+            {"Name": name, "Labels": {"com.docker.compose.project": project}}
+            for name, project in owned_volumes
+        ]
+        + [
+            {
+                "Name": "foreign_postgres_data",
+                "Labels": {"com.docker.compose.project": "other-checkout-project"},
+            },
+            {"Name": "unlabelled_persistent_data", "Labels": {}},
+            {
+                "Name": "mkobi_unmanaged_persistent_data",
+                "Labels": {"com.docker.compose.project": dev},
+            },
+        ]
+    }
+    _commit_file(linked, "feature.txt", "unmerged cancellation work")
+    env, state_path, log_path, _opencode_log, _bin = _fake_env(tmp_path, state)
+    result = subprocess.run(
+        [
+            "pwsh",
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(linked / "Makefile.ps1"),
+            "fullclean",
+            "--yes",
+            "--worktree-only",
+            "--allow-unmerged",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        cwd=linked,
+        env=env,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert "dev: removed" in output
+    assert "test: removed" in output
+    assert "acceptance: removed" in output
+    events = _makefile_event(log_path)
+    all_argv = [event["argv"] for event in events]
+    assert all("prune" not in argv for argv in all_argv)
+    assert all("--rmi" not in argv or "all" not in argv for argv in all_argv)
+    for argv in all_argv:
+        if "compose" == argv[0] and "down" in argv:
+            assert "-v" not in argv
+    volume_rms = {argv[2] for argv in all_argv if argv[:2] == ["volume", "rm"]}
+    assert volume_rms == {name for name, _project in owned_volumes}
+    remaining = {
+        volume["Name"] for volume in json.loads(state_path.read_text())["volumes"]
+    }
+    assert remaining == {
+        "foreign_postgres_data",
+        "unlabelled_persistent_data",
+        "mkobi_unmanaged_persistent_data",
+    }
 
 
 def test_fullclean_resume_and_cancellation_paths_never_rerun_mandatory_stages(
@@ -1590,7 +1689,7 @@ def test_unified_five_surface_audit_groups_native_facts_and_is_read_only(
                 "Labels": {"com.docker.compose.project": orphan_project},
             },
             {
-                "Name": "orphan_qdrant_storage",
+                "Name": "orphan_unmanaged_persistent_data",
                 "Labels": {"com.docker.compose.project": orphan_project},
             },
         ],
@@ -1679,7 +1778,7 @@ Write-Output (ConvertTo-DockerLifecycleJson -Value $audit)
     assert {v["Name"] for v in docker_surface["Volumes"]} == {
         "orphan_postgres_data",
         "orphan_frontend_vite_cache",
-        "orphan_qdrant_storage",
+        "orphan_unmanaged_persistent_data",
     }
     assert any("mkobi/app:local" in image["Refs"] for image in docker_surface["Images"])
     build_cache = docker_surface["BuildCache"]
@@ -1825,6 +1924,8 @@ def _batch_scenario(
     *,
     protected_volume: bool = False,
     active_session: bool = False,
+    project_volumes: list[str] | None = None,
+    external_volumes: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     repo = tmp_path / "repo"
     _init_git_repo(repo)
@@ -1850,6 +1951,12 @@ def _batch_scenario(
             "Name": "orphan_postgres_data",
             "Labels": {"com.docker.compose.project": project},
         })
+    for volume_name in project_volumes or []:
+        volumes.append({
+            "Name": volume_name,
+            "Labels": {"com.docker.compose.project": project},
+        })
+    volumes.extend(external_volumes or [])
     state: dict[str, Any] = {
         "containers": [
             {
@@ -1940,7 +2047,7 @@ def _run_batch(
 def test_batch_cleanup_complete_removal_is_verified_and_idempotent(
     tmp_path: Path,
 ) -> None:
-    scenario = _batch_scenario(tmp_path, protected_volume=False)
+    scenario = _batch_scenario(tmp_path, protected_volume=True)
     _result, outcome = _run_batch(tmp_path, scenario, confirmed=True)
     assert outcome["Complete"] is True, outcome
     assert outcome["Ok"] is True
@@ -1984,7 +2091,10 @@ def test_batch_cleanup_complete_removal_is_verified_and_idempotent(
     assert image_rms == [["image", "rm", "mkobi/app:local"]]
     assert "-f" not in image_rms[0] and "--force" not in image_rms[0]
     volume_rms = [argv for argv in all_argv if argv[:2] == ["volume", "rm"]]
-    assert volume_rms == [["volume", "rm", "orphan_frontend_vite_cache"]]
+    assert volume_rms == [
+        ["volume", "rm", "orphan_frontend_vite_cache"],
+        ["volume", "rm", "orphan_postgres_data"],
+    ]
     opencode_events = _events(scenario["opencode_log"])
     assert ["session", "delete", "ses_orphan"] in [
         entry["argv"] for entry in opencode_events
@@ -2043,10 +2153,63 @@ def test_batch_cleanup_reports_shared_build_cache_retained_not_removed(
     assert all(event["argv"][:2] != ["buildx", "prune"] for event in events)
 
 
-def test_batch_cleanup_reports_protected_volume_residual_nonzero(
+def test_batch_cleanup_removes_isolated_project_volumes_and_preserves_external_data(
     tmp_path: Path,
 ) -> None:
-    scenario = _batch_scenario(tmp_path, protected_volume=True)
+    scenario = _batch_scenario(
+        tmp_path,
+        protected_volume=True,
+        project_volumes=[
+            "orphan_app_data",
+            "orphan_redis_data",
+            "orphan_test_postgres19_data",
+        ],
+        external_volumes=[
+            {
+                "Name": "foreign_postgres_data",
+                "Labels": {"com.docker.compose.project": "other-project"},
+            },
+            {"Name": "unlabelled_persistent_data", "Labels": {}},
+        ],
+    )
+    _result, outcome = _run_batch(tmp_path, scenario, confirmed=True)
+    assert outcome["Complete"] is True, outcome
+    assert outcome["Ok"] is True
+    assert outcome["ExitCode"] == 0
+    assert outcome["Residuals"] == []
+    state = json.loads(scenario["state_path"].read_text(encoding="utf-8"))
+    assert {volume["Name"] for volume in state["volumes"]} == {
+        "foreign_postgres_data",
+        "unlabelled_persistent_data",
+    }
+    events = _events(scenario["log_path"])
+    volume_rms = [
+        event["argv"] for event in events if event["argv"][:2] == ["volume", "rm"]
+    ]
+    assert {
+        argv[2] for argv in volume_rms
+    } == {
+        "orphan_frontend_vite_cache",
+        "orphan_postgres_data",
+        "orphan_app_data",
+        "orphan_redis_data",
+        "orphan_test_postgres19_data",
+    }
+    assert not scenario["orphan"].exists()
+    branch_refs = _git(
+        scenario["repo"], "for-each-ref", "--format=%(refname)", "refs/heads"
+    ).stdout
+    assert "refs/heads/feature-orphan" not in branch_refs
+
+
+def test_batch_cleanup_reports_unmanaged_project_volume_residual_nonzero(
+    tmp_path: Path,
+) -> None:
+    scenario = _batch_scenario(
+        tmp_path,
+        protected_volume=False,
+        project_volumes=["orphan_unmanaged_persistent_data"],
+    )
     _result, outcome = _run_batch(tmp_path, scenario, confirmed=True)
     assert outcome["Complete"] is False, outcome
     assert outcome["Ok"] is False
@@ -2054,12 +2217,14 @@ def test_batch_cleanup_reports_protected_volume_residual_nonzero(
     residuals = outcome["Residuals"]
     assert any(
         residual["Surface"] == "docker.volume"
-        and residual["Item"] == "orphan_postgres_data"
+        and residual["Item"] == "orphan_unmanaged_persistent_data"
         and "protected" in residual["Reason"]
         for residual in residuals
     ), residuals
     state = json.loads(scenario["state_path"].read_text(encoding="utf-8"))
-    assert [volume["Name"] for volume in state["volumes"]] == ["orphan_postgres_data"]
+    assert [volume["Name"] for volume in state["volumes"]] == [
+        "orphan_unmanaged_persistent_data"
+    ]
     events = _events(scenario["log_path"])
     volume_rms = [
         event["argv"] for event in events if event["argv"][:2] == ["volume", "rm"]

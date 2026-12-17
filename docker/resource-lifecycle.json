@@ -259,6 +259,10 @@
     }
   },
   "persistent_data": {
+    "scope_volume_dispositions": {
+      "primary": "pattern-classification",
+      "isolated": "declared-project-volumes-disposable"
+    },
     "protected_volume_patterns": [
       "*_postgres*_data",
       "*postgres*",

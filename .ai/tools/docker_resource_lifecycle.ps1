@@ -267,6 +267,20 @@ function Assert-DockerResourceLifecycleConfig {
 
     # persistent_data
     $persistent = $Config['persistent_data']
+    Assert-LifecycleDictionary -Value $persistent['scope_volume_dispositions'] -Field 'persistent_data.scope_volume_dispositions'
+    $scopeVolumeDispositions = $persistent['scope_volume_dispositions']
+    foreach ($scopeName in @('primary', 'isolated')) {
+        if (-not $scopeVolumeDispositions.Contains($scopeName)) {
+            New-LifecycleSchemaRefusal -Field "persistent_data.scope_volume_dispositions.$scopeName" -Detail 'missing declaration'
+        }
+        Assert-LifecycleNonEmptyString -Value $scopeVolumeDispositions[$scopeName] -Field "persistent_data.scope_volume_dispositions.$scopeName"
+    }
+    if ([string]$scopeVolumeDispositions['primary'] -ne 'pattern-classification') {
+        New-LifecycleSchemaRefusal -Field 'persistent_data.scope_volume_dispositions.primary' -Detail "unsupported disposition '$($scopeVolumeDispositions['primary'])'"
+    }
+    if ([string]$scopeVolumeDispositions['isolated'] -ne 'declared-project-volumes-disposable') {
+        New-LifecycleSchemaRefusal -Field 'persistent_data.scope_volume_dispositions.isolated' -Detail "unsupported disposition '$($scopeVolumeDispositions['isolated'])'"
+    }
     Assert-LifecycleStringArray -Value $persistent['protected_volume_patterns'] -Field 'persistent_data.protected_volume_patterns'
     Assert-LifecycleStringArray -Value $persistent['disposable_volume_patterns'] -Field 'persistent_data.disposable_volume_patterns' -AllowEmpty
     Assert-LifecycleStringArray -Value $persistent['protected_paths'] -Field 'persistent_data.protected_paths'
@@ -576,7 +590,30 @@ function Get-ScopedCleanupPlan {
 }
 
 function Get-VolumeDisposition {
-    param([hashtable]$Config, [string]$Name)
+    param(
+        [hashtable]$Config,
+        [string]$Name,
+        [ValidateSet('primary', 'isolated')][string]$Scope = 'primary'
+    )
+    $scopeDisposition = [string]$Config['persistent_data']['scope_volume_dispositions'][$Scope]
+    if ($scopeDisposition -eq 'declared-project-volumes-disposable') {
+        $declaredPatterns = @($Config['persistent_data']['protected_volume_patterns']) +
+            @($Config['persistent_data']['disposable_volume_patterns'])
+        foreach ($pattern in $declaredPatterns) {
+            if ($Name -like [string]$pattern) {
+                return [ordered]@{
+                    Name        = $Name
+                    Disposition = 'disposable'
+                    Reason      = "isolated scope treats declared project volume pattern '$pattern' as environment-owned disposable"
+                }
+            }
+        }
+        return [ordered]@{
+            Name        = $Name
+            Disposition = 'protected'
+            Reason      = 'unclassified volume is protected by default'
+        }
+    }
     foreach ($pattern in @($Config['persistent_data']['protected_volume_patterns'])) {
         if ($Name -like [string]$pattern) {
             return [ordered]@{
@@ -600,6 +637,16 @@ function Get-VolumeDisposition {
         Disposition = 'protected'
         Reason      = 'unclassified volume is protected by default'
     }
+}
+
+function Get-EnvironmentVolumeScope {
+    param($Environment)
+    if ($null -eq $Environment) { return 'primary' }
+    if ($Environment.Surfaces -and $Environment.Surfaces.worktree -and [bool]$Environment.Surfaces.worktree.Primary) {
+        return 'primary'
+    }
+    if ($Environment.Owner -and $Environment.Owner.Path) { return 'isolated' }
+    return 'primary'
 }
 
 function Get-ProjectVolumeOwnership {
@@ -640,7 +687,11 @@ function Get-ProjectVolumeInventory {
 }
 
 function Remove-DisposableProjectVolumes {
-    param([hashtable]$Config, [string]$Project)
+    param(
+        [hashtable]$Config,
+        [string]$Project,
+        [ValidateSet('primary', 'isolated')][string]$Scope = 'primary'
+    )
     $inventory = Get-ProjectVolumeInventory -Config $Config -Project $Project
     if (-not $inventory.Ok) {
         return [ordered]@{
@@ -654,7 +705,7 @@ function Remove-DisposableProjectVolumes {
     $preserved = @()
     $failed = @()
     foreach ($name in @($inventory.Volumes)) {
-        $disposition = Get-VolumeDisposition -Config $Config -Name ([string]$name)
+        $disposition = Get-VolumeDisposition -Config $Config -Name ([string]$name) -Scope $Scope
         if ($disposition.Disposition -ne 'disposable') {
             $preserved += $disposition
             continue
@@ -2384,7 +2435,8 @@ function Invoke-BatchProjectDockerCleanup {
         [hashtable]$Config,
         [string]$Project,
         [string]$ProjectKind,
-        [string]$EnvironmentPath
+        [string]$EnvironmentPath,
+        [ValidateSet('primary', 'isolated')][string]$VolumeScope = 'primary'
     )
     $mutations = @()
     $notes = @()
@@ -2449,7 +2501,7 @@ function Invoke-BatchProjectDockerCleanup {
     $projectLabel = [string]$Config['ownership']['project_label']
     foreach ($volume in @($inventory.Volumes | Where-Object { $_.Project -eq $Project })) {
         $name = [string]$volume.Name
-        $disposition = Get-VolumeDisposition -Config $Config -Name $name
+        $disposition = Get-VolumeDisposition -Config $Config -Name $name -Scope $VolumeScope
         if ($disposition.Disposition -ne 'disposable') { continue }
         $ownership = Get-ProjectVolumeOwnership -Config $Config -Name $name
         if (-not $ownership.Ok -or [string]$ownership.Owner -ne $Project) {
@@ -2552,6 +2604,7 @@ function Test-WorkingEnvironmentRemoved {
     if ($specialDockerProject -and -not $Environment) {
         $projects += $Key.Substring('docker-project:'.Length)
     }
+    $volumeScope = Get-EnvironmentVolumeScope -Environment $Environment
     if ($path) {
         $isPrimary = $false
         if ($Environment -and $Environment.Surfaces.worktree) { $isPrimary = [bool]$Environment.Surfaces.worktree.Primary }
@@ -2582,7 +2635,8 @@ function Test-WorkingEnvironmentRemoved {
                 }
                 $volumes = @($docker.Volumes | Where-Object { [string]$_.Project -eq $projectName })
                 foreach ($volume in $volumes) {
-                    $reason = if ([string]$volume.Disposition -eq 'protected') { "protected volume preserved: $($volume.Reason)" } else { 'volume remains' }
+                    $disposition = Get-VolumeDisposition -Config $Config -Name ([string]$volume.Name) -Scope $volumeScope
+                    $reason = if ($disposition.Disposition -eq 'protected') { "protected volume preserved: $($disposition.Reason)" } else { 'volume remains' }
                     $residuals += [ordered]@{ Surface = 'docker.volume'; Item = [string]$volume.Name; Reason = $reason }
                 }
             }
@@ -2740,9 +2794,10 @@ function Invoke-WorkingEnvironmentBatchCleanup {
                 if ($ownerKind -eq 'docker-project' -and $environment.Owner.Name) {
                     $projectMap[[string]$environment.Owner.Name] = $null
                 }
+                $volumeScope = Get-EnvironmentVolumeScope -Environment $environment
                 foreach ($projectName in @($projectMap.Keys | Sort-Object)) {
                     $kind = $projectMap[$projectName]
-                    $outcome = Invoke-BatchProjectDockerCleanup -Config $Config -Project ([string]$projectName) -ProjectKind $kind -EnvironmentPath $ownerPath
+                    $outcome = Invoke-BatchProjectDockerCleanup -Config $Config -Project ([string]$projectName) -ProjectKind $kind -EnvironmentPath $ownerPath -VolumeScope $volumeScope
                     $keyMutations += @($outcome.Mutations)
                 }
 

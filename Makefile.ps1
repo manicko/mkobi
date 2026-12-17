@@ -4084,9 +4084,11 @@ function Invoke-ProjectCleanup {
     # networks through the scoped Compose down plan and never removes volumes;
     # `fullclean` uses the declarative scoped plan (down --rmi local without
     # `-v`), removes explicit owned tagged images through the fallback, removes
-    # only declaratively disposable volumes, and keeps protected persistent
-    # volumes and the label-guarded external staging volume contract intact. A
-    # project with no resources is skipped and reported, never failed.
+    # project-owned volumes according to the scope disposition (primary keeps
+    # protected persistent volumes; isolated scope treats declared project
+    # volumes as environment-owned disposable), and keeps the label-guarded
+    # external staging volume contract intact. A project with no resources is
+    # skipped and reported, never failed.
     param(
         [string] $Name,
         [string] $Project,
@@ -4098,7 +4100,8 @@ function Invoke-ProjectCleanup {
         [switch] $Acceptance,
         [switch] $RemoveExternalStaging,
         [switch] $RemoveImages,
-        [switch] $RemoveDisposableVolumes
+        [switch] $RemoveDisposableVolumes,
+        [ValidateSet('primary', 'isolated')][string] $VolumeScope = 'primary'
     )
     $result = [ordered]@{ Name = $Name; Result = 'nothing to remove'; Failed = $false }
     $state = Get-ComposeProjectResourceState -Project $Project
@@ -4171,9 +4174,9 @@ function Invoke-ProjectCleanup {
     }
     if ($didWork -and $RemoveDisposableVolumes) {
         $config = Get-DockerLifecycleConfig
-        $volumeResult = Remove-DisposableProjectVolumes -Config $config -Project $Project
+        $volumeResult = Remove-DisposableProjectVolumes -Config $config -Project $Project -Scope $VolumeScope
         if (-not $volumeResult.Ok) {
-            Write-Host "  $Name`: disposable volume cleanup failed." -ForegroundColor Red
+            Write-Host "  $Name`: volume cleanup failed." -ForegroundColor Red
             $result.Result = 'failed (volume cleanup)'
             $result.Failed = $true
             return $result
@@ -4397,7 +4400,13 @@ function Invoke-FullClean {
     $devPlan = Get-ScopedCleanupPlan -Config $config -ProjectKind 'dev' -RemoveImages
     $testPlan = Get-ScopedCleanupPlan -Config $config -ProjectKind 'test' -RemoveImages
     $acceptancePlan = Get-ScopedCleanupPlan -Config $config -ProjectKind 'acceptance' -RemoveImages
-    Write-Host "This removes containers, networks, owned images and disposable volumes for the '$DevProject', '$TestProject' and '$AcceptanceProject' projects only; declared protected volumes are preserved." -ForegroundColor Yellow
+    $volumeScope = if ($Stack.Isolated) { 'isolated' } else { 'primary' }
+    if ($Stack.Isolated) {
+        Write-Host "This removes containers, networks, owned images and all declared project-owned volumes (PostgreSQL, Redis, app data, caches and staging) for the '$DevProject', '$TestProject' and '$AcceptanceProject' isolated projects only; unclassified, foreign and unlabelled volumes are preserved." -ForegroundColor Yellow
+    }
+    else {
+        Write-Host "This removes containers, networks, owned images and disposable volumes for the '$DevProject', '$TestProject' and '$AcceptanceProject' projects only; declared protected volumes are preserved." -ForegroundColor Yellow
+    }
     if (-not $assumeYes) {
         $answer = Read-Host "Type 'yes' to continue"
         if ($answer -ne 'yes') {
@@ -4407,14 +4416,14 @@ function Invoke-FullClean {
     }
     $run = {
         $localResults = @()
-        $localResults += Invoke-ProjectCleanup -Name 'dev' -Project $DevProject -Compose $DevCleanupCompose -DownArguments $devPlan.DownArguments -ProfileArguments $devPlan.ProfileArguments -ProjectKind 'dev' -RequiredEnvFile $DevExampleEnvFile -RemoveImages -RemoveDisposableVolumes
-        $localResults += Invoke-ProjectCleanup -Name 'test' -Project $TestProject -Compose $TestCleanupCompose -DownArguments $testPlan.DownArguments -ProfileArguments $testPlan.ProfileArguments -ProjectKind 'test' -RequiredEnvFile $DevExampleEnvFile -RemoveImages -RemoveDisposableVolumes
-        $localResults += Invoke-ProjectCleanup -Name 'acceptance' -Project $AcceptanceProject -DownArguments $acceptancePlan.DownArguments -ProfileArguments $acceptancePlan.ProfileArguments -ProjectKind 'acceptance' -Acceptance -RemoveExternalStaging -RemoveImages -RemoveDisposableVolumes
+        $localResults += Invoke-ProjectCleanup -Name 'dev' -Project $DevProject -Compose $DevCleanupCompose -DownArguments $devPlan.DownArguments -ProfileArguments $devPlan.ProfileArguments -ProjectKind 'dev' -RequiredEnvFile $DevExampleEnvFile -RemoveImages -RemoveDisposableVolumes -VolumeScope $volumeScope
+        $localResults += Invoke-ProjectCleanup -Name 'test' -Project $TestProject -Compose $TestCleanupCompose -DownArguments $testPlan.DownArguments -ProfileArguments $testPlan.ProfileArguments -ProjectKind 'test' -RequiredEnvFile $DevExampleEnvFile -RemoveImages -RemoveDisposableVolumes -VolumeScope $volumeScope
+        $localResults += Invoke-ProjectCleanup -Name 'acceptance' -Project $AcceptanceProject -DownArguments $acceptancePlan.DownArguments -ProfileArguments $acceptancePlan.ProfileArguments -ProjectKind 'acceptance' -Acceptance -RemoveExternalStaging -RemoveImages -RemoveDisposableVolumes -VolumeScope $volumeScope
         return $localResults
     }
     $results = @(Invoke-WithLifecycleLock -Config $config -CheckoutRoot $CheckoutRoot -Name 'docker-cleanup' -Action $run)
     if (Write-CleanupResults -Results $results) {
-        Write-Host "Containers, networks, owned images and disposable volumes for '$DevProject', '$TestProject' and '$AcceptanceProject' removed." -ForegroundColor Green
+        Write-Host "Containers, networks, owned images and project volumes for '$DevProject', '$TestProject' and '$AcceptanceProject' removed." -ForegroundColor Green
     }
 }
 

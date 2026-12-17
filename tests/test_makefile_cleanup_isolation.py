@@ -72,6 +72,17 @@ def _name_filter(args):
     return None
 
 
+def _volume_labels(volume):
+    return volume.get("Labels", volume.get("labels", {}))
+
+
+def _find_volume(state, name):
+    for volume in state.get("volumes", []):
+        if volume.get("Name") == name:
+            return volume
+    return None
+
+
 args = sys.argv[1:]
 state = _load_state()
 entry = {
@@ -114,8 +125,17 @@ if args[:2] == ["volume", "ls"]:
         if project in state.get("fail_volume_ls_projects", []):
             _fail("volume ls failed")
         config = state.get("projects", {}).get(project, {})
-        if config.get("volumes"):
-            print("volume-" + project)
+        names = []
+        for volume in state.get("volumes", []):
+            labels = _volume_labels(volume)
+            if labels.get("com.docker.compose.project") == project:
+                names.append(volume["Name"])
+        if config.get("volumes") is True:
+            names.append("volume-" + project)
+        elif isinstance(config.get("volumes"), list):
+            names.extend(str(item) for item in config["volumes"])
+        for volume_name in names:
+            print(volume_name)
         raise SystemExit(0)
     name = _name_filter(args)
     if state.get("fail_volume_ls_name"):
@@ -128,14 +148,31 @@ if args[:2] == ["volume", "ls"]:
 if args[:2] == ["volume", "inspect"]:
     if state.get("fail_volume_inspect"):
         _fail("volume inspect failed")
-    name = args[2]
+    format_value = ""
+    if "--format" in args:
+        format_value = args[args.index("--format") + 1]
+    candidates = [
+        item
+        for item in args[2:]
+        if not item.startswith("--") and item != format_value
+    ]
+    name = candidates[-1] if candidates else args[-1]
     volumes = state.get("staging_volumes", {})
-    if name not in volumes:
+    record = None
+    labels = {}
+    if name in volumes:
+        record = volumes[name]
+        labels = record.get("labels", {})
+    else:
+        project_volume = _find_volume(state, name)
+        if project_volume is not None:
+            record = project_volume
+            labels = _volume_labels(project_volume)
+    if record is None:
         _fail("no such volume: " + name)
-    record = volumes[name]
     joined = " ".join(args)
     if "Labels" in joined:
-        print(json.dumps(record.get("labels", {})))
+        print(json.dumps(labels))
     elif "Options" in joined:
         print(json.dumps(record.get("options", {"type": "tmpfs"})))
     else:
@@ -164,9 +201,14 @@ if args[:2] == ["volume", "rm"]:
     if state.get("fail_volume_rm"):
         _fail("volume rm failed")
     volumes = state.setdefault("staging_volumes", {})
+    project_volumes = state.get("volumes", [])
     for name in args[2:]:
         volumes.pop(name, None)
+        project_volumes = [
+            volume for volume in project_volumes if volume.get("Name") != name
+        ]
         print(name)
+    state["volumes"] = project_volumes
     _save_state(state)
     raise SystemExit(0)
 
@@ -678,6 +720,125 @@ def test_clean_keeps_volumes_and_never_removes_staging_volume(
         staging_name
         in json.loads(state_path.read_text(encoding="utf-8"))["staging_volumes"]
     )
+
+
+def test_isolated_fullclean_removes_project_owned_volumes_and_preserves_unowned(
+    tmp_path: Path,
+) -> None:
+    """Isolated fullclean removes declared project-owned volumes after label checks."""
+    _repo, linked = _checkout(tmp_path)
+    info = _stack_info(linked)
+    dev = info["dev_project"]
+    test = info["test_project"]
+    acceptance = info["acceptance_project"]
+    owned = [
+        (f"{dev}_postgres19_data", dev),
+        (f"{dev}_app_data", dev),
+        (f"{dev}_redis_data", dev),
+        (f"{dev}_frontend_vite_cache", dev),
+        (f"{test}_test_postgres19_data", test),
+        (f"{test}_test_redis_data", test),
+        (f"{acceptance}_acceptance_live_staging", acceptance),
+    ]
+    state = {
+        "volumes": [
+            {"Name": name, "Labels": {"com.docker.compose.project": project}}
+            for name, project in owned
+        ]
+        + [
+            {
+                "Name": "foreign_postgres_data",
+                "Labels": {"com.docker.compose.project": "other-checkout-project"},
+            },
+            {"Name": "unlabelled_persistent_data", "Labels": {}},
+            {
+                "Name": "mkobi_unmanaged_persistent_data",
+                "Labels": {"com.docker.compose.project": dev},
+            },
+        ]
+    }
+    env, log_path, state_path = _fake_docker_env(tmp_path, state)
+
+    result = _fullclean(linked, env)
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "dev: removed" in output
+    assert "test: removed" in output
+    assert "acceptance: removed" in output
+    events = _events(log_path)
+    for project in (dev, test, acceptance):
+        downs = _down_events(events, project)
+        assert len(downs) == 1, (project, events)
+        assert "-v" not in downs[0]["argv"]
+        assert "all" not in downs[0]["argv"]
+    assert all("prune" not in entry["argv"] for entry in events)
+    removed = {
+        entry["argv"][2] for entry in _volume_rm_events(events)
+    }
+    assert removed == {name for name, _project in owned}
+    remaining = {
+        volume["Name"]
+        for volume in json.loads(state_path.read_text(encoding="utf-8"))["volumes"]
+    }
+    assert remaining == {
+        "foreign_postgres_data",
+        "unlabelled_persistent_data",
+        "mkobi_unmanaged_persistent_data",
+    }
+
+
+def test_primary_fullclean_preserves_protected_persistent_volumes(
+    tmp_path: Path,
+) -> None:
+    """Primary/default scope keeps protected persistent data volumes."""
+    repo = tmp_path / "primary-repo"
+    _init_repo(repo)
+    info = _stack_info(repo)
+    dev = info["dev_project"]
+    state = {
+        "volumes": [
+            {
+                "Name": "mkobi_postgres19_data",
+                "Labels": {"com.docker.compose.project": dev},
+            },
+            {
+                "Name": "mkobi_app_data",
+                "Labels": {"com.docker.compose.project": dev},
+            },
+            {
+                "Name": "mkobi_redis_data",
+                "Labels": {"com.docker.compose.project": dev},
+            },
+            {
+                "Name": "mkobi_frontend_vite_cache",
+                "Labels": {"com.docker.compose.project": dev},
+            },
+        ]
+    }
+    env, log_path, state_path = _fake_docker_env(tmp_path, state)
+
+    result = _run_in(
+        repo, str(repo / "Makefile.ps1"), "fullclean", "--yes", env=env
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "dev: removed" in output
+    events = _events(log_path)
+    removed = {
+        entry["argv"][2] for entry in _volume_rm_events(events)
+    }
+    assert removed == {"mkobi_frontend_vite_cache"}
+    remaining = {
+        volume["Name"]
+        for volume in json.loads(state_path.read_text(encoding="utf-8"))["volumes"]
+    }
+    assert remaining == {
+        "mkobi_postgres19_data",
+        "mkobi_app_data",
+        "mkobi_redis_data",
+    }
 
 
 def test_probe_failure_fails_project_instead_of_skipping_with_success(
