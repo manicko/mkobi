@@ -8,8 +8,164 @@ executor: DeepSeek
 
 type: bugfix
 
-status: pending
-
+status: done
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-17
+  revision: c9f29f691ba376c665c6802b1cc63c912f0a48fb
+  evidence:
+    - >-
+      Criterion 1: the corpus-scale APPEND run record is in the `c9f29f69` commit
+      message. On a fresh dashboard the eleven corpus members (677,349 rows) were
+      published twice with no reset between: after publication 1 the state was
+      revision 1, 677,349 rows, 8 graphs, `store_ms` 273,386.2, `options_ms`
+      5,098.1, peak RSS 375.1 MiB, table 1,061,945,344 B, dead 0; the APPEND
+      stopped in `AWAITING_CONFIRMATION` with `level: key_overlap` and digest
+      `f91c9f97...`, the confirmation `POST .../load` echoing generation, warning
+      revision and digest was delivered, and the batch reached terminal
+      `completed` after 1,085.2 s finalize-to-terminal wall. After the APPEND the
+      state was revision 2, 677,349 rows (the same unique keys), `store_ms`
+      545,521.6, `overlap_ms` 193,752.6, `options_ms` 1,493.1, peak RSS
+      442.3 MiB, table 1,870,389,248 B, dead 677,349 (pre-vacuum), with one
+      commit / one `publication_committed`. `.ai/research/390-publication-reference-profile.md`
+      §4 arm B (lines 113-136, committed in `7607bdcf` and named by `933cc0e5`)
+      independently corroborates the same witness: `AWAITING_CONFIRMATION`,
+      `level: key_overlap`, digest `f91c9f97…`, confirmation accepted, terminal
+      `completed` / revision 2 / one `publication_committed`, 677,349 rows /
+      8 graphs, `overlap_ms` 192,437.1 ms, peak RSS 468.9 MiB. The reset-proof
+      capture was in `.ai/tmp/448/`, which is purged at HEAD (no 448 scratch;
+      plan 109 F8); the commit message and the 390 profile are the durable
+      sources.
+    - >-
+      Criterion 2: the `c9f29f69` commit message records the per-key doubling
+      comparison over all 677,349 keys on the stored identity: 0 mismatches,
+      0 one-sided, floats at twelve significant digits and every other leaf
+      exact, with every measure value, observation count and joint count exactly
+      doubled; the comparison rule (stored identity join; float leaves at twelve
+      significant decimal digits; strings, nulls, keys and lists exact) is
+      stated there. `.ai/research/390-publication-reference-profile.md` §4
+      (line 134) records the independent arm B comparison under the same rule:
+      compared 677,349, mismatches 0, one-sided 0, 8 graphs, every additive leaf
+      doubled. The raw per-key capture under `.ai/tmp/448/` is purged; the two
+      durable records remain.
+    - >-
+      Criterion 3: the `c9f29f69` diff touches only five files
+      (`docs/03-processing/processing-api.md` +11,
+      `src/mkobi/db/repositories/aggregated_data_repo.py` +25,
+      `src/mkobi/workers/ingestion_batch_worker.py` +29,
+      `tests/dashboard_packages/test_batch_publication.py` +99,
+      `tests/dashboard_packages/test_batch_stage_timing.py` +82) and
+      `git diff --quiet c9f29f69^ c9f29f69 -- src/mkobi/config.py docker/ .env`
+      exits 0; the commit message records `git diff HEAD -- src/mkobi/config.py
+      docker/ .env` empty, so the 120 s execution lease, the 3,600 s deadline,
+      the heartbeat interval and every budget/policy/container value are
+      byte-identical before and after. No accepted policy, setting or limit in
+      either tree moved.
+    - >-
+      Criterion 4: the two regression tests are in the `c9f29f69` diff and exist
+      at HEAD: `tests/dashboard_packages/test_batch_publication.py:1711`
+      `test_append_overlap_pass_longer_than_the_lease_still_completes` and
+      `tests/dashboard_packages/test_batch_stage_timing.py:352`
+      `test_append_overlap_pass_renews_the_lease_per_bounded_document`. The
+      commit message records both failing on the pre-fix code (the attempt died
+      inside the pass so `awaiting_confirmation` saw `preparing`; renewals
+      `[0, 0]` instead of `[3, 3]`) and passing after it. The clock is injected
+      at the lease/settings boundary through `config.managed_batch.model_copy`
+      (a 3 s lease and 1 s heartbeat), no renewal is mocked and no product
+      default moved; the pass is slowed only by a wrapper around
+      `_canonicalize_dims` that preserves the rendering. Raw test-run outputs
+      are purged; the test code and commit message are durable.
+    - >-
+      Criterion 5: the renewal-gap sequence is recorded in the `c9f29f69`
+      commit message (DEBUG `append_overlap_lease_renewal`, image `ce56189e`):
+      two passes (warning attempt and confirmed retry), 152 renewals each - one
+      per bounded document - gap min 492 ms, median 1.07 s and max 12.59 s,
+      with zero gaps at or over the 120 s lease; `overlap_ms` for that run is
+      193,752.6 ms. `docs/03-processing/processing-api.md` lines 535-544 records
+      the same sequence (152 renewals per pass, 1.1 s median, 12.6 s maximum
+      gap inside the 120 s lease). The raw renewal table under `.ai/tmp/448/`
+      is purged; the commit message and document are the durable sources.
+    - >-
+      Criterion 6: overlap detection's answer is unchanged at the declared slice
+      scope where a pre-fix answer exists. The `c9f29f69` message records the
+      fixed image publishing the same eleven sliced members (the
+      `386-publication-optimisation.md` §15 slice: 80,688 stored rows, 8 graphs,
+      12 flush writes) twice and reporting the same `key_overlap`, incoming
+      71,898, matching 71,898, and digest
+      `56767f88bcdb5ea9a5b3516e12a381b2357bfbeb0c3abc8632910d0b2a77bbb7` as
+      the three recorded pre-fix runs, with 18 renewals per pass (the slice's
+      document count). The pass's shape did not change - only an optional
+      `on_chunk` callback awaited once per bounded document was added
+      (`src/mkobi/workers/ingestion_batch_worker.py` lines 273, 285, 338, 499;
+      `src/mkobi/db/repositories/aggregated_data_repo.py` lines 312, 334, 344,
+      347, 356) - and the answer does not read the callback, so no report plan
+      change is owed and the levels, per-graph counts, digest and confirmation
+      round trip are unchanged. The raw slice captures are purged; the commit
+      message and the §15 record remain.
+    - >-
+      Criterion 7: atomicity on failure is recorded in the `c9f29f69` commit
+      message: `test_any_late_failure_rolls_back_all_publication_state`
+      (`tests/dashboard_packages/test_batch_publication.py:1139`, injected
+      failures after the pass in the store, options and completion phases) stays
+      green, and the pass writes nothing, so a failure after it leaves the
+      previous revision intact; the pre-fix abort reproduction likewise left
+      the dashboard at exactly 677,349 rows (revision 1) with no
+      `publication_committed` event and no partial write. The raw forced-failure
+      test output and post-failure table capture under `.ai/tmp/448/` are
+      purged; the test at HEAD and the commit message are durable.
+    - >-
+      Criterion 8 (only if the cost is reduced): not applicable. The delivered
+      remedy is renewal discipline inside the pass (`on_chunk` awaited once per
+      bounded document), not a cost reduction: the `c9f29f69` message records the
+      fixed pass at 0.286 ms per stored row (`overlap_ms` 193,752.6 / 677,349)
+      and the pre-fix abort at 164 s = 0.242 ms per row, both inside the same
+      0.24-0.29 band, and `docs/03-processing/processing-api.md` lines 537-538
+      records 0.24-0.29 ms per stored row; `.ai/research/390-publication-reference-profile.md`
+      §4 records `overlap_ms` 192,437.1 ms. No per-input differential is owed
+      because the set-based probe's semantics were not modified (the callback
+      contributes nothing to the answer; the slice digest is identical).
+    - >-
+      Criterion 9: the documentation diff in `c9f29f69` (+11 lines in
+      `docs/03-processing/processing-api.md`) adds the paragraph "The APPEND
+      overlap pass renews the execution lease as it runs" at HEAD lines 535-544:
+      it quotes the bounded document (4,000 incoming segment rows per statement),
+      the measured **0.24-0.29 ms per stored row** (164-194 s at 677,349 rows),
+      the **120 s execution lease** it must fit, the scale at which the old code
+      ceased to start (a corpus-scale append aborted at the post-overlap renewal
+      before its first write), the renewal once per bounded document, and the
+      measured corpus-scale result (152 renewals per pass, 1.1 s median, 12.6 s
+      maximum gap, revision 2, every additive total exactly doubled). The diff
+      is durable in the commit and the text at HEAD.
+    - >-
+      Criterion 10: the delivery's changed-path list in `c9f29f69` is exactly
+      the five files above (`git show --name-only`): the worker, the repository
+      probe, the two test modules and `docs/03-processing/processing-api.md`;
+      there is no PERF-02 L3/L4 change, no index, schema, migration, partition
+      or resource change, and the commit message states the fix lands ahead of
+      390 and 388 with nothing riding with it. The two labelled states of the
+      acceptance run are recorded in the commit message as "after publication 1"
+      (revision 1, 677,349 rows, 8 graphs, `store_ms` 273,386.2, `options_ms`
+      5,098.1, peak RSS 375.1 MiB, table 1,061,945,344 B, dead 0) and "after the
+      APPEND" (revision 2, 677,349 rows, `store_ms` 545,521.6, `overlap_ms`
+      193,752.6, `options_ms` 1,493.1, peak RSS 442.3 MiB, table
+      1,870,389,248 B, dead 677,349 pre-vacuum), corroborated by
+      `.ai/research/390-publication-reference-profile.md` §3 arm A and §4 arm B
+      (lines 90-136); neither state is claimed as a starting state for a
+      successor.
+    - >-
+      Criterion 11: the corpus-scale numbers are in the `c9f29f69` message:
+      `overlap_ms` 193,752.6 ms over 677,349 stored rows = 0.286 ms per stored
+      row; 152 renewals per pass; the pre-fix abort at 164 s inside the pass =
+      0.242 ms per row, both inside the task's pre-registered 0.24-0.29 band.
+      The projection of 171-189 s from 0.25-0.28 ms per stored row and the
+      observed failure at 193 s (three pre-fix attempts of 193 / 172 / 319 s at
+      `renew_publication`, 0.2788 / 0.2526 / 0.2673 ms per stored row) are
+      recorded in `.ai/research/386-publication-optimisation.md` §14 lines
+      166-214 and the task description lines 37-40, agreeing with the measured
+      run. `.ai/research/390-publication-reference-profile.md` §4 adds the
+      independent `overlap_ms` 192,437.1 ms. The raw `.ai/tmp/448/` captures are
+      purged; the commit message and research records are the durable sources.
 priority: critical
 
 # Independent of 446. The defect is pre-existing and reproduced on the pre-446 revision
