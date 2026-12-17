@@ -224,7 +224,7 @@ closure:
   state: done
   closed_by: implementor
   closed_at: '2026-12-17'
-  revision: 96eab3d2b4cbbb70de4939111ff96754c5f62c59
+  revision: 6a6c7ba1b9a05e4174582643bfd0b1ceed80e71c
   evidence:
     - >-
       Before-state at 3bd0457c and the delivery base: PERF-01 had nine prose accepts_when
@@ -250,7 +250,7 @@ closure:
       register and historical reports are byte-identical; MAINT-01 stays in-progress and MNT-01
       stays planned.
     - >-
-      At the delivery commit 96eab3d2b4cbbb70de4939111ff96754c5f62c59, roadmap.py check reports
+      At the delivery commit 6a6c7ba1b9a05e4174582643bfd0b1ceed80e71c, roadmap.py check reports
       0 fail and 47 warn, roadmap.py render regenerated the roadmap-tree region with
       LIVE_REGION_SHA256 updated to
       218326e1b6cb2f20a7c6b4502e49d68d1ab5a50a6a1acfbad26c9572091ade78 in the same commit, and
