@@ -126,8 +126,8 @@ stack reads its host port by Compose interpolation; the test stack has no
 
 | Service | Variable | Host default | Container port |
 |---------|----------|--------------|----------------|
-| `app` (dev) | `APP_HOST_PORT` | `8010` | `8000` |
-| `frontend` (dev) | none — fixed | `5173` | `5173` |
+| `app` (dev) | `APP_HOST_PORT` | `8010`, bound to `127.0.0.1` | `8000` |
+| `frontend` (dev) | `FRONTEND_HOST_PORT` | `5173`, bound to `127.0.0.1` | `5173` |
 | `db` (dev) | `DEV_DB_HOST_PORT` | `15432`, bound to `127.0.0.1` | `5432` |
 | `test-db` | `TEST_DB_HOST_PORT` | `15434` | `5432` |
 | `test-redis` | `TEST_REDIS_HOST_PORT` | `6381` | `6379` |
@@ -141,8 +141,9 @@ nginx 443` / `nginx 80`. They are not part of any checkout's fixed block, so a
 sibling worktree, the main checkout and live production cannot be displaced, and
 the assigned numbers change per start and are never committed.
 
-`APP_HOST_PORT` and `DEV_DB_HOST_PORT` are read by the development compose files
-through `${APP_HOST_PORT:-8010}` and `${DEV_DB_HOST_PORT:-15432}`, so a value in
+`APP_HOST_PORT`, `FRONTEND_HOST_PORT` and `DEV_DB_HOST_PORT` are read by the
+development compose files through `${APP_HOST_PORT:-8010}`,
+`${FRONTEND_HOST_PORT:-5173}` and `${DEV_DB_HOST_PORT:-15432}`, so a value in
 `.env` (which the dev invocation passes with `--env-file .env`) takes effect. The
 three `TEST_*_HOST_PORT` names are read **only** by
 `docker/docker-compose.test.yml`, which `.\Makefile.ps1` invokes **without**
@@ -168,8 +169,14 @@ Compose network is unaffected by the host-port variables:
 `frontend/vite.config.ts` proxies to `http://app:8000`, the `app` healthcheck
 calls `http://localhost:8000/health`, and nginx proxies to `app:8000`.
 
-The development database is bound to `127.0.0.1` deliberately. Do not change it
-to `0.0.0.0` — that would expose PostgreSQL to the network.
+The development stack binds every published host port (`frontend`, `app`, `db`)
+to `127.0.0.1` deliberately. The loopback bind limits exposure to the local
+machine only, and it keeps Docker Desktop on Windows from creating the IPv6
+`[::1]` relay listener that `localhost` reaches first and whose relay stalls
+reused HTTP connections. `http://localhost:<port>` still reaches them through
+the IPv4 loopback fallback; `http://127.0.0.1:<port>` is the explicit form. Do
+not change any of them to `0.0.0.0` — that would expose PostgreSQL, the API and
+the dev server to the network.
 
 ### Volumes
 
@@ -1274,7 +1281,8 @@ are allowed.
 | `APP__COOKIE_SECURE` | Cookie `Secure` attribute. Defaults to `true`; the dev override sets `false` |
 | `REDIS__HOST`, `REDIS__PORT` | Redis address. Must be `redis` inside a container, since the default `localhost` resolves to the container itself |
 | `FORWARDED_ALLOW_IPS` | uvicorn trusted-proxy set for `X-Forwarded-For`. Base `app` trusts the **single edge address** `${NGINX_EDGE_IP:-172.30.0.10}` — the fixed address `nginx` holds on the dedicated `edge` bridge; the dev override sets `127.0.0.1` (trust nothing). Never a subnet and operator-overridable; a mismatch fails safe with no log output. **Never `*`** — see the note below |
-| `APP_HOST_PORT` | Host port for the dev `app` (default `8010`); read by the development compose via `${APP_HOST_PORT:-8010}` |
+| `APP_HOST_PORT` | Host port for the dev `app` (default `8010`, bound to `127.0.0.1`); read by the development compose via `${APP_HOST_PORT:-8010}` |
+| `FRONTEND_HOST_PORT` | Host port for the dev `frontend` (default `5173`, bound to `127.0.0.1`); read by the development compose via `${FRONTEND_HOST_PORT:-5173}` |
 | `TEST_DB_HOST_PORT`, `TEST_REDIS_HOST_PORT`, `TEST_APP_HOST_PORT` | Host ports for the test stack (defaults `15434`, `6381`, `8001`). Read only by `docker/docker-compose.test.yml`, which runs without `--env-file`, so they are supplied by shell export, not from `.env`. See [Published Host Ports](#published-host-ports) |
 | `CORS_ORIGINS` | Allowed origins. Defaults to `["http://localhost:5173"]` in the base file, `["http://localhost:3000"]` in the dev override. No YAML layer supplies origins; the base default is a placeholder the production and staging tiers refuse — see [Required Variables](#cors_origins-is-required-in-practice) |
 | `MANAGED_BATCH__*`, `WORKER_*`, `DB_*` | Optional managed-import capacity and container resources with conservative defaults; see [Import capacity and container resources](docker-capacity.md) |
@@ -1563,6 +1571,12 @@ docker compose -p mkobi --env-file .env \
 
 Remember that the base file alone does not define `frontend`; the override is
 required.
+
+On Windows, a blank page or `Failed to fetch dynamically imported module` on a
+`localhost` URL can come from a stale Docker Desktop IPv6 relay listener on
+`[::1]:5173` rather than from Vite. The dev stack binds its published ports to
+`127.0.0.1`; check with `netstat -ano | findstr :5173` that no `[::1]` listener
+remains.
 
 ### PostgreSQL 18/19 Collation Version Error
 

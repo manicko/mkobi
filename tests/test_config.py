@@ -4574,6 +4574,34 @@ class TestEdgeNetworkForwardedTrust:
         assert "default" in networks
 
 
+class TestDevPublishedPortsBindLoopback:
+    """Every dev-published host port is bound to the IPv4 loopback.
+
+    On Windows ``localhost`` resolves to ``::1`` first, and an any-address
+    publish spec makes Docker Desktop create a ``wslrelay.exe`` listener on
+    ``[::1]`` that wins over the IPv4 loopback listener; that relay
+    intermittently stalls reused HTTP keep-alive connections, so Chrome aborts
+    Vite module fetches. A loopback bind leaves only the IPv4 listener and
+    ``localhost`` falls back to ``127.0.0.1`` reliably.
+    """
+
+    def test_every_override_published_port_is_loopback_bound(self) -> None:
+        services = _load_compose("override")["services"]
+        published = {
+            name: service["ports"]
+            for name, service in services.items()
+            if service.get("ports")
+        }
+        assert published == {
+            "frontend": ["127.0.0.1:${FRONTEND_HOST_PORT:-5173}:5173"],
+            "app": ["127.0.0.1:${APP_HOST_PORT:-8010}:8000"],
+            "db": ["127.0.0.1:${DEV_DB_HOST_PORT:-15432}:5432"],
+        }, published
+        for name, specs in published.items():
+            for spec in specs:
+                assert str(spec).startswith("127.0.0.1:"), (name, spec)
+
+
 class TestLogsRetentionDefaultHasOneSource:
     """The processing-log retention default is declared exactly once.
 
