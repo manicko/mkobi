@@ -213,7 +213,7 @@ supplied filters.
 `roadmap-check` runs on host Python only (`.ai/tools/roadmap.py` `check`): no Docker
 and no services. It verifies `.ai/roadmap.yaml`, task milestone references and the
 generated Now block in `docs/ROADMAP.md`. It exits `0` when nothing FAILs (warnings
-are printed and tolerated), `1` on a FAIL and `2` on a usage error.
+are printed and tolerated), `1` on a FAIL and `2` on a usage or environment error.
 
 `migration-check` runs `alembic check` in the `test-migrate` service of the
 `mkobi-test` stack, so it requires the test stack (`.\Makefile.ps1 test-up`) and
