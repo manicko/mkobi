@@ -27,9 +27,8 @@ COPY frontend/ ./
 # Expose Vite default port
 EXPOSE 5173
 
-# Use polling for file watching (required for Docker on Windows/macOS)
-ENV CHOKIDAR_USEPOLLING=true
-ENV WATCHPACK_POLLING=true
+# File-watch polling is a development runtime policy, not an image default:
+# the dev Compose service environment is its single source.
 
 # Start Vite dev server
 CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]

@@ -6546,3 +6546,56 @@ class TestUploadBudgetAndRotationSettings(TestSettingsBase):
         assert environment["LOGGING__FILE_BACKUP_COUNT"] == (
             "${LOGGING__FILE_BACKUP_COUNT:-5}"
         )
+
+
+class TestFrontendDevWatchAndPollingPolicy:
+    """The frontend dev server's polling source and watch bounds are pinned.
+
+    Docker Desktop's Windows FUSE bind mounts deliver no inotify events, so the
+    dev container polls the watched tree. The polling switch has one source
+    (the dev Compose service environment); the Vite watch interval and the
+    ignored non-reactive artifacts live in ``frontend/vite.config.ts``
+    ``server.watch``.
+    """
+
+    def test_polling_environment_has_one_source(self) -> None:
+        environment = _service("override", "frontend").get("environment", {})
+        assert environment.get("CHOKIDAR_USEPOLLING") == "true"
+        assert "WATCHPACK_POLLING" not in environment
+
+        dockerfile = (_DOCKER_DIR / "Dockerfile.frontend.dev").read_text(
+            encoding="utf-8"
+        )
+        assert "CHOKIDAR_USEPOLLING" not in dockerfile
+        assert "WATCHPACK_POLLING" not in dockerfile
+
+    def test_vite_watch_bounds_and_ignored_artifacts(self) -> None:
+        vite_config = _REPO_ROOT / "frontend" / "vite.config.ts"
+        if not vite_config.is_file():
+            pytest.skip(
+                "the test-app image carries no frontend/ tree; "
+                "the watch contract is asserted on the host"
+            )
+        text = vite_config.read_text(encoding="utf-8")
+        watch = re.search(r"\bwatch\s*:\s*\{(?P<body>.*?)\}", text, re.DOTALL)
+        assert watch is not None, "server.watch must be declared in vite.config.ts"
+        body = watch.group("body")
+        assert re.search(r"\binterval\s*:\s*1000\b", body), body
+        assert re.search(r"\bbinaryInterval\s*:\s*1000\b", body), body
+        ignored = re.search(r"\bignored\s*:\s*\[(?P<entries>.*?)\]", body, re.DOTALL)
+        assert ignored is not None, "server.watch.ignored must be declared"
+        entries = ignored.group("entries")
+        assert "'**/coverage/**'" in entries or '"**/coverage/**"' in entries
+        for required_fragment in (
+            "index.html",
+            "src",
+            "public",
+            "tsconfig",
+            "vite.config.ts",
+            "eslint.config.js",
+            ".env",
+            "package.json",
+        ):
+            assert required_fragment not in entries, (
+                f"server.watch.ignored must not exclude {required_fragment}"
+            )

@@ -133,8 +133,11 @@ services:
       # local machine.
       - "127.0.0.1:${FRONTEND_HOST_PORT:-5173}:5173"
     environment:
+      # Single source for Vite/Chokidar polling: Docker Desktop's Windows FUSE
+      # bind mounts deliver no inotify events, so polling is required. The dev
+      # image declares no polling ENV and the watch bounds live in
+      # frontend/vite.config.ts server.watch.
       CHOKIDAR_USEPOLLING: "true"
-      WATCHPACK_POLLING: "true"
     # Mount source code for hot reload (node_modules built into image)
     volumes:
       - ../frontend/src:/app/src

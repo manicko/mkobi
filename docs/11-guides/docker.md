@@ -1004,8 +1004,14 @@ teardown and is never modified. The additive lifecycle/audit commands are in
   the dev `app` service also sets `WATCHFILES_FORCE_POLLING=true` and
   `WATCHFILES_POLL_DELAY_MS=400`; without those, reload never fires.
 - **Frontend:** Vite dev server with hot module replacement. The dev `frontend`
-  service sets `CHOKIDAR_USEPOLLING` and `WATCHPACK_POLLING` for the same
-  reason.
+  service sets `CHOKIDAR_USEPOLLING` in `docker/docker-compose.override.yml` for
+  the same reason; it is the single polling source, and
+  `docker/Dockerfile.frontend.dev` declares no polling `ENV`.
+  `frontend/vite.config.ts` sets `server.watch.interval` and
+  `server.watch.binaryInterval` to 1000 ms (Chokidar's default 100 ms poll over
+  the watched tree idles the container at 60-70 % CPU) and `server.watch.ignored`
+  excludes non-reactive artifacts (`**/coverage/**`, `**/dist/**`,
+  `**/.ai/**`) while configuration files and resources Vite needs stay watched.
 
 ### Frontend Development
 
@@ -1431,7 +1437,11 @@ that fixed `edge` address. The template is the shipped production config; a
 **frontend dev image (`docker/Dockerfile.frontend.dev`)**
 - A single unnamed stage from the pinned `node:24-alpine` digest, not a named
   Dockerfile stage; copies package files, runs `npm ci` with a native
-  `/root/.npm` cache mount, then copies `frontend/` and starts Vite with polling.
+  `/root/.npm` cache mount, then copies `frontend/` and starts Vite. It declares
+  no polling `ENV`: the dev Compose service environment is the single source
+  (`CHOKIDAR_USEPOLLING`), while the 1000 ms watch interval and the ignored
+  non-reactive artifacts are configured in `frontend/vite.config.ts`
+  `server.watch`.
 
 > **Layer cache contract.** The build-efficiency regression
 > (`tests/test_docker_build_efficiency.py`) pins the stage contracts, pinned

@@ -28,11 +28,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _DOCKER_DIR = _REPO_ROOT / "docker"
 _DOCKERFILE = _DOCKER_DIR / "Dockerfile"
 _FRONTEND_DEV_DOCKERFILE = _DOCKER_DIR / "Dockerfile.frontend.dev"
+_COMPOSE_OVERRIDE = _DOCKER_DIR / "docker-compose.override.yml"
 _DOCKERIGNORE = _REPO_ROOT / ".dockerignore"
 
 _DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
@@ -146,6 +148,30 @@ def _external_from_refs(text: str) -> list[str]:
 
 def _frontend_dev_instructions() -> list[str]:
     return _logical_instructions(_FRONTEND_DEV_DOCKERFILE.read_text(encoding="utf-8"))
+
+
+class _ComposeLoader(yaml.SafeLoader):
+    """SafeLoader that keeps Compose's explicit merge tags as plain data."""
+
+
+def _construct_override(loader: yaml.SafeLoader, node: yaml.Node) -> object:
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    return loader.construct_scalar(node)
+
+
+_ComposeLoader.add_constructor("!override", _construct_override)
+_ComposeLoader.add_constructor("!reset", lambda loader, node: None)
+
+
+def _override_frontend_environment() -> dict[str, object]:
+    """Return the parsed ``services.frontend.environment`` of the dev override."""
+    document = yaml.load(
+        _COMPOSE_OVERRIDE.read_text(encoding="utf-8"), Loader=_ComposeLoader
+    )
+    return document["services"]["frontend"]["environment"]
 
 
 def _frontend_dev_stage() -> _Stage:
@@ -351,8 +377,14 @@ class TestFrontendDependencyCaching:
         assert _NPM_CACHE_MOUNT in stage.instructions[npm_ci]
         joined = "\n".join(stage.instructions)
         assert "EXPOSE 5173" in joined
-        assert "CHOKIDAR_USEPOLLING=true" in joined
-        assert "WATCHPACK_POLLING=true" in joined
+        # Polling is a development runtime policy with one declaration, in the
+        # dev Compose service environment, never baked into the image; the
+        # unused WATCHPACK_POLLING variable is gone from both files.
+        assert "CHOKIDAR_USEPOLLING" not in joined
+        assert "WATCHPACK_POLLING" not in joined
+        environment = _override_frontend_environment()
+        assert environment.get("CHOKIDAR_USEPOLLING") == "true"
+        assert "WATCHPACK_POLLING" not in environment
         assert 'CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]' in joined
 
 
@@ -428,6 +460,7 @@ class TestDockerignoreContextHygiene:
             "docker/secrets/",
             ".worktrees",
             "frontend/node_modules/",
+            "frontend/coverage/",
         ):
             assert required in lines, f".dockerignore must exclude {required}"
 
@@ -443,3 +476,6 @@ class TestDockerignoreContextHygiene:
             for line in lines
         )
         assert "frontend/package-lock.json" not in lines
+        assert "frontend/dist/" not in lines, (
+            "frontend/dist stays in the build context for production builds"
+        )

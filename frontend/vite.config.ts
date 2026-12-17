@@ -6,6 +6,18 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
+    // Docker Desktop's Windows FUSE bind mounts deliver no inotify events, so
+    // the dev container enables Chokidar polling via CHOKIDAR_USEPOLLING. The
+    // 100 ms default poll over the watched tree idles the container at
+    // 60-70 % CPU; both timers are explicit because Chokidar's binaryInterval
+    // defaults to 300 ms independently of interval.
+    watch: {
+      interval: 1000,
+      binaryInterval: 1000,
+      // Test and build artifacts never require a dev-server reaction.
+      // Configuration files and resources Vite serves stay watched.
+      ignored: ['**/coverage/**', '**/dist/**', '**/.ai/**'],
+    },
     proxy: {
       '/api': {
         target: 'http://app:8000',
