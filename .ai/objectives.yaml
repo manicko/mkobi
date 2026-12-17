@@ -2860,10 +2860,80 @@ objectives:
   - source: .ai/roadmap.yaml
     section: milestones.MAINT-03.accepts_when
     findings: []
-  amendments: []
+  amendments:
+  - actor: maintainer
+    date: 2026-12-17
+    rationale: 'Owner ruling of 2026-12-17 (option (1), the option (a) of the recorded OBJ-031 decision):
+      the maintainer authorises the necessary Makefile.ps1 and Worktrunk-hook changes for the reserved
+      native Docker Compose Watch lane of the frontend development server, without changing user-facing
+      commands or the agreed responsibility zones of the tools. Required: automatic start, stop and restart;
+      worktree isolation; freshness of synced files; cleanup of abandoned watch processes within the existing
+      workspace-hygiene mechanisms; no accumulation of additional images, volumes or temporary data; no
+      third-party dependency, no custom sync mechanism and no permanent maintenance of two alternative
+      dev processes. The lane is implemented and then tested for effectiveness against the current polling
+      implementation; the final cutover applies only after the improvement and the operability of all
+      mechanisms are confirmed. The admitted scope text stays inspectable above; this appended amendment
+      is the authorisation of the authorised fields under AM-1 and rewrites no admitted field.'
+    field: scope
+  - actor: planner
+    date: 2026-12-17
+    rationale: Owner ruling of 2026-12-17 (option (1), option (a) of the recorded OBJ-031 decision) resolves
+      the OBJ-031/C1 pending decision in favour of the reserved native Docker Compose Watch lane. The
+      admitted C3 text mandates the Vite polling mechanism that the lane removes and the cutover deletes,
+      so the effective criterion states the one native synchronisation source, the polling-path removal
+      at cutover, the no-dependency and no-custom-sync limits and the authorised Makefile.ps1 and Worktrunk-hook
+      changes. The unchanged C1 target (mean < 5 %, P95 < 10 % over 120 s) and the C2 HMR and worktree
+      acceptance stand; the admitted C3 text stays inspectable above and is not rewritten.
+    kind: replacement
+    state: approved
+    criterion: C3
+    replacement: 'Frontend development file synchronisation has one native source: the frontend service
+      declares Docker Compose Watch (develop.watch) rules that deliver changed, created, renamed and deleted
+      frontend files into the container, and the Vite file-polling path (CHOKIDAR_USEPOLLING, WATCHPACK_POLLING
+      and the server.watch polling timers) is removed at the cutover once the candidate lane measurement
+      confirms the improvement and the operability of all mechanisms; no third-party tool, dependency
+      or custom sync mechanism is introduced, no permanent second development process is maintained, and
+      the necessary Makefile.ps1 and Worktrunk-hook changes stay within the owner ruling of 2026-12-17,
+      with user-facing command names and semantics and the agreed responsibility zones of the tools unchanged.'
+    classification: strengthens
+    change_class: mandatory-scope-expansion
+    authority: 'owner ruling 2026-12-17, option (1): Docker Compose Watch lane'
+    approved_by: maintainer
+    approved_at: 2026-12-17
+  - actor: planner
+    date: 2026-12-17
+    rationale: Owner ruling of 2026-12-17 (option (1), option (a) of the recorded OBJ-031 decision) expressly
+      authorises the necessary Makefile.ps1 and Worktrunk-hook changes under the stated limits, which
+      the admitted C5 text forbids. The replacement removes that prohibition and states the limits; it
+      weakens one prohibition and records the obligation removal approved by the maintainer. The rest
+      of the admitted promise stands and the admitted text stays inspectable above.
+    kind: replacement
+    state: approved
+    criterion: C5
+    replacement: 'Tests and the owning documentation are updated and repository checks pass at a pinned
+      revision, with no change to CORS/proxy/healthcheck behaviour, frontend application code, vitest/build
+      behaviour, dependency manifests, container CPU limits or host-side Vite; changes to environment
+      lifecycle, Makefile.ps1 and the Worktrunk hooks are permitted only as the owner ruling of 2026-12-17
+      authorises: without changing user-facing commands or the agreed responsibility zones of the tools,
+      with automatic start, stop and restart, worktree isolation, freshness of synced files, cleanup of
+      abandoned watch processes within the existing workspace-hygiene mechanisms and no accumulation of
+      additional images, volumes or temporary data, with no third-party dependency, no custom sync mechanism
+      and no permanent maintenance of two alternative development processes, and with the final cutover
+      made only after the candidate lane measurement against the current implementation confirms the improvement
+      and the operability of all mechanisms.'
+    classification: weakens
+    change_class: obligation-removal
+    authority: 'owner ruling 2026-12-17, option (1): Docker Compose Watch lane'
+    approved_by: maintainer
+    approved_at: 2026-12-17
   continuation:
-    kind: pending_decision
-    title: 'OBJ-031/C1 not met: decide the reserved Docker Compose Watch lane or accept the measured 8.63 % mean / 11.59 % P95 bound'
-    owner: maintainer
-    decision_request: 'Rule the OBJ-031/C1 shortfall measured by task 495 at the delivery revision eded8685 (closed done at da6be984): after the change the frontend development container idles at mean 8.63 % / P95 11.59 % over 120 s against the admitted target of mean 5 % / P95 10 %, a 7.2x reduction from the mean 62.23 % / P95 65.7 % baseline. The owner rules between two options. (a) Author the reserved Docker Compose Watch lane: it removes Vite file polling altogether, and it requires revisiting the approved requirement constraint that environment lifecycle, the Makefile and Worktrunk are not changed; Compose Watch is not configured today and no task exists for it. (b) Accept the measured result as accepted_as_bound (mean 8.63 % / P95 11.59 %, 7.2x reduction), which needs an owner-authorised amendment of OBJ-031/C1, on the measured isolation evidence: polling off 0.46 %, polling at 2000 ms 4.53 %, polling at 1000 ms 8.87 %, HMR 20/20 at or below 1.5 s (mean 930 ms, P95 951 ms) at the 1000 ms interval, so a poll slow enough for the CPU target would exceed the HMR target. Nothing is authored against this decision: the answer unblocks the MAINT-03 acceptance gate and the OBJ-031/C1 criterion, and until it is ruled the MAINT-03 milestone holds no open task. No Compose Watch task, milestone status change, criterion amendment or acceptance is recorded by this handoff.'
+    kind: planned_stage
+    title: 'Docker Compose Watch lane: the owner ruling of 2026-12-17 resolved the OBJ-031/C1 decision in
+      favour of option (1); deliver the candidate lane (496, 497), measure it against the current polling
+      implementation, then dispatch the cutover and polling removal (498) and the MAINT-03 acceptance
+      gate'
+    owner: tech-lead
+    trigger: 'task 496 closes done with the Compose Watch lane evidence and task 497 becomes ready; after
+      task 497 closes done with the measurement confirming the improvement and the operability of all
+      mechanisms, task 498 cuts over and removes the polling path before the MAINT-03 acceptance gate'
     due: 2027-01-15

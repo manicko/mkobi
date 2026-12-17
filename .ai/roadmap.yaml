@@ -247,8 +247,7 @@ milestones:
   - id: MAINT-03
     track: maint
     title: Frontend development container idle CPU and Vite watch bounds
-    status: blocked
-    blocked_by: "Maintainer rules the OBJ-031/C1 pending decision: author the reserved Docker Compose Watch lane or accept the measured bound (mean 8.63 % / P95 11.59 %); owner maintainer"
+    status: in-progress
     owner: tech-lead
     plan: .ai/plans/110-frontend-dev-container-idle-cpu.md
     review_by: 2027-01-15
