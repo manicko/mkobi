@@ -9,7 +9,7 @@ closure:
   state: done
   closed_by: implementor
   closed_at: 2026-12-17
-  revision: 20b348649a7c4741c86319bd51ce8653853ddf66
+  revision: 7e6504e6255f4be204785d740795f5e27f54b385
   evidence:
     - >-
       Criterion 1: before the change both `.kilo/rules/commands.md` and
@@ -22,7 +22,7 @@ closure:
       Quality gates sections.
     - >-
       Criterion 2: both the SSOT and the mirror were edited in
-      20b348649a7c4741c86319bd51ce8653853ddf66 (2 files, 30 insertions); no
+      7e6504e6255f4be204785d740795f5e27f54b385 (2 files, 30 insertions); no
       mirror-only edit was made.
     - >-
       Criterion 3: the added entries match Makefile.ps1 `Invoke-RoadmapCheck`
@@ -221,6 +221,6 @@ amendments:
       `.kilo/rules/commands.md` (update - add roadmap-check and migration-check
       with their behaviour) and `.ai/context/commands.md` (update - the mirror
       entries for the same two targets). The obligation was discharged in
-      commit 20b348649a7c4741c86319bd51ce8653853ddf66; this attributed amendment
+      commit 7e6504e6255f4be204785d740795f5e27f54b385; this attributed amendment
       records it without adding a new top-level field and before the closure
       write.

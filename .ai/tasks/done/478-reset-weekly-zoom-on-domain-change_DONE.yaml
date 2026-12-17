@@ -9,7 +9,7 @@ closure:
   state: done
   closed_by: implementor
   closed_at: 2026-12-17
-  revision: 9dd87ad7364a41824d237357ddb5bc24a0cdcd7f
+  revision: 04f23942259ce7dcf8ba574e6282a6cd62310b79
   evidence:
     - >-
       Criterion 1: the new renderer regression in
@@ -23,7 +23,7 @@ closure:
       with different week keys and proves the reset, since ordinal validity
       alone cannot identify the domain; pre-fix the retained [0.5, 1.5] window
       was applied. Both failed before and pass after in
-      9dd87ad7364a41824d237357ddb5bc24a0cdcd7f.
+      04f23942259ce7dcf8ba574e6282a6cd62310b79.
     - >-
       Criterion 2: a third regression proves the retained zoom on resize
       (1838 -> 390 px) and on an unrelated rerender with unchanged ordered week
