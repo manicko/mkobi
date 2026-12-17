@@ -160,3 +160,19 @@ out_of_scope:
   - >-
     Changing `Makefile.ps1` targets or their behaviour; this task documents the shipped
     targets, it does not alter them.
+
+amendments:
+  - actor: implementor
+    date: 2026-12-17
+    field: "documentation_impact"
+    superseded:
+      documentation_impact: "(field absent from the record)"
+    rationale: >-
+      Plan 109 section 5.2 records the documentation obligation for this record,
+      which carries no documentation_impact field: affected
+      `.kilo/rules/commands.md` (update - add roadmap-check and migration-check
+      with their behaviour) and `.ai/context/commands.md` (update - the mirror
+      entries for the same two targets). The obligation was discharged in
+      commit 20b348649a7c4741c86319bd51ce8653853ddf66; this attributed amendment
+      records it without adding a new top-level field and before the closure
+      write.
