@@ -1,4 +1,5 @@
-id: '478'
+id: '481'
+former_id: '478'
 title: Define the Docker resource lifecycle contract and declarative policy
 type: documentation
 status: done
@@ -9,22 +10,22 @@ objective: OBJ-026
 executor: tech-lead
 verification_owner: validator
 depends_on:
-  - '477'
-batch_parent: '476'
+  - '480'
+batch_parent: '479'
 source_reference: .ai/plans/108-development-docker-resource-lifecycle.md
 source_section: Architecture at the planning revision
 source_findings:
   - DR-03
   - DR-12
 description: >-
-  After research 477 returns its verdict, record the architecture that constrains future projects and
-  releases implementation 479. Record append-only decision-register rulings for the generic lifecycle
+  After research 480 returns its verdict, record the architecture that constrains future projects and
+  releases implementation 482. Record append-only decision-register rulings for the generic lifecycle
   contract, the declarative MKOBI resource declarations and retention policy, the strict separation
   of task completion from cleanup completion (including resume-only cleanup after recorded success or
   explicit cancellation), the safe one-time legacy cleanup procedure, the separate host-level VHDX
   maintenance boundary, the preference for native Docker Compose/BuildKit/Git/Worktrunk mechanisms
   over custom implementations, and the condition that a new lease, heartbeat or state registry is
-  admissible only where research 477 proves necessity. Record the unified working-environment model
+  admissible only where research 480 proves necessity. Record the unified working-environment model
   spanning branches, worktrees, agent sessions, Docker resources and temporary artifacts; the
   native-coordination boundary (no duplication of OpenCode/Worktrunk/Git/Compose/BuildKit); the
   read-only report-only audit versus explicit operator-authorised whole-environment batch-cleanup
@@ -37,13 +38,13 @@ description: >-
   record it as a pending_decision with owner and what it unblocks rather than guessing.
 acceptance_criteria:
   - Active append-only decision-register rows are added with the required rejected alternative and consequence for the generic lifecycle contract, declarative project configuration, completion-vs-cleanup boundary, legacy cleanup procedure, host VHDX operation boundary, unified working-environment lifecycle, native-coordination boundary, read-only audit versus explicit batch-cleanup split, whole-environment completeness contract, skill transformation and native-mechanism preference; existing rows are not rewritten or deleted.
-  - The rulings record the actual builders/drivers and native mechanisms from research 477, the feasibility result for `docker compose down --rmi local` and explicit tagged owned-image removal, the shared BuildKit GC budget policy with no per-finish global prune, and the bounded-growth/retained-efficiency acceptance rather than absolute cache invariance.
+  - The rulings record the actual builders/drivers and native mechanisms from research 480, the feasibility result for `docker compose down --rmi local` and explicit tagged owned-image removal, the shared BuildKit GC budget policy with no per-finish global prune, and the bounded-growth/retained-efficiency acceptance rather than absolute cache invariance.
   - The contract fixes the generic reusable development-process mechanism home and the declarative MKOBI resource/retention policy home or schema, separates project literals from common logic, and names the protected persistent-data classes including Qdrant exclusion; it includes temporary-artifact classes such as `.ai/tmp` and project-declared ephemeral paths.
   - The unified audit/cleanup contract names all five surfaces (branch, worktree, agent session, Docker resources, temporary artifacts), per-environment grouping by owner/worktree/session, native-fact consumption without duplication, the read-only/report-only audit boundary, explicit operator authorisation with preflight/confirmation/active-session protection/idempotency for batch cleanup, whole-environment completeness verification and the non-zero incomplete-cleanup outcome; it records that `audit-git-stale` becomes `audit-worktrees` with the old path removed and every live reference and check surface updated, retaining read-only safety, tech-lead orchestration, independent validator approval, confidence thresholds and Phase 2 retention.
   - The contract states that new leases, heartbeats or state registries are excluded unless research proves necessity, and states the concurrency/race protection and completion-vs-cleanup rules the implementation must satisfy.
   - The research verdict is reflected: if `go-with-changes`, it appends attributed amendments to dependent tasks before release; if `no-go`, the refused approach is named and no dependent is released against it; no unapproved owner decision is invented.
 acceptance_evidence:
-  - Decision-register diff showing appended active rows and unchanged existing rows, cross-referenced to research 477 and plan 108, with the recorded schema/home decision, unified working-environment lifecycle, skill transformation and compatibility consequences.
+  - Decision-register diff showing appended active rows and unchanged existing rows, cross-referenced to research 480 and plan 108, with the recorded schema/home decision, unified working-environment lifecycle, skill transformation and compatibility consequences.
 tests_to_run:
   - .\Makefile.ps1 test-select tests/test_planning_docs.py tests/test_planning_acceptance.py
   - .\Makefile.ps1 check
@@ -52,7 +53,7 @@ out_of_scope:
 documentation_impact:
   affected:
     - path: docs/00-overview/decision-register.md
-      action: Append active ruling rows for the generic lifecycle contract, declarative configuration, completion-vs-cleanup boundary, legacy cleanup, host VHDX boundary, unified working-environment lifecycle, native-coordination boundary, read-only audit and authorised batch-cleanup completeness contract, skill transformation and native-mechanism preference; cite research 477 and keep existing rows unchanged.
+      action: Append active ruling rows for the generic lifecycle contract, declarative configuration, completion-vs-cleanup boundary, legacy cleanup, host VHDX boundary, unified working-environment lifecycle, native-coordination boundary, read-only audit and authorised batch-cleanup completeness contract, skill transformation and native-mechanism preference; cite research 480 and keep existing rows unchanged.
 files:
   - path: docs/00-overview/decision-register.md
     targets:
@@ -68,8 +69,8 @@ amendments:
     date: 2026-12-16
     field: acceptance_criteria
     rationale: >-
-      Research 477 closed go-with-changes at revision c237c2b0025794e19b4a829c29d50108f65c7ed8
-      (report .ai/research/477-docker-resource-lifecycle.md; closure task 477 residual_items
+      Research 480 closed go-with-changes at revision c237c2b0025794e19b4a829c29d50108f65c7ed8
+      (report .ai/research/480-docker-resource-lifecycle.md; closure task 480 residual_items
       DR-03/DR-06/DR-12). Record in the decision-register rulings the actual builders and drivers
       observed at that revision: builders `default` and `desktop-linux`, both driver `docker`,
       BuildKit v0.35.2, containerd executor and overlayfs snapshotter. Record the Docker-driver GC
@@ -95,8 +96,22 @@ closure:
   closed_at: 2026-12-16
   revision: 0a77325059426fce18ea9b61bf42f9f176f02f39
   evidence:
-    - "Decision-register diff at 0a77325059426fce18ea9b61bf42f9f176f02f39 appends 12 active ruling rows DRL-1 through DRL-12 under Process and toolchain and Data retention and storage, covering the task and accepted research 477 amendment requirements: generic mechanism home and declarative policy configuration, native-mechanism coordination, scoped down --rmi local conditions with never --rmi all, completion-vs-cleanup separation and no new lease/heartbeat/state registry, protected persistent data and Qdrant exclusion, legacy allowlist procedure, BuildKit GC budget limitation and per-driver policy, separate VM/host disk budgets and host VHDX boundary, reconciled live baseline, unified five-surface working-environment lifecycle, read-only audit versus operator-authorised whole-environment cleanup completeness, and the audit-git-stale to audit-worktrees transformation; each row cites research 477 and plan 108."
+    - "Decision-register diff at 0a77325059426fce18ea9b61bf42f9f176f02f39 appends 12 active ruling rows DRL-1 through DRL-12 under Process and toolchain and Data retention and storage, covering the task and accepted research 480 amendment requirements: generic mechanism home and declarative policy configuration, native-mechanism coordination, scoped down --rmi local conditions with never --rmi all, completion-vs-cleanup separation and no new lease/heartbeat/state registry, protected persistent data and Qdrant exclusion, legacy allowlist procedure, BuildKit GC budget limitation and per-driver policy, separate VM/host disk budgets and host VHDX boundary, reconciled live baseline, unified five-surface working-environment lifecycle, read-only audit versus operator-authorised whole-environment cleanup completeness, and the audit-git-stale to audit-worktrees transformation; each row cites research 480 and plan 108."
     - "Existing decision-register rows were unchanged: `git diff --numstat docs/00-overview/decision-register.md` shows 12 additions and 0 deletions, appended strictly after existing rows under the two owned sections with no rewrite or deletion of existing rows and ids."
     - "`uv run --no-sync python .ai/tools/roadmap.py check`: verdict 0 fail, 52 warn, exit 0."
     - "`uv run --no-sync pytest tests/test_planning_docs.py tests/test_planning_acceptance.py -q --no-cov`: 95 passed, exit 0."
 
+record_correction:
+  date: '2026-12-17'
+  attributed: Planner under Tech Lead delegation; integration reconciliation on the rebased branch
+  note: >-
+    Integration id reconciliation only. This MAINT-02 batch-476 record was created as task 478 and is
+    renumbered to 481 because the integrated feat/react branch already holds id 476 (closed PA-ING-07 task
+    from batch 471), id 477 (closed PA-ING-07 task) and open TRR-02 task 478; those upstream records are
+    not edited. The incoming MAINT-02 chain mapping is: 476 -> 479, 477 -> 480, 478 -> 481, 479 -> 482,
+    480 -> 483, 481 -> 484, 482 -> 485. Live structural references (id, batch_parent, depends_on,
+    verifies) and live textual task references in descriptions, amendments, acceptance criteria, residual
+    items and closure evidence are mapped to the new ids while preserving the original requirements,
+    meaning, statuses, milestones, objectives, revisions and closure evidence. Historical evidence paths
+    under .ai/tmp/<old-id>/ and quoted historical commit subjects retain their recorded old-id names; the
+    research report is now .ai/research/480-docker-resource-lifecycle.md.

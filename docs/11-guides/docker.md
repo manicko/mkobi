@@ -401,7 +401,7 @@ removal runs on finish or on successful integration; `docker compose down --rmi`
 never removes build cache. Acceptance is bounded cache growth with retained
 build efficiency, not byte-for-byte cache invariance.
 
-The task 480 measurement pinned at revision
+The task 483 measurement pinned at revision
 `0d87ef5b4b8a199a06c3136ef33112bd9dea24d3` recorded these before/after results
 with the same source change and builder policy (all values measured, not
 estimated): source-only new unique image layers dev `353.4 -> 6.5 MB`, test

@@ -1,4 +1,5 @@
-id: '480'
+id: '483'
+former_id: '480'
 title: Reduce unique build layers and measure Docker cache reuse
 type: implementation
 status: done
@@ -9,28 +10,28 @@ objective: OBJ-026
 executor: implementor
 verification_owner: validator
 depends_on:
-  - '477'
-  - '478'
-  - '479'
-batch_parent: '476'
+  - '480'
+  - '481'
+  - '482'
+batch_parent: '479'
 source_reference: .ai/plans/108-development-docker-resource-lifecycle.md
 source_section: Findings and baseline evidence
 source_findings:
   - DR-05
 description: >-
   Separately investigate and reduce the hundreds of megabytes of unique layers produced per build
-  using the measurements and attribution from research 477. Optimize Dockerfile stage/layer
+  using the measurements and attribution from research 480. Optimize Dockerfile stage/layer
   ordering, dependency reuse and shared-image reuse while preserving isolation of parallel worktrees,
   pinned base digests and integrity checks, the reproducibility recipe and every runtime/test/dev
   image contract. Measure cache reuse and unique-layer bytes before and after under identical inputs
-  and record the result; do not claim absolute cache invariance. Serialized after 479 because both
+  and record the result; do not claim absolute cache invariance. Serialized after 482 because both
   touch Compose build/image declarations and shared Docker build inputs; use native BuildKit cache
-  behavior and the budgets configured by 479 rather than a custom cache manager or global prune. Do
+  behavior and the budgets configured by 482 rather than a custom cache manager or global prune. Do
   not change product behaviour, application code, database schema, Qdrant or unrelated docs.
 acceptance_criteria:
   - 'Before/after measurements at the same pinned revision, input set and build driver record per-build unique layer bytes, reused layer bytes, cache-hit/reuse efficiency, image sizes and build duration; the dominant unique-layer causes and the applied changes are quantified, with any unmeasured value reported as unmeasured rather than estimated as fact.'
   - 'Changes are confined to Docker build inputs and preserve every stage contract (frontend-builder, base, prod-base, dev, test, prod, frontend-nginx and the frontend dev image), pinned digest/integrity checks, runtime contents, non-root user, healthcheck/build commands and worktree image-tag isolation; no product code or database schema changes.'
-  - 'Shared cache management uses native BuildKit GC and the declared budgets from 479; no per-finish or per-build global prune is added; a repeated build demonstrates bounded growth and retained build efficiency without losing reproducibility or isolation.'
+  - 'Shared cache management uses native BuildKit GC and the declared budgets from 482; no per-finish or per-build global prune is added; a repeated build demonstrates bounded growth and retained build efficiency without losing reproducibility or isolation.'
   - 'A focused regression test pins the measurable build/layer or cache-reuse contract and the existing config/build-related tests and roadmap check remain green; if the reduction cannot meet the declared bound the measured residual is reported with owner and re-entry condition.'
 acceptance_evidence:
   - Pinned before/after measurement report with layer-size and cache-reuse data, Dockerfile/build-input diff, stage-contract checks, build/test output and regression test result at the tested revision.
@@ -39,9 +40,9 @@ tests_to_run:
   - .\Makefile.ps1 test-fast
   - .\Makefile.ps1 check
 out_of_scope:
-  - Product code/behaviour, database schema, Qdrant, unrelated documentation, custom cache manager or global prune, and lifecycle cleanup semantics owned by 479.
+  - Product code/behaviour, database schema, Qdrant, unrelated documentation, custom cache manager or global prune, and lifecycle cleanup semantics owned by 482.
 documentation_impact:
-  no_impact_reason: Task 482 documents the measured build-cache and layer-reuse contract; this task changes build inputs and evidence only.
+  no_impact_reason: Task 485 documents the measured build-cache and layer-reuse contract; this task changes build inputs and evidence only.
 files:
   - path: docker/Dockerfile
     targets:
@@ -90,8 +91,8 @@ amendments:
     date: 2026-12-16
     field: acceptance_criteria
     rationale: >-
-      Research 477 closed go-with-changes at revision c237c2b0025794e19b4a829c29d50108f65c7ed8
-      (report .ai/research/477-docker-resource-lifecycle.md section 6; closure residual_item
+      Research 480 closed go-with-changes at revision c237c2b0025794e19b4a829c29d50108f65c7ed8
+      (report .ai/research/480-docker-resource-lifecycle.md section 6; closure residual_item
       DR-05). Apply the measured layer-growth findings: order dependency installation and layers so
       source changes do not invalidate dependency layers (`COPY src/` before `RUN uv sync --frozen`
       is the dominant ~241-347 MB per-source-change cause), evaluate native cache mounts, shared
@@ -124,7 +125,7 @@ closure:
       Before/after measurement at the same pinned source revision
       0d87ef5b4b8a199a06c3136ef33112bd9dea24d3 (identical tracked input tree in
       both contexts via git archive, UV_VERSION=0.11.16, same native
-      mkobi-lifecycle docker-container builder from task 479's declarative
+      mkobi-lifecycle docker-container builder from task 482's declarative
       policy; fresh empty builder state for each phase: before phase used
       BuildKit v0.35.2, worker oci, overlayfs, GC policy reserved 10GiB /
       maxUsedSpace 30GiB / minFreeSpace 5GiB / cache filter 48h and 1GiB; after
@@ -209,7 +210,7 @@ closure:
       Regression and check results. .Makefile.ps1 test-select
       tests/test_docker_build_efficiency.py tests/test_config.py
       tests/test_makefile_worktree_isolation.py with BUILDX_BUILDER set to the
-      task-479 builder mkobi-lifecycle: 484 passed, 37 skipped, exit 0 (built
+      task-482 builder mkobi-lifecycle: 484 passed, 37 skipped, exit 0 (built
       the real test image from the new Dockerfile and ran the new 24-test
       contract module plus test_config inside the container; worktree-isolation
       tests skip in-container because pwsh is absent). Host
@@ -223,7 +224,7 @@ closure:
       BUILDX_BUILDER=mkobi-lifecycle exited 1 solely on a pre-existing unrelated
       lint finding F841 in tests/test_docker_resource_lifecycle.py:1084
       (unused local `gib`, already present at base revision 0d87ef5b and in a
-      file task 480 did not modify; owner task 479, re-entry on its lint
+      file task 483 did not modify; owner task 482, re-entry on its lint
       remediation); typecheck (162 source files, no issues), fe-lint, fe-test
       (2,397 tests passed), fe-build and migration-check (no new upgrade
       operations detected) all passed, and the new module's lint/format pass.
@@ -239,3 +240,17 @@ closure:
       reproducibility recipe and rebuild on a pinned-digest refresh (owner:
       maintainers; re-entry if apt churn returns); no absolute cache invariance
       is claimed.
+record_correction:
+  date: '2026-12-17'
+  attributed: Planner under Tech Lead delegation; integration reconciliation on the rebased branch
+  note: >-
+    Integration id reconciliation only. This MAINT-02 batch-476 record was created as task 480 and is
+    renumbered to 483 because the integrated feat/react branch already holds id 476 (closed PA-ING-07 task
+    from batch 471), id 477 (closed PA-ING-07 task) and open TRR-02 task 478; those upstream records are
+    not edited. The incoming MAINT-02 chain mapping is: 476 -> 479, 477 -> 480, 478 -> 481, 479 -> 482,
+    480 -> 483, 481 -> 484, 482 -> 485. Live structural references (id, batch_parent, depends_on,
+    verifies) and live textual task references in descriptions, amendments, acceptance criteria, residual
+    items and closure evidence are mapped to the new ids while preserving the original requirements,
+    meaning, statuses, milestones, objectives, revisions and closure evidence. Historical evidence paths
+    under .ai/tmp/<old-id>/ and quoted historical commit subjects retain their recorded old-id names; the
+    research report is now .ai/research/480-docker-resource-lifecycle.md.

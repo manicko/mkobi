@@ -1,6 +1,6 @@
-"""Pin the Docker build efficiency and layer-reuse contract (task 480).
+"""Pin the Docker build efficiency and layer-reuse contract (task 483).
 
-Research 477 measured that ``COPY src/`` before ``RUN uv sync --frozen`` made
+Research 480 measured that ``COPY src/`` before ``RUN uv sync --frozen`` made
 every source change re-create the 241-347 MB dependency layer in the dev, test
 and prod images, while unpinned apt/uv base layers and the frontend ``npm ci``
 layer were rebuilt without a native package cache. The optimisation relies on
