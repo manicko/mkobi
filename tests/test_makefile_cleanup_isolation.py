@@ -773,9 +773,7 @@ def test_isolated_fullclean_removes_project_owned_volumes_and_preserves_unowned(
         assert "-v" not in downs[0]["argv"]
         assert "all" not in downs[0]["argv"]
     assert all("prune" not in entry["argv"] for entry in events)
-    removed = {
-        entry["argv"][2] for entry in _volume_rm_events(events)
-    }
+    removed = {entry["argv"][2] for entry in _volume_rm_events(events)}
     assert removed == {name for name, _project in owned}
     remaining = {
         volume["Name"]
@@ -818,17 +816,13 @@ def test_primary_fullclean_preserves_protected_persistent_volumes(
     }
     env, log_path, state_path = _fake_docker_env(tmp_path, state)
 
-    result = _run_in(
-        repo, str(repo / "Makefile.ps1"), "fullclean", "--yes", env=env
-    )
+    result = _run_in(repo, str(repo / "Makefile.ps1"), "fullclean", "--yes", env=env)
     output = result.stdout + result.stderr
 
     assert result.returncode == 0, output
     assert "dev: removed" in output
     events = _events(log_path)
-    removed = {
-        entry["argv"][2] for entry in _volume_rm_events(events)
-    }
+    removed = {entry["argv"][2] for entry in _volume_rm_events(events)}
     assert removed == {"mkobi_frontend_vite_cache"}
     remaining = {
         volume["Name"]

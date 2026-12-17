@@ -2186,9 +2186,7 @@ def test_batch_cleanup_removes_isolated_project_volumes_and_preserves_external_d
     volume_rms = [
         event["argv"] for event in events if event["argv"][:2] == ["volume", "rm"]
     ]
-    assert {
-        argv[2] for argv in volume_rms
-    } == {
+    assert {argv[2] for argv in volume_rms} == {
         "orphan_frontend_vite_cache",
         "orphan_postgres_data",
         "orphan_app_data",
