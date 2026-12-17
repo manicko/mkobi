@@ -173,9 +173,24 @@ output. `backup` writes the dump inside the container and copies it out with
 | Frontend lint (eslint) | `.\Makefile.ps1 fe-lint` |
 | Frontend tests (vitest) | `.\Makefile.ps1 fe-test` |
 | All of the above | `.\Makefile.ps1 check` |
+| Roadmap registry, task milestone references and Now-block check (host Python) | `.\Makefile.ps1 roadmap-check` |
+| Migration drift check (test stack) | `.\Makefile.ps1 migration-check` |
 
 `fe-lint` and `fe-test` are host-native and require `.\Makefile.ps1 fe-install`
 to have been run once.
+
+`roadmap-check` runs on host Python only (`.ai/tools/roadmap.py` `check`): no Docker
+and no services. It verifies `.ai/roadmap.yaml`, task milestone references and the
+generated Now block in `docs/ROADMAP.md`. It exits `0` when nothing FAILs (warnings
+are printed and tolerated), `1` on a FAIL and `2` on a usage error.
+
+`migration-check` runs `alembic check` in the `test-migrate` service of the
+`mkobi-test` stack, so it requires the test stack (`.\Makefile.ps1 test-up`) and
+checks the test database, never the dev database. The check runs `env.py` online
+and takes the same migration advisory lock as `upgrade` and `migration-status`;
+a lock refusal prints "refusing to migrate", which is a lock verdict, not a drift
+verdict. `.\Makefile.ps1 check` includes `migration-check` as one lane of its
+aggregate; the aggregate does not name the target itself.
 
 Browser evidence (rendered checks, not a gate) — see `docs/99-reference/browser-evidence-guide.md`.
 

@@ -195,6 +195,8 @@ output. `backup` writes the dump inside the container and copies it out itself.
 | Focused frontend tests without coverage | `.\Makefile.ps1 fe-test-fast [file-filter ...]` |
 | Frontend tests (vitest) | `.\Makefile.ps1 fe-test` |
 | Aggregate lint, typecheck, full frontend coverage and migration drift | `.\Makefile.ps1 check` |
+| Verify the roadmap registry, task milestone references and Now block (host Python) | `.\Makefile.ps1 roadmap-check` |
+| Detect model/schema migration drift (test stack) | `.\Makefile.ps1 migration-check` |
 | Regenerate the API capability inventory | `.\Makefile.ps1 api-inventory` |
 | Verify the committed inventory without writing | `.\Makefile.ps1 api-inventory -Check` |
 | Production frontend build | `npm --prefix frontend run build` |
@@ -207,6 +209,19 @@ output. `backup` writes the dump inside the container and copies it out itself.
 The frontend commands are host-native and require `.\Makefile.ps1 fe-install` once.
 `fe-test-fast` defaults to the shared enum tests and fails when no file matches the
 supplied filters.
+
+`roadmap-check` runs on host Python only (`.ai/tools/roadmap.py` `check`): no Docker
+and no services. It verifies `.ai/roadmap.yaml`, task milestone references and the
+generated Now block in `docs/ROADMAP.md`. It exits `0` when nothing FAILs (warnings
+are printed and tolerated), `1` on a FAIL and `2` on a usage error.
+
+`migration-check` runs `alembic check` in the `test-migrate` service of the
+`mkobi-test` stack, so it requires the test stack (`.\Makefile.ps1 test-up`) and
+checks the test database, never the dev database. The check runs `env.py` online
+and takes the same migration advisory lock as `upgrade` and `migration-status`;
+a lock refusal prints "refusing to migrate", which is a lock verdict, not a drift
+verdict. `.\Makefile.ps1 check` includes `migration-check` as one lane of its
+aggregate; the aggregate does not name the target itself.
 
 Browser evidence (rendered checks, not a gate) — see `docs/99-reference/browser-evidence-guide.md`.
 
