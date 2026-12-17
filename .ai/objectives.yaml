@@ -2862,6 +2862,8 @@ objectives:
     findings: []
   amendments: []
   continuation:
-    kind: acceptance_gate
-    title: 'MAINT-03 acceptance review: after task 495 closes with its measurement evidence, file .ai/tasks/validation/maint-03-verification.md and prove OBJ-031/C1-C5 at a pinned revision'
-    owner: tech-lead
+    kind: pending_decision
+    title: 'OBJ-031/C1 not met: decide the reserved Docker Compose Watch lane or accept the measured 8.63 % mean / 11.59 % P95 bound'
+    owner: maintainer
+    decision_request: 'Rule the OBJ-031/C1 shortfall measured by task 495 at the delivery revision eded8685 (closed done at da6be984): after the change the frontend development container idles at mean 8.63 % / P95 11.59 % over 120 s against the admitted target of mean 5 % / P95 10 %, a 7.2x reduction from the mean 62.23 % / P95 65.7 % baseline. The owner rules between two options. (a) Author the reserved Docker Compose Watch lane: it removes Vite file polling altogether, and it requires revisiting the approved requirement constraint that environment lifecycle, the Makefile and Worktrunk are not changed; Compose Watch is not configured today and no task exists for it. (b) Accept the measured result as accepted_as_bound (mean 8.63 % / P95 11.59 %, 7.2x reduction), which needs an owner-authorised amendment of OBJ-031/C1, on the measured isolation evidence: polling off 0.46 %, polling at 2000 ms 4.53 %, polling at 1000 ms 8.87 %, HMR 20/20 at or below 1.5 s (mean 930 ms, P95 951 ms) at the 1000 ms interval, so a poll slow enough for the CPU target would exceed the HMR target. Nothing is authored against this decision: the answer unblocks the MAINT-03 acceptance gate and the OBJ-031/C1 criterion, and until it is ruled the MAINT-03 milestone holds no open task. No Compose Watch task, milestone status change, criterion amendment or acceptance is recorded by this handoff.'
+    due: 2027-01-15

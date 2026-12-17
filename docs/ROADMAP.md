@@ -73,9 +73,9 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
-| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 1 delivered task(s) await acceptance |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Maintainer to confirm the admissible PERF-01 negative-control evidence. |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
+| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | blocked | tech-lead | 0 | Maintainer rules the OBJ-031/C1 pending decision: author the reserved Docker Compose Watch lane or accept the measured bound (mean 8.63 % / P95 11.59 %); owner maintainer |
 | [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 9 | 486 - Deliver Managed-only Dashboard Template Packages |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
@@ -101,7 +101,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | active 2 | 0 / 0 / 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
-| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 1 delivered task(s) await acceptance |
+| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | blocked | tech-lead | active 1 | 0 / 0 / 0 | Maintainer rules the OBJ-031/C1 pending decision: author the reserved Docker Compose Watch lane or accept the measured bound (mean 8.63 % / P95 11.59 %); owner maintainer |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Maintainer to confirm the admissible PERF-01 negative-control evidence. |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 1 | 1 / 0 / 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
@@ -119,7 +119,7 @@ flowchart TD
     m_M03["M03 · Hosted CI, dependency reports and release qualification · blocked"]
     m_MAINT_01["MAINT-01 · Test environment and queue hygiene · in-progress"]
     m_MAINT_02["MAINT-02 · Bounded Docker storage and worktree resource lifecycle · planned"]
-    m_MAINT_03["MAINT-03 · Frontend development container idle CPU and Vite watch bounds · in-progress"]
+    m_MAINT_03["MAINT-03 · Frontend development container idle CPU and Vite watch bounds · blocked"]
     m_MD_01["MD-01 · Managed-only dashboard templates · planned"]
     m_MNT_01["MNT-01 · Mandatory gate closure · planned"]
     m_MNT_02["MNT-02 · Hosted CI verification on the integrated branch · planned"]
@@ -880,19 +880,23 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    g_acceptance_OBJ_031["acceptance · MAINT-03 acceptance review: after task 495 closes with its measurement evidence, file .ai/tasks/validation/maint-03-verification.md and prove OBJ-…"]
-    m_MAINT_03["MAINT-03 · Frontend development container idle CPU and Vite watch bounds · in-progress"]
+    d_OBJ_031["decision · OBJ-031/C1 not met: decide the reserved Docker Compose Watch lane or accept the measured 8.63 % mean / 11.59 % P95 bound"]
+    g_milestone_MAINT_03["blocked · Maintainer rules the OBJ-031/C1 pending decision: author the reserved Docker Compose Watch lane or accept the measured bound (mean 8.63 % / P95 11.59…"]
+    m_MAINT_03["MAINT-03 · Frontend development container idle CPU and Vite watch bounds · blocked"]
     o_OBJ_031["OBJ-031 · active"]
     t_495["495 · done · implementation"]
-    g_acceptance_OBJ_031 -.-> o_OBJ_031
+    d_OBJ_031 -.-> o_OBJ_031
+    g_milestone_MAINT_03 -.-> m_MAINT_03
     m_MAINT_03 --> o_OBJ_031
     o_OBJ_031 --> t_495
+    classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
+    classDef decision fill:#dcfce7,stroke:#16a34a,color:#000000
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
+    class g_milestone_MAINT_03 blocker
+    class d_OBJ_031 decision
     class t_495 done
-    class g_acceptance_OBJ_031 gate
     class m_MAINT_03 milestone
     class o_OBJ_031 objective
 ```
@@ -1063,6 +1067,7 @@ flowchart LR
     g_external_435_0["blocked_by · The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readines…"]
     g_external_458_0["blocked_by · Task 367 — the `test-acceptance` entry point and the acceptance override this procedure extends, which do not exist until that task lands; this is…"]
     g_milestone_M03["blocked · Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs"]
+    g_milestone_MAINT_03["blocked · Maintainer rules the OBJ-031/C1 pending decision: author the reserved Docker Compose Watch lane or accept the measured bound (mean 8.63 % / P95 11.59…"]
     g_receipt_210_1["receipt · 234 · done"]
     g_receipt_216_0["receipt · 214 · done"]
     g_receipt_216_1["receipt · 215 · done"]
@@ -1510,7 +1515,7 @@ flowchart LR
     classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class g_external_282_0,g_external_338_0,g_external_362_0,g_external_413_0,g_external_435_0,g_external_458_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0 blocker
+    class g_external_282_0,g_external_338_0,g_external_362_0,g_external_413_0,g_external_435_0,g_external_458_0,g_milestone_M03,g_milestone_MAINT_03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0 blocker
     class t_216,t_309,t_314,t_338,t_359,t_360 cancelled
     class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_315,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_358,t_361,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436,t_443,t_446,t_447,t_448,t_449,t_450,t_456,t_457,t_458,t_460,t_462,t_463,t_464,t_465,t_466,t_467,t_468,t_469,t_470,t_471,t_472,t_473,t_474,t_475,t_476,t_477,t_478,t_480,t_481,t_482,t_483,t_484,t_485 done
     class g_receipt_210_1,g_receipt_216_0,g_receipt_216_1 gate
@@ -1549,7 +1554,6 @@ Colour is an entity cue; the label carries the state.
 - **milestone-continuation** · `DAI-02` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `IA-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `MAINT-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
-- **milestone-continuation** · `MAINT-03` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-05` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-06` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `implementor`: accept the milestone or record the next stage.
 - **milestone-continuation** · `PA-ING-07` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
