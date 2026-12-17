@@ -13,7 +13,7 @@ priority: high
 # isolation and captured the exit status; and 450 raises the test-app ceiling that killed the
 # gate (exit 137, OOMKilled, memory.peak exactly 1 GiB), so the gate this task's Phase B-D
 # depend on can actually finish. 450 was once expected to be a no-op; the measurement removed
-# that possibility, so the edge is real. Phase A is delivered (`b1c892e6`) and is not re-opened
+# that possibility, so the edge is real. Phase A is delivered (`ae86428e`, tightened in `479155bf`) and is not re-opened
 # by any of these edges. Task id 387 is retired and is never reused; 382 and 391 are withdrawn
 # and their ids are never reused either.
 depends_on:
@@ -105,7 +105,7 @@ extra_context: |
   Phases B-D wait for the test gate to be restored. The restoration is **`443`** - which
   reproduces and fixes the hang and the six `TestReconcilerLoop` failures together - and `450`
   if it survives `443`'s evidence; `447`'s Phase B, C and D run only once that gate completes
-  and reports every verdict at a pinned revision. **Phase A is delivered** - commit `b1c892e6` plus the conditions recorded with it -
+  and reports every verdict at a pinned revision. **Phase A is delivered** - commit `ae86428e`, tightened in `479155bf`, plus the conditions recorded with it -
   and none of these dependencies re-opens it: the gate, its sensitivity demonstration, its
   adjudicator and its baseline stand as delivered.
 
@@ -698,3 +698,26 @@ out_of_scope:
     roadmap and the verdict lane, not by this task.
   - >-
     Reusing task id `387`, which is retired, or id `447`, which this task owns.
+
+# RECONCILE 2026-12-17: the pre-rebase hash the record named for Phase A is not an ancestor of
+# this line. The rebased commits are recorded here and cited in the two statements above.
+amendments:
+  - actor: planner
+    date: 2026-12-17
+    field: "comments, extra_context"
+    superseded:
+      comment: "Phase A is delivered (`b1c892e6`) and is not re-opened"
+      extra_context: >-
+        **Phase A is delivered** - commit `b1c892e6` plus the conditions recorded with it -
+    rationale: >-
+      RECONCILE against the signed batch audit (D4). `b1c892e6` is not an ancestor of this line
+      (`git merge-base --is-ancestor b1c892e6 HEAD` exits 1), so a record claiming Phase A was
+      delivered in it names a commit a reader of this branch cannot resolve. Phase A's gate is
+      delivered on this line in `ae86428e2f0f9fe0b5bdc8e7124cb1ebcd8f914e`
+      (`tests/test_aggregated_dims_index_gate.py` and the extension to
+      `tests/test_filter_values_consistency.py`) and tightened in
+      `479155bf047dfaa7b27c03d261f863a7df83ad71`; both are ancestors of the branch head. Only the
+      two commit citations change, with the superseded wording kept verbatim above. `depends_on`,
+      `roadmap_milestone`, every acceptance criterion, the rest of `extra_context` and the
+      recorded rulings `PERF-R10`/`PERF-R11` are untouched; no phase is reopened and no scope
+      changes.

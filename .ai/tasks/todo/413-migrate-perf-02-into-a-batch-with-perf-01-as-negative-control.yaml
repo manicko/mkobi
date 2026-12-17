@@ -167,6 +167,33 @@ amendments:
       that absence. The task stays pending and blocked - not ready and not executed - and no original
       acceptance criterion is weakened or removed. The historical ruling EB-2 stays as written; the
       current state is register row EB-3.
+  - actor: planner
+    date: 2026-12-17
+    field: "acceptance_evidence, out_of_scope"
+    superseded:
+      acceptance_evidence:
+        - "The twelve-record PERF-01 assertion and the before/after next actions."
+      out_of_scope:
+        - >-
+          Merging the `neon-pixel` worktree, renumbering its records or authoring a parallel copy of them.
+    rationale: >-
+      RECONCILE of a blocked, undispatched record whose own text contradicted its amended criterion
+      (signed batch audit, D7). Criterion 4 already reads "on this tree those records are the
+      accepted milestone row and archive row only (no live `PERF-01` task files exist), and the
+      report states that recorded absence instead of claiming twelve records were asserted", and
+      the 2026-12-14 amendments record the integration, so the stale `acceptance_evidence` line
+      asking for "the twelve-record PERF-01 assertion" and the stale `out_of_scope` line about
+      merging the `neon-pixel` worktree were brought in line with the criterion and the recorded
+      integration; the superseded wording is kept verbatim above. `blocked_by` already names the
+      owner (`maintainer`) and the missing input (confirmation of the admissible PERF-01
+      negative-control evidence) and `unblocked` carries the re-entry condition, so the two are
+      read together and neither sentence is reworded: that blocker sentence is rendered verbatim
+      into the generated `Now` block, and moving it is a render-and-re-pin write this RECONCILE
+      does not own. The block itself is unchanged: this task stays blocked on the maintainer and
+      `EB-3`, no criterion is added, removed or weakened, and `depends_on`, `objective`,
+      `roadmap_milestone`, `status`, `executor` and `verification_owner` are untouched.
+      Authorization: register row `EB-3` and the batch audit D7. No question is reopened and no
+      scope is reduced.
 
 depends_on:
   - "406"
@@ -284,7 +311,7 @@ acceptance_evidence:
   - "The decision-register row that removes the blocker, with the id mapping."
   - "The migrated PERF-02 parent and child records and their check verdict."
   - "The scoped diff with the protected-digest result."
-  - "The twelve-record PERF-01 assertion and the before/after next actions."
+  - "The record-set assertion over the records actually present (the absence of live PERF-01 task files) and the before/after next actions."
   - "The rendered hierarchy excerpt."
   - "The no-op second run and the interrupted-run replay."
 
@@ -298,7 +325,10 @@ out_of_scope:
     Deciding the branch question. That is the maintainer's ruling recorded in the decision register;
     this task consumes it.
   - >-
-    Merging the `neon-pixel` worktree, renumbering its records or authoring a parallel copy of them.
+    Merging, rebasing or renumbering the `feat/react` line that already integrates the former
+    `neon-pixel` line (`EB-3`, visible at `c8a18c73`), or authoring a parallel copy of its records:
+    the integration is recorded and the migration edits the records present rather than reconciling
+    branch history.
   - >-
     Converting any other milestone's work into a batch. One real cycle and one negative control are the
     proof; a second conversion would add risk without adding evidence.
