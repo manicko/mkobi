@@ -4,7 +4,323 @@ roadmap_milestone: PERF-02
 objective: OBJ-029
 executor: DeepSeek
 type: implementation
-status: pending
+status: done
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-17
+  revision: b3832edc8b8e1b667c9040a223efe1f868158b0a
+  evidence:
+    - >-
+      Phase A criterion A1: `tests/test_aggregated_dims_index_gate.py` exists at
+      HEAD (added by `ae86428e2f0f9fe0b5bdc8e7124cb1ebcd8f914e`, tightened by
+      `479155bf047dfaa7b27c03d261f863a7df83ad71`, both ancestors of this line;
+      the record's pre-rebase `b1c892e6` is not an ancestor, and the mapping
+      `b1c892e6` -> `ae86428e`/`479155bf` is recorded in the record's existing
+      planner amendment lines 703-724 and in plan 109 §6, left unrewritten). The
+      module builds a populated standalone dashboard whose `config` has no
+      `package_binding` (asserted; module lines 21-22 and 729), with
+      `ROW_FLOOR = 100_000` (line 148) and sibling/mass rows, and executes
+      `dimension_presence` through `filter_fields_readiness` and the detail-read
+      seam (`test_data_service_seam_keeps_the_four_verdicts` line 705,
+      `test_detail_read_seam_publishes_the_same_verdicts` line 798; `479155bf`
+      condition 4 records both public seams exercised). The 677,349-row
+      re-measurement is recorded diagnostically only (module lines 71-74;
+      `479155bf` condition 3 labels the corpus figures diagnostic because the
+      677,349-row corpus is package-bound). The accepting validator is recorded
+      in `479155bf` condition 6 as a non-authoring validator session that
+      accepted Phase A with conditions on 2026-12-13; the session identity is
+      not recoverable beyond that commit message (`.ai/tmp/447` scratch is
+      purged), and the documentation owner is recorded in `54527dfd` as not the
+      measuring executor.
+    - >-
+      Phase A criterion A2: the gate executes `EXPLAIN (ANALYZE, BUFFERS,
+      FORMAT JSON)` at the planner's default settings (module lines 238, 282,
+      313; tests `test_present_answer_stops_early_and_does_not_scan_the_slice`
+      line 579 and `test_absent_answer_stays_bounded_by_its_own_slice` line 619,
+      with behavioural ceilings `PRESENT_ROW_CEILING = ROW_FLOOR // 100` and
+      `ABSENT_ROW_CEILING = ROW_FLOOR + 2 * OTHER_ROWS` lines 171-177, and
+      `enable_seqscan` at its default). The measured values are durable in the
+      commit messages: `ae86428e` records present answer 2 tuples / 8 buffers /
+      0.018 ms and absent answer 105,002 tuples / 9.45 ms at the 105,001-row
+      fixture shape; `479155bf` records the rebuilt product-reachable shape
+      (100,000-row standalone dashboard minority of a 401,001-row store) with
+      present 2 tuples and absent 2,001 tuples through the GIN's Bitmap Index
+      Scan (27 buffers, 0.18 ms); `PERF-R10` (decision register line 131)
+      records the delivery-store answers. Raw `EXPLAIN` captures under
+      `.ai/tmp/447/` are purged (plan 109 F8); the module, commit messages and
+      register row are the durable sources.
+    - >-
+      Phase A criterion A3: the T2-style vocabulary-silent filtered read is
+      exercised by the gate's service and detail-read seam tests (lines 705 and
+      798 above), which assert the `FilterReadiness` verdicts ready,
+      generation_mixed, dimension_absent and no_data over a field whose option
+      vocabulary is silent; `ae86428e` records the four verdicts unchanged at
+      volume and the service seam permitting the present field while refusing
+      dimension_absent for the absent field and generation_mixed from the bound
+      name; `479155bf` condition 4 records `DashboardService.get_dashboard ->
+      _effective_filters -> publish_filter_readiness` publishing ready,
+      generation_mixed and dimension_absent for a VIEW holder so both public
+      seams issue the statement on every run. Raw captured statement output is
+      purged; the module and commit messages are durable.
+    - >-
+      Phase A criterion A4: sensitivity is recorded in both branches, not
+      assumed. `ae86428e` records the throwaway clone at the deployed store
+      shape (887,349 rows) with `idx_aggregated_data_dims_gin` dropped: the same
+      absent assertion fails by 7.1x - the GIN's bitmap, 10,001 tuples and
+      1.44 ms, becomes a table scan of 782,350 tuples and 114.7 ms - while at
+      the earlier 105,001-row suite fixture the drop changed nothing, recorded
+      as evidence about the index at that scale rather than a green gate
+      pretending otherwise; an in-suite control with both index paths disabled
+      proves the detector distinguishes a path change. `479155bf` conditions 1-2
+      record the rebuilt fixture shape (100,000 rows as a minority of a
+      401,001-row store, 1,000 sibling rows, 300,000 managed-dashboard mass,
+      absent ceiling 102,000 so a whole-table scan cannot pass) and its clone
+      result: absent 2,001 tuples with the GIN (27 buffers, 0.18 ms) against
+      401,001 tuples, 13,156 buffers, 45.9 ms without it, failing the ceiling by
+      3.9x; the index's pending list is merged before measuring. The gate is
+      green on the delivered schema: `ae86428e` records gate + readiness +
+      read-path 64 passed, `test_filter_values_consistency.py` 39 passed,
+      package suite 1,922 passed / 5 environment skips / 1 deselected,
+      `test_migration_index_policy.py` 5 passed, lint/typecheck/check clean;
+      `479155bf` records gate + `TestReadinessProbePlans` 6 passed, filter
+      values 39 passed, gate after `test_aggregate_row_caps.py` 34 passed,
+      package suite 1,922 passed / 5 skipped / 1 deselected, lint 390 files,
+      typecheck 162 files and check clean. The raw clone captures and
+      `.ai/tmp/447/PHASE-A.md` under `.ai/tmp/447` are purged; the durable text
+      is in the module docstring, the commit messages and the committed
+      docstring/register, so the fact is not only in scratch.
+    - >-
+      Phase A criterion A5: the extended
+      `TestReadinessProbePlans::test_both_probe_arms_reach_their_indexes` exists
+      at `tests/test_filter_values_consistency.py` lines 1344+ (extended by
+      `ae86428e`, tightened by `479155bf` condition 5 to run the executed
+      presence-arm assertion in the same rolled-back isolated transaction the
+      gate uses, so rows other modules leave cannot decide it); the existing
+      shape assertions are kept. Phase A made no source or schema change:
+      `ae86428e` and `479155bf` touch only the two test modules
+      (`tests/test_aggregated_dims_index_gate.py`,
+      `tests/test_filter_values_consistency.py`) and their messages record no
+      src, alembic or schema change. Honest gap: the raw baseline output and
+      `git rev-parse HEAD` capture that Phase A wrote under `.ai/tmp/447/` are
+      purged and no durable baseline transcript survives; the durable evidence
+      is the test diff and the green gate readings recorded in the two commit
+      messages.
+    - >-
+      Phase B criterion B1: the presence arm's access path on the delivery
+      store is recorded in `PERF-R10` (decision register line 131), the
+      `54527dfd` commit message and the corrected `dimension_presence`
+      docstring (`3f6b1684`; at HEAD
+      `src/mkobi/db/repositories/aggregated_data_repo.py` lines 824-848 and
+      889-900). On the delivery store at the reachable production shape (a
+      standalone 100,000-row dashboard as a minority of the 777,349-row table,
+      the 677,349-row managed corpus being the rest), the three answers are
+      attributed to that store: a key present on every row is bounded by the
+      dashboard prefix - Index Only Scan on `idx_aggregated_data_dashboard_id`,
+      1 row plus a 1-row Seq Scan, 2 tuples, 0.017-0.031 ms, GIN plays no part;
+      a key absent here but carried by 269,892 corpus rows is a Seq Scan of the
+      whole table, 777,350 tuples, 3.6-4.2 s; a key absent everywhere is a
+      Bitmap Index Scan on the GIN's empty bitmap (0 index tuples) plus Bitmap
+      Heap Scan, 1 tuple, 0.034 ms, a live answer the index serves, so dropping
+      it is not considered. Raw `EXPLAIN (ANALYZE, BUFFERS)` captures under
+      `.ai/tmp/447/` and the register's evidence pointer `.ai/tmp/388/PHASE-B.md`
+      are purged at HEAD (both absent; plan 109 F8); the register row, corrected
+      docstring and commit messages are durable.
+    - >-
+      Phase B criterion B2: the arbiter's width versus bloat is recorded in
+      `PERF-R11` (decision register line 132), the `54527dfd` and `b3832edc`
+      commit messages, `docs/09-database/indexes.md` lines 289-297 and
+      `docs/09-database/schema-processing.md` line 97: `uq_aggregated_data_dashboard_graph_dims`
+      measured 317,923,328 B (303.2 MiB) over the 677,349 live rows while keys
+      total 139,556,265 B at 206.0 B average (min 127, p50 202, p95 250, max
+      282); `pgstattuple` puts 178,935,320 B (56.3 %) in tuple data and
+      110,590,940 B (34.79 %) in free space; `pgstatindex` reports tree level 4
+      over 1,769 internal and 37,039 leaf pages, 0 empty, 0 deleted, leaf
+      density 63.37 % and fragmentation 47.64 %; a fresh build would approach
+      ~90 % density (~200 MiB, ~30 % smaller) at the cost of one
+      `REINDEX CONCURRENTLY` whose gain new inserts erode, so the licensed
+      scope is no index change and the rebuild is an operator recommendation
+      only. The provenance caveat travels with the row: `pgstattuple`'s 777,349
+      tuple count is contaminated by 100,000 entries from the dropped Phase B
+      fixture while the store's own count is 677,349. The raw `pgstattuple`
+      capture is purged; the register row, docs and commit messages are durable.
+    - >-
+      Phase C criterion C1: `54527dfd` adds the two decision-register rows
+      `PERF-R10` and `PERF-R11` (`docs/00-overview/decision-register.md` lines
+      131-132) in a commit whose name-only diff is exactly
+      `docs/00-overview/decision-register.md`; each carries the gate evidence,
+      the rejected alternative and the reopening condition (PERF-R10: keep
+      `idx_aggregated_data_dims_gin` on the live empty-bitmap answer, rejected
+      dropping on `idx_scan = 0`, reopens only on a delivery-store measurement
+      showing no live answer uses it; PERF-R11: key width plus insert-time
+      density, no index change licensed, rebuild recommendation only, reopens
+      on material write cost/storage pressure or a conflict-target change). The
+      `54527dfd` message records the documentation owner was not the measuring
+      executor; the owner's session identity is not recoverable beyond that
+      commit message (scratch purged). The corrected
+      `dimension_presence_statement`/`dimension_presence` docstring is
+      `3f6b1684` (39 lines in
+      `src/mkobi/db/repositories/aggregated_data_repo.py`; at HEAD lines 824-848
+      and 889-900), the first commit after the standalone register commit, not
+      deferred to Phase D; its message records text only with no query,
+      signature, planner setting or index change.
+    - >-
+      Phase C criterion C2: the ruling cites populated-table presence-arm
+      measurements, never `idx_scan = 0` alone, and attributes each figure to
+      its arm. `PERF-R10` explicitly records `idx_scan = 0` as an unexercised
+      counter read in a window in which no readiness probe ran, unable to
+      separate "unused" from "unexercised", and rejects dropping the index on
+      it; the row cites the delivery-store answers at the reachable shape
+      (2 / 777,350 / 1 tuples at 0.017-0.031 ms, 3.6-4.2 s and 0.034 ms), the
+      `390` package-bound 677,349-row dashboard answers (absent 1 tuple /
+      0.031 ms through the same empty bitmap, present 2 tuples through the
+      early-stopping scan), the Phase A gate on a 100,000-row standalone inside
+      a 401,001-row clone (2,001 tuples with the GIN against 401,001 without,
+      failing its bound by 3.9x) and the 887,349-row Phase A clone (10,001
+      against 782,350). Honest note: the criterion's illustrative "~101 ms" for
+      the 782,350-tuple scan is not present in the surviving register or commit
+      messages; the recorded time is 114.7 ms in `ae86428e`'s message. `PERF-R8`
+      (decision register line 129) records the provenance rule that no figure
+      is transferred between arms.
+    - >-
+      Phase C criterion C3: not a "cannot separate" outcome. The evidence
+      separated the three presence answers on the delivery store and a live
+      answer uses the GIN, so `PERF-R10` keeps it; no clone-based dead-weight
+      ruling was made (the rejected alternative is the `idx_scan = 0`
+      inference) and the delivery-store reachable shape is named (standalone
+      100,000-row minority of the 777,349-row table), not a package-bound
+      corpus. The empty licensed scope for indexes is recorded by `PERF-R11`
+      ("what this row licenses is **no index change**"), and Phase D applies
+      nothing to the schema/index (`b3832edc` message: "Phase D applies only
+      what Phase C licensed: no index change"). The provenance rule is `PERF-R8`
+      line 129. Durable: decision register lines 129-132, `54527dfd` and
+      `b3832edc` messages; raw scratch purged.
+    - >-
+      Phase C criterion C4: the git history verifies the barrier:
+      `54527dfd` (standalone register commit, name-only diff
+      `docs/00-overview/decision-register.md`) precedes `3f6b1684` (the Phase C
+      docstring correction, first commit after it) and `b3832edc` (Phase D
+      documentation), with no code/schema commit between; `git merge-base
+      --is-ancestor 54527dfd 3f6b1684` and `3f6b1684 b3832edc` exit 0. The
+      exact licensed scope is recorded before Phase D: `PERF-R10` keeps the
+      GIN, `PERF-R11` licenses no index change, and the Phase C deliverable
+      included the docstring correction (`3f6b1684`). Raw scratch is purged;
+      the history and register rows are durable.
+    - >-
+      Phase C criterion C5 (if a `no-go`): not applicable. No measured `no-go`
+      was recorded: Phase C ruled the GIN kept on its live answer (`PERF-R10`)
+      and no index change licensed (`PERF-R11`), and Phase D landed the
+      documentation corrections (`b3832edc`, with the docstring in `3f6b1684`).
+      No withdrawal record is owed by this closure.
+    - >-
+      Phase D criterion D1: no applied change to measure. Phase C licensed no
+      index change (`PERF-R11`), and Phase D applied only the licensed
+      documentation: `3f6b1684` (text-only docstring correction) and
+      `b3832edc` (docs/09-database corrections). No before/after block or
+      revert decision is owed for a non-applied index change; `b3832edc`
+      records "Phase D applies only what Phase C licensed: no index change".
+      Raw scratch is purged; the commits and register row are durable.
+    - >-
+      Phase D criterion D2: no index revision was licensed, so no migration,
+      out-of-band build or operator-record section is owed;
+      `docs/09-database/migration-index-policy.md` is untouched by the 447
+      delivery commits (`ae86428e`/`479155bf` touch tests only, `54527dfd`
+      decision-register only, `3f6b1684` repository docstring only, `b3832edc`
+      `indexes.md` and `schema-processing.md` only) and `b3832edc`'s message
+      states the policy page gains no section because nothing about an index
+      was licensed. `tests/test_migration_index_policy.py` stays green: the
+      `ae86428e` message records 5 passed, and `b3832edc`'s message records
+      `test_dashboard_query_coverage.py` + `TestAggregateRowCaps` +
+      `test_migration_index_policy.py` 100 passed with check clean (migration
+      drift: no new upgrade operations).
+    - >-
+      Phase D criterion D3: the accepted read-path gates are green and were not
+      edited by this task - the three coverage/refusal cases and
+      `TestAggregateRowCaps` are unchanged, and `b3832edc` records those with
+      `test_migration_index_policy.py` at 100 passed; `ae86428e` records
+      package suite 1,922 passed / 5 environment skips / 1 deselected;
+      `479155bf` records package suite 1,922 passed / 5 skipped / 1 deselected.
+      Honest gap: no reconstructed T2 comparator run is recorded in surviving
+      durable evidence (`.ai/tmp/447` scratch is purged; no register row, doc
+      or commit message records a T2 comparison), and it is recorded as absent
+      rather than invented. The named comparator baseline remains recoverable
+      at `git show df0d98c9:.ai/tasks/validation/perf-01-verification.md` §3
+      ("Wide read, warm 6" median 2,249.732 ms, 876,911 B; "all 9 reads"
+      2,335.750 ms as the alternative not adopted), and no read-path or index
+      change shipped that could regress it.
+    - >-
+      Phase D criterion D4: no conflict-target or index change was made.
+      `PERF-R11` states the index definition, conflict target and canonical
+      `dims` are unchanged; `3f6b1684` is text-only with no query, signature,
+      planner setting or index change; `b3832edc` changes docs only; no digest,
+      surrogate or nearly-unique key appears in any 447 delivery diff, and a
+      second overlapping publication is not owed because the conflict target
+      did not move. `b3832edc` message records no schema, index, migration,
+      resource, cap or timeout changes.
+    - >-
+      Phase D criterion D5: the invariants hold because no store, schema,
+      index, query or resource path changed: `3f6b1684` is text-only,
+      `b3832edc` is documentation-only, `54527dfd` is the register rows, and
+      Phase A's `ae86428e`/`479155bf` are test-only with every measurement
+      inside a rolled-back transaction ("No src, alembic, migration, index or
+      planner default changed outside a rolled-back transaction"); the 677,349
+      row count, one revision increment, single atomic commit, idempotency,
+      confirmation, APPEND additive semantics and per-row
+      `validate_additive_metrics` are untouched by the task's delivered
+      changes. Honest gap: no per-run invariant or peak-RSS capture from this
+      task survives (`.ai/tmp/447` is purged), and none was taken for a
+      schema/index change because none was applied; the durable evidence is the
+      absence of any store-path change, the unchanged 512 MiB envelope and the
+      green gates recorded in `b3832edc`.
+    - >-
+      Phase D criterion D6: `b3832edc` corrects both pages with the measurement:
+      `docs/09-database/indexes.md` section 4 (at HEAD lines 94-161) replaces
+      the stale "unused by the application" claim with the three measured
+      presence answers, the corrected operator-reachability table (`?`
+      reaches the index; `@>`, `@@`, `?|` reach it; extraction `->>`/`->`/`#>`/
+      `#>>` do not), the `idx_scan = 0` qualification, and `PERF-R10`;
+      `uq_aggregated_data_dashboard_graph_dims` (lines 289-297) carries the
+      measured 317,923,328 B, 206.0 B average key, 63.37 % leaf density,
+      34.79 % free space and the `REINDEX CONCURRENTLY` operator recommendation;
+      `docs/09-database/schema-processing.md` lines 90-97 replace the
+      "application emits none" bullet with the measured `dims ? :key` GIN
+      behaviour (`PERF-R10`), the arbiter size/density/free-space measurements
+      (`PERF-R11`) and the measured canonical identity width. Commits
+      `54527dfd`, `3f6b1684` and `b3832edc` are the durable diffs.
+    - >-
+      Phase D criterion D7: the 447 delivery commits touch no config, docker,
+      migration, schema or resource file (`ae86428e`/`479155bf` tests,
+      `54527dfd` decision register, `3f6b1684` docstring text only,
+      `b3832edc` docs only); `b3832edc` records "No schema, index, migration,
+      resource, cap or timeout changes"; `3f6b1684` records text only; `PERF-R10`
+      and `PERF-R11` keep the index definition, conflict target and canonical
+      `dims` unchanged; `PERF-R3` and `PERF-R8` rows forbid resource
+      compensation and require provenance. No completeness, exactness,
+      atomicity, idempotency or APPEND additive semantics was traded.
+    - >-
+      Phase D criterion D8 (if a `no-go`): not applicable. No `no-go` was
+      recorded in Phase C; the outcome is the kept GIN (`PERF-R10`), no index
+      change licensed (`PERF-R11`) and Phase D documentation landed
+      (`b3832edc`). No withdrawal record is owed.
+    - >-
+      Completion criterion G1: Phase D landed (`b3832edc`, applying only the
+      licensed documentation, with the Phase C docstring correction `3f6b1684`
+      and the standalone register commit `54527dfd`; Phase A gate
+      `ae86428e`/`479155bf`), so the task is complete without a Phase C
+      `no-go`; each acceptance_evidence entry above maps to its durable source.
+      Honest gaps recorded rather than counted as passed: `.ai/tmp/447/` (and
+      the `.ai/tmp/388/PHASE-B.md` pointer in the register row) scratch is
+      purged at HEAD (no 447 or 388 directory; plan 109 F8); the validator and
+      documentation-owner session identities are not recoverable beyond the
+      commit messages; `.ai/tasks/validation/perf-02-verification.md` does not
+      exist at this revision; the A5 baseline capture, the C2 "~101 ms" figure
+      and a T2 comparator run / per-run invariant-RSS capture have no surviving
+      durable artefact. Pre-rebase mapping: the record's `b1c892e6` is not an
+      ancestor of this line and maps to `ae86428e`/`479155bf` as the existing
+      planner amendment records (lines 703-724; plan 109 §6); provenance fields
+      were not rewritten. No milestone row was edited (the `PERF-02`
+      accepted-state dispatch guard remains a separate planning-state item).
+
 priority: high
 
 # Ordered after 446 on purpose, and now after 448, 449 and the test-gate restoration as well.
