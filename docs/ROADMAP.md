@@ -72,7 +72,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 4 | 365 - Audit Managed read-path Single Pass behavior |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
-| [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 3 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
+| [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 2 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Maintainer to confirm the admissible PERF-01 negative-control evidence. |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 9 | 486 - Deliver Managed-only Dashboard Template Packages |
@@ -98,7 +98,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 4 / 2 / 1 | 365 - Audit Managed read-path Single Pass behavior |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | active 2 | 0 / 0 / 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
-| [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | active 1 | 3 / 2 / 0 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
+| [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | active 1 | 2 / 1 / 0 | 443 - Diagnose and fix the mixed-session defect that hangs `test-fresh` |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Maintainer to confirm the admissible PERF-01 negative-control evidence. |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
@@ -790,7 +790,7 @@ flowchart TD
     m_MAINT_01["MAINT-01 · Test environment and queue hygiene · in-progress"]
     o_OBJ_030["OBJ-030 · active"]
     t_443["443 · ready · implementation"]
-    t_444["444 · ready · implementation"]
+    t_444["444 · done · implementation"]
     t_445["445 · cancelled · research"]
     t_450["450 · pending · implementation"]
     g_acceptance_OBJ_030 -.-> o_OBJ_030
@@ -800,15 +800,17 @@ flowchart TD
     o_OBJ_030 --> t_445
     o_OBJ_030 --> t_450
     classDef cancelled fill:#eeeeee,stroke:#9e9e9e,color:#424242
+    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class t_445 cancelled
+    class t_444 done
     class g_acceptance_OBJ_030 gate
     class m_MAINT_01 milestone
     class o_OBJ_030 objective
-    class t_443,t_444,t_450 task
+    class t_443,t_450 task
 ```
 
 ### MAINT-02 · Bounded Docker storage and worktree resource lifecycle

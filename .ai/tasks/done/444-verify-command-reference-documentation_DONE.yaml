@@ -4,7 +4,55 @@ roadmap_milestone: MAINT-01
 objective: OBJ-030
 executor: DeepSeek
 type: implementation
-status: pending
+status: done
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-17
+  revision: 20b348649a7c4741c86319bd51ce8653853ddf66
+  evidence:
+    - >-
+      Criterion 1: before the change both `.kilo/rules/commands.md` and
+      `.ai/context/commands.md` had zero occurrences of `roadmap-check` and
+      `migration-check` (Select-String, 0 matches each) and neither Quality gates
+      table listed them; the editable SSOT treated and verified was the worktree
+      copy `.kilo/rules/commands.md` (tracked), and the mirror header names
+      `C:\py_dev\mkobi\.kilo\rules\commands.md` as the canonical path of the same
+      tracked file. After the change both files document both targets in their
+      Quality gates sections.
+    - >-
+      Criterion 2: both the SSOT and the mirror were edited in
+      20b348649a7c4741c86319bd51ce8653853ddf66 (2 files, 30 insertions); no
+      mirror-only edit was made.
+    - >-
+      Criterion 3: the added entries match Makefile.ps1 `Invoke-RoadmapCheck`
+      (line 1687: host Python only via `.ai/tools/roadmap.py` `check`, exit 0 no
+      FAIL / 1 FAIL / 2 usage) and `Invoke-MigrationCheck` (line 2519: test-migrate
+      `alembic check`, requires the test stack via test-up, checks the test
+      database, takes the same migration advisory lock as upgrade and
+      migration-status with "refusing to migrate" as a lock verdict not a drift
+      verdict); `Invoke-Check` (line 2471) includes migration-check at lines
+      2483-2484 and the aggregate does not name the target itself.
+    - >-
+      Criterion 4: `.\Makefile.ps1 roadmap-check` printed "verdict: 0 fail, 49
+      warn (exit 0)"; `.\Makefile.ps1 migration-check` printed "No new upgrade
+      operations detected." (exit 0) after environment preparation: `.\Makefile.ps1
+      test-select tests/test_agent_entry_documentation.py` built the worktree's
+      test-app image and started test-db/test-redis, the first `.\Makefile.ps1
+      migration-check` returned "FAILED: Target database is not up to date." on the
+      fresh unmigrated bidb_test volume, then `docker compose -p
+      mkobi-test-misty-tiger-cce09cab -f docker/docker-compose.test.yml run --rm
+      test-migrate` upgraded it to head (exit 0) and the rerun passed. No Makefile
+      target, stack limit or workaround was changed.
+    - >-
+      Criterion 5: `.\Makefile.ps1 test-select
+      tests/test_agent_entry_documentation.py` reported "7 passed in 2.79s" (exit
+      0).
+    - >-
+      Criterion 6: the adjacent mirror/SSOT drift is recorded and explicitly left
+      unfixed: the mirror is substantially longer and documents targets the SSOT
+      does not, for example `api-inventory` and `config-check`; `test-fast` and the
+      `test-shadow` detail also diverge.
 priority: medium
 depends_on: []
 
