@@ -246,3 +246,44 @@ documentation_impact:
       action: "Regenerate the generated block through the generator after any variable text change."
     - path: .ai/tools/generate_config_catalog.py
       action: "Update the owned variable text only when the lane adds or changes a configuration variable."
+amendments:
+  - actor: researcher
+    date: '2026-12-17'
+    field: description
+    rationale: >-
+      Research verdict of task 496 (go-with-changes, revision 7a3a87d8, report
+      .ai/tmp/496/report.md). Implement the exact native mechanism: after the unchanged
+      `up -d --wait`, start one hidden detached native `docker compose @DevCompose watch --no-up
+      frontend` OS process (Compose v5.8.1 has no watch detach flag and refuses `up -d --watch`
+      with exit 1); stop and restart both the docker.exe wrapper and the docker-compose.exe child
+      by stateless project-scoped (`-p <DevProject>` and `watch`) process matching in `up`, `down`,
+      `restart` and cleanup paths; keep `dev-watch` attached with `up --remove-orphans --watch`;
+      add no .config/wt.toml hook; use the single bounded interpolation
+      `CHOKIDAR_USEPOLLING: "${MKOBI_FRONTEND_CHOKIDAR_USEPOLLING:-false}"` with default false
+      and keep the vite.config.ts polling timers until task 498; use narrow `../frontend/...`
+      watch rules with `initial_sync: true` and never a broad `../frontend` initial sync; compare
+      the candidate against the recorded eded8685 polling baseline (or a temporary isolated
+      worktree at eded8685) under the same 120 s method with no permanent dual dev process.
+  - actor: researcher
+    date: '2026-12-17'
+    field: files
+    rationale: >-
+      Research verdict of task 496 (go-with-changes, revision 7a3a87d8, report
+      .ai/tmp/496/report.md). Add the file target `services.frontend.volumes` for
+      docker/docker-compose.override.yml and remove the eight `../frontend/...` source bind mounts
+      (keep only frontend_vite_cache:/app/node_modules/.vite). .config/wt.toml and
+      docker/resource-lifecycle.json / .ai/tools/docker_resource_lifecycle.ps1 receive no change
+      because the research evidences no hook and no declarative or engine change is required.
+  - actor: researcher
+    date: '2026-12-17'
+    field: acceptance_criteria
+    rationale: >-
+      Research verdict of task 496 (go-with-changes, revision 7a3a87d8, report
+      .ai/tmp/496/report.md). Acceptance must state that the candidate 120 s cgroup run (61
+      samples, mean < 5 % and P95 < 10 % unchanged) compares against the recorded eded8685
+      polling result under the same method with no permanent dual process (optional same-session
+      baseline uses a temporary isolated worktree only); `down`/`restart`/`fullclean`/
+      `worktree-finish` cleanup stops both matching host process names and leaves no
+      container/network/volume/image/watch accumulation; HMR/create/delete/rename is verified
+      with polling off and Compose sync producing inotify events; and no polling switch or
+      alternative path survives task 498.

@@ -73,7 +73,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
-| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | 3 | 496 - Research the native Docker Compose Watch lane for the frontend development server |
+| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | 2 | 497 - Implement the Docker Compose Watch candidate lane for the frontend development server |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Maintainer to confirm the admissible PERF-01 negative-control evidence. |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 9 | 486 - Deliver Managed-only Dashboard Template Packages |
@@ -101,7 +101,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | active 2 | 0 / 0 / 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
-| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | active 1 | 3 / 1 / 0 | 496 - Research the native Docker Compose Watch lane for the frontend development server |
+| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | active 1 | 2 / 1 / 0 | 497 - Implement the Docker Compose Watch candidate lane for the frontend development server |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 2 / 0 / 2 | 414 blocked - prerequisite 413 is blocked: external blocker: Maintainer to confirm the admissible PERF-01 negative-control evidence. |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 1 | 1 / 0 / 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
@@ -884,8 +884,8 @@ flowchart TD
     m_MAINT_03["MAINT-03 · Frontend development container idle CPU and Vite watch bounds · in-progress"]
     o_OBJ_031["OBJ-031 · active · C3 (amended), C5 (amended)"]
     t_495["495 · done · implementation"]
-    t_496["496 · ready · research"]
-    t_497["497 · pending · implementation"]
+    t_496["496 · done · research"]
+    t_497["497 · ready · implementation"]
     t_498["498 · pending · implementation"]
     g_stage_OBJ_031 -.-> o_OBJ_031
     m_MAINT_03 --> o_OBJ_031
@@ -898,11 +898,11 @@ flowchart TD
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class t_495 done
+    class t_495,t_496 done
     class g_stage_OBJ_031 gate
     class m_MAINT_03 milestone
     class o_OBJ_031 objective
-    class t_496,t_497,t_498 task
+    class t_497,t_498 task
 ```
 
 ### EB-01 · Execution batches for coordinated decision cycles
@@ -1265,8 +1265,8 @@ flowchart LR
     t_492["492 · pending · implementation"]
     t_493["493 · pending · implementation"]
     t_494["494 · pending · verification"]
-    t_496["496 · ready · research"]
-    t_497["497 · pending · implementation"]
+    t_496["496 · done · research"]
+    t_497["497 · ready · implementation"]
     t_498["498 · pending · implementation"]
     g_external_282_0 -.-> t_282
     g_external_338_0 -.-> t_338
@@ -1541,9 +1541,9 @@ flowchart LR
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_282_0,g_external_338_0,g_external_362_0,g_external_413_0,g_external_435_0,g_external_458_0,g_milestone_M03,g_unresolved_028_0,g_unresolved_106_0,g_unresolved_154_0,g_unresolved_187_0 blocker
     class t_216,t_309,t_314,t_338,t_359,t_360 cancelled
-    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_315,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_358,t_361,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436,t_443,t_446,t_447,t_448,t_449,t_450,t_456,t_457,t_458,t_460,t_462,t_463,t_464,t_465,t_466,t_467,t_468,t_469,t_470,t_471,t_472,t_473,t_474,t_475,t_476,t_477,t_478,t_480,t_481,t_482,t_483,t_484,t_485 done
+    class t_028,t_106,t_154,t_187,t_208,t_209,t_248,t_251,t_259,t_260,t_262,t_263,t_264,t_265,t_267,t_268,t_269,t_270,t_271,t_273,t_274,t_275,t_276,t_277,t_278,t_279,t_280,t_281,t_282,t_283,t_284,t_289,t_290,t_293,t_294,t_295,t_296,t_301,t_302,t_306,t_307,t_308,t_310,t_311,t_312,t_313,t_315,t_318,t_319,t_320,t_321,t_322,t_323,t_324,t_325,t_326,t_327,t_328,t_329,t_330,t_331,t_332,t_333,t_334,t_335,t_336,t_337,t_340,t_341,t_342,t_343,t_344,t_345,t_346,t_347,t_348,t_349,t_350,t_351,t_352,t_353,t_354,t_355,t_356,t_357,t_358,t_361,t_363,t_364,t_366,t_367,t_368,t_369,t_370,t_371,t_372,t_373,t_374,t_375,t_376,t_377,t_378,t_379,t_380,t_381,t_405,t_406,t_407,t_408,t_409,t_410,t_411,t_412,t_434,t_436,t_443,t_446,t_447,t_448,t_449,t_450,t_456,t_457,t_458,t_460,t_462,t_463,t_464,t_465,t_466,t_467,t_468,t_469,t_470,t_471,t_472,t_473,t_474,t_475,t_476,t_477,t_478,t_480,t_481,t_482,t_483,t_484,t_485,t_496 done
     class g_receipt_210_1,g_receipt_216_0,g_receipt_216_1 gate
-    class t_210,t_252,t_316,t_362,t_365,t_382,t_413,t_414,t_435,t_487,t_488,t_489,t_490,t_491,t_492,t_493,t_494,t_496,t_497,t_498 task
+    class t_210,t_252,t_316,t_362,t_365,t_382,t_413,t_414,t_435,t_487,t_488,t_489,t_490,t_491,t_492,t_493,t_494,t_497,t_498 task
 ```
 
 ## Legend
