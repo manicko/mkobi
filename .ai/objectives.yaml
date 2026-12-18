@@ -1438,10 +1438,9 @@ objectives:
     kind: blocker
     title: Task 414 depends on the cancelled migration
     owner: maintainer
-    missing_input: >-
-      Task 413 was cancelled as redundant on 2026-12-17. Task 414 still
-      requires that migration as part of its verification. It stays blocked
-      unless its scope is revised or the verification is retired.
+    missing_input: Task 413 was cancelled as redundant on 2026-12-17. Task 414 still requires that migration
+      as part of its verification. It stays blocked unless its scope is revised or the verification is
+      retired.
 - id: OBJ-015
   statement: 'An approved requirement change is representable, authorised, revalidated and never silently
     weakened: an objective criterion keeps its admitted text and stable id, an authorised replacement
@@ -2808,7 +2807,7 @@ objectives:
     It does not absorb environment lifecycle, `Makefile.ps1`, Worktrunk, CORS/proxy/healthcheck behaviour,
     frontend application code, vitest or build behaviour, dependency manifests, container CPU limits,
     host-side Vite or Docker Compose Watch.'
-  state: active
+  state: achieved
   criteria:
   - id: C1
     statement: Measured at a pinned revision over 120 seconds, the frontend development container's idle
@@ -2918,12 +2917,75 @@ objectives:
     approved_at: 2026-12-17
   continuation:
     kind: planned_stage
-    title: 'Docker Compose Watch lane: the owner ruling of 2026-12-17 resolved the OBJ-031/C1 decision in
-      favour of option (1); deliver the candidate lane (496, 497), measure it against the current polling
+    title: 'Docker Compose Watch lane: the owner ruling of 2026-12-17 resolved the OBJ-031/C1 decision
+      in favour of option (1); deliver the candidate lane (496, 497), measure it against the current polling
       implementation, then dispatch the cutover and polling removal (498) and the MAINT-03 acceptance
       gate'
     owner: tech-lead
-    trigger: 'task 496 closes done with the Compose Watch lane evidence and task 497 becomes ready; after
+    trigger: task 496 closes done with the Compose Watch lane evidence and task 497 becomes ready; after
       task 497 closes done with the measurement confirming the improvement and the operability of all
-      mechanisms, task 498 cuts over and removes the polling path before the MAINT-03 acceptance gate'
+      mechanisms, task 498 cuts over and removes the polling path before the MAINT-03 acceptance gate
     due: 2027-01-15
+  result:
+    summary: 'OBJ-031 achieved: MAINT-03 delivers one native Docker Compose Watch file-synchronisation
+      source for the frontend development container with Vite polling removed. At cutover revision 253554e4
+      idle CPU over 120 s measures mean 0.71 percent and P95 2.85 percent against the recorded polling
+      baseline mean 8.63 percent and P95 11.59 percent, meeting the unchanged mean < 5 percent and P95
+      < 10 percent target; HMR, parallel isolated worktrees, automatic lifecycle, freshness, abandoned-watch
+      cleanup and no accumulation are verified; effective amended C3 and C5 are proven at their matching
+      fingerprints; no forbidden change; hosted CI is not claimed.'
+    evidence:
+    - criterion: C1
+      path: docker/docker-compose.override.yml
+      revision: 253554e477ce74acc1da80abba0bbc9641e12f92
+      observed: 'Re-derived by the validator from the raw 61-sample cgroup v2 /sys/fs/cgroup/cpu.stat
+        usage_usec against /proc/uptime series (60 consecutive ~2 s intervals over 120.24 s): cutover
+        mean 0.71 percent, P95 2.85 percent, min 0.16, max 3.37; recorded polling baseline at eded8685
+        under the same method mean 8.63 percent, P95 11.59 percent; original 100 ms baseline mean 62.23
+        percent, P95 65.70 percent; unchanged target mean < 5 percent and P95 < 10 percent met.'
+    - criterion: C2
+      path: Makefile.ps1
+      revision: 253554e477ce74acc1da80abba0bbc9641e12f92
+      observed: HMR 20/20 (100 percent) full-reloads at <= 1.5 s (min 518.8 ms, max 526.3 ms, mean 521.1
+        ms, P95 525.1 ms); create, delete and rename verified over HTTP and inotify with polling removed;
+        two isolated worktrees ran in parallel with summed frontend idle CPU mean 1.34 percent, P95 5.07
+        percent over 60 aligned intervals; automatic up/start, restart, dev-watch, down and abandoned-watch
+        fullclean verified.
+    - criterion: C3
+      path: tests/test_config.py
+      revision: 253554e477ce74acc1da80abba0bbc9641e12f92
+      observed: 'Cutover config: docker-compose.override.yml services.frontend declares the narrow develop.watch
+        sync/rebuild rules and no environment block (no CHOKIDAR_USEPOLLING, WATCHPACK_POLLING or bounded
+        switch); Dockerfile.frontend.dev declares no polling ENV; frontend/vite.config.ts server.watch
+        declares no interval, binaryInterval or usePolling; Makefile.ps1 drives one stateless project-scoped
+        native watch client within the owner ruling limits; no third-party dependency, custom sync or
+        second dev process exists.'
+      criterion_fingerprint: 2e51c09a063d223e
+    - criterion: C4
+      path: frontend/vite.config.ts
+      revision: 253554e477ce74acc1da80abba0bbc9641e12f92
+      observed: server.watch.ignored excludes **/coverage/**, **/dist/** and **/.ai/** while configuration
+        files and Vite inputs stay watched; develop.watch rules exclude coverage, dist and .ai and sync
+        configuration inputs; .dockerignore excludes frontend/coverage/ and keeps lockfile and compose
+        protections; generator text removes the polling variables and the regenerated catalog and configuration
+        reference pass config-check --offline exit 0 clean.
+    - criterion: C5
+      path: docs/11-guides/docker.md
+      revision: 253554e477ce74acc1da80abba0bbc9641e12f92
+      observed: 'Tests and owning documentation updated: TestFrontendDevWatchAndPollingPolicy and the
+        Docker build-efficiency contracts pin the cutover, tests/test_makefile_dev_env_guard.py and worktree
+        isolation tests cover the lifecycle, and docs/11-guides/docker.md, docs/11-guides/worktree-development.md
+        and the regenerated configuration reference match. Gates at 253554e4 exit 0: selected config/docker
+        tests, host six-module 118 passed, config-check --offline clean, aggregate check (lint, typecheck,
+        fe-lint, fe-test, fe-build, migration-check); forbidden paths unchanged.'
+      criterion_fingerprint: da84e02cde575025
+  disposition:
+    decided_by: validator
+    decided_at: 2026-12-18
+    rationale: 'Independent validator acceptance on 2026-12-18: all five MAINT-03 accepts_when items and
+      all five mandatory OBJ-031 criteria are proven at pinned revisions, citing 253554e4 for delivery
+      evidence and 7eea20bc for the validation gate, including the effective amended C3 and C5 text selected
+      by the owner ruling of 2026-12-17 option (1). Task 495 closed without meeting the original C1 target
+      and the released Compose Watch lane met it. Task 496 advisory residuals F4 and F5 lacked a named
+      owner for the gate and were repaired in residual_items without touching requirement fields. Hosted
+      CI is not claimed.'

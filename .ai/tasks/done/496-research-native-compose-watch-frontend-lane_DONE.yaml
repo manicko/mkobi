@@ -71,6 +71,7 @@ residual_items:
       7a3a87d8, .ai/tmp/496/report.md section 2.3.
   - id: F4-worktree-hooks
     disposition: verified_no_change
+    owner: "tech-lead"
     detail: >-
       At revision 7a3a87d8 .config/wt.toml has only the `[pre-merge] check` hook; derived
       project/ports/volumes/env come from Get-StackIdentity and $DevCompose; worktree-init never
@@ -79,6 +80,7 @@ residual_items:
       Makefile.ps1 Invoke-Init/Invoke-ProjectCleanup and docs/11-guides/worktree-development.md.
   - id: F5-hygiene-and-no-accumulation
     disposition: verified_no_change
+    owner: "tech-lead"
     detail: >-
       At revision 7a3a87d8 docker/resource-lifecycle.json already lists dev cleanup service
       `frontend` and disposable pattern `*_vite_cache`; .ai/tools/docker_resource_lifecycle.ps1

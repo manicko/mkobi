@@ -103,7 +103,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | active 2 | 0 / 0 / 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
-| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
+| [MAINT-03](roadmap/r-06-maintenance-quality.md#maint-03) | in-progress | tech-lead | achieved 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 1 / 0 / 1 | 414 blocked - prerequisite 413 is cancelled and never satisfies a dependent |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 1 | 1 / 0 / 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
@@ -160,7 +160,7 @@ flowchart TD
     o_OBJ_028["OBJ-028 · active"]
     o_OBJ_029["OBJ-029 · active"]
     o_OBJ_030["OBJ-030 · active"]
-    o_OBJ_031["OBJ-031 · active"]
+    o_OBJ_031["OBJ-031 · achieved"]
     m_DAI_01 --> o_OBJ_008
     m_DAI_02 --> o_OBJ_023
     m_DAI_02 --> o_OBJ_024
@@ -480,7 +480,7 @@ flowchart TD
 flowchart TD
     g_stage_OBJ_031["planned · Docker Compose Watch lane: the owner ruling of 2026-12-17 resolved the OBJ-031/C1 decision in favour of option (1); deliver the candidate lane (496,…"]
     m_MAINT_03["MAINT-03 · Frontend development container idle CPU and Vite watch bounds · in-progress"]
-    o_OBJ_031["OBJ-031 · active · C3 (amended), C5 (amended)"]
+    o_OBJ_031["OBJ-031 · achieved · C3 (amended), C5 (amended)"]
     g_stage_OBJ_031 -.-> o_OBJ_031
     m_MAINT_03 --> o_OBJ_031
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
