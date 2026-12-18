@@ -656,6 +656,12 @@ function Show-Help {
     Write-Host "  test-select    Forward arbitrary args to pytest (verbatim); collects no coverage"
     Write-Host "                 unless the caller passes --cov. A focused --cov run must add"
     Write-Host "                 --cov-fail-under=0 because one module cannot reach the 65% floor."
+    Write-Host "  template-compliance [--negative-control <class>]"
+    Write-Host "                 Mandatory bounded template package compliance gate in the"
+    Write-Host "                 test-app container (fixed module/node selection, --no-cov)."
+    Write-Host "                 Negative-control classes: missing-resource, malformed-resource,"
+    Write-Host "                 unsupported-capability, rejected-hook, forbidden-dependency,"
+    Write-Host "                 unbound-provisioning. Exit 0 pass, 1 failure, 2 usage."
     Write-Host "  test-shadow [--plan] [--base <ref>] [--candidate <ref>] [--paths <p1,p2>]"
     Write-Host "                 Advisory changed-path plan: merge base, changed paths, reviewed"
     Write-Host "                 selection, per-selection runner (host/container) and the complete"
@@ -1689,9 +1695,9 @@ function Invoke-TestPs {
 # ---------------------------------------------------------------------------
 
 function Invoke-TestAppPytest {
-    param([string[]] $PyArgs)
+    param([string[]] $PyArgs, [string[]] $EnvArgs = @())
     # The one-shot container owns this writable path, including any worker data files.
-    docker compose @TestCompose run --rm --no-deps -e 'COVERAGE_FILE=/tmp/.coverage' test-app pytest @PytestCacheArgs @PyArgs
+    docker compose @TestCompose run --rm --no-deps -e 'COVERAGE_FILE=/tmp/.coverage' @EnvArgs test-app pytest @PytestCacheArgs @PyArgs
 }
 
 function Invoke-TestFast {
@@ -1741,6 +1747,61 @@ function Invoke-TestSelect {
     Invoke-TestUp
     if ($LASTEXITCODE -ne 0) { return }
     Invoke-TestAppPytest -PyArgs $Rest
+}
+
+function Resolve-TemplateComplianceArguments {
+    # Validate the only supported option before any Docker preflight or stack start.
+    param([string[]] $Argv)
+    $controls = @(
+        'missing-resource', 'malformed-resource', 'unsupported-capability',
+        'rejected-hook', 'forbidden-dependency', 'unbound-provisioning'
+    )
+    $argumentCount = if ($null -ne $Argv) { $Argv.Count } else { 0 }
+    if ($argumentCount -eq 0) {
+        return [ordered]@{ Valid = $true; EnvArgs = @(); Controls = $controls }
+    }
+    if ($argumentCount -eq 2 -and $Argv[0] -eq '--negative-control' -and ($controls -contains $Argv[1])) {
+        return [ordered]@{
+            Valid   = $true
+            EnvArgs = @('-e', "MKOBI_TEMPLATE_COMPLIANCE_CONTROL=$($Argv[1])")
+            Controls = $controls
+        }
+    }
+    return [ordered]@{ Valid = $false; EnvArgs = @(); Controls = $controls }
+}
+
+function Show-TemplateComplianceUsage {
+    param([string[]] $Controls)
+    Write-Host 'Usage: .\Makefile.ps1 template-compliance [--negative-control <class>]' -ForegroundColor Red
+    Write-Host "  classes: $($Controls -join ', ')" -ForegroundColor Red
+}
+
+function Invoke-TemplateCompliance {
+    # One mandatory, bounded compliance gate shared by the local command and the
+    # existing PR backend job. Explicit paths/node IDs preserve the default
+    # `not release` deselection and need no new pytest marker or pyproject edit.
+    param([string[]] $Argv)
+    $selection = @(
+        'tests/dashboard_packages/test_template_compliance.py',
+        'tests/dashboard_packages/test_resource_contracts.py',
+        'tests/dashboard_packages/test_agent_parity_scenarios.py',
+        'tests/dashboard_packages/test_batch_date_overlap.py',
+        'tests/dashboard_packages/test_batch_null_aggregates.py',
+        'tests/dashboard_packages/test_package_lifecycle.py::test_late_activation_failure_rolls_back_all_children',
+        'tests/dashboard_packages/test_package_lifecycle.py::test_apply_late_failure_rolls_back_new_owned_artifacts',
+        'tests/dashboard_packages/test_batch_publication.py::test_any_late_failure_rolls_back_all_publication_state',
+        'tests/dashboard_packages/test_batch_publication.py::test_completed_publication_is_not_merged_again_on_a_same_generation_rerun',
+        'tests/dashboard_packages/test_package_concurrency.py::test_two_workers_publish_one_consistent_result'
+    )
+    $resolved = Resolve-TemplateComplianceArguments -Argv $Argv
+    if (-not $resolved.Valid) {
+        Show-TemplateComplianceUsage -Controls $resolved.Controls
+        $global:LASTEXITCODE = 2
+        return
+    }
+    Invoke-TestUp
+    if ($LASTEXITCODE -ne 0) { return }
+    Invoke-TestAppPytest -PyArgs (@('--no-cov') + $selection) -EnvArgs $resolved.EnvArgs
 }
 
 function Invoke-TestShell {
@@ -6306,6 +6367,15 @@ if ($TargetKey -eq 'fullclean') {
         }
     }
 }
+# Validate template-compliance usage before any ownership/port preflight so an
+# invalid option is a pure exit-2 usage error and never queries Docker.
+if ($TargetKey -eq 'template-compliance') {
+    $templateComplianceArgs = Resolve-TemplateComplianceArguments -Argv $Rest
+    if (-not $templateComplianceArgs.Valid) {
+        Show-TemplateComplianceUsage -Controls $templateComplianceArgs.Controls
+        exit 2
+    }
+}
 # The backup/rehearsal/restore family resolves one explicit target up front so
 # the env pre-flight validates the same tier the operation will run against.
 # The default stays development; ``--target production`` selects the production
@@ -6360,8 +6430,8 @@ $DevOwnershipTargets = @(
 )
 $TestOwnershipTargets = @(
     'test-up', 'test-down', 'test-reset', 'test', 'test-all', 'test-fresh',
-    'test-select', 'test-shell', 'test-logs', 'test-ps', 'migration-check',
-    'api-inventory', 'clean', 'fullclean', 'check'
+    'test-select', 'template-compliance', 'test-shell', 'test-logs', 'test-ps',
+    'migration-check', 'api-inventory', 'clean', 'fullclean', 'check'
 )
 # The acceptance project is this checkout's own derived identity, so it belongs
 # in the same ownership guard as the development and test projects: a project
@@ -6393,7 +6463,7 @@ if ($OwnedProjects.Count -gt 0) {
 # Port pre-flight for isolated checkouts: fail before Compose binds a sibling's
 # port. Re-running with the stack up passes because the listener is attributed
 # to this identity.
-$PortCheckTargets = @('up', 'rebuild', 'dev-watch', 'test-up', 'test', 'test-all', 'test-fresh', 'test-select', 'check')
+$PortCheckTargets = @('up', 'rebuild', 'dev-watch', 'test-up', 'test', 'test-all', 'test-fresh', 'test-select', 'template-compliance', 'check')
 if ($PortCheckTargets -contains $TargetKey) {
     if (-not (Assert-PortAllocation)) {
         Write-Host "Aborted: the derived host port range is not available." -ForegroundColor Red
@@ -6428,6 +6498,7 @@ switch ($TargetKey) {
     'test-all'         { Invoke-TestAll }
     'test-fresh'       { Invoke-TestFresh }
     'test-select'      { Invoke-TestSelect }
+    'template-compliance' { Invoke-TemplateCompliance -Argv $Rest }
     'test-acceptance'  { Invoke-TestAcceptance -Argv $Rest }
     'test-shadow'      { Invoke-TestShadow }
     'test-shell'       { Invoke-TestShell }

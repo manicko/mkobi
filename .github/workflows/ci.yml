@@ -175,6 +175,15 @@ jobs:
       - name: Migration drift check
         run: pwsh -NoProfile -File ./Makefile.ps1 migration-check
 
+      # Task 493: one mandatory Template Compliance entry point. Same target as
+      # local `.\Makefile.ps1 template-compliance`; bounded selection reuses the
+      # test stack built above, and `if: always()` keeps its verdict visible even
+      # when an earlier gate failed. Default pytest addopts still deselects
+      # `mark.release`; no wheelhouse or network is introduced.
+      - name: Template compliance
+        if: always()
+        run: pwsh -NoProfile -File ./Makefile.ps1 template-compliance
+
       # `check` deliberately excludes the backend suite (Makefile.ps1:2036-2038),
       # so the suite is an explicit, always-visible step.
       - name: Backend test suite (test-all)

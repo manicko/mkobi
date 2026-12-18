@@ -1,0 +1,1223 @@
+"""Mandatory common Template Compliance matrix for every registered package.
+
+This module is the registry-parameterized gate that the ``template-compliance``
+Makefile target runs alongside focused existing suites. Every test is bounded
+and uses tiny deterministic fixtures; the real isolated-wheel release check
+remains the operator-gated, explicitly deselected ``release`` check (B2).
+
+The off-by-default ``compliance_control`` fixture reads
+``MKOBI_TEMPLATE_COMPLIANCE_CONTROL`` (only passed into the container by
+``template-compliance --negative-control <class>``) and injects an in-memory or
+temporary fault so the mandatory command fails deliberately.
+"""
+
+from __future__ import annotations
+
+import ast
+import fnmatch
+import gzip
+import json
+import os
+import re
+import tomllib
+from collections import deque
+from dataclasses import replace
+from importlib.resources import files as resource_files
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+from sqlalchemy import func, select, text
+
+from mkobi.dashboard_packages import registry
+from mkobi.dashboard_packages.models import DashboardPackageDefinition
+from mkobi.dashboard_packages.release import (
+    release_identifier,
+    validated_release_identifier,
+)
+from mkobi.db.models.dashboard import Dashboard
+from mkobi.db.repositories.dashboard_repo import DashboardRepository
+from mkobi.models.dashboard_package import DashboardPackageApplyRequest
+from mkobi.models.enums import (
+    ErrorCode,
+    IngestionBatchStatus as State,
+    OverlapLevel,
+    PackageAppendPolicy,
+)
+from mkobi.utils.exceptions import AppException
+from tests.dashboard_packages import test_package_lifecycle as lifecycle
+from tests.template_release_support import (
+    DEMO_RELEASE_ID,
+    THEISS_RELEASE_ID,
+    release_id_for_key,
+)
+
+package_env = lifecycle.package_env
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+REGISTERED_KEYS = tuple(registry.trusted_packages())
+FORBIDDEN_PACKAGE_IMPORTS = (
+    "mkobi.api",
+    "mkobi.db",
+    "mkobi.workers",
+    "mkobi.core.task_queue",
+    "mkobi.services",
+    "mkobi.main",
+    "mkobi.app",
+)
+CONTROL_ENV = "MKOBI_TEMPLATE_COMPLIANCE_CONTROL"
+CONTROL_CLASSES = (
+    "missing-resource",
+    "malformed-resource",
+    "unsupported-capability",
+    "rejected-hook",
+    "forbidden-dependency",
+    "unbound-provisioning",
+)
+
+#: Extra files scanned by the transitive dependency guard; only the deliberate
+#: negative control populates it (with a temporary file).
+_EXTRA_DEPENDENCY_SCAN_PATHS: list[Path] = []
+
+
+# ---------------------------------------------------------------------------
+# Installed resource views and source payload helpers
+# ---------------------------------------------------------------------------
+
+
+class _ResourceEntry:
+    """Minimal installed-resource entry exposing ``read_text``."""
+
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+
+    def read_text(self, encoding: str = "utf-8") -> str:
+        return self._payload.decode(encoding)
+
+
+class _ResourceDirectory:
+    """An installed directory holding only the packaged resource files."""
+
+    def __init__(
+        self, payloads: dict[str, bytes], *, absent: frozenset[str] = frozenset()
+    ) -> None:
+        self._payloads = payloads
+        self._absent = absent
+
+    def joinpath(self, name: str) -> _ResourceEntry:
+        if name in self._absent or name not in self._payloads:
+            raise FileNotFoundError(name)
+        return _ResourceEntry(self._payloads[name])
+
+
+def _install_resource_directory(
+    monkeypatch: pytest.MonkeyPatch,
+    payloads: dict[str, bytes],
+    *,
+    absent: frozenset[str] = frozenset(),
+) -> None:
+    monkeypatch.setattr(
+        registry,
+        "files",
+        lambda package: _ResourceDirectory(payloads, absent=absent),
+    )
+
+
+def _install_demo_resource_directory(
+    monkeypatch: pytest.MonkeyPatch,
+    payloads: dict[str, bytes],
+    *,
+    absent: frozenset[str] = frozenset(),
+) -> None:
+    """Scope a deliberate Demo fault to the Demo package only."""
+    original = registry.files
+    demo_anchor = registry.trusted_packages()["demo"].anchor
+
+    def scoped(package: str) -> Any:
+        if package != demo_anchor:
+            return original(package)
+        return _ResourceDirectory(payloads, absent=absent)
+
+    monkeypatch.setattr(registry, "files", scoped)
+
+
+def _package_source_payloads(key: str) -> dict[str, bytes]:
+    """Read the real packaged source files without going through ``registry.files``."""
+    anchor = registry.trusted_packages()[key]
+    root = resource_files(anchor.anchor)
+    manifest = json.loads(
+        root.joinpath(anchor.manifest_file).read_text(encoding="utf-8")
+    )
+    names = {anchor.manifest_file, *manifest["files"].values()}
+    return {
+        name: root.joinpath(name).read_text(encoding="utf-8").encode("utf-8")
+        for name in sorted(names)
+    }
+
+
+# ---------------------------------------------------------------------------
+# Deliberate negative-control seam (off by default)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def compliance_control(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Inject one deliberate candidate-side fault when a control class is set."""
+    value = os.environ.get(CONTROL_ENV, "")
+    if not value:
+        return
+    if value not in CONTROL_CLASSES:
+        pytest.fail(f"Unknown template compliance control: {value!r}")
+
+    if value == "missing-resource":
+        payloads = _package_source_payloads("demo")
+        _install_demo_resource_directory(
+            monkeypatch, payloads, absent=frozenset({"metrics.json"})
+        )
+    elif value == "malformed-resource":
+        payloads = _package_source_payloads("demo")
+        payloads["charts.json"] = b"["
+        _install_demo_resource_directory(monkeypatch, payloads)
+    elif value == "unsupported-capability":
+        payloads = _package_source_payloads("demo")
+        manifest = json.loads(payloads["manifest.json"])
+        manifest["required_capabilities"] = ["unsupported_capability"]
+        payloads["manifest.json"] = json.dumps(manifest).encode("utf-8")
+        _install_demo_resource_directory(monkeypatch, payloads)
+    elif value == "rejected-hook":
+        anchor = registry.trusted_packages()["demo"]
+
+        def rejecting(_definition: DashboardPackageDefinition) -> None:
+            raise ValueError("deliberate rejected hook")
+
+        monkeypatch.setitem(
+            registry.TRUSTED_PACKAGES, "demo", replace(anchor, validate=rejecting)
+        )
+    elif value == "forbidden-dependency":
+        probe = tmp_path / "injected_forbidden_dependency.py"
+        probe.write_text("import mkobi.api\n", encoding="utf-8")
+        import sys
+
+        monkeypatch.setattr(
+            sys.modules[__name__], "_EXTRA_DEPENDENCY_SCAN_PATHS", [probe]
+        )
+    elif value == "unbound-provisioning":
+        from mkobi.services.dashboard_service import DashboardService
+
+        monkeypatch.setattr(
+            DashboardService,
+            "create_dashboard",
+            lambda *args, **kwargs: None,
+            raising=False,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Admission, installed layout, manifest controls and identity
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", REGISTERED_KEYS)
+def test_registered_release_source_and_installed_layout_admission(
+    key: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Every publishable release loads from source and a synthetic installation."""
+    anchor = registry.trusted_packages()[key]
+    assert anchor.key == key
+    payloads = _package_source_payloads(key)
+    manifest = registry.load_package_manifest(key)
+    declared = {anchor.manifest_file, *manifest.files.model_dump().values()}
+    assert set(payloads) == declared
+    assert manifest.key == key
+
+    project = tomllib.loads(
+        (REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    package_data = project["tool"]["setuptools"]["package-data"]
+    assert package_data.get("*") == ["*.json"]
+    find = project["tool"]["setuptools"]["packages"]["find"]
+    assert find["where"] == ["src"]
+    assert find["include"] == ["mkobi", "mkobi.*"]
+    assert find["namespaces"] is True
+    for filename in sorted(declared):
+        assert any(
+            fnmatch.fnmatch(filename, pattern) for pattern in package_data["*"]
+        ), filename
+        json.loads(payloads[filename].decode("utf-8"))
+
+    release = registry.load_package_release(key)
+    again = registry.load_package_release(key)
+    assert release.key == key == release.manifest.key == anchor.key
+    assert release.processor_key == release.manifest.processor
+    assert release.processor_version == release.manifest.processor_version
+    assert release.manifest.append_policy is PackageAppendPolicy.DATE_ONLY
+    assert re.fullmatch(r"[0-9a-f]{64}", release.digest)
+    assert release.digest == again.digest
+    assert release.definition.model_dump(mode="json") == again.definition.model_dump(
+        mode="json"
+    )
+    assert release.preprocessor is again.preprocessor
+    assert sorted(release.definition.manifest.files.model_dump().values()) == sorted(
+        manifest.files.model_dump().values()
+    )
+
+    layout_root = tmp_path / "site-packages" / "installed_package"
+    layout_root.mkdir(parents=True)
+    for filename, data in payloads.items():
+        (layout_root / filename).write_bytes(data)
+    monkeypatch.chdir(tmp_path)
+    reads: list[str] = []
+
+    class _RecordingLayout:
+        def joinpath(self, name: str) -> Path:
+            reads.append(name)
+            return layout_root.joinpath(name)
+
+    monkeypatch.setattr(registry, "files", lambda package: _RecordingLayout())
+    installed = registry.load_package_release(key)
+    assert installed.digest == release.digest
+    assert installed.definition.model_dump(
+        mode="json"
+    ) == release.definition.model_dump(mode="json")
+    assert set(reads) == declared
+
+
+@pytest.mark.parametrize("key", REGISTERED_KEYS)
+def test_registered_release_missing_or_malformed_resource_is_refused(
+    key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing declared file or malformed JSON refuses admission without partial load."""
+    payloads = _package_source_payloads(key)
+    manifest = json.loads(payloads["manifest.json"])
+    declared = sorted(payloads)
+    declared_resources = sorted(manifest["files"].values())
+
+    for missing in declared:
+        _install_resource_directory(monkeypatch, payloads, absent=frozenset({missing}))
+        with pytest.raises(FileNotFoundError, match=re.escape(missing)):
+            registry.load_package_release(key)
+
+    for filename in declared_resources:
+        malformed = dict(payloads)
+        malformed[filename] = b"["
+        _install_resource_directory(monkeypatch, malformed)
+        with pytest.raises(json.JSONDecodeError):
+            registry.load_package_release(key)
+
+
+@pytest.mark.parametrize("key", REGISTERED_KEYS)
+def test_registered_release_manifest_capability_and_processor_controls(
+    key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Capabilities, processors and APPEND declarations refuse with attributable causes."""
+    anchors = registry.trusted_packages()
+    other_processor = next(
+        processor
+        for other in anchors.values()
+        if other.key != key
+        for processor in other.processors
+    )
+    original_payloads = _package_source_payloads(key)
+    original_manifest = json.loads(original_payloads["manifest.json"])
+
+    def install(mutate: Any) -> None:
+        manifest = json.loads(json.dumps(original_manifest))
+        mutate(manifest)
+        payloads = dict(original_payloads)
+        payloads["manifest.json"] = json.dumps(manifest).encode("utf-8")
+        _install_resource_directory(monkeypatch, payloads)
+
+    def unknown_capability(manifest: dict[str, Any]) -> None:
+        manifest["required_capabilities"] = [
+            *manifest["required_capabilities"],
+            "unsupported_capability",
+        ]
+
+    install(unknown_capability)
+    with pytest.raises(ValidationError, match="unsupported_capability"):
+        registry.load_package_release(key)
+
+    def duplicate_capability(manifest: dict[str, Any]) -> None:
+        existing = list(manifest["required_capabilities"])
+        manifest["required_capabilities"] = [existing[0], existing[0], *existing[1:]]
+
+    install(duplicate_capability)
+    with pytest.raises(ValidationError, match="Duplicate required capabilities"):
+        registry.load_package_release(key)
+
+    def unowned_processor(manifest: dict[str, Any]) -> None:
+        manifest["processor"] = other_processor
+
+    install(unowned_processor)
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            f"Processor {other_processor!r} is not registered for package {key!r}"
+        ),
+    ):
+        registry.load_package_release(key)
+
+    def unknown_processor(manifest: dict[str, Any]) -> None:
+        manifest["processor"] = "unregistered_processor_v1"
+
+    install(unknown_processor)
+    with pytest.raises(ValueError, match="Unknown trusted preprocessor"):
+        registry.load_package_release(key)
+
+    def unknown_processor_version(manifest: dict[str, Any]) -> None:
+        manifest["processor_version"] = 99
+
+    install(unknown_processor_version)
+    with pytest.raises(ValueError, match="Unknown trusted preprocessor version"):
+        registry.load_package_release(key)
+
+    def missing_append_policy(manifest: dict[str, Any]) -> None:
+        manifest.pop("append_policy", None)
+
+    install(missing_append_policy)
+    with pytest.raises(
+        ValueError,
+        match=re.escape(f"Package {key!r} must declare an APPEND policy"),
+    ):
+        registry.load_package_release(key)
+
+    def reserved_full_key(manifest: dict[str, Any]) -> None:
+        manifest["append_policy"] = "full_key"
+
+    install(reserved_full_key)
+    with pytest.raises(
+        ValidationError,
+        match="APPEND policy 'full_key' is not supported in this release",
+    ):
+        registry.load_package_release(key)
+
+
+@pytest.mark.parametrize("key", REGISTERED_KEYS)
+def test_registered_release_rejected_hook_is_attributable(
+    key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rejecting reviewed hook is wrapped with the package key and reason."""
+    anchor = registry.trusted_packages()[key]
+
+    def rejecting(_definition: DashboardPackageDefinition) -> None:
+        raise ValueError("deliberate rejected hook")
+
+    monkeypatch.setitem(
+        registry.TRUSTED_PACKAGES, key, replace(anchor, validate=rejecting)
+    )
+    with pytest.raises(
+        ValueError,
+        match=re.escape(f"Package {key!r} validation failed: deliberate rejected hook"),
+    ):
+        registry.load_package_release(key)
+
+
+@pytest.mark.parametrize("key", [k for k in REGISTERED_KEYS if k != "theiss"])
+def test_non_theiss_registered_release_is_distinct_from_theiss(key: str) -> None:
+    """A second release uses different fields, grain and measures without Theiss data."""
+    theiss = registry.load_package_release("theiss")
+    release = registry.load_package_release(key)
+    assert release.manifest.key != theiss.manifest.key
+    assert release.digest != theiss.digest
+    assert release.definition.processing.base_grain != (
+        theiss.definition.processing.base_grain
+    )
+    assert {measure.id for measure in release.definition.metrics.measures}.isdisjoint({
+        measure.id for measure in theiss.definition.metrics.measures
+    })
+    assert release.definition.model_dump(mode="json") != theiss.definition.model_dump(
+        mode="json"
+    )
+
+    if key == "demo":
+        serialized = json.dumps(release.definition.model_dump(mode="json"))
+        for token in (
+            "RtgPerSum",
+            "StandRtgPerSum",
+            "SalesRtgPerSum",
+            "StandSalesRtgPerSum",
+            "duration_seconds",
+            "entity_scope_v2",
+            "competitor",
+            "theiss",
+        ):
+            assert token not in serialized
+        assert release.definition.metrics.duration_families == []
+        assert release.definition.metrics.duration_scale_seconds is None
+        assert release.definition.processing.eligibility_field is None
+        assert release.definition.processing.channel_suffix is None
+        assert release.processor_key == "demo_v1"
+        assert release.manifest.version == "1.0.0"
+
+
+def _module_level_dict_literal(tree: ast.Module, name: str) -> ast.Dict:
+    for node in tree.body:
+        targets: list[str] = []
+        value: ast.expr | None = None
+        if isinstance(node, ast.Assign):
+            targets = [
+                target.id for target in node.targets if isinstance(target, ast.Name)
+            ]
+            value = node.value
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.value is not None
+        ):
+            targets = [node.target.id]
+            value = node.value
+        else:
+            continue
+        if name in targets and isinstance(value, ast.Dict):
+            return value
+    raise AssertionError(f"{name} dict literal not found in registry.py")
+
+
+def test_registered_release_projection_identities_are_unique() -> None:
+    """Registration and projection identities are unique with no duplicate literal keys."""
+    from mkobi.db.template_release_projection import registered_release_rows
+
+    anchors = registry.trusted_packages()
+    releases = {key: registry.load_package_release(key) for key in anchors}
+    rows = registered_release_rows()
+    assert len(rows) == len(anchors)
+    assert [row["package_key"] for row in rows] == list(anchors)
+    by_key = {row["package_key"]: row for row in rows}
+    ids: set[str] = set()
+    versions: set[tuple[str, str]] = set()
+    digests: set[str] = set()
+    for key, release in releases.items():
+        assert release.key == anchors[key].key == key == release.manifest.key
+        expected_id = release_identifier(
+            release.manifest.key,
+            release.manifest.schema_version,
+            release.manifest.version,
+            release.digest,
+        )
+        assert validated_release_identifier(release) == expected_id
+        assert str(expected_id) not in ids
+        ids.add(str(expected_id))
+        version_key = (release.manifest.key, release.manifest.version)
+        assert version_key not in versions
+        versions.add(version_key)
+        assert release.digest not in digests
+        digests.add(release.digest)
+        row = by_key[key]
+        assert row["id"] == expected_id
+        assert row["schema_version"] == release.manifest.schema_version
+        assert row["version"] == release.manifest.version
+        assert row["processor_key"] == release.processor_key
+        assert row["processor_version"] == release.processor_version
+        assert row["release_digest"] == release.digest
+        assert row["definition"]["manifest"]["append_policy"] == "date_only"
+
+    copied = registry.trusted_packages()
+    copied.pop(next(iter(copied)))
+    assert set(registry.trusted_packages()) == set(anchors)
+
+    registry_tree = ast.parse(
+        (REPOSITORY_ROOT / "src/mkobi/dashboard_packages/registry.py").read_text(
+            encoding="utf-8"
+        )
+    )
+    for name, expected_size in (
+        ("TRUSTED_PACKAGES", len(anchors)),
+        ("_PROCESSORS", len(registry._PROCESSORS)),
+    ):
+        literal = _module_level_dict_literal(registry_tree, name)
+        keys = [ast.dump(key) for key in literal.keys if key is not None]
+        assert len(keys) == expected_size, name
+        assert len(keys) == len(set(keys)), f"duplicate literal keys in {name}"
+
+
+# ---------------------------------------------------------------------------
+# Architecture: package dependency direction and shared preparation leaves
+# ---------------------------------------------------------------------------
+
+
+def _module_name_for(path: Path, source_root: Path) -> str | None:
+    try:
+        relative = path.resolve().relative_to(source_root.resolve())
+    except ValueError:
+        return None
+    parts = list(relative.with_suffix("").parts)
+    if not parts:
+        return None
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts) or None
+
+
+def _imported_module_names(
+    path: Path,
+    module_name: str | None,
+    *,
+    include_from_members: bool = True,
+) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    package_parts: list[str] | None = None
+    if module_name:
+        if path.name == "__init__.py":
+            package_parts = module_name.split(".")
+        else:
+            package_parts = module_name.split(".")[:-1]
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                names.add(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            base = module
+            if node.level:
+                if package_parts is None:
+                    resolved = [*module.split(".")] if module else []
+                else:
+                    keep = len(package_parts) - (node.level - 1)
+                    prefix = package_parts[:keep] if keep > 0 else []
+                    resolved = [
+                        *prefix,
+                        *(module.split(".") if module else []),
+                    ]
+                base = ".".join(part for part in resolved if part)
+            if base:
+                names.add(base)
+            if include_from_members:
+                for alias in node.names:
+                    if alias.name == "*":
+                        continue
+                    candidate = f"{base}.{alias.name}" if base else alias.name
+                    names.add(candidate)
+    return names
+
+
+def _assert_no_forbidden_imports(
+    scan_paths: list[Path], module_files: dict[str, Path]
+) -> None:
+    violations: list[str] = []
+
+    def forbidden(name: str) -> bool:
+        return any(
+            name == prefix or name.startswith(f"{prefix}.")
+            for prefix in FORBIDDEN_PACKAGE_IMPORTS
+        )
+
+    for path in scan_paths:
+        module_name = _module_name_for(path, REPOSITORY_ROOT / "src")
+        queue: deque[str] = deque(_imported_module_names(path, module_name))
+        visited: set[str] = set()
+        while queue:
+            name = queue.popleft()
+            if name in visited:
+                continue
+            visited.add(name)
+            if forbidden(name):
+                violations.append(f"{path}: {name}")
+                continue
+            local = module_files.get(name)
+            if local is not None:
+                local_name = _module_name_for(local, REPOSITORY_ROOT / "src")
+                for imported in _imported_module_names(local, local_name):
+                    if imported not in visited:
+                        queue.append(imported)
+    assert not violations, "Forbidden package imports:\n" + "\n".join(
+        sorted(set(violations))
+    )
+
+
+def test_package_import_graph_never_reaches_application_layers() -> None:
+    """Transitive package imports never reach routes, ORM, queue or service layers."""
+    source_root = REPOSITORY_ROOT / "src"
+    package_root = source_root / "mkobi" / "dashboard_packages"
+    package_paths = sorted(package_root.rglob("*.py"))
+    assert package_paths
+    module_files = {
+        name: path
+        for path in sorted(source_root.rglob("*.py"))
+        if (name := _module_name_for(path, source_root)) is not None
+    }
+    _assert_no_forbidden_imports(
+        [*package_paths, *_EXTRA_DEPENDENCY_SCAN_PATHS], module_files
+    )
+
+
+def test_shared_preparation_imports_only_shared_package_leaves() -> None:
+    """The shared batch path imports only shared package leaves, never Theiss."""
+    path = (
+        REPOSITORY_ROOT / "src" / "mkobi" / "data" / "processing" / "package_batch.py"
+    )
+    module_name = _module_name_for(path, REPOSITORY_ROOT / "src")
+    names = _imported_module_names(path, module_name, include_from_members=False)
+    assert not any(name.startswith("mkobi.dashboard_packages.theiss") for name in names)
+    package_imports = {
+        name for name in names if name.startswith("mkobi.dashboard_packages")
+    }
+    assert package_imports <= {
+        "mkobi.dashboard_packages.declarations",
+        "mkobi.dashboard_packages.models",
+        "mkobi.dashboard_packages.registry",
+    }, package_imports
+
+
+# ---------------------------------------------------------------------------
+# Database, API and seeder unbound-provisioning guards
+# ---------------------------------------------------------------------------
+
+
+def _sqlstate(error: BaseException) -> str | None:
+    current: object | None = error
+    for _ in range(8):
+        if current is None:
+            return None
+        state = getattr(current, "sqlstate", None) or getattr(current, "pgcode", None)
+        if state:
+            return str(state)
+        current = getattr(current, "orig", None) or current.__cause__
+    return None
+
+
+async def _expect_sql_error(
+    engine: Any, sql: str, params: dict[str, Any] | None = None
+) -> tuple[BaseException, str | None]:
+    with pytest.raises(Exception) as excinfo:
+        async with engine.begin() as connection:
+            await connection.execute(text(sql), params or {})
+    return excinfo.value, _sqlstate(excinfo.value)
+
+
+async def test_database_requires_installed_release_and_rejects_release_mutation(
+    async_session_maker: Any,
+) -> None:
+    """The schema and repository refuse unbound rows and outside-apply release edits."""
+    engine = async_session_maker.kw["bind"]
+    marker = uuid4().hex
+    names = {
+        f"compliance-missing-{marker}",
+        f"compliance-null-{marker}",
+        f"compliance-unknown-{marker}",
+        f"compliance-valid-{marker}",
+        f"compliance-no-release-{marker}",
+    }
+    missing_name, null_name, unknown_name, valid_name, no_release_name = sorted(names)
+    try:
+        missing_error, missing_state = await _expect_sql_error(
+            engine,
+            "INSERT INTO dashboards (name) VALUES (:name)",
+            {"name": missing_name},
+        )
+        assert missing_state == "23502"
+        assert "template_release_id" in str(missing_error)
+
+        null_error, null_state = await _expect_sql_error(
+            engine,
+            "INSERT INTO dashboards (name, template_release_id) VALUES (:name, NULL)",
+            {"name": null_name},
+        )
+        assert null_state == "23502"
+        assert "template_release_id" in str(null_error)
+
+        unknown_error, unknown_state = await _expect_sql_error(
+            engine,
+            "INSERT INTO dashboards (name, template_release_id) VALUES (:name, :rid)",
+            {"name": unknown_name, "rid": uuid4()},
+        )
+        assert unknown_state == "23503"
+        assert "foreign key" in str(unknown_error).lower()
+
+        valid_id = uuid4()
+        async with engine.begin() as connection:
+            release_id = await connection.scalar(
+                text(
+                    "SELECT id FROM dashboard_template_releases "
+                    "WHERE package_key = 'theiss'"
+                )
+            )
+            assert release_id is not None
+            assert release_id == THEISS_RELEASE_ID
+            await connection.execute(
+                text(
+                    "INSERT INTO dashboards (id, name, template_release_id) "
+                    "VALUES (:id, :name, :rid)"
+                ),
+                {"id": valid_id, "name": valid_name, "rid": release_id},
+            )
+
+        update_error, update_state = await _expect_sql_error(
+            engine,
+            "UPDATE dashboards SET template_release_id = :rid WHERE id = :id",
+            {"rid": uuid4(), "id": valid_id},
+        )
+        assert update_state == "23503"
+        assert "foreign key" in str(update_error).lower()
+
+        repo = DashboardRepository()
+        async with async_session_maker() as db:
+            with pytest.raises(AppException) as create_refusal:
+                await repo.create(db, name=no_release_name)
+            assert create_refusal.value.code == ErrorCode.VALIDATION_ERROR
+            assert "template release" in create_refusal.value.detail
+            await db.rollback()
+            with pytest.raises(AppException) as update_refusal:
+                await repo.update(valid_id, db, template_release_id=DEMO_RELEASE_ID)
+            assert update_refusal.value.code == ErrorCode.VALIDATION_ERROR
+            assert "package apply" in update_refusal.value.detail
+            await db.rollback()
+
+        async with engine.connect() as connection:
+            stored = await connection.scalar(
+                text("SELECT template_release_id FROM dashboards WHERE id = :id"),
+                {"id": valid_id},
+            )
+            unbound = await connection.scalar(
+                text("SELECT count(*) FROM dashboards WHERE name = :name"),
+                {"name": no_release_name},
+            )
+        assert stored == THEISS_RELEASE_ID
+        assert unbound == 0
+    finally:
+        async with engine.begin() as connection:
+            for name in names:
+                await connection.execute(
+                    text("DELETE FROM dashboards WHERE name = :name"),
+                    {"name": name},
+                )
+
+
+async def _owned_counts(maker: Any) -> dict[str, int]:
+    from mkobi.db.models.access import DashboardAccess
+    from mkobi.db.models.filters import Filter
+    from mkobi.db.models.graphs import Graph
+    from mkobi.db.models.layout import Layout
+    from mkobi.db.models.processing_configs import ProcessingConfig
+
+    async with maker() as db:
+        return {
+            model.__name__: int(
+                await db.scalar(select(func.count()).select_from(model)) or 0
+            )
+            for model in (
+                Dashboard,
+                Layout,
+                Graph,
+                Filter,
+                DashboardAccess,
+                ProcessingConfig,
+            )
+        }
+
+
+async def test_no_unbound_creation_api_or_callable(
+    async_session_maker: Any,
+) -> None:
+    """Blank creation has no callable, no POST collection route and no update field."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from mkobi.api.routes.dashboards import router as dashboard_router
+    from mkobi.app import API_PREFIX
+    from mkobi.main import app as application
+    from mkobi.models.dashboard import DashboardUpdate
+    from mkobi.services.dashboard_service import DashboardService
+
+    assert not hasattr(DashboardService, "create_dashboard"), (
+        "blank creation callable reintroduced on DashboardService"
+    )
+    assert "template_release_id" not in DashboardUpdate.model_fields
+    assert "config" not in DashboardUpdate.model_fields
+    with pytest.raises(ValidationError):
+        DashboardUpdate.model_validate({
+            "name": "Refused",
+            "template_release_id": str(uuid4()),
+        })
+
+    collection_path = f"{API_PREFIX}/dashboards/"
+    mounted = [
+        route
+        for route in application.routes
+        if getattr(route, "path", None) == collection_path
+    ]
+    mounted_methods = {
+        method for route in mounted for method in getattr(route, "methods", set())
+    }
+    assert "GET" in mounted_methods, mounted_methods
+    assert "POST" not in mounted_methods, mounted_methods
+
+    before = await _owned_counts(async_session_maker)
+    minimal = FastAPI()
+    minimal.include_router(dashboard_router)
+    async with AsyncClient(
+        transport=ASGITransport(app=minimal), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/dashboards/",
+            json={
+                "name": "Forged managed dashboard",
+                "config": {
+                    "graph_types": ["bar"],
+                    "package_data_state": {"status": "empty", "reset_epoch": 0},
+                },
+            },
+        )
+    assert response.status_code == 405, response.text
+    assert await _owned_counts(async_session_maker) == before
+
+    repo = DashboardRepository()
+    async with async_session_maker() as db:
+        with pytest.raises(AppException) as refusal:
+            await repo.update(uuid4(), db, template_release_id=uuid4())
+    assert refusal.value.code == ErrorCode.VALIDATION_ERROR
+    assert "package apply" in refusal.value.detail
+
+
+async def test_seeder_provisions_only_release_bound_demo(
+    package_env: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seeder creation goes through package apply; refusal leaves no unbound row."""
+    from sqlalchemy import delete
+
+    from mkobi.config import get_config
+    from mkobi.db.models.aggregated_data import AggregatedData
+    from mkobi.db.models.filters import Filter
+    from mkobi.db.models.ingestion_batch import IngestionBatch
+    from mkobi.db.models.layout import Layout
+    from mkobi.db.models.user import User
+    from mkobi.db.seeders import demo_dashboard
+    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
+    from mkobi.services.dashboard_package_service import DashboardPackageService
+    from mkobi.services.managed_dashboard_guard import package_binding
+
+    maker, actor, _ = package_env
+    async with maker() as db:
+        user = await db.get(User, actor)
+        assert user is not None
+        user.is_active = True
+        await db.commit()
+    config = get_config().model_copy(deep=True)
+    config.upload.temp_dir = str(tmp_path)
+    monkeypatch.setattr(demo_dashboard, "get_config", lambda: config)
+
+    async def deliver(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.ensure_batch_delivery", deliver
+    )
+
+    async def apply_failure(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("injected package apply failure")
+
+    async with maker() as db:
+        before_demo = await db.scalar(
+            select(func.count()).select_from(Dashboard).where(Dashboard.name == "Demo")
+        )
+        before_actor = await db.scalar(
+            select(func.count())
+            .select_from(Dashboard)
+            .where(Dashboard.created_by == actor)
+        )
+    try:
+        with monkeypatch.context() as failing:
+            failing.setattr(DashboardPackageService, "apply", apply_failure)
+            with pytest.raises(RuntimeError, match="injected package apply failure"):
+                await demo_dashboard.ensure_demo_dashboard(actor_user_id=actor)
+            with pytest.raises(RuntimeError, match="injected package apply failure"):
+                await ensure_test_media_dash(actor_user_id=actor)
+        async with maker() as db:
+            after_demo = await db.scalar(
+                select(func.count())
+                .select_from(Dashboard)
+                .where(Dashboard.name == "Demo")
+            )
+            after_actor = await db.scalar(
+                select(func.count())
+                .select_from(Dashboard)
+                .where(Dashboard.created_by == actor)
+            )
+        assert after_demo == before_demo
+        assert after_actor == before_actor
+
+        result = await demo_dashboard.ensure_demo_dashboard(actor_user_id=actor)
+        assert result["action"] == "created"
+        assert result["data"] == "queued"
+        assert result["batch_id"] is not None
+        assert result["release_id"] == str(DEMO_RELEASE_ID)
+        async with maker() as db:
+            dashboard = await db.get(Dashboard, result["dashboard_id"])
+            assert dashboard is not None
+            assert dashboard.name == "Demo"
+            assert dashboard.template_release_id == DEMO_RELEASE_ID
+            binding = package_binding(dashboard.config)
+            assert binding is not None
+            assert binding.package_key == "demo"
+            assert (
+                await db.scalar(
+                    select(func.count())
+                    .select_from(Dashboard)
+                    .where(Dashboard.name == "test_media_dash")
+                )
+                == 0
+            )
+    finally:
+        async with maker() as db:
+            ids = set(
+                await db.scalars(
+                    select(Dashboard.id).where(Dashboard.created_by == actor)
+                )
+            )
+            if ids:
+                await db.execute(
+                    delete(AggregatedData).where(AggregatedData.dashboard_id.in_(ids))
+                )
+                await db.execute(
+                    delete(IngestionBatch).where(IngestionBatch.dashboard_id.in_(ids))
+                )
+                await db.execute(delete(Dashboard).where(Dashboard.id.in_(ids)))
+                for identity in ids:
+                    await db.execute(
+                        delete(Filter).where(Filter.name.startswith(f"pkg.{identity}."))
+                    )
+                    await db.execute(
+                        delete(Layout).where(Layout.name.startswith(f"pkg.{identity}."))
+                    )
+            await db.commit()
+
+
+# ---------------------------------------------------------------------------
+# First-write package apply binding for every registered release
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", REGISTERED_KEYS)
+async def test_package_apply_binds_release_and_complete_config_for_each_registered_release(
+    package_env: Any, key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """First write for every release carries its release id and complete binding."""
+    maker, _actor, service = package_env
+    created: list[dict[str, Any]] = []
+    updates: list[dict[str, Any]] = []
+    real_create = service.dashboard_repo.create
+    real_update = service.dashboard_repo.update
+
+    async def spy_create(db: Any, **kwargs: Any) -> Any:
+        created.append(dict(kwargs))
+        return await real_create(db, **kwargs)
+
+    async def spy_update(id: Any, db: Any, **kwargs: Any) -> Any:
+        updates.append(dict(kwargs))
+        return await real_update(id, db, **kwargs)
+
+    monkeypatch.setattr(service.dashboard_repo, "create", spy_create)
+    monkeypatch.setattr(service.dashboard_repo, "update", spy_update)
+    async with maker() as db:
+        result = await service.apply(key, DashboardPackageApplyRequest(), db)
+        await db.commit()
+
+    release = registry.load_package_release(key)
+    assert len(created) == 1
+    insert = created[0]
+    assert insert["template_release_id"] == release_id_for_key(key)
+    config = insert["config"]
+    assert config["package_binding"]["package_key"] == key
+    assert config["package_binding"]["fingerprint"] == result.binding.fingerprint
+    assert config["package_data_state"]["status"] == "empty"
+    assert config["title"] == release.definition.manifest.title
+    assert config["graph_types"]
+    assert all("config" not in call for call in updates)
+    assert [set(call) for call in updates] == [{"layout_id"}]
+
+    async with maker() as observer:
+        row = await observer.get(Dashboard, result.dashboard_id)
+        assert row is not None
+        assert row.template_release_id == release_id_for_key(key)
+        assert row.layout_id == result.binding.runtime_ids.layouts["layout"]
+        assert row.config["package_binding"] == result.binding.model_dump(mode="json")
+        assert row.config["package_data_state"]["status"] == "empty"
+        if key == "demo":
+            serialized = json.dumps(result.binding.model_dump(mode="json"))
+            for theiss_only in (
+                "RtgPerSum",
+                "StandRtgPerSum",
+                "duration_seconds",
+                "entity_scope_v2",
+                "theiss",
+            ):
+                assert theiss_only not in serialized
+    assert result.binding.package_key == key
+    assert result.binding.version == release.manifest.version
+
+
+# ---------------------------------------------------------------------------
+# Demo second-batch date-mode warning and cancel
+# ---------------------------------------------------------------------------
+
+
+async def _admit_csv_batch(
+    maker: Any, batch_service: Any, dashboard_id: Any, payload: bytes
+) -> Any:
+    from mkobi.models.enums import FileExtensionEnum
+    from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
+
+    compressed = gzip.compress(payload)
+    async with maker() as db:
+        created = await batch_service.create(
+            dashboard_id,
+            BatchCreateRequest(
+                members=(
+                    BatchInput(
+                        filename="demo.csv.gz",
+                        extension=FileExtensionEnum.CSV_GZ,
+                    ),
+                )
+            ),
+            db,
+        )
+        member = created.members[0]
+
+        async def chunks():
+            for offset in range(0, len(compressed), 8192):
+                yield compressed[offset : offset + 8192]
+
+        await batch_service.upload_member(
+            dashboard_id,
+            created.id,
+            member.id,
+            chunks(),
+            "application/gzip",
+            db,
+        )
+        return await batch_service.finalize(dashboard_id, created.id, db)
+
+
+async def _demo_snapshot(maker: Any, dashboard_id: Any) -> tuple[Any, tuple[Any, Any]]:
+    from mkobi.db.models.aggregated_data import AggregatedData
+    from mkobi.services.managed_dashboard_guard import package_data_state
+
+    async with maker() as db:
+        rows = (
+            await db.execute(
+                select(
+                    AggregatedData.graph_id,
+                    AggregatedData.dims,
+                    AggregatedData.metrics,
+                )
+                .where(AggregatedData.dashboard_id == dashboard_id)
+                .order_by(AggregatedData.id)
+            )
+        ).all()
+        dashboard = await db.get(Dashboard, dashboard_id)
+        assert dashboard is not None
+        state = package_data_state(dashboard.config)
+        return list(rows), (state.published_revision, state.reset_epoch)
+
+
+async def test_demo_second_batch_date_warning_and_cancel_preserve_data(
+    package_env: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The distinct Demo release executes the declared date-only warning and cancel."""
+    from sqlalchemy import delete
+
+    from mkobi.config import get_config
+    from mkobi.dashboard_packages.demo.fixture import fixture_csv
+    from mkobi.db.models.aggregated_data import AggregatedData
+    from mkobi.db.models.ingestion_batch import IngestionBatch
+    from mkobi.services.ingestion_batch_service import IngestionBatchService
+    from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+    from mkobi.workers.ingestion_batch_worker import run_ingestion_batch
+
+    maker, actor, service = package_env
+    async with maker() as db:
+        activated = await service.apply("demo", DashboardPackageApplyRequest(), db)
+        await db.commit()
+    assert activated.binding.package_key == "demo"
+    config = get_config().model_copy(deep=True)
+    config.upload.temp_dir = str(tmp_path)
+    batch_service = IngestionBatchService(ManagedDashboardGuard(actor), config=config)
+
+    async def deliver(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.ensure_batch_delivery", deliver
+    )
+    try:
+        first = await _admit_csv_batch(
+            maker, batch_service, activated.dashboard_id, fixture_csv()
+        )
+        await run_ingestion_batch(
+            first.id, first.generation, maker=maker, config=config
+        )
+        async with maker() as db:
+            first_status = await batch_service.status(
+                activated.dashboard_id, first.id, db
+            )
+        assert first_status.status == State.COMPLETED, first_status.error
+        assert first_status.result is not None
+        assert first_status.result.published_revision == 1
+        assert first_status.result.counts.source_rows == 6
+        assert first_status.result.counts.eligible_rows == 6
+        before_rows, before_state = await _demo_snapshot(maker, activated.dashboard_id)
+        assert before_rows
+        assert before_state[0] == 1
+
+        overlapping_csv = (
+            b"Date,Audience,Brand,Views,Reactions\n2025-01-06,Adults,Alpha,5,1\n"
+        )
+        second = await _admit_csv_batch(
+            maker, batch_service, activated.dashboard_id, overlapping_csv
+        )
+        await run_ingestion_batch(
+            second.id, second.generation, maker=maker, config=config
+        )
+        async with maker() as db:
+            warned = await batch_service.status(activated.dashboard_id, second.id, db)
+            report = await db.scalar(
+                select(IngestionBatch.overlap_report).where(
+                    IngestionBatch.id == second.id
+                )
+            )
+        assert warned.status == State.AWAITING_CONFIRMATION, warned.error
+        assert warned.warning_revision is not None
+        assert warned.overlap is not None
+        assert warned.overlap.level is OverlapLevel.DATE_OVERLAP
+        assert warned.overlap.confirmation_required is True
+        assert report is not None
+        assert report["level"] == "date_overlap"
+        assert report["confirmation_required"] is True
+        assert report["overlapping_dates"] == ["2025-01-06"]
+        assert report["incoming_dates"] == ["2025-01-06"]
+        assert report["aggregate_rows"] == {
+            "incoming": 0,
+            "matching": 0,
+            "new": 0,
+            "identical": 0,
+            "per_graph": [],
+        }
+        assert report["excluded_chart_ids"] == sorted(
+            chart.id for chart in activated.binding.snapshot.charts
+        )
+        after_warning = await _demo_snapshot(maker, activated.dashboard_id)
+        assert after_warning == (before_rows, before_state)
+
+        async with maker() as db:
+            cancelled = await batch_service.cancel(
+                activated.dashboard_id, second.id, db
+            )
+        assert cancelled.status == State.CANCELLED
+        after_cancel = await _demo_snapshot(maker, activated.dashboard_id)
+        assert after_cancel == (before_rows, before_state)
+        assert after_cancel[1] == before_state
+    finally:
+        async with maker() as db:
+            await db.execute(
+                delete(AggregatedData).where(
+                    AggregatedData.dashboard_id == activated.dashboard_id
+                )
+            )
+            await db.execute(
+                delete(IngestionBatch).where(
+                    IngestionBatch.dashboard_id == activated.dashboard_id
+                )
+            )
+            await db.commit()
