@@ -58,3 +58,38 @@ documentation_impact:
   affected:
     - path: docs/90-adr/adr-009-dashboard-template-package.md
       action: "Document the package manifest, approved hooks, compatibility fingerprint and immutable release identity."
+amendments:
+  - actor: tech-lead
+    date: 2026-12-18
+    field: acceptance_criteria
+    rationale: >-
+      487 go-with-changes (report .ai/research/487-template-cutover-preflight.md sections 1.2, 4 and
+      5 F487-RELEASE-SEAMS): preflight confirmed the existing definition and data-contract
+      fingerprints deliberately omit stored_graph, only Theiss is registered in the trusted
+      registry and processor tables, and pyproject package data declares only Theiss JSON
+      resources. The original three criteria stay intact; this clarifies that the shared loader
+      and registry remain the single admission gate, the new immutable release digest includes
+      stored-graph mappings while existing definition-change and reset fences stay, and shared
+      resource inclusion covers every registered package manifest-declared files from source and
+      wheel.
+  - actor: tech-lead
+    date: 2026-12-18
+    field: files
+    rationale: >-
+      487 preflight verified the Theiss package hook seams and installed-release check as verified
+      anchors; add src/mkobi/dashboard_packages/__init__.py,
+      src/mkobi/dashboard_packages/theiss/preprocessing.py,
+      src/mkobi/dashboard_packages/theiss/numeric_input.py and
+      tests/dashboard_packages/test_theiss_installed_release_check.py to the reviewable scope for
+      moving Theiss-coupled behavior behind the common hook boundary and proving source/wheel
+      parity. No original file target is removed.
+  - actor: tech-lead
+    date: 2026-12-18
+    field: tests_to_run
+    rationale: >-
+      487 preflight identified the existing installed-release check module; add
+      ".\\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_installed_release_check.py"
+      for its deterministic artifact and registry checks. The release-marker installed-wheel test
+      stays conditional on operator inputs MKOBI_RELEASE_WHEELHOUSE and
+      MKOBI_RELEASE_ARTIFACT_ID (plan 110 B2), reported blocked when unset and never passed. The
+      original two commands remain.

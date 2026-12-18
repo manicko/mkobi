@@ -1,0 +1,141 @@
+id: '487'
+title: "Pin the template cutover boundaries and disposable seed identity"
+type: research
+status: done
+priority: high
+risk: low
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: DeepSeek
+batch_parent: '486'
+depends_on: []
+source_reference: .ai/plans/109-managed-dashboard-template-cutover.md
+source_section: "Delivery order and split rationale"
+source_findings:
+  - "TRR-R14"
+description: "Pin the risky direct-cutover seams before changing the schema or retiring routes. Read the current authorities and package apply transaction. Map every dashboard INSERT and seed writer, nullable release and legacy binding access, dependencies on Generic routes/helpers, the exact disposable seed identity and supported Managed release correspondence."
+files:
+  - path: src/mkobi/services/dashboard_package_service.py
+    targets:
+      - type: contract
+        name: "package apply and graph reconciliation"
+  - path: src/mkobi/db/seeders/test_media_dash.py
+    targets:
+      - type: contract
+        name: "disposable development seed declaration"
+  - path: src/mkobi/db/models/dashboard.py
+    targets:
+      - type: contract
+        name: "dashboard ownership and FK shape"
+  - path: src/mkobi/api/routes/dashboards_crud.py
+    targets:
+      - type: contract
+        name: "ordinary creation and update entry points"
+  - path: .ai/research/487-template-cutover-preflight.md
+    targets:
+      - type: contract
+        name: "bounded preflight report"
+acceptance_criteria:
+  - "Show every reachable creation path and direct write, the existing production and disposable setup behavior, and the migration/exported-schema dependencies. Verify by code and package/fixture declarations."
+  - "Name a fail-closed method that allows an empty database or identifies only the approved disposable seed, regardless of its previous mode. Any other retained instance or pending Generic job prevents mutation. If ownership cannot be proven from available records, the preflight records an operator check or an unresolved finding and prevents deletion by inference."
+  - "Identify the single deployment sequence that applies the migration and compatible callers together. Record GO, GO WITH CHANGES, or NO GO with one disposition per material finding. Existing objectives and approved release architecture stay fixed."
+acceptance_evidence:
+  - "Pinned read-only report under .ai/research/487-template-cutover-preflight.md with code anchors, write inventory and scoped data preflight."
+tests_to_run: []
+documentation_impact:
+  affected:
+    - path: .ai/research/487-template-cutover-preflight.md
+      action: "Create the read-only migration preflight and residual dispositions."
+amendments:
+  - actor: tech-lead
+    date: 2026-12-18
+    field: acceptance_criteria
+    rationale: >-
+      487 go-with-changes (report .ai/research/487-template-cutover-preflight.md sections 3.2 and 5):
+      preflight verified that no authoritative disposable seed identity exists in records beyond the
+      name test_media_dash and mutable shape; the fail-closed method requires an operator-attested
+      exact dashboard UUID, refuses name/shape inference and any unexpected dashboard, and fences
+      pending Generic jobs before mutation. Dependent 491 acceptance_criteria is amended in place
+      from that rule, and this field is mirrored on open dependents 488, 491 and 492 without
+      weakening or removing any original criterion.
+  - actor: tech-lead
+    date: 2026-12-18
+    field: files
+    rationale: >-
+      487 preflight inventory widens the verified implementation file anchors carried by the open
+      dependents: 488 adds src/mkobi/dashboard_packages/__init__.py, the Theiss package hook seams
+      and the installed-release check test, 491 adds src/mkobi/db/dev_seeders.py,
+      tests/test_dev_seeders.py and tests/dashboard_packages/test_package_provisioning_api.py, and
+      492 adds the verified Generic route/helper and frontend fallback/Admin/contract files. The
+      report remains 487's only deliverable; original lists stay verbatim and each dependent carries
+      its matching attributed amendment.
+  - actor: tech-lead
+    date: 2026-12-18
+    field: tests_to_run
+    rationale: >-
+      487 preflight identified required verification commands for the dependents: 488 adds the
+      deterministic installed-release check module (the release-marker installed wheel stays
+      subject to B2 inputs), 491 adds tests/test_dev_seeders.py, and 492 adds the documented
+      contract drift checks config-check --contracts and api-inventory -Check. 487's own
+      tests_to_run remains empty because this is a read-only report.
+research_verdict: go-with-changes
+residual_items:
+  - id: TRR-R14
+    disposition: reopen 491
+    owner: implementor
+    detail: >-
+      Approved direct Managed-only cutover is carried by batch 486: 488 release contract and
+      registry admission, 491 release projection plus required FK, first-write binding and
+      fail-closed disposable preflight, 492 Generic route and UI retirement, 493 CI compliance.
+      Original criteria stay intact; amendments to 491 and the matching amendments on 488 and 492
+      record the concrete obligations and do not weaken any criterion.
+  - id: B3-SEED-IDENTITY
+    disposition: reopen 491
+    owner: implementor
+    detail: >-
+      No authoritative seed identity exists in records; only name test_media_dash and mutable seed
+      shape are declared, with a database-generated UUID and no created_by or provenance marker.
+      The fail-closed method in report section 3.2 requires an operator-attested exact dashboard
+      UUID regardless of previous mode, refuses more than one dashboard, name/shape inference or
+      missing/mismatched attestation as an unresolved finding, fences pending Generic jobs before
+      mutation and deletes only the exactly attested id; 491 acceptance criteria amended.
+  - id: B3-OPERATOR-ATTESTATION
+    disposition: pending_decision
+    owner: repository maintainer
+    detail: >-
+      Decision request: supply the target database exact dashboard UUID and ownership attestation
+      for the approved disposable seed before a non-empty cutover. What the answer unblocks: the
+      non-empty cutover path in task 491; the empty-database path needs no attestation. Per report
+      sections 3.1 and 3.2; any missing or mismatched attestation is a pre-mutation refusal and
+      deletion by inference is forbidden.
+  - id: F487-RELEASE-SEAMS
+    disposition: reopen 488
+    owner: implementor
+    detail: >-
+      Shared package seams remain Theiss-coupled: only theiss is registered in TRUSTED_PACKAGES and
+      _PROCESSORS, package_batch.py imports theiss.numeric_input and theiss.preprocessing, the
+      existing definition fingerprints omit stored_graph and pyproject package data declares only
+      Theiss JSON. 488 carries the shared admission gate, immutable release digest and hook
+      boundary; its files, acceptance_criteria and tests_to_run amendments add the verified seams
+      and evidence without removing any original target or criterion.
+  - id: F487-GENERIC-SURFACE
+    disposition: reopen 492
+    owner: implementor
+    detail: >-
+      Generic retirement surface is wider than 492 recorded files: dashboards_graphs,
+      dashboards_filters, layouts, graphs, processing_configs, processing_logs, upload and data
+      routes plus Admin blank mode, UnmanagedDashboardView fallback and generated contracts remain.
+      492 amendments widen files, acceptance_criteria and tests_to_run to cover the verified
+      inventory and contract drift checks while preserving shared access, list, delete, metadata
+      and managed query, filter, chart PNG and PDF paths.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-18
+  revision: 32bec4e8d6c60b43a9be304d5a4a4767c9fb4d17
+  evidence:
+    - "Read-only research report .ai/research/487-template-cutover-preflight.md created at baseline revision 32bec4e8d6c60b43a9be304d5a4a4767c9fb4d17 (code-identical to audit pin c6e8a64b87b318da44f37f9047d150625e93123a)."
+    - "Verified creation and direct-write anchors at the observed revision: dashboard_package_service.py apply 438-590 and create 534/update 578; dashboard_service.py create_dashboard 229-330 and dashboard_repo.create 184-211; dashboards_crud.py create endpoint 104-198; test_media_dash.py DASHBOARD_NAME 23 and upsert 91-118; dev_seeders.py 19-40 and starter.py 274-303; db/models/dashboard.py 32-167."
+    - "Verified Generic route, frontend fallback and contract dependencies at the observed revision: app.py 517-529 and dashboards.py 22-31 mounts; dashboards_graphs, dashboards_filters, dashboards_access, layouts, graphs, filters, processing_configs, processing_logs, upload, data, dashboard_queries and ingestion_batches routes; DashboardView.tsx 60 fallback, dashboardCreation.ts modes and validation, CreateDashboardDialog.tsx 67-70/154, adminApi.ts 143-161, dashboardPackageApi.ts 105-121; alembic head 000000000013 with conftest.py 1041-1104; .ai/context/openapi.json, .ai/context/api-inventory.json, frontend generated api.ts and constraints.ts."
+    - "Verified fail-closed identity basis: only name test_media_dash and mutable seed shape exist; UUID is database-generated and no created_by or provenance marker is written; ownership cannot be proven from records. Report section 3 pins the operator-attested exact UUID method, pending Generic job fence and pre-mutation refusal; residual items TRR-R14, B3-SEED-IDENTITY, B3-OPERATOR-ATTESTATION, F487-RELEASE-SEAMS and F487-GENERIC-SURFACE are disposed with the closed-set vocabulary."
+    - "Verdict go-with-changes recorded with attributed amendments on 487 and open dependents 488, 491 and 492 for fields acceptance_criteria, files and tests_to_run; no original criterion, target or test command was removed or weakened. No Docker, PostgreSQL, application or load campaign was started; tests_to_run remains empty; MKOBI_RELEASE_WHEELHOUSE and MKOBI_RELEASE_ARTIFACT_ID are unset on the host and no installed-wheel result is claimed."

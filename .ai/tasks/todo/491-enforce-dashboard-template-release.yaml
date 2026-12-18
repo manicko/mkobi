@@ -52,3 +52,35 @@ documentation_impact:
   affected:
     - path: docs/90-adr/adr-009-dashboard-template-package.md
       action: "Record deployment sequencing, release registration authority and direct-cutover preflight."
+amendments:
+  - actor: tech-lead
+    date: 2026-12-18
+    field: acceptance_criteria
+    rationale: >-
+      487 go-with-changes (report .ai/research/487-template-cutover-preflight.md sections 3.1, 3.2,
+      4 and 5 B3-SEED-IDENTITY): no authoritative disposable seed identity exists in records.
+      Criterion one is clarified without replacing its text: an empty database is permitted; a
+      non-empty target is permitted only for exactly one retained dashboard identified by an
+      operator-attested exact dashboard UUID supplied out-of-band for that target database,
+      regardless of its previous Generic or Managed mode. Name test_media_dash or seed shape alone
+      never proves identity; missing or mismatched attestation, more than one dashboard, or any
+      pending or unverifiable Generic job (non-terminal processing_logs, non-terminal
+      ingestion_batches, or legacy RQ delivery pending, running, present or unavailable) refuses
+      before any mutation and records an unresolved finding. Only the exactly attested row is
+      removed; Demo is provisioned through package apply and managed publication, never by
+      inference or backfill.
+  - actor: tech-lead
+    date: 2026-12-18
+    field: files
+    rationale: >-
+      487 preflight verified the disposable seed replacement and verification surfaces; add
+      src/mkobi/db/dev_seeders.py, tests/test_dev_seeders.py and
+      tests/dashboard_packages/test_package_provisioning_api.py to the reviewable scope. Existing
+      targets including src/mkobi/db and src/mkobi/db/seeders/test_media_dash.py stay intact.
+  - actor: tech-lead
+    date: 2026-12-18
+    field: tests_to_run
+    rationale: >-
+      487 preflight requires aligned seed behavior evidence; add
+      ".\\Makefile.ps1 test-select tests/test_dev_seeders.py" alongside the existing provisioning
+      API selection and migration-check command.

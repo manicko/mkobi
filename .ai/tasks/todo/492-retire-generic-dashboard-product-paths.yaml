@@ -58,3 +58,36 @@ documentation_impact:
       action: "Replace blank-create and generic editing instructions with the required template flow."
     - path: docs/90-adr/adr-009-dashboard-template-package.md
       action: "Align the API and frontend enforcement table with the delivered routes."
+amendments:
+  - actor: tech-lead
+    date: 2026-12-18
+    field: acceptance_criteria
+    rationale: >-
+      487 go-with-changes (report .ai/research/487-template-cutover-preflight.md sections 2 and 5
+      F487-GENERIC-SURFACE): preflight verified the Generic surface wider than the recorded file
+      list. The original three criteria remain intact; this clarifies that retirement includes the
+      dashboards_graphs, dashboards_filters, layouts, graphs, processing_configs, processing_logs,
+      upload and data route surfaces plus Admin blank mode, UnmanagedDashboardView fallback and
+      writable legacy clients, while shared access, list, delete, metadata, managed view, query,
+      filter and chart PNG/PDF paths and package catalog/apply stay. Generated contracts must be
+      regenerated and verified only through the documented generation and drift lanes, never
+      hand-edited.
+  - actor: tech-lead
+    date: 2026-12-18
+    field: files
+    rationale: >-
+      487 preflight inventory; add the verified Generic route, frontend and contract files to the
+      reviewable scope: src/mkobi/api/routes/dashboards_graphs.py, dashboards_filters.py,
+      dashboards.py, layouts.py, graphs.py, processing_configs.py, processing_logs.py, upload.py,
+      data.py, frontend/src/features/admin/api/adminApi.ts,
+      frontend/src/features/admin/api/dashboardPackageApi.ts, .ai/context/openapi.json,
+      .ai/context/api-inventory.json, frontend/src/shared/api/generated/api.ts and
+      frontend/src/shared/api/generated/constraints.ts. Existing targets stay intact.
+  - actor: tech-lead
+    date: 2026-12-18
+    field: tests_to_run
+    rationale: >-
+      487 preflight found the contract drift lanes absent from the recorded commands while the
+      acceptance evidence demands drift-free results; add ".\\Makefile.ps1 config-check --contracts"
+      and ".\\Makefile.ps1 api-inventory -Check" alongside the existing provisioning API, frontend
+      test and aggregate check commands.
