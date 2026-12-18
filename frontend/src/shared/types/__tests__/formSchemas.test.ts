@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import {
   loginSchema,
   registerSchema,
-  createDashboardSchema,
   updateDashboardSchema,
   updateDashboardFormSchema,
   dashboardNameSchema,
@@ -94,68 +93,6 @@ describe('dashboardNameSchema', () => {
   })
 })
 
-describe('createDashboardSchema', () => {
-  it('accepts valid name', () => {
-    const result = createDashboardSchema.safeParse({ name: 'My Dashboard' })
-    expect(result.success).toBe(true)
-  })
-
-  it('accepts name with description', () => {
-    const result = createDashboardSchema.safeParse({ name: 'My Dashboard', description: 'A description' })
-    expect(result.success).toBe(true)
-  })
-
-  it('rejects empty name', () => {
-    const result = createDashboardSchema.safeParse({ name: '' })
-    expect(result.success).toBe(false)
-  })
-
-  it('rejects name longer than 100 characters', () => {
-    const result = createDashboardSchema.safeParse({ name: 'a'.repeat(101) })
-    expect(result.success).toBe(false)
-  })
-
-  it('accepts a description of exactly 200 code points', () => {
-    const result = createDashboardSchema.safeParse({ name: 'Valid', description: 'a'.repeat(200) })
-    expect(result.success).toBe(true)
-  })
-
-  it('rejects a description of 201 code points', () => {
-    const result = createDashboardSchema.safeParse({ name: 'Valid', description: 'a'.repeat(201) })
-    expect(result.success).toBe(false)
-  })
-
-  it('counts an astral character as one code point, not two UTF-16 units', () => {
-    // 200 emoji are 400 UTF-16 units but 200 code points: the server accepts
-    // them, so the client must too.
-    expect(createDashboardSchema.safeParse({ name: 'Valid', description: '😀'.repeat(200) }).success).toBe(true)
-    expect(createDashboardSchema.safeParse({ name: 'Valid', description: '😀'.repeat(201) }).success).toBe(false)
-  })
-
-  it('rejects a description containing an unpaired surrogate', () => {
-    const result = createDashboardSchema.safeParse({ name: 'Valid', description: 'ok\uD800' })
-    expect(result.success).toBe(false)
-  })
-
-  it('accepts optional description as undefined', () => {
-    const result = createDashboardSchema.safeParse({ name: 'Valid', description: undefined })
-    expect(result.success).toBe(true)
-  })
-
-  it('applies the shared 3..100 code-point matrix to the required name', () => {
-    expect(createDashboardSchema.safeParse({ name: 'ab' }).success).toBe(false)
-    expect(createDashboardSchema.safeParse({ name: 'abc' }).success).toBe(true)
-    expect(createDashboardSchema.safeParse({ name: 'a'.repeat(100) }).success).toBe(true)
-    expect(createDashboardSchema.safeParse({ name: 'a'.repeat(101) }).success).toBe(false)
-  })
-
-  it('accepts Unicode and counts a supplementary character once', () => {
-    expect(createDashboardSchema.safeParse({ name: 'Рынок Москвы' }).success).toBe(true)
-    expect(createDashboardSchema.safeParse({ name: '😀'.repeat(100) }).success).toBe(true)
-    expect(createDashboardSchema.safeParse({ name: '😀'.repeat(101) }).success).toBe(false)
-  })
-})
-
 describe('updateDashboardSchema', () => {
   // EB-5 (EXT-007): the backend `DashboardUpdate` now declares
   // `extra="forbid"`, so any key the writer emits beyond its declared fields is
@@ -164,7 +101,7 @@ describe('updateDashboardSchema', () => {
   // form schema is the closed writer surface that feeds it. Pinning the key set
   // here catches a writer that gains an undeclared key; mocking the transport
   // would catch the same regression only at far greater cost.
-  const DASHBOARD_UPDATE_DECLARED_KEYS = ['name', 'description', 'config', 'layout_id'] as const
+  const DASHBOARD_UPDATE_DECLARED_KEYS = ['name', 'description'] as const
 
   it('pins the writer key set to declared DashboardUpdate fields', () => {
     const writerKeys = Object.keys(updateDashboardSchema.shape)

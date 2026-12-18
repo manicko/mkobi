@@ -1,6 +1,5 @@
 import type { PackageDataStatus, PackageDiffAction, PackageEntityKind } from './enums'
-import type { UserRole, DashboardPermission, GraphType, FilterType, ProcessingStatus, RegistrationStatus, BarmodeEnum } from './enums'
-import type { Data } from 'plotly.js'
+import type { UserRole, DashboardPermission, GraphType, FilterType, RegistrationStatus } from './enums'
 import { ErrorCode } from './enums'
 import type { components } from '../api/generated/api'
 
@@ -94,9 +93,6 @@ export interface Filter {
   type: FilterType
   options?: Record<string, unknown>
 }
-
-/** Upload acknowledgement, derived verbatim from the generated ``UploadResponse`` component. */
-export type UploadResponse = components['schemas']['UploadResponse']
 
 export interface DashboardConfig {
   package_binding?: DashboardPackageBinding | null
@@ -228,13 +224,6 @@ export interface FilterDetail {
   unavailableReason: FilterUnavailableReason | null
 }
 
-export interface FilterValuesResponse {
-  filter_name: string
-  values: string[]
-  /** The true, untruncated distinct-value count supplied by the server. */
-  total_values: number
-}
-
 export interface RegistrationRequest {
   email: string
 }
@@ -264,116 +253,6 @@ export interface DashboardDetail {
   effective_filters?: DashboardEffectiveFilters | null
   created_at: string
   updated_at: string
-}
-
-export interface AggregatedDataRequest {
-  dashboard_id: string
-  graph_id?: string
-  filters?: string
-}
-
-export interface AggregatedDataResponse {
-  graphs: GraphDataWithConfig[]
-  /** The dashboard-wide true, untruncated row count (server-supplied). */
-  total_rows: number
-  /** True when any graph's rows were bounded by the server caps. */
-  truncated: boolean
-}
-
-export interface AxisConfig {
-  title?: string
-  label?: string
-  range?: number[]
-  type?: string
-}
-
-export interface ChartLayoutConfig {
-  title?: string
-  xaxis?: AxisConfig
-  yaxis?: AxisConfig
-  showlegend?: boolean
-  height?: number
-  width?: number
-  template?: string
-}
-
-export interface GraphDataWithConfig {
-  graph_id: string
-  type: GraphType
-  name: string
-  data: Data[]
-  /**
-   * The number of rows the server actually placed in `data`. The lower bound
-   * of the "Showing N of M" status line renders from this field. It is supplied
-   * by the server so the number describes what the server sent even if the
-   * client later transforms `data`.
-   */
-  returned_rows: number
-  /**
-   * The graph's true, untruncated row count, supplied by the server. The
-   * "Showing N of M" status line renders from this field — never from a
-   * client-side count of `data`, which would be an invented signal.
-   */
-  total_rows: number
-  /** True exactly when `data` holds fewer rows than `total_rows`. */
-  rows_truncated: boolean
-  /**
-   * The post-alias metric (measure) keys the server actually placed on the
-   * served rows — each name is a key on a served row by construction. This is
-   * NOT `config.metrics`: that is the operator's pre-alias input, which may
-   * name a column the server never emitted.
-   */
-  metrics?: string[]
-  /**
-   * The post-alias dimension keys the server actually placed on the served
-   * rows — each name is a key on a served row by construction. This is NOT
-   * `config.x`: that is the operator's pre-alias input, which may name a
-   * column the server never emitted.
-   */
-  dimensions?: string[]
-  layout?: ChartLayoutConfig
-  /**
-   * The graph's stored `config`, served unchanged. This declaration
-   * narrows the server's object to the members the renderer actually reads; the
-   * wire can carry every declared config key, including the reserved ones, so a
-   * member absent here is not a claim that the server omits it.
-   *
-   * `x`, `color` and `metrics` here are the operator's PRE-ALIAS
-   * input, and they resolve only when they appear among the served `dimensions` /
-   * `metrics` lists. `orientation` and `barmode` are read directly.
-   *
-   * `y` is the documented legacy single-measure fallback
-   * (``GraphConfigDict.y``): it is consulted only on a graph without served
-   * measure metadata, after the configured metrics observed on the rows and
-   * before the literal `y` column.
-   */
-  config?: {
-    x?: string
-    color?: string
-    metrics?: string[]
-    y?: string | null
-    orientation?: string
-    barmode?: BarmodeEnum
-  }
-}
-
-// Upload types
-// UploadMode is now imported from './enums'
-
-/**
- * Processing status, derived verbatim from the generated
- * ``ProcessingStatusResponse`` component: the finite ``status`` vocabulary is
- * the generated enum, ``progress`` / ``started_at`` / ``finished_at`` /
- * ``message`` are optional, and the timestamps may be null.
- */
-export type ProcessingStatusResponse = components['schemas']['ProcessingStatusResponse']
-
-export interface ProcessingResult {
-  success: boolean
-  task_id: string
-  dashboard_id: string
-  rows_processed: number
-  message: string
 }
 
 // Admin types
@@ -413,17 +292,9 @@ export interface DashboardAdmin {
   updated_at: string
 }
 
-export interface CreateDashboardRequest {
-  name: string
-  description?: string
-  layout?: string
-}
-
 export interface UpdateDashboardRequest {
   name?: string
   description?: string
-  layout_id?: string | null
-  config?: DashboardConfig
 }
 
 export interface DashboardAccess {
@@ -442,25 +313,6 @@ export interface ChangePasswordRequest {
   current_password: string
   new_password: string
   confirm_password: string
-}
-
-export interface ProcessingLog {
-  id: string
-  dashboard_id: string | null
-  dashboard_name?: string | null
-  status: ProcessingStatus
-  message?: string
-  started_at: string | null
-  finished_at: string | null
-  // Error code for RFC 7807 compliant error reporting when processing fails
-  error_code?: ErrorCode | null
-}
-
-export interface LogFilters {
-  dashboard_id?: string
-  status_filter?: ProcessingStatus
-  date_from?: string
-  date_to?: string
 }
 
 // Activated package contracts mirror the validated server snapshot.

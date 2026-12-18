@@ -243,19 +243,6 @@ class IDashboardService(abc.ABC):
     """Dashboard service interface."""
 
     @abc.abstractmethod
-    async def create_dashboard(
-        self,
-        name: str,
-        config: dict[str, Any],
-        owner_id: UUID,
-        db: AsyncSession,
-        description: str | None = None,
-        layout_id: UUID | None = None,
-    ) -> DashboardRead:
-        """Create new dashboard."""
-        pass
-
-    @abc.abstractmethod
     async def get_dashboard(
         self,
         dashboard_id: UUID,
@@ -285,14 +272,14 @@ class IDashboardService(abc.ABC):
         db: AsyncSession,
         subject: DashboardSubject,
         update_data: dict[str, Any] | None = None,
-        config: dict[str, Any] | None = None,
     ) -> DashboardRead | None:
-        """Update dashboard for an authenticated subject.
+        """Update dashboard metadata for an authenticated subject.
 
         The caller supplies the authenticated principal, never a permission
         label. The service resolves the effective grant itself, refuses a caller
         without edit rights before reading the dashboard, and reports that
-        resolved grant in the result.
+        resolved grant in the result. Only ``name`` and ``description`` are
+        accepted; template structure stays owned by package apply.
         """
         pass
 

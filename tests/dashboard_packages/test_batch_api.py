@@ -14,12 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
     get_current_user_dependency,
-    get_data_service,
     get_db_dependency,
     get_ingestion_batch_service,
 )
 from mkobi.api.routes.ingestion_batches import router
-from mkobi.api.routes.upload import router as upload_router
 from mkobi.config import clear_config_cache, get_config
 from mkobi.core import task_queue
 
@@ -33,13 +31,11 @@ from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
 from mkobi.db.models.user import User
-from mkobi.models.data import UploadResponse
 from mkobi.models.enums import (
     DashboardPermission,
     ErrorCode,
     FileExtensionEnum,
     IngestionBatchStatus as State,
-    ProcessingStatus,
     UserRole,
 )
 from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
@@ -163,89 +159,6 @@ def real_rate_limit_redis(monkeypatch):
     monkeypatch.setattr(
         redis_module, "get_async_redis_client", _real_async_redis_client
     )
-
-
-class _StubDataService:
-    """The legacy route's processing step, answered without doing the work.
-
-    The upload quota is decided before the file reaches the data service, so a
-    stub keeps the route's real key, allowance and 429 exactly as deployed while
-    the 100-request loop stays cheap.
-    """
-
-    async def process_upload(self, **kwargs) -> UploadResponse:
-        return UploadResponse(
-            task_id=uuid4(),
-            filename="legacy.csv",
-            dashboard_id=kwargs["dashboard_id"],
-            status=ProcessingStatus.UPLOADED,
-            message="File uploaded successfully",
-            uploaded_at=datetime.now(tz=UTC),
-        )
-
-
-@pytest.fixture
-def legacy_upload_settings(tmp_path, monkeypatch):
-    """The redirected configuration the legacy upload route resolves.
-
-    One object is patched onto every binding this path reads: the residence
-    resolver's lazy ``mkobi.config.get_config`` target and the route's own
-    import-time ``get_config``. It is returned so a test that tunes a threshold
-    (for example the disk reserve) tunes the value the request actually sees.
-    """
-    from mkobi.config import get_config
-
-    real_settings = get_config()
-    settings = real_settings.model_copy(
-        update={
-            "upload": real_settings.upload.model_copy(
-                update={"temp_dir": str(tmp_path / "legacy-uploads")}
-            )
-        }
-    )
-    for target in (
-        "mkobi.config.get_config",
-        "mkobi.api.routes.upload.get_config",
-    ):
-        monkeypatch.setattr(target, lambda: settings)
-    return settings
-
-
-@pytest.fixture
-async def legacy_upload_client(api_case, legacy_upload_settings):
-    """Mount the legacy single-file upload route for the same authenticated actor.
-
-    What is redirected: ``mkobi.config.get_config`` (the residence resolver's
-    lazy import target) and ``api.routes.upload.get_config`` (the route's
-    capacity root and reserve), both through ``legacy_upload_settings``. What is
-    not: the data service is stubbed, so the processing path is not exercised,
-    and infrastructure readers such as ``core.task_queue`` keep their own
-    bindings and read the real settings.
-    """
-    _, _, case = api_case
-    maker, service, activated, _ = case
-    actor = service.guard.actor_user_id
-
-    async def database():
-        async with maker() as db:
-            yield db
-
-    app = FastAPI()
-    add_exception_handlers(app)
-    app.include_router(upload_router)
-    app.dependency_overrides[get_db_dependency] = database
-    app.dependency_overrides[get_current_user_dependency] = lambda: UserRead(
-        id=actor,
-        email=f"{actor}@package.example.com",
-        role=UserRole.ADMIN,
-        is_active=True,
-        created_at=datetime.now(tz=UTC),
-    )
-    app.dependency_overrides[get_data_service] = _StubDataService
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        yield client, str(activated.dashboard_id)
 
 
 async def _transfer_declared_members(client, base, value):
@@ -897,43 +810,6 @@ async def test_spent_managed_quota_refuses_across_batches_with_retry_after(
         async with maker() as db:
             await db.execute(delete(User).where(User.id == other.id))
             await db.commit()
-
-
-async def test_managed_refusal_leaves_the_legacy_upload_quota_intact(
-    api_case, legacy_upload_client, real_rate_limit_redis
-):
-    """A spent managed quota does not consume the legacy route's own hour."""
-    client, base, case = api_case
-    _, _, _, config = case
-    config.managed_batch.max_members = 100
-    created = await client.post(
-        base + "/ingestion-batches", json={"members": _member_declarations(100)}
-    )
-    assert created.status_code == 201, created.text
-    await _transfer_declared_members(client, base, created.json())
-
-    later = await _create_one_member(client, base)
-    managed = await client.put(
-        base
-        + "/ingestion-batches/"
-        + later["id"]
-        + "/members/"
-        + later["members"][0]["id"],
-        files={"file": ("later.csv", input_bytes([source_row()]), "text/csv")},
-    )
-    assert managed.status_code == 429, managed.text
-
-    legacy, dashboard_id = legacy_upload_client
-    request = {"file": ("legacy.csv", b"measure,value\nrevenue,1\n", "text/csv")}
-    for attempt in range(100):
-        accepted = await legacy.post(f"/upload/{dashboard_id}", files=request)
-        assert accepted.status_code == 201, (attempt, accepted.text)
-    exhausted = await legacy.post(f"/upload/{dashboard_id}", files=request)
-
-    assert exhausted.status_code == 429, exhausted.text
-    assert exhausted.json()["code"] == ErrorCode.RATE_LIMIT_EXCEEDED
-    assert exhausted.json()["detail"] == "Rate limit exceeded for uploads"
-    assert int(exhausted.headers["retry-after"]) > 0
 
 
 async def test_http_load_serializes_current_warning_generation(api_case):
@@ -2015,48 +1891,6 @@ async def test_managed_upload_succeeds_with_room_above_the_reserve(
 
     assert uploaded.status_code == 200, uploaded.text
     assert uploaded.json()["uploaded_members"] == 1
-
-
-async def test_legacy_upload_refuses_below_the_disk_reserve(
-    legacy_upload_client, legacy_upload_settings, monkeypatch
-):
-    """The legacy single-file route answers the same retryable 503 before writing."""
-    client, dashboard_id = legacy_upload_client
-    monkeypatch.setattr(
-        legacy_upload_settings.upload, "data_volume_reserve_bytes", 4 * 1024**3
-    )
-    monkeypatch.setattr("shutil.disk_usage", _fake_disk_usage(1024))
-
-    refused = await client.post(
-        f"/upload/{dashboard_id}",
-        files={"file": ("data.csv", b"measure,value\nrevenue,1\n", "text/csv")},
-    )
-
-    assert refused.status_code == 503, refused.text
-    assert refused.headers["content-type"] == "application/problem+json"
-    assert refused.headers["retry-after"].isdigit()
-    problem = refused.json()
-    assert problem["code"] == ErrorCode.UPLOAD_STORAGE_UNAVAILABLE.value
-    assert problem["status"] == 503
-    assert problem["type"] == "https://api.mkobi.com/errors/upload_storage_unavailable"
-
-
-async def test_legacy_upload_succeeds_with_room_above_the_reserve(
-    legacy_upload_client, legacy_upload_settings, monkeypatch
-):
-    """The legacy admission proceeds when the volume holds the reserve."""
-    client, dashboard_id = legacy_upload_client
-    monkeypatch.setattr(
-        legacy_upload_settings.upload, "data_volume_reserve_bytes", 4 * 1024**3
-    )
-    monkeypatch.setattr("shutil.disk_usage", _fake_disk_usage(10 * 1024**3))
-
-    accepted = await client.post(
-        f"/upload/{dashboard_id}",
-        files={"file": ("data.csv", b"measure,value\nrevenue,1\n", "text/csv")},
-    )
-
-    assert accepted.status_code == 201, accepted.text
 
 
 # ---------------------------------------------------------------------------

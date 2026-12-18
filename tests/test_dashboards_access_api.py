@@ -680,23 +680,20 @@ class TestGrantPermissionVocabularyAtTheBoundary:
             await _cleanup(async_db_session, dashboard.id, target_user.id)
 
     @pytest.mark.asyncio
-    async def test_blank_create_returns_typed_refusal_without_owner_grant(
+    async def test_retired_blank_create_route_writes_no_owner_grant(
         self,
         authenticated_client: AsyncClient,
         async_db_session,
         async_session_maker,
         test_user: dict,
     ) -> None:
-        """The retired blank-create route refuses before writing any grant."""
+        """The retired blank-create route answers 405 before writing any grant."""
         from mkobi.db.models import Dashboard as DashboardModel
 
         name = f"vocab-owner-grant-{uuid4().hex[:8]}"
         body = {"name": name, "config": {"graph_types": ["bar"]}}
         response = await authenticated_client.post("/dashboards/", json=body)
-        assert response.status_code == 422
-        assert response.headers["content-type"].startswith("application/problem+json")
-        assert response.json()["code"] == "VALIDATION_ERROR"
-        assert response.json()["details"] == {"reason": "template_release_required"}
+        assert response.status_code == 405
         verify = async_session_maker()
         try:
             created = await verify.execute(

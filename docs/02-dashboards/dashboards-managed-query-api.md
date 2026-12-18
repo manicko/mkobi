@@ -19,13 +19,13 @@ related:
 
 ## Purpose
 
-The managed package-query surface for dashboards bound to a packaged definition,
-plus the operational consequence of a data-invalidating package upgrade. A
-dashboard with no `package_binding` uses the legacy aggregate read documented in
-[Dashboards API → Data Access Pattern](dashboards-api.md#data-access-pattern).
-The legacy read refuses a package-bound dashboard with
-`409 DASHBOARD_PACKAGE_QUERY_REQUIRED` and names this operation in its
-`details.use`.
+The managed package-query surface for every product dashboard, which is bound
+to a trusted package definition, plus the operational consequence of a
+data-invalidating package upgrade. Dashboard creation is template-only; an
+unbound row fails closed in the product view, and the legacy aggregate read was
+retired. The package-query operation is the single data read. The retired
+`DASHBOARD_PACKAGE_QUERY_REQUIRED` code remains vocabulary for shared internal
+guards and is not emitted by a live HTTP route.
 
 ## Main Concepts
 
@@ -40,14 +40,17 @@ The legacy read refuses a package-bound dashboard with
 
 ## Endpoint
 
-An activated `dashboard.config.package_binding` selects this server-calculated
-API instead of the legacy `GET /data/aggregated` read; the legacy read answers
-`409 DASHBOARD_PACKAGE_QUERY_REQUIRED` for that dashboard. Charts, contextual options,
-resource definition, and published data state belong to one fresh `REPEATABLE READ`
-snapshot. A concurrent publish or clear cannot interleave with that calculation.
-SQL applies allowlisted filters, display-group folding, and additive reductions;
-the service calculates shares, duration-family ratios, AWW, and population means
-from bounded, complete typed inputs. Clients format these supplied values.
+Every product dashboard carries an activated `dashboard.config.package_binding`
+and uses this server-calculated API. The legacy `GET /data/aggregated` read was
+retired and answers `404`. Charts, contextual options, resource definition, and
+published data state belong to one fresh `REPEATABLE READ` snapshot. A concurrent
+publish or clear cannot interleave with that calculation. SQL applies allowlisted
+filters, display-group folding, and additive reductions; the service calculates
+shares, duration-family ratios, AWW, and population means from bounded, complete
+typed inputs. Clients format these supplied values.
+
+See [Dashboards API → Data Access Pattern](dashboards-api.md#data-access-pattern)
+for the managed-only read and write paths.
 
 ### 33. Calculate Managed Dashboard Charts and Contextual Options
 
@@ -406,9 +409,9 @@ may still be observed fewer times than `applicable_facts` where the deficit is
 visible warning: the managed card, the export snapshot and the PDF carry no
 `Partial coverage` chip, sentence or line for it (maintainer ruling of
 2026-12-10). Facts the dimension cannot place stay machine-readable in
-`missing_dimension_facts`. This is independent of the ordinary (unmanaged) row
-contract, which keeps `Showing N of M` under `DP-11-B`; see
-[Frontend Pages → Bounded response presentation](../07-frontend/pages.md#bounded-response-presentation).
+`missing_dimension_facts`. The ordinary (unmanaged) aggregate-read path and its
+row-level `Showing N of M` presentation were retired with the Generic dashboard
+surfaces; every product dashboard uses this managed contract.
 
 **Complete-result bounds and contextual options:**
 
@@ -920,8 +923,8 @@ the ordinary stale-client response and needs no data repair. Only
 
 ## Cross-References
 
-- [Dashboards API](dashboards-api.md) — Dashboard CRUD, access, filters, and the legacy aggregate read
+- [Dashboards API](dashboards-api.md) - Dashboard CRUD, access management, package catalog/apply, and managed-only data access
 - [Database Enums](../09-database/enums.md) — `DashboardQueryRowStatus`, `DashboardQueryValueReason`, `DashboardQueryCoverage`
 - [Processing Schema](../09-database/schema-processing.md) — the reserved `__mkobi_coverage` object and `aggregated_data`
-- [Error Format](../08-security/error-format.md) — `DASHBOARD_PACKAGE_GENERATION_CONFLICT`, `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` and the legacy read's `DASHBOARD_PACKAGE_QUERY_REQUIRED`
+- [Error Format](../08-security/error-format.md) - `DASHBOARD_PACKAGE_GENERATION_CONFLICT`, `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` and the retained `DASHBOARD_PACKAGE_QUERY_REQUIRED` vocabulary
 - [Configuration](../06-backend/configuration.md) — managed-query work deadline and shared teardown-grace settings

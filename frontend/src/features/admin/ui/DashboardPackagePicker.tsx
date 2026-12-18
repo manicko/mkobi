@@ -107,6 +107,7 @@ interface PageFooterProps {
   readonly firstRow: number
   readonly lastRow: number
   readonly count: number
+  readonly hasSearch: boolean
   readonly isLoading: boolean
   readonly isError: boolean
   readonly refreshFailed: boolean
@@ -116,13 +117,14 @@ interface PageFooterProps {
 
 /**
  * Result count, retry and Previous/Next. A failure is its own state: it never
- * reads as "no packages", and an already shown page stays usable with a retry.
+ * reads as "no templates", and an already shown page stays usable with a retry.
  */
 function PageFooter({
   page,
   firstRow,
   lastRow,
   count,
+  hasSearch,
   isLoading,
   isError,
   refreshFailed,
@@ -130,17 +132,19 @@ function PageFooter({
   onPageChange,
 }: PageFooterProps) {
   const summary = isLoading
-    ? 'Loading packages…'
+    ? 'Loading templates…'
     : isError
-      ? 'Packages are unavailable'
+      ? 'Templates are unavailable'
       : count === 0
-        ? 'No packages match this search'
+        ? hasSearch
+          ? 'No templates match this search'
+          : 'No templates available'
         : `${firstRow}–${lastRow} of ${count}${refreshFailed ? ' · refresh failed' : ''}`
 
   return (
     <Box
       role="group"
-      aria-label="Package catalog pages"
+      aria-label="Template catalog pages"
       sx={{
         display: 'flex',
         alignItems: 'center',
@@ -156,7 +160,7 @@ function PageFooter({
         {summary}
       </Typography>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-        {isLoading ? <CircularProgress size={16} aria-label="Loading packages" /> : null}
+        {isLoading ? <CircularProgress size={16} aria-label="Loading templates" /> : null}
         {isError ? (
           <Button size="small" onClick={onRetry}>
             Retry
@@ -256,6 +260,7 @@ function PackageCatalogPopup({
       firstRow={strip.items.length > 0 ? strip.offset + 1 : 0}
       lastRow={strip.offset + strip.items.length}
       count={strip.totalCount}
+      hasSearch={search.trim().length > 0}
       isLoading={catalog.isLoading}
       isError={catalog.isError}
       refreshFailed={catalog.isRefreshing}
@@ -283,8 +288,14 @@ function PackageCatalogPopup({
       )}
       disabled={disabled}
       loading={catalog.isLoading}
-      loadingText="Loading packages…"
-      noOptionsText={catalog.isError ? 'Packages are unavailable' : 'No packages match this search'}
+      loadingText="Loading templates…"
+      noOptionsText={
+        catalog.isError
+          ? 'Templates are unavailable'
+          : search.trim().length > 0
+            ? 'No templates match this search'
+            : 'No templates available'
+      }
       // Matching happens on the server: the page is listed exactly as received.
       filterOptions={(pageOptions) => pageOptions}
       // `props` carries MUI's `role="option"`, index, hover and click handlers.
@@ -340,7 +351,7 @@ export function DashboardPackagePicker({
   onClear,
   disabled = false,
   active = true,
-  label = 'Dashboard package',
+  label = 'Dashboard template',
 }: DashboardPackagePickerProps) {
   const [searchText, setSearchText] = useState('')
   const [search, setSearch] = useState('')
@@ -420,7 +431,7 @@ export function DashboardPackagePicker({
       )}
       {selectionIsStale ? (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-          The session changed; choose the package again.
+          The session changed; choose the template again.
         </Typography>
       ) : null}
     </Box>

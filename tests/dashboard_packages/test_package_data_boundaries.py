@@ -5,16 +5,8 @@ from uuid import uuid4
 
 import polars as pl
 import pytest
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, update
 
-from mkobi.api.deps import (
-    get_db_dependency,
-    get_filter_values_service,
-    require_dashboard_read_access,
-)
-from mkobi.api.routes.filter_values import router as options_router
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
@@ -30,10 +22,11 @@ from mkobi.services.filter_values_service import FilterValuesService
 from mkobi.services.ingestion_batch_service import IngestionBatchService
 from mkobi.services.managed_dashboard_guard import (
     ManagedDashboardGuard,
+    assert_readable_configuration,
     owned_name,
     package_binding,
 )
-from mkobi.utils.exceptions import AppException, add_exception_handlers
+from mkobi.utils.exceptions import AppException
 from mkobi.workers.data_worker import _process_csv_file_async, _store_aggregates
 from tests.dashboard_packages import test_package_lifecycle as lifecycle
 
@@ -124,39 +117,20 @@ async def test_incompatible_data_is_refused_before_repository_reads(package_env,
         assert not repo.mock_calls
 
 
-async def test_http_options_preserves_rfc_problem_409(package_env):
-    maker, actor, service = package_env
+async def test_managed_readable_configuration_refuses_incompatible_data(package_env):
+    maker, _, _service = package_env
     result = await activate(package_env)
     async with maker() as db:
         dashboard = await db.get(Dashboard, result.dashboard_id)
-        dashboard.config = {
+        assert dashboard is not None
+        incompatible = {
             **dashboard.config,
             "package_data_state": {"status": "reupload_required"},
         }
-        await db.commit()
-    app = FastAPI()
-    add_exception_handlers(app)
-    app.include_router(options_router, prefix="/dashboards")
-
-    async def session():
-        async with maker() as db:
-            yield db
-
-    app.dependency_overrides[get_db_dependency] = session
-    app.dependency_overrides[require_dashboard_read_access] = lambda: actor
-    app.dependency_overrides[get_filter_values_service] = lambda: FilterValuesService(
-        DashboardFilterValuesRepository(), service.guard
-    )
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        response = await client.get(
-            f"/dashboards/{result.dashboard_id}/filter-values",
-            params={"filter_name": "stored"},
-        )
-    assert response.status_code == 409
-    assert response.headers["content-type"].startswith("application/problem+json")
-    assert response.json()["code"] == ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE
+    with pytest.raises(AppException) as refusal:
+        assert_readable_configuration(incompatible)
+    assert refusal.value.code is ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE
+    assert refusal.value.detail == "Dashboard data requires reupload"
 
 
 async def test_managed_upload_admission_creates_no_job(package_env, tmp_path):

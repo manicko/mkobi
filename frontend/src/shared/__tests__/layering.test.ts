@@ -8,9 +8,7 @@ import { fileURLToPath } from 'node:url'
  *
  * 1. files under `shared/` must never import from `features/` or `app/`;
  * 2. the dashboard feature may reach the upload feature only through upload's
- *    public entry (`features/upload`), with one documented exception — the
- *    standalone legacy dialog, which stays a lazy dynamic import so its chunk
- *    never pulls the managed dialog in;
+ *    public entry (`features/upload`);
  * 3. the upload feature must never import the dashboards feature.
  *
  * The rules were silently violated before this test existed (four shared/
@@ -62,24 +60,14 @@ function namesFeatureEntry(specifier: string, feature: string): boolean {
 }
 
 /**
- * The one sanctioned lazy boundary from dashboards into upload: the standalone
- * legacy dialog. It stays a dynamic import so the legacy chunk never pulls the
- * managed dialog, controller or capabilities into the browser bundle.
- */
-const LAZY_STANDALONE_UPLOAD_MODAL = /(?:^|\/)upload\/ui\/UploadModal$/
-
-/**
- * Dashboards may reach upload only through the public entry, plus the single
- * documented lazy import of the standalone legacy dialog. Any other specifier
- * that enters `upload/` is a deep import and a violation.
+ * Dashboards may reach upload only through the public entry. Any other
+ * specifier that enters `upload/` is a deep import and a violation.
  */
 function dashboardsUploadViolations(label: string, specifiers: string[]): string[] {
   const violations: string[] = []
   for (const specifier of specifiers) {
     if (!entersFeature(specifier, 'upload')) continue
-    const allowed =
-      namesFeatureEntry(specifier, 'upload') || LAZY_STANDALONE_UPLOAD_MODAL.test(specifier)
-    if (!allowed) {
+    if (!namesFeatureEntry(specifier, 'upload')) {
       violations.push(`${label} → ${specifier}`)
     }
   }
@@ -179,12 +167,9 @@ describe('FSD layering — dashboards ↔ upload boundary', () => {
     ])
   })
 
-  it('permits the public entry and the one lazy standalone dialog', () => {
+  it('permits only the public entry', () => {
     const specifiers = importSpecifiers(
-      [
-        "import { ManagedBatchUploadModal } from '../../../upload'",
-        "const UploadModal = lazy(() => import('../../upload/ui/UploadModal').then((module) => ({ default: module.UploadModal })))",
-      ].join('\n'),
+      "import { ManagedBatchUploadModal } from '../../../upload'",
     )
     expect(dashboardsUploadViolations('fixture', specifiers)).toEqual([])
   })

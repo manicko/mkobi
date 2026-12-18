@@ -1,4 +1,4 @@
-"""Constrained-volume acceptance procedure (task 370).
+"""Constrained-volume acceptance procedure (task 370, managed lifecycle).
 
 The reusable demonstration that the staging area can be a genuinely
 size-bounded filesystem shared by ``app`` and ``rq-worker``, and that both
@@ -10,10 +10,10 @@ refusals are real:
   ``MKOBI_ACCEPTANCE_ENOSPC_PROBE_FILE``; this process then reproduces the
   refusal with its own direct write at the same shared path;
 * the application's ``503 UPLOAD_STORAGE_UNAVAILABLE`` + ``Retry-After``
-  refusal of an ordinary app-mediated upload. With a positive reserve this
-  necessarily happens **before** the filesystem can return ``ENOSPC``
-  (``upload.py::_preflight_staging_capacity``), so it is asserted as its own
-  outcome and never as "an ordinary upload yields ENOSPC".
+  refusal of a managed member upload. With a positive reserve this necessarily
+  happens **before** the filesystem can return ``ENOSPC``
+  (``ingestion_batch_service.py::_preflight_member_capacity``), so it is
+  asserted as its own outcome and never as "an upload yields ENOSPC".
 
 ``tests/test_staging_capacity.py`` replaces ``shutil.disk_usage`` with a fixed
 value, so it proves byte arithmetic only; it cannot stand in for either
@@ -80,7 +80,7 @@ ACCOUNTING_FILES = frozenset({
     ".staged_bytes.tmp",
 })
 
-#: One capacity admission block, matching ``upload.py::CAPACITY_BLOCK_SIZE``.
+#: One capacity admission block, matching ``_MEMBER_CAPACITY_BLOCK_SIZE``.
 BLOCK_SIZE = 1024 * 1024
 
 #: CSV bytes libmagic detects as ``text/csv`` in the container image.
@@ -213,7 +213,8 @@ async def _ensure_session(state: VolumeState) -> tuple[httpx.AsyncClient, uuid.U
     """Log in as the acceptance administrator and create one throwaway dashboard.
 
     Both are made through the application's own API: the bounded volume is the
-    subject under test, not the database.
+    subject under test, not the database. The dashboard is created through the
+    trusted package apply contract.
     """
     if state.client is not None and state.dashboard_id is not None:
         return state.client, state.dashboard_id
@@ -232,23 +233,42 @@ async def _ensure_session(state: VolumeState) -> tuple[httpx.AsyncClient, uuid.U
     state.token = login.json()["access_token"]
 
     created = await client.post(
-        "/api/v1/dashboards/",
+        "/api/v1/dashboards/packages/theiss/apply",
         headers={"Authorization": f"Bearer {state.token}"},
         json={"name": f"constrained-volume-{uuid.uuid4().hex[:12]}"},
     )
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
 
     state.client = client
-    state.dashboard_id = uuid.UUID(created.json()["id"])
+    state.dashboard_id = uuid.UUID(created.json()["dashboard_id"])
     return client, state.dashboard_id
 
 
-async def _post_upload(
+async def _start_batch(
     state: VolumeState, client: httpx.AsyncClient, dashboard_id: uuid.UUID
+) -> tuple[uuid.UUID, uuid.UUID]:
+    """Create one managed batch with one member to upload."""
+    created = await client.post(
+        f"/api/v1/dashboards/{dashboard_id}/ingestion-batches",
+        headers={"Authorization": f"Bearer {state.token}"},
+        json={"members": [{"filename": "constrained.csv", "extension": "csv"}]},
+    )
+    assert created.status_code == 201, created.text
+    batch = created.json()
+    return uuid.UUID(batch["id"]), uuid.UUID(batch["members"][0]["id"])
+
+
+async def _put_member(
+    state: VolumeState,
+    client: httpx.AsyncClient,
+    dashboard_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    member_id: uuid.UUID,
 ) -> httpx.Response:
-    """POST the same CSV through the ordinary, app-mediated upload route."""
-    return await client.post(
-        f"/api/v1/upload/{dashboard_id}",
+    """PUT the same CSV through the managed member upload route."""
+    return await client.put(
+        f"/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}"
+        f"/members/{member_id}",
         headers={"Authorization": f"Bearer {state.token}"},
         files={"file": ("constrained.csv", CSV_PAYLOAD, "text/csv")},
     )
@@ -257,10 +277,10 @@ async def _post_upload(
 async def _row_counts(dashboard_id: uuid.UUID) -> tuple[int, int]:
     """Count ``(processing_logs, ingestion_batch_members)`` for one dashboard.
 
-    A refused upload must leave neither an accepted row nor a managed-batch
-    member behind. The counts are read from the database the ``app`` service is
-    writing to, so "accepted" is the application's own record and not the
-    module's guess.
+    A refused member must leave no accepted aggregate and no retained member
+    beyond the declared member the batch already admitted. The counts are read
+    from the database the ``app`` service is writing to, so the answer is the
+    application's own record and not the module's guess.
     """
     connection = await asyncpg.connect(
         host=os.environ.get("DATABASE__HOST", "db"),
@@ -283,6 +303,27 @@ async def _row_counts(dashboard_id: uuid.UUID) -> tuple[int, int]:
     finally:
         await connection.close()
     return int(logs or 0), int(members or 0)
+
+
+async def _member_states(dashboard_id: uuid.UUID) -> list[str]:
+    """Return every managed member status for a dashboard, ordered."""
+    connection = await asyncpg.connect(
+        host=os.environ.get("DATABASE__HOST", "db"),
+        port=int(os.environ.get("DATABASE__PORT", "5432")),
+        user=os.environ.get("DATABASE__USER", "mkobi_app"),
+        password=os.environ.get("DATABASE__PASSWORD", ""),
+        database="bidb",
+    )
+    try:
+        rows = await connection.fetch(
+            "SELECT m.status FROM ingestion_batch_members m "
+            "JOIN ingestion_batches b ON m.batch_id = b.id "
+            "WHERE b.dashboard_id = $1 ORDER BY m.ordinal",
+            dashboard_id,
+        )
+    finally:
+        await connection.close()
+    return [str(row["status"]) for row in rows]
 
 
 def test_the_bounded_filesystem_matches_the_declared_bound(
@@ -397,15 +438,16 @@ def test_this_process_direct_write_is_refused_with_enospc(state: VolumeState) ->
     assert 0 < written <= state.bound_bytes
 
 
-async def test_an_ordinary_upload_is_refused_with_storage_unavailable(
+async def test_a_managed_member_upload_is_refused_with_storage_unavailable(
     state: VolumeState,
 ) -> None:
     """Criterion 2b: the application refuses before the filesystem can.
 
-    With a positive reserve an ordinary upload is answered with ``503
+    With a positive reserve a managed member upload is answered with ``503
     UPLOAD_STORAGE_UNAVAILABLE`` and ``Retry-After`` by the admission preflight,
     so the refusal is the application's and no ``ENOSPC`` occurs. No accepted
-    row, member or retained partial may remain.
+    aggregate or retained partial may remain, and the declared member stays
+    undeclared.
     """
     module_probe = state.staging / ACCEPTANCE_DIR / "module-enospc-probe.bin"
     freed = _leave_free(module_probe, BLOCK_SIZE)
@@ -416,10 +458,11 @@ async def test_an_ordinary_upload_is_refused_with_storage_unavailable(
     )
 
     client, dashboard_id = await _ensure_session(state)
+    batch_id, member_id = await _start_batch(state, client, dashboard_id)
     before_files = _staging_files(state.staging)
     before_counts = await _row_counts(dashboard_id)
     logger.info(
-        "before the ordinary upload: free=%d reserve=%d staging_files=%d "
+        "before the managed member upload: free=%d reserve=%d staging_files=%d "
         "processing_logs=%d batch_members=%d",
         freed,
         state.reserve_bytes,
@@ -427,12 +470,12 @@ async def test_an_ordinary_upload_is_refused_with_storage_unavailable(
         before_counts[0],
         before_counts[1],
     )
-    assert before_counts == (0, 0)
+    assert before_counts == (0, 1)
 
-    response = await _post_upload(state, client, dashboard_id)
+    response = await _put_member(state, client, dashboard_id, batch_id, member_id)
 
     logger.info(
-        "ordinary app-mediated upload on a volume below the reserve: status=%d "
+        "managed member upload on a volume below the reserve: status=%d "
         "retry_after=%s code=%s free=%d reserve=%d detail=%s",
         response.status_code,
         response.headers.get("retry-after"),
@@ -452,16 +495,17 @@ async def test_an_ordinary_upload_is_refused_with_storage_unavailable(
     assert retry_after is not None and int(retry_after) > 0
     assert "byte reserve" in problem["detail"], problem["detail"]
     assert "out of space" not in problem["detail"], (
-        "an ordinary upload must be refused by the reserve preflight before "
+        "a managed member upload must be refused by the reserve preflight before "
         f"the filesystem can return ENOSPC: {problem['detail']}"
     )
 
     assert _staging_files(state.staging) == before_files, (
-        "a refused upload must leave no retained partial"
+        "a refused member upload must leave no retained partial"
     )
     assert await _row_counts(dashboard_id) == before_counts, (
-        "a refused upload must leave no accepted row or member"
+        "a refused member upload must leave no accepted aggregate"
     )
+    assert await _member_states(dashboard_id) == ["declared"]
     _, free_after = _filesystem_bytes(state.staging)
     assert free_after < state.reserve_bytes
 
@@ -469,10 +513,12 @@ async def test_an_ordinary_upload_is_refused_with_storage_unavailable(
 async def test_freeing_space_restores_uploads_without_manual_repair(
     state: VolumeState,
 ) -> None:
-    """Criterion 2: freeing space alone restores the ordinary path.
+    """Criterion 2: freeing space alone restores the managed member path.
 
     No configuration change, no restart: deleting the module's own probe files
-    returns the volume above the reserve and the same upload is accepted.
+    returns the volume above the reserve and the same upload is accepted by the
+    member preflight. The batch is not finalized on this bounded volume because
+    the worker's intermediate reservation cannot fit it by construction.
     """
     acceptance_dir = state.staging / ACCEPTANCE_DIR
     for entry in acceptance_dir.glob("*"):
@@ -484,7 +530,8 @@ async def test_freeing_space_restores_uploads_without_manual_repair(
     )
 
     client, dashboard_id = await _ensure_session(state)
-    response = await _post_upload(state, client, dashboard_id)
+    batch_id, member_id = await _start_batch(state, client, dashboard_id)
+    response = await _put_member(state, client, dashboard_id, batch_id, member_id)
 
     logs, members = await _row_counts(dashboard_id)
     logger.info(
@@ -495,7 +542,7 @@ async def test_freeing_space_restores_uploads_without_manual_repair(
         logs,
         members,
     )
-    assert response.status_code == 201, response.text
-    assert response.json()["task_id"]
-    assert logs == 1, "the accepted upload must record exactly one row"
-    assert members == 0
+    assert response.status_code == 200, response.text
+    assert logs == 0, "an accepted member must not write a legacy processing log"
+    assert members >= 1
+    assert "completed" in await _member_states(dashboard_id)

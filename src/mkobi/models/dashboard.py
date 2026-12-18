@@ -13,10 +13,11 @@ from mkobi.models.dashboard_package import (
 from mkobi.models.enums import AggregationFunctionEnum, DashboardPermission, GraphType
 from mkobi.models.layout import LayoutRead
 
-# The single published bound for a dashboard description. ``DashboardCreate`` and
-# ``DashboardUpdate`` both point at it so the write contract cannot diverge
-# between create and update. The contract generator projects this bound into the
-# client form schema (task 225), so it is the one authority for the number.
+# The single published bound for a dashboard description. ``DashboardUpdate``
+# and the package apply request point at it, so the write contract cannot
+# diverge between dashboard metadata update and creation. The contract generator
+# projects this bound into the client form schema (task 225), so it is the one
+# authority for the number.
 DASHBOARD_DESCRIPTION_MAX_LENGTH: int = 200
 
 
@@ -230,11 +231,10 @@ class _DashboardConfigBase[T](BaseModel):
     """Shared shape of the dashboard config, parameterised by its filter element.
 
     ``T`` is the element type of ``filters``: ``dict[str, Any]`` for the
-    storage/read shape (``DashboardConfig``) and ``DashboardFilterConfig`` for
-    the write-boundary shape (``DashboardWriteConfig``). Parameterising the
-    shared shape -- rather than narrowing a mutable field in a subclass -- keeps
-    both concrete models independently typed without a subclass override mypy
-    would reject.
+    storage/read shape (``DashboardConfig``) and ``DashboardFilterConfig`` for a
+    declared filter submission shape. Parameterising the shared shape -- rather
+    than narrowing a mutable field in a subclass -- keeps concrete models
+    independently typed without a subclass override mypy would reject.
     """
 
     package_binding: DashboardPackageBinding | None = None
@@ -279,57 +279,6 @@ class DashboardConfig(_DashboardConfigBase[dict[str, Any]]):
                 ],
                 "title": "Sales Dashboard",
                 "description": "Overview of sales performance",
-            }
-        },
-    )
-
-
-class DashboardWriteConfig(_DashboardConfigBase[DashboardFilterConfig]):
-    """The write-boundary shape of the dashboard config.
-
-    Identical to ``DashboardConfig`` except that each ``filters`` element is a
-    validated ``DashboardFilterConfig``. Used by ``DashboardCreate`` and
-    ``DashboardUpdate`` only; ``DashboardRead.config`` keeps the tolerant
-    ``DashboardConfig``, so this typing is **write-only** and never makes a read
-    refuse an already-stored value.
-    """
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class DashboardCreate(BaseModel):
-    """Model for creating new dashboard.
-
-    A closed write envelope: ``extra="forbid"`` refuses an undeclared top-level
-    key with a field-level 422 rather than silently dropping it. The nested
-    ``DashboardWriteConfig`` (filters, charts, aggregations) and the read shape
-    ``DashboardRead`` stay tolerant -- plan 16 owns presentation extensions.
-    """
-
-    name: DashboardName
-    description: str | None = Field(None, max_length=DASHBOARD_DESCRIPTION_MAX_LENGTH)
-    config: DashboardWriteConfig = DashboardWriteConfig(graph_types=[GraphType.BAR])
-    layout_id: UUID | None = None
-
-    model_config = ConfigDict(
-        extra="forbid",
-        from_attributes=True,
-        json_schema_extra={
-            "example": {
-                "name": "Sales Dashboard",
-                "description": "Overview of sales performance",
-                "config": {
-                    "graph_types": ["bar", "line"],
-                    "filters": [{"field": "year", "type": "select"}],
-                    "charts": [
-                        {
-                            "type": "bar",
-                            "x": "category",
-                            "y": "revenue",
-                        }
-                    ],
-                },
-                "layout_id": "550e8400-e29b-41d4-a716-446655440000",
             }
         },
     )
@@ -388,12 +337,16 @@ class DashboardRead(BaseModel):
 
 
 class DashboardUpdate(BaseModel):
-    """Model for updating dashboard."""
+    """Metadata-only update for a dashboard.
+
+    Template structure (charts, filters, layout and the trusted release) is
+    owned by package apply and is not editable through this request. The closed
+    envelope refuses undeclared keys such as ``config``, ``layout_id`` and
+    ``template_release_id`` with a field-level 422.
+    """
 
     name: DashboardName | None = None
     description: str | None = Field(None, max_length=DASHBOARD_DESCRIPTION_MAX_LENGTH)
-    config: DashboardWriteConfig | None = None
-    layout_id: UUID | None = None
 
     @field_validator("name", mode="before")
     @classmethod
@@ -416,11 +369,6 @@ class DashboardUpdate(BaseModel):
             "example": {
                 "name": "Updated Sales Dashboard",
                 "description": "Updated description",
-                "config": {
-                    "graph_types": ["bar", "line", "pie"],
-                    "filters": [{"field": "year", "type": "select"}],
-                },
-                "layout_id": "550e8400-e29b-41d4-a716-446655440001",
             }
         },
     )

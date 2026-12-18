@@ -189,7 +189,7 @@ Run from the worktree root or with an absolute script path:
 .\Makefile.ps1 stack-info --json # one-line machine record for manager hooks
 .\Makefile.ps1 up
 .\Makefile.ps1 test
-.\Makefile.ps1 test-acceptance tests/test_container_legacy_upload_residence.py
+.\Makefile.ps1 test-acceptance tests/test_staging_capacity.py
 .\Makefile.ps1 test-acceptance --scenario edge-tls
 .\Makefile.ps1 check
 .\Makefile.ps1 down

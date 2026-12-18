@@ -42,8 +42,8 @@ The rule is stated where it is owned — the `_process_csv_file_async` docstring
 retains the input: the `processing_logs` row stores **no** name and **no** path, so
 there is no durable record from which the file could be found even in principle. See
 [Processing API → What a stored artefact is called](processing-api.md#what-a-stored-artefact-is-called)
-for the naming rule and [Processing API → Check Processing Status](processing-api.md#check-processing-status)
-for why `ProcessingStatusResponse.filename` names nothing on disk.
+for the naming rule. The former status/result routes that exposed display-only
+`filename` text were retired; the input remains transient scratch space.
 
 ## Lifecycle: One File, Four Exits
 
@@ -187,9 +187,10 @@ ORDER BY started_at, id;
   `finished_at`, and whether the dashboard has a later run covering the same upload — before
   the cohort is enabled. No job id is stored, so the inventory is by `started_at`, not by the
   broker: the identity is derived (`legacy-upload-{task_id}`) and never persisted.
-- The same rows are readable without SQL through the admin log listing,
-  `GET /api/v1/admin/logs/?status_filter=QUEUED`, which filters on `status` and a
-  day-granular `date_to`. Use the query above when the exact instant matters.
+- The same rows were formerly readable through the admin log listing,
+  `GET /api/v1/admin/logs/?status_filter=QUEUED`, but that route is retired;
+  read the retained `processing_logs` rows directly. The SQL query above is the
+  durable inventory (it filters on `status`, not a day-granular `date_to`).
 
 **The four counters at `0` are not evidence that no stranded row exists.** `settled_count`,
 `terminal_count`, `busy_count` and `unsafe_count` read `0` in two very different states: an
@@ -635,7 +636,7 @@ The age sweep they left behind is the only `*.csv*` glob in `src/`.
 
 ## Cross-References
 
-- [Processing API](processing-api.md) — Upload endpoint and processing pipeline
+- [Processing API](processing-api.md) - Managed ingestion batch contract and processing pipeline
 - [Task Queue](task-queue.md) — Historical record of the in-process queue and its removal
 - [Task Queue Migration](../11-guides/task-queue-migration.md) — The RQ migration decision record and operational documentation
 - [Backend Architecture](../06-backend/architecture.md) — Startup lifecycle and Clean Architecture layering

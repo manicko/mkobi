@@ -265,7 +265,7 @@ The lease is a load-and-observability optimisation, never a correctness gate: on
 
 #### The capacity observation
 
-`capacity` reports the staging volume's most recent admission decision, so an operator can tell capacity pressure from a hard failure without a metrics exporter. It is written by the request path itself: every legacy upload preflight, every managed-member admission and every worker intermediate preflight updates it, under a process-wide lock, and this endpoint reads it. The component set is deliberately unchanged — the record nests inside `stale_processing_reconciler` rather than adding a fifth component.
+`capacity` reports the staging volume's most recent admission decision, so an operator can tell capacity pressure from a hard failure without a metrics exporter. It is written by the request path itself: every managed-member admission and every worker intermediate preflight updates it, under a process-wide lock, and this endpoint reads it. The component set is deliberately unchanged - the record nests inside `stale_processing_reconciler` rather than adding a fifth component.
 
 | Field | Meaning |
 | ----- | ------- |
@@ -283,7 +283,7 @@ A growing `refusal_count` beside a shrinking `observed_free_bytes` is free-space
 
 #### The multipart spool slot observation
 
-`multipart_spool` reports how much of this replica's **parser-slot** capacity the multipart admission guard is using, so an operator can tell slot pressure from a byte or database fault. The two legacy/managed upload routes carry `MultipartSpoolSlotRoute` (`api/multipart_spool_slots.py`): one slot is taken before the request body is parsed (the point where Starlette spools an oversized part into `TMPDIR`) and returned when the handler exits. A full slot set is refused immediately with the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem and a finite `Retry-After`; nothing queues. The record is read from the very limiter the routes admit through (`limiter_for`/`app.state`), so a published count can never disagree with the enforced one, and the component set is unchanged — it nests inside `stale_processing_reconciler` beside `capacity`.
+`multipart_spool` reports how much of this replica's **parser-slot** capacity the multipart admission guard is using, so an operator can tell slot pressure from a byte or database fault. The managed ingestion-batch member upload route carries `MultipartSpoolSlotRoute` (`api/multipart_spool_slots.py`); the legacy upload route was retired. One slot is taken before the request body is parsed (the point where Starlette spools an oversized part into `TMPDIR`) and returned when the handler exits. A full slot set is refused immediately with the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem and a finite `Retry-After`; nothing queues. The record is read from the very limiter the routes admit through (`limiter_for`/`app.state`), so a published count can never disagree with the enforced one, and the component set is unchanged — it nests inside `stale_processing_reconciler` beside `capacity`.
 
 | Field | Meaning |
 | ----- | ------- |

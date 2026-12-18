@@ -4,7 +4,6 @@ domain: admin
 tags:
   - user-management
   - registration-requests
-  - processing-logs
   - admin-panel
   - roles
   - approval-flow
@@ -639,77 +638,14 @@ hand-over: the template declares `log_format mkobi_redacted` and
 
 ---
 
-### 15. List Processing Logs
+### 15. Processing Logs Endpoints (Retired)
 
-Retrieve processing logs with filtering and pagination. Admin only.
-
-| Attribute      | Value                          |
-| -------------- | ------------------------------ |
-| **Method**     | `GET`                          |
-| **Path**       | `/api/v1/admin/logs/`          |
-| **Auth level** | Admin                          |
-
-**Query parameters:**
-
-| Parameter      | Type      | Required | Description                                |
-| -------------- | --------- | -------- | ------------------------------------------ |
-| `status_filter`       | string    | No       | Filter by status: `started`, `queued`, `uploaded`, `processing`, `completed`, `failed` |
-| `dashboard_id` | UUID      | No       | Filter by dashboard                        |
-| `date_from`    | datetime  | No       | Filter logs with started_at >= this date    |
-| `date_to`      | datetime  | No       | Filter logs with started_at <= this date    |
-| `skip`         | integer   | No       | Number of records to skip (default: 0)     |
-| `limit`        | integer   | No       | Maximum records to return (default: 100)  |
-
-`status_filter` is typed as `ProcessingStatus`, whose members are exactly the six
-values listed above. **`success` is not a member** — the retired database value was
-removed by a landed migration — so `?status_filter=success` is a `422`, not an empty
-result set. The success state is named `completed`. Any other value is likewise a `422`.
-`queued` is the acceptance state written by the admission path (an accepted upload
-awaiting worker pickup); `uploaded` is a retained legacy state not written by new
-admissions.
-
-> **Note:** the `description` string on the query parameter in
-> `api/routes/processing_logs.py` lists the same six values as the table above, so
-> the published description and the enforced vocabulary agree. The
-> `ProcessingStatus` enum and the database both enforce the set.
-
-**Response** (`200 OK`):
-
-```json
-[
-  {
-    "id": "990e8400-e29b-41d4-a716-446655440004",
-    "dashboard_id": "550e8400-e29b-41d4-a716-446655440000",
-    "status": "completed",
-    "message": "Processing completed successfully: 15000 rows processed",
-    "started_at": "2026-05-18T12:00:00Z",
-    "finished_at": "2026-05-18T12:01:30Z"
-  }
-]
-```
-
-`message` on a completed run is the completion sentence, with any validation warnings
-summarised after an explicit separator under the column's length cap.
-
----
-
-### 15. Get Single Processing Log
-
-Retrieve a single processing log entry by ID. Admin only.
-
-| Attribute      | Value                          |
-| -------------- | ------------------------------ |
-| **Method**     | `GET`                          |
-| **Path**       | `/api/v1/admin/logs/:log_id`   |
-| **Auth level** | Admin                          |
-
-**Path parameters:**
-
-| Parameter | Type   | Description        |
-| --------- | ------ | ------------------ |
-| `log_id`  | UUID   | Processing log ID  |
-
-**Response** (`200 OK`): Single processing log object.
+The admin processing-log routes were retired with the Generic dashboard paths:
+`GET /api/v1/admin/logs/` and `GET /api/v1/admin/logs/:log_id` answer `404`.
+The `processing_logs` table remains retained history for worker diagnostics;
+there is no admin UI Log Viewer tab. Managed batch progress is read through the
+dashboard-scoped ingestion-batch status endpoint documented in
+[Processing API](../03-processing/processing-api.md).
 
 ---
 
@@ -918,24 +854,13 @@ Displays pending registration requests with approve/reject actions.
 
 ### Dashboard Management (`/admin`)
 
-Provides CRUD operations for dashboards, layouts, graphs, and filters.
+Dashboard creation is **template-only**: the Create Dashboard dialog requires a
+selected trusted template and submits one `POST /api/v1/dashboards/packages/{package_key}/apply`.
+The Admin table supports metadata-only edit (`name`, `description`) and delete.
+Generic dashboard creation, graph/layout/filter editing and processing-log tabs
+were retired.
 
 **Related documentation:** [Dashboards API](../02-dashboards/dashboards-api.md)
-
-### Log Viewer (`/admin`)
-
-Displays processing logs with filtering and pagination.
-
-**Key operations:**
-- View processing logs (status, dashboard, timestamps)
-- Filter by status (`started`, `uploaded`, `processing`, `completed`, `failed`)
-- Filter by dashboard
-- Filter by date range (`date_from`, `date_to`)
-- Paginated navigation
-
-**Related API endpoints:**
-- `GET /api/v1/admin/logs/` — List logs with filters (supports `status_filter`, `dashboard_id`, `date_from`, `date_to`, `skip`, `limit`)
-- `GET /api/v1/admin/logs/:log_id` — Get single log entry
 
 ### Dashboard Access Management (`/admin`)
 
@@ -946,24 +871,18 @@ Provides endpoints for managing user access to dashboards.
 - `GET /api/v1/dashboards/{id}/access` — List access records
 - `DELETE /api/v1/dashboards/{id}/access/{user_id}` — Revoke access
 
-### Dashboard-Filter Binding (`/admin`)
-
-Provides endpoints for binding filters to dashboards.
-
-**Related API endpoints:**
-- `POST /api/v1/dashboards/{id}/filters?filter_id=:id` — Bind filter
-- `DELETE /api/v1/dashboards/{id}/filters/{filter_id}` — Unbind filter
-- `GET /api/v1/dashboards/{id}/filters` — List bound filters
+The Dashboard-Filter Binding admin surface was retired together with the generic
+filter-binding routes (`/api/v1/dashboards/{id}/filters`).
 
 ---
 
 ## Role & Permission Summary
 
-| Role       | User CRUD | Registration Mgmt | Processing Logs | Dashboard CRUD |
-| ---------- | --------- | ----------------- | --------------- | -------------- |
-| `admin`    | Full      | Full              | Full            | Full           |
-| `editor`   | None      | None              | None            | None           |
-| `viewer`   | None      | None              | None            | None           |
+| Role       | User CRUD | Registration Mgmt | Admin Panel Dashboard Management | Dashboard CRUD (permission) |
+| ---------- | --------- | ----------------- | -------------------------------- | --------------------------- |
+| `admin`    | Full      | Full              | Full (template-only creation, metadata edit, delete) | Full |
+| `editor`   | None      | None              | None                             | Per dashboard grant |
+| `viewer`   | None      | None              | None                             | Per dashboard grant |
 
 All admin API endpoints enforce role-based access control. Requests without the
 `admin` role receive a `403 Forbidden` with `INSUFFICIENT_PERMISSIONS`; a
@@ -977,8 +896,9 @@ That is the two-class split the whole API uses. `INSUFFICIENT_PERMISSIONS` is a
 and it is produced by `require_admin_role` / `require_editor_role`. `PERMISSION_DENIED`
 is a **policy or business denial**: a resource-level decision or an invariant
 refused the transition. Every route in this document keeps the prerequisite code
-on the role branch, because the ruling that moved the three layout writes into
-the policy code (register row `DP-12-C`) is scoped to the layout surface; see
+on the role branch; the ruling that moved the three layout writes into the
+policy code (register row `DP-12-C`) was scoped to the layout surface, whose
+generic HTTP routes are now retired; see
 [Access Control](../08-security/access-control.md) for its wording. No admin
 route's code changed with that correction.
 
@@ -987,9 +907,9 @@ route's code changed with that correction.
 ## Cross-References
 
 - [Authentication API](../01-auth/auth-api.md) — JWT auth, registration request submission, password change
-- [Dashboards API](../02-dashboards/dashboards-api.md) — Dashboard and graph CRUD
-- [Processing API](../03-processing/processing-api.md) — Processing logs, upload, and data endpoints
-- [Database Schema](../09-database/schema-core.md) — `users`, `registration_requests`, `processing_logs` table definitions
+- [Dashboards API](../02-dashboards/dashboards-api.md) — Dashboard CRUD, access, package catalog/apply and template-only creation
+- [Processing API](../03-processing/processing-api.md) — Managed ingestion batches, processing modes and reset
+- [Database Schema](../09-database/schema-core.md) — `users`, `registration_requests`, `processing_logs` table definitions (retained history)
 - [Security Overview](../08-security/) — Rate limiting, credential enforcement, CORS
 - [Access Control](../08-security/access-control.md) — Role-based access control and enforcement points
 - [Database Enums](../09-database/enums.md) — `UserRole`, `RegistrationStatus` StrEnum definitions

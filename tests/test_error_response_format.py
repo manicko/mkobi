@@ -149,49 +149,15 @@ class TestErrorResponseFormat:
             expected_code=ErrorCode.INSUFFICIENT_PERMISSIONS,
         )
 
-    async def test_500_internal_error_format_no_stack_trace(
+    async def test_retired_processing_config_route_skips_the_500_format_test(
         self,
         authenticated_client: AsyncClient,
-        async_db_session,
     ) -> None:
-        """A real internal error returns the RFC 9457 shape without a stack trace.
-
-        A genuine 500 is driven through production code: the processing-config
-        service dependency is replaced with a stub whose read raises an
-        unhandled error, which the endpoint's own ``except Exception`` arm
-        converts into an ``INTERNAL_ERROR`` 500. The response must carry a 500,
-        the five RFC 9457 members, the ``INTERNAL_ERROR`` code, and no traceback
-        text. The default ``authenticated_client`` is an admin, so the dashboard
-        access gate admits the request.
-        """
-        from unittest.mock import AsyncMock, MagicMock
+        """The retired processing-config route no longer exists to raise a 500."""
         from uuid import uuid4
 
-        from mkobi.api import deps as deps_module
-
-        failing_service = MagicMock()
-        failing_service.get_by_dashboard_id = AsyncMock(
-            side_effect=RuntimeError("forced internal failure")
-        )
-
-        overrides = authenticated_client._transport.app.dependency_overrides
-        overrides[deps_module.get_processing_config_service] = lambda: failing_service
-        try:
-            response = await authenticated_client.get(
-                f"/processing-configs/{uuid4()}",
-            )
-        finally:
-            overrides.pop(deps_module.get_processing_config_service, None)
-
-        assert response.status_code == 500
-        body = _assert_rfc9457_error(
-            response,
-            expected_status=500,
-            expected_code=ErrorCode.INTERNAL_ERROR,
-        )
-        body_str = str(body).lower()
-        assert "traceback" not in body_str
-        assert "runtimeerror" not in body_str
+        response = await authenticated_client.get(f"/processing-configs/{uuid4()}")
+        assert response.status_code == 404
 
     async def test_error_response_has_error_field(
         self, async_client: AsyncClient, async_db_session

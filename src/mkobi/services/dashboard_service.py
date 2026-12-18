@@ -58,12 +58,12 @@ logger = logging.getLogger(__name__)
 # constraints below are classified; every other integrity violation keeps its
 # existing mapping (or reaches the central 500 contract).
 _FOREIGN_KEY_VIOLATION_SQLSTATE = "23503"
-_LAYOUT_REFERENCE_CONSTRAINT = "dashboards_layout_id_fkey"
-_LAYOUT_REFERENCE_TABLE = "dashboards"
-_LAYOUT_REFERENCE_COLUMN = "layout_id"
 _USER_REFERENCE_CONSTRAINT = "dashboard_access_user_id_fkey"
 _USER_REFERENCE_TABLE = "dashboard_access"
 _USER_REFERENCE_COLUMN = "user_id"
+
+# The only dashboard fields editable through the metadata update entry point.
+_DASHBOARD_METADATA_FIELDS = frozenset({"name", "description"})
 
 
 def _driver_error_chain(exc: IntegrityError) -> list[object]:
@@ -226,41 +226,6 @@ class DashboardService(IDashboardService):
         self.aggregated_data_repo = aggregated_data_repo or AggregatedDataRepository()
         logger.debug("DashboardService initialized with injected repositories")
 
-    async def create_dashboard(
-        self,
-        name: str,
-        config: dict[str, Any],
-        owner_id: UUID,
-        db: AsyncSession,
-        description: str | None = None,
-        layout_id: UUID | None = None,
-    ) -> DashboardRead:
-        """Create new dashboard.
-
-        Args:
-            name: Dashboard name.
-            config: Dashboard configuration in JSON-compatible dict format.
-            owner_id: Owner user identifier.
-            db: Async database session.
-            description: Optional dashboard description.
-            layout_id: Optional layout identifier.
-
-        Returns:
-            DashboardRead: Created dashboard model.
-
-        Raises:
-            ValueError: If configuration is incorrect.
-            SQLAlchemyError: On database error.
-        """
-        raise AppException(
-            code=ErrorCode.VALIDATION_ERROR,
-            detail=(
-                "Dashboard creation requires a trusted template release; "
-                "use the package apply operation"
-            ),
-            details={"reason": "template_release_required"},
-        )
-
     async def get_dashboard(
         self,
         dashboard_id: UUID,
@@ -392,9 +357,8 @@ class DashboardService(IDashboardService):
         db: AsyncSession,
         subject: DashboardSubject,
         update_data: dict[str, Any] | None = None,
-        config: dict[str, Any] | None = None,
     ) -> DashboardRead | None:
-        """Update dashboard for an authenticated subject.
+        """Update dashboard metadata for an authenticated subject.
 
         Authorization is resolved from the subject *before* the dashboard row is
         read, so a caller without edit rights is refused whether or not the
@@ -402,12 +366,17 @@ class DashboardService(IDashboardService):
         and detail surfaces resolve for this principal. There is no
         caller-supplied permission label anywhere on this path.
 
+        Only ``name`` and ``description`` are accepted: template structure and
+        the trusted template release stay owned by package apply, so metadata
+        editing works on release-backed and package-bound rows without touching
+        their binding, configuration or release reference.
+
         Args:
             dashboard_id: Dashboard ID.
             db: Async database session.
             subject: Authenticated principal (identity and role).
-            update_data: Data for update (config, layout_id, etc.).
-            config: Configuration (optional, for backward compatibility).
+            update_data: Metadata fields to update (``name`` and/or
+                ``description``).
 
         Returns:
             DashboardRead or None if not found.
@@ -430,9 +399,8 @@ class DashboardService(IDashboardService):
             )
             raise PermissionDeniedException("Access denied")
 
-        await self.guard.mutation(dashboard_id, db, DashboardPermission.EDIT)
         if update_data is None:
-            data = {}
+            data: dict[str, Any] = {}
         elif hasattr(update_data, "model_dump"):
             data = update_data.model_dump(exclude_unset=True)
         elif hasattr(update_data, "dict"):
@@ -440,9 +408,16 @@ class DashboardService(IDashboardService):
         else:
             data = dict(update_data)
 
-        # Handle config parameter if provided
-        if config is not None:
-            data["config"] = config
+        unsupported = sorted(set(data) - _DASHBOARD_METADATA_FIELDS)
+        if unsupported:
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR,
+                detail=(
+                    "Only dashboard name and description can be updated; "
+                    "template structure is owned by package apply"
+                ),
+                details={"fields": unsupported},
+            )
 
         if not data:
             logger.warning(
@@ -450,47 +425,22 @@ class DashboardService(IDashboardService):
             )
             return None
 
-        self.guard.reject_metadata(data.get("config"))
-        if "layout_id" in data:
-            await self.guard.attachment(data["layout_id"], db, layout=True)
+        dashboard = await self.guard.lock_dashboard(
+            dashboard_id,
+            db,
+            DashboardPermission.EDIT,
+            load_relationships=False,
+        )
+        if dashboard is None:
+            return None
 
-        # Validate configuration if provided
-        config_to_validate = data.get("config")
-        if config_to_validate:
-            if isinstance(config_to_validate, dict):
-                config_to_validate = DashboardConfig(**config_to_validate)
-            self._validate_config(config_to_validate)
-
-        bound_layout_id = data.get("layout_id")
         try:
-            updated = await self.dashboard_repo.update(
-                dashboard_id,
-                db,
-                **data,
-            )
+            updated = await self.dashboard_repo.update(dashboard_id, db, **data)
             if updated is None:
                 return None
             await db.commit()
-        except IntegrityError as exc:
+        except IntegrityError:
             await db.rollback()
-            # The foreign key stays authoritative: a layout that vanished
-            # between the pre-write read and the flush/commit is reported as the
-            # typed missing reference, never as an unrelated conflict or a 500.
-            if bound_layout_id is not None and _is_named_foreign_key_violation(
-                exc,
-                constraint=_LAYOUT_REFERENCE_CONSTRAINT,
-                table=_LAYOUT_REFERENCE_TABLE,
-                column=_LAYOUT_REFERENCE_COLUMN,
-            ):
-                logger.warning(
-                    "Referenced layout vanished while binding: layout_id=%s",
-                    bound_layout_id,
-                )
-                raise AppException(
-                    code=ErrorCode.LAYOUT_NOT_FOUND,
-                    detail="Layout not found",
-                    details={"layout_id": str(bound_layout_id)},
-                ) from exc
             raise
 
         return await self._dashboard_to_read(updated, db, effective.permission)
@@ -710,14 +660,6 @@ class DashboardService(IDashboardService):
             raise
 
     # --- Helper methods ---
-
-    def _validate_config(self, config: DashboardConfig) -> None:
-        """Validate dashboard configuration."""
-        if not config.graph_types:
-            logger.error("Dashboard configuration missing graph types")
-            raise ValueError(
-                "Dashboard configuration must contain at least one graph type"
-            )
 
     async def _dashboard_to_read(
         self,

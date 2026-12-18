@@ -53,66 +53,6 @@ class TestOpenAPIErrorSchemas:
             )
 
 
-class TestProcessingSettingsBoundaryOpenAPI:
-    """The settings boundary is visible in the generated OpenAPI document.
-
-    DP-014: ``ProcessingConfigUpdate.settings`` is ``ProcessingSettingsModel``
-    with ``extra="forbid"``. Only a ``BaseModel`` emits
-    ``additionalProperties: false``; the retired ``TypedDict`` emitted none, so
-    this tripwire is satisfiable only after the boundary type change.
-    """
-
-    def test_put_request_body_forbids_unknown_settings_keys(self) -> None:
-        """The PUT settings object forbids extra keys over the twenty-two declared."""
-        from mkobi.main import app
-        from tests.test_processing_config_boundary import DECLARED_SETTINGS_KEYS
-
-        schema = app.openapi()
-        put_path = next(
-            path
-            for path in schema["paths"]
-            if path.endswith("/processing-configs/{dashboard_id}")
-        )
-        put = schema["paths"][put_path]["put"]
-        request_schema = put["requestBody"]["content"]["application/json"]["schema"]
-        resolved = _resolve_ref(schema, request_schema)
-        settings_schema = _resolve_ref(schema, resolved["properties"]["settings"])
-
-        assert settings_schema.get("additionalProperties") is False
-        assert set(settings_schema["properties"]) == DECLARED_SETTINGS_KEYS
-
-
-class TestProcessingStatusResponseWireShape:
-    """``ProcessingStatusResponse.filename`` stays wire-compatible.
-
-    FAB-3 / ART-002 removed the false claim that the record names an artefact,
-    but it must not change the published shape. The field's **name and type are
-    unchanged**: it is still a required JSON ``string``. This asserts that
-    against the generated OpenAPI document rather than assuming it, because a
-    rename, a type change, or an emitted ``null`` would be a breaking change for
-    the frontend that consumes the payload.
-    """
-
-    def test_filename_is_a_required_string_in_the_published_schema(self) -> None:
-        """The field is still named ``filename`` and still requires a ``str``."""
-        from mkobi.main import app
-        from mkobi.models.data import ProcessingStatusResponse
-
-        # Model-level contract: required, and typed `str` (not `str | None`).
-        field = ProcessingStatusResponse.model_fields["filename"]
-        assert field.is_required(), "filename must stay a required field"
-        assert field.annotation is str, (
-            f"filename annotation changed from str to {field.annotation!r}"
-        )
-
-        # Document-level contract: the schema property is a plain string.
-        schema = app.openapi()
-        component = schema["components"]["schemas"]["ProcessingStatusResponse"]
-        filename_schema = component["properties"]["filename"]
-        assert filename_schema.get("type") == "string"
-        assert "filename" in component["required"]
-
-
 class TestAccessGrantPermissionIsAnEnumReference:
     """``AccessGrant.permission`` publishes the native enum in the OpenAPI document.
 
@@ -136,109 +76,6 @@ class TestAccessGrantPermissionIsAnEnumReference:
 
         resolved = _resolve_ref(schema, permission_schema)
         assert resolved.get("enum") == ["view", "edit", "admin"]
-
-
-class TestAggregatedDataResponseCarriesTruncationContract:
-    """The bounded aggregate response publishes its count/truncation contract.
-
-    ``DP-11-B`` makes the count field **mandatory**: a bounded response that
-    does not report the true totals is a silent truncation, which is rejected.
-    This pins the contract in the generated OpenAPI document, so removing or
-    renaming ``GraphDataResponse.total_rows``, or dropping the response's
-    ``total_rows``/``truncated`` declaration, fails here rather than only at a
-    client that no longer sees the counts. It asserts the published shape, not
-    an implementation detail.
-    """
-
-    def test_graph_response_requires_a_true_row_count(self) -> None:
-        """``GraphDataResponse.total_rows`` is a required integer property."""
-        from mkobi.main import app
-        from mkobi.models.data import GraphDataResponse
-
-        field = GraphDataResponse.model_fields["total_rows"]
-        assert field.is_required(), "total_rows must stay a required field"
-        assert field.annotation is int, (
-            f"total_rows annotation changed from int to {field.annotation!r}"
-        )
-
-        schema = app.openapi()
-        component = schema["components"]["schemas"]["GraphDataResponse"]
-        total_rows_schema = component["properties"]["total_rows"]
-        assert total_rows_schema.get("type") == "integer"
-        assert "total_rows" in component["required"]
-        assert "rows_truncated" in component["properties"]
-
-    def test_graph_response_declares_a_server_supplied_returned_count(self) -> None:
-        """``GraphDataResponse.returned_rows`` is a required integer property.
-
-        ``DP-13-C``: the displayed lower bound of "Showing N of M" must come
-        from the server, not from a client-side count of ``data``. This pins
-        the field in the published schema so the server signal cannot be
-        removed without failing here.
-        """
-        from mkobi.main import app
-        from mkobi.models.data import GraphDataResponse
-
-        field = GraphDataResponse.model_fields["returned_rows"]
-        assert field.is_required(), "returned_rows must stay a required field"
-        assert field.annotation is int, (
-            f"returned_rows annotation changed from int to {field.annotation!r}"
-        )
-
-        schema = app.openapi()
-        component = schema["components"]["schemas"]["GraphDataResponse"]
-        returned_schema = component["properties"]["returned_rows"]
-        assert returned_schema.get("type") == "integer"
-        assert "returned_rows" in component["required"]
-
-    def test_aggregated_response_declares_a_total_and_truncation_flag(self) -> None:
-        """``AggregatedDataResponse`` declares ``total_rows`` and ``truncated``."""
-        from mkobi.main import app
-        from mkobi.models.data import AggregatedDataResponse
-
-        total_field = AggregatedDataResponse.model_fields["total_rows"]
-        assert total_field.is_required(), "total_rows must stay a required field"
-        assert total_field.annotation is int
-        assert "truncated" in AggregatedDataResponse.model_fields
-
-        schema = app.openapi()
-        component = schema["components"]["schemas"]["AggregatedDataResponse"]
-        assert component["properties"]["total_rows"].get("type") == "integer"
-        assert "total_rows" in component["required"]
-        assert component["properties"]["truncated"].get("type") == "boolean"
-
-
-class TestGraphDataResponseDeclaresServedRowKeys:
-    """R3 / ``CHTB-2``: the served row-key lists are published as optional arrays.
-
-    ``GraphDataResponse.metrics`` / ``.dimensions`` name the measure and
-    dimension keys actually present on the served rows. They are additive and
-    optional -- a graph with no served rows carries ``[]`` -- so this pins both
-    the Python declaration and the published OpenAPI shape, and that the two
-    names stay out of the ``required`` list.
-    """
-
-    def test_served_row_keys_are_published_as_optional_string_arrays(self) -> None:
-        """``metrics`` / ``dimensions`` are optional ``list[str]`` on the wire."""
-        from mkobi.main import app
-        from mkobi.models.data import GraphDataResponse
-
-        for name in ("metrics", "dimensions"):
-            field = GraphDataResponse.model_fields[name]
-            assert field.annotation == list[str], (
-                f"{name} annotation changed from list[str] to {field.annotation!r}"
-            )
-            assert not field.is_required(), f"{name} must stay an optional field"
-
-        schema = app.openapi()
-        component = schema["components"]["schemas"]["GraphDataResponse"]
-        for name in ("metrics", "dimensions"):
-            prop = component["properties"][name]
-            assert prop["type"] == "array"
-            assert prop["items"] == {"type": "string"}
-            assert name not in component["required"], (
-                f"{name} must not be published as required"
-            )
 
 
 class TestAggregatedFiltersRequestValidatesListValues:
@@ -464,13 +301,13 @@ class TestGeneratedErrorResponsesDeclareProblemJson:
 class TestUploadStorageCapacityProblemContract:
     """Both upload admission routes publish the retryable storage-capacity 503.
 
-    B09 publishes the contract before any capacity guard raises it. The two
+    B09 publishes the contract before any capacity guard raises it. The managed
     routes that will refuse an upload for lack of space must declare the same
     problem response, including the finite ``Retry-After`` header, so a
     generated client sees the retry surface rather than an undocumented 503.
+    The legacy ``/upload/{dashboard_id}`` route is retired.
     """
 
-    _UPLOAD_PATH = "/api/v1/upload/{dashboard_id}"
     _MEMBER_PATH = (
         "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}"
         "/members/{member_id}"
@@ -485,16 +322,6 @@ class TestUploadStorageCapacityProblemContract:
 
         schema = app.openapi()
         return schema["paths"][path][method]["responses"]["503"]
-
-    def test_legacy_upload_declares_the_retryable_503(self) -> None:
-        response = self._declared_503(self._UPLOAD_PATH, "post")
-        content = response.get("content", {})
-        assert _PROBLEM_JSON in content
-        assert _PLAIN_JSON not in content
-        assert content[_PROBLEM_JSON]["schema"] == {
-            "$ref": "#/components/schemas/ErrorResponse"
-        }
-        assert "Retry-After" in response.get("headers", {})
 
     def test_managed_member_declares_the_retryable_503(self) -> None:
         response = self._declared_503(self._MEMBER_PATH, "put")
@@ -627,7 +454,7 @@ class TestSharedListPaginationContractOpenAPI:
 
         for path in (
             f"{API_PREFIX}/admin/users",
-            f"{API_PREFIX}/admin/logs/",
+            f"{API_PREFIX}/dashboards/",
         ):
             parameters = self._parameters(path)
             skip = parameters["skip"]["schema"]
@@ -670,7 +497,7 @@ class TestFormContractConstraintProjectionOpenAPI:
     """
 
     def test_dashboard_description_maximum_is_shared_and_published(self) -> None:
-        """Both DTOs publish one description ``maxLength``, 200."""
+        """The metadata update DTO publishes the description ``maxLength``, 200."""
         from mkobi.main import app
         from mkobi.models.dashboard import DASHBOARD_DESCRIPTION_MAX_LENGTH
 
@@ -678,7 +505,7 @@ class TestFormContractConstraintProjectionOpenAPI:
 
         schema = app.openapi()
         schemas = schema["components"]["schemas"]
-        for name in ("DashboardCreate", "DashboardUpdate"):
+        for name in ("DashboardUpdate",):
             description = schemas[name]["properties"]["description"]
             string_branch = next(
                 branch
@@ -814,13 +641,16 @@ class TestDashboardEffectiveFilterProjectionOpenAPI:
         ):
             assert name in schemas, f"{name} is not published"
 
-        # The unrelated processing filter component keeps its own shape ...
-        assert set(schemas["FilterConfig"]["properties"]) == {
-            "column",
-            "operator",
-            "value",
-        }
-        # ... and the tolerant stored filter list is still published unchanged.
+        # Removed components must not come back through this projection: the
+        # projection is the only published filter DTO family.
+        for name in (
+            "FilterConfig",
+            "FilterConfigDict",
+            "FilterRead",
+            "FilterCreate",
+            "FilterUpdate",
+        ):
+            assert name not in schemas
         assert schemas["DashboardConfig"]["properties"]["filters"]["anyOf"] == [
             {
                 "items": {"additionalProperties": True, "type": "object"},
@@ -828,10 +658,6 @@ class TestDashboardEffectiveFilterProjectionOpenAPI:
             },
             {"type": "null"},
         ]
-        # Removed global filter CRUD components must not come back through this
-        # feature: the projection is the only published filter DTO family.
-        for name in ("FilterConfigDict", "FilterRead", "FilterCreate", "FilterUpdate"):
-            assert name not in schemas
 
 
 class TestStableRefusalCodesInOpenAPI:
@@ -863,34 +689,6 @@ class TestStableRefusalCodesInOpenAPI:
             f"{method.upper()} {full_path} {status} carries no code example"
         )
         return example["code"]
-
-    def test_layout_writes_advertise_permission_denied(self) -> None:
-        """POST/PUT/DELETE /layouts carry the policy 403 PERMISSION_DENIED.
-
-        Register row ``DP-12-C`` scopes the normalisation to the layout surface,
-        so the three writes declare the same code the policy denials use; the
-        other role-prerequisite routes keep ``INSUFFICIENT_PERMISSIONS``.
-        """
-        assert self._example_code("/layouts", "post", "403") == "PERMISSION_DENIED"
-        assert (
-            self._example_code("/layouts/{layout_id}", "put", "403")
-            == "PERMISSION_DENIED"
-        )
-        assert (
-            self._example_code("/layouts/{layout_id}", "delete", "403")
-            == "PERMISSION_DENIED"
-        )
-
-    def test_layout_detail_advertises_policy_403_and_unbound_404(self) -> None:
-        """GET /layouts/{id} separates policy 403 from unbound 404."""
-        assert (
-            self._example_code("/layouts/{layout_id}", "get", "403")
-            == "PERMISSION_DENIED"
-        )
-        assert (
-            self._example_code("/layouts/{layout_id}", "get", "404")
-            == "LAYOUT_NOT_FOUND"
-        )
 
     def test_admin_role_advertises_policy_denial_and_invalid_role(self) -> None:
         """PATCH role advertises 403 PERMISSION_DENIED, 422 VALIDATION_ERROR, 503."""

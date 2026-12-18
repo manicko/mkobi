@@ -19,7 +19,7 @@ import AddIcon from '@mui/icons-material/Add'
 import EditIcon from '@mui/icons-material/Edit'
 import DeleteIcon from '@mui/icons-material/Delete'
 import AccessIcon from '@mui/icons-material/ManageAccounts'
-import { getDashboardsAdmin, createDashboard, updateDashboard, deleteDashboard } from '../api/adminApi'
+import { getDashboardsAdmin, updateDashboard, deleteDashboard } from '../api/adminApi'
 import { myDashboardsQueryKey, useInvalidateDashboard } from '../../dashboards/api/dashboardApi'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useConfirmDialog } from '../../../shared/hooks/useConfirmDialog'
@@ -44,7 +44,6 @@ import {
   isSessionAuthorityCurrent,
 } from '../api/dashboardPackageApi'
 import { CreateDashboardDialog, type CreateDashboardFailure, type CreatedDashboard } from './CreateDashboardDialog'
-import { DASHBOARD_CREATION_MODES } from '../model/dashboardCreation'
 
 /** The admin dashboard list; a creation must be visible here immediately. */
 const ADMIN_DASHBOARDS_QUERY_KEY = ['admin', 'dashboards'] as const
@@ -52,8 +51,19 @@ const ADMIN_DASHBOARDS_QUERY_KEY = ['admin', 'dashboards'] as const
 /** The wording for a creation whose dispatching session is gone. */
 const SESSION_ENDED_MESSAGE = 'Your session ended before the dashboard could be created.'
 
-/** The generic create reports its own reason; this keeps the dialog open. */
-const GENERIC_CREATE_FAILED_MESSAGE = 'The dashboard was not created. Correct the fields and select Create again.'
+/** The reviewer-facing bound applied to a served validation detail string. */
+const VALIDATION_DETAIL_MAX_LENGTH = 200
+
+/**
+ * The bounded server reason for a definite validation refusal (for example an
+ * unknown, retired or out-of-scope template). Returns null when the server
+ * supplied no usable detail, so the admin catalogue copy stays the fallback.
+ */
+function boundedValidationDetail(message: string): string | null {
+  const reviewed = message.trim()
+  if (reviewed.length === 0) return null
+  return reviewed.slice(0, VALIDATION_DETAIL_MAX_LENGTH)
+}
 
 /**
  * Classify a rejected apply. Only a server reply that names its refusal is
@@ -66,6 +76,13 @@ function packageFailure(error: unknown): CreateDashboardFailure {
   }
   if (error instanceof DashboardPackageCreationError) {
     const { code, message } = error.apiError
+    // Template refusals carry the actionable reason (unknown, retired,
+    // out-of-scope) in the served detail; duplicate and permission refusals
+    // keep the admin catalogue copy.
+    if (code === ErrorCode.VALIDATION_ERROR) {
+      const detail = boundedValidationDetail(message)
+      if (detail !== null) return { kind: 'refused', message: detail }
+    }
     const text = getErrorMessage(code, adminErrorMessages, message)
     if (DEFINITE_REFUSALS.has(code)) return { kind: 'refused', message: text }
     return { kind: 'uncertain', message: text }
@@ -114,25 +131,6 @@ export function DashboardManagement() {
   const { data: dashboards = [], isLoading, refetch: refetchDashboards } = useQuery({
     queryKey: ADMIN_DASHBOARDS_QUERY_KEY,
     queryFn: getDashboardsAdmin,
-  })
-
-  const createMutation = useMutation({
-    mutationFn: createDashboard,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ADMIN_DASHBOARDS_QUERY_KEY })
-      // A created dashboard is immediately mine: the regular list must show it.
-      void queryClient.invalidateQueries({ queryKey: myDashboardsQueryKey })
-      setCreateDialogOpen(false)
-    },
-    onError: (error: unknown) => {
-      const extracted = extractApiError(error)
-      const userMessage = getErrorMessage(
-        extracted.code === ErrorCode.VALIDATION_ERROR ? ErrorCode.VALIDATION_ERROR : ErrorCode.INTERNAL_ERROR,
-        adminErrorMessages,
-        extracted.message,
-      )
-      toast.error(userMessage)
-    },
   })
 
   const updateMutation = useMutation({
@@ -209,25 +207,6 @@ export function DashboardManagement() {
     },
     [staleSessionFailure],
   )
-  const createBlank = useCallback(
-    async (request: { name: string; description?: string; layout?: string }): Promise<{ dashboardId: string } | CreateDashboardFailure> => {
-      try {
-        // The mutation path is the caller's existing client; its `onSuccess`
-        // invalidates both lists, `onError` reports through the shared toast.
-        const created = await createMutation.mutateAsync({
-          name: request.name,
-          description: request.description,
-          layout: request.layout,
-        })
-        return { dashboardId: created.id }
-      } catch {
-        // The mutation already reported the reason; keep the form and its input.
-        return { kind: 'superseded', message: GENERIC_CREATE_FAILED_MESSAGE }
-      }
-    },
-    [createMutation],
-  )
-
   const handleCreated = useCallback(
     (created: CreatedDashboard) => {
       // A confirmed create: refresh the admin list and the regular list so both
@@ -235,14 +214,8 @@ export function DashboardManagement() {
       void queryClient.invalidateQueries({ queryKey: ADMIN_DASHBOARDS_QUERY_KEY })
       void queryClient.invalidateQueries({ queryKey: myDashboardsQueryKey })
       setCreateDialogOpen(false)
-      if (created.mode === DASHBOARD_CREATION_MODES.FROM_PACKAGE) {
-        // A packaged dashboard is immediately usable: open it exactly once.
-        void Promise.resolve(navigate(`/dashboard/${created.dashboardId}`))
-        return
-      }
-      // Blank creation stays in Admin: refresh the table in place and reset the
-      // keyed form so the next open carries no leftover mode, input or error.
-      setCreateFormKey((key) => key + 1)
+      // A created dashboard is immediately usable: open it exactly once.
+      void Promise.resolve(navigate(`/dashboard/${created.dashboardId}`))
     },
     [navigate, queryClient],
   )
@@ -382,15 +355,13 @@ export function DashboardManagement() {
         }}
       />
 
-      {/* Create Dialog: Blank (generic, unchanged client) or From package (one apply POST). */}
+      {/* Create Dialog: required trusted template, one apply POST. */}
       <CreateDashboardDialog
         key={createFormKey}
         open={createDialogOpen}
-        createBlank={createBlank}
         createFromPackage={createFromPackage}
         onCreated={handleCreated}
         onClose={closeCreateDialog}
-        isCreatingBlank={createMutation.isPending}
         onRefreshDashboards={refreshDashboards}
       />
 

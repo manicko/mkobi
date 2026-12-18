@@ -137,25 +137,19 @@ class TestFormContractServiceBoundaries:
     """
 
     def test_dashboard_description_of_200_code_points_is_accepted(self):
-        """Exactly the published bound is accepted by create and update."""
-        from mkobi.models.dashboard import DashboardCreate, DashboardUpdate
+        """Exactly the published bound is accepted by metadata update."""
+        from mkobi.models.dashboard import DashboardUpdate
 
         description = "a" * 200
-        assert (
-            DashboardCreate(name="Valid name", description=description).description
-            == description
-        )
         assert DashboardUpdate(description=description).description == description
 
     def test_dashboard_description_of_201_code_points_is_refused(self):
-        """One code point over the bound is refused by create and update."""
+        """One code point over the bound is refused by metadata update."""
         from pydantic import ValidationError
 
-        from mkobi.models.dashboard import DashboardCreate, DashboardUpdate
+        from mkobi.models.dashboard import DashboardUpdate
 
         description = "a" * 201
-        with pytest.raises(ValidationError):
-            DashboardCreate(name="Valid name", description=description)
         with pytest.raises(ValidationError):
             DashboardUpdate(description=description)
 
@@ -167,18 +161,15 @@ class TestFormContractServiceBoundaries:
         """
         from pydantic import ValidationError
 
-        from mkobi.models.dashboard import DashboardCreate
+        from mkobi.models.dashboard import DashboardUpdate
 
         accepted = "😀" * 200
         assert len(accepted) == 200
-        assert (
-            DashboardCreate(name="Valid name", description=accepted).description
-            == accepted
-        )
+        assert DashboardUpdate(description=accepted).description == accepted
 
         refused = "😀" * 201
         with pytest.raises(ValidationError):
-            DashboardCreate(name="Valid name", description=refused)
+            DashboardUpdate(description=refused)
 
     def test_password_at_72_bytes_is_accepted_at_the_request_boundary(self):
         """A 72-byte ASCII password is accepted by the register DTO."""

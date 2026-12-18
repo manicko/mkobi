@@ -1,11 +1,12 @@
 /**
  * Rendered integration for admin dashboard creation.
  *
- * The dialog, the task-172 model (`dashboardCreation`), the task-172 package
- * client (`dashboardPackageApi`) and the task-173 picker are the real modules.
- * Only the transport boundaries are controlled:
+ * The dialog, the template model (`dashboardCreation`), the package client
+ * (`dashboardPackageApi`) and the picker are the real modules. Only the
+ * transport boundaries are controlled:
  *
- * - `createDashboard` (the generic client) is a hoisted module mock.
+ * - `getDashboardsAdmin` / `updateDashboard` / `deleteDashboard` are hoisted
+ *   module mocks; the module exposes no generic create client.
  * - The shared Axios adapter answers catalog reads and apply POSTs, so the
  *   client's real request configuration, session fencing and error mapping run.
  *
@@ -27,7 +28,6 @@ import type { DashboardAdmin } from '../../../shared/types/api.types'
 
 vi.mock('../api/adminApi', () => ({
   getDashboardsAdmin: vi.fn(),
-  createDashboard: vi.fn(),
   updateDashboard: vi.fn(),
   deleteDashboard: vi.fn(),
 }))
@@ -71,7 +71,7 @@ vi.mock('@mui/x-data-grid', () => ({
   ),
 }))
 
-import { getDashboardsAdmin, createDashboard, updateDashboard, deleteDashboard } from '../api/adminApi'
+import { getDashboardsAdmin, updateDashboard, deleteDashboard } from '../api/adminApi'
 import { DashboardManagement } from '../ui/DashboardManagement'
 import { axiosInstance } from '../../../shared/api/axiosInstance'
 import {
@@ -80,7 +80,6 @@ import {
 } from '../../../shared/auth/tokenStore'
 
 const mockGetDashboards = vi.mocked(getDashboardsAdmin)
-const mockCreateDashboard = vi.mocked(createDashboard)
 const mockUpdateDashboard = vi.mocked(updateDashboard)
 const mockDeleteDashboard = vi.mocked(deleteDashboard)
 const mockToast = vi.mocked(toast)
@@ -99,17 +98,6 @@ const salesDashboard: DashboardAdmin = {
   description: 'Sales overview',
   created_at: '2026-01-01T09:00:00Z',
   updated_at: '2026-01-02T09:00:00Z',
-}
-
-/** A row the refreshed admin list returns after a creation. */
-function adminRow(id: string, name: string): DashboardAdmin {
-  return {
-    id,
-    name,
-    description: '',
-    created_at: '2026-01-03T09:00:00Z',
-    updated_at: '2026-01-03T09:00:00Z',
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -146,6 +134,7 @@ let catalogFailure: 'network' | 'server' | null = null
 let applyCalls: unknown[] = []
 let applyUrls: string[] = []
 let pendingApplies: PendingApply[] = []
+let unexpectedRequests: string[] = []
 
 function catalogPage(q: string | undefined, offset: number, limit: number): DashboardPackageCatalogPage {
   const needle = (q ?? '').trim().toLowerCase()
@@ -182,6 +171,7 @@ function transportAdapter(config: InternalAxiosRequestConfig): Promise<AxiosResp
       })
     })
   }
+  unexpectedRequests.push(`${String(config.method)} ${String(config.url)}`)
   return Promise.reject(new AxiosError(`unexpected ${String(config.method)} ${String(config.url)}`, 'ERR_BAD_REQUEST', config))
 }
 
@@ -278,12 +268,17 @@ async function openCreateDialog(): Promise<HTMLElement> {
   return screen.findByRole('dialog')
 }
 
-async function choosePackage(user: ReturnType<typeof userEvent.setup>, title: string): Promise<void> {
-  const field = screen.getByRole('combobox')
+async function openTemplateCatalog(dialog: HTMLElement): Promise<HTMLElement> {
+  const field = within(dialog).getByRole('combobox', { name: /dashboard template/i })
   fireEvent.mouseDown(field, { button: 0 })
-  await waitFor(() => expect(screen.queryByRole('group', { name: 'Package catalog pages' })).not.toBeNull())
+  await waitFor(() => expect(screen.queryByRole('group', { name: 'Template catalog pages' })).not.toBeNull())
   await advanceDebounce()
   await flush()
+  return field
+}
+
+async function choosePackage(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement, title: string): Promise<void> {
+  await openTemplateCatalog(dialog)
   await user.click(await screen.findByRole('option', { name: new RegExp(title) }))
 }
 
@@ -302,6 +297,7 @@ beforeEach(() => {
   applyCalls = []
   applyUrls = []
   pendingApplies = []
+  unexpectedRequests = []
   axiosInstance.defaults.adapter = transportAdapter
   beginAuthenticatedSession(accessToken('admin'))
   mockGetDashboards.mockResolvedValue([salesDashboard])
@@ -310,140 +306,46 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  expect(unexpectedRequests).toEqual([])
   revokeAuthenticatedSession()
   axiosInstance.defaults.adapter = undefined
   vi.restoreAllMocks()
 })
 
-describe('DashboardManagement — generic creation', { timeout: SUITE_TIMEOUT_MS }, () => {
-  it('defaults to Blank and sends the unchanged generic payload', async () => {
-    const user = userEvent.setup()
-    mockCreateDashboard.mockResolvedValue({ id: 'new-1', name: 'New Board' } as never)
-    mockGetDashboards
-      .mockResolvedValueOnce([salesDashboard])
-      .mockResolvedValue([salesDashboard, adminRow('new-1', 'New Board')])
-
+describe('DashboardManagement — required template creation', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('opens directly on the required template picker with no legacy mode or layout', async () => {
     renderAdmin()
     const dialog = await openCreateDialog()
 
-    expect(within(dialog).getByRole('button', { name: 'Blank dashboard' })).toHaveAttribute('aria-pressed', 'true')
-    await user.type(within(dialog).getByLabelText('Name'), 'New Board')
-    await user.click(within(dialog).getByRole('combobox'))
-    await user.click(await screen.findByRole('option', { name: 'Two columns' }))
-    await user.click(createButton(dialog))
-
-    await waitFor(() => expect(mockCreateDashboard).toHaveBeenCalled())
-    expect(firstArg<{ name: string; description: string; layout?: string }>(mockCreateDashboard)).toMatchObject({
-      name: 'New Board',
-      layout: 'two-columns',
-    })
-    // No package apply was sent for a blank dashboard.
-    expect(applyCalls).toHaveLength(0)
-    // The generic mutation invalidates both list caches; the blank flow stays in Admin.
-    await waitFor(() => expect(invalidated).toContainEqual(['admin', 'dashboards']))
-    expect(invalidated).toContainEqual(['dashboards', 'my'])
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    // The location probe only renders on /dashboard/:id: blank creation never went there.
-    expect(screen.queryByTestId('location')).toBeNull()
-    expect(visited).toEqual([])
-    // The refreshed admin list shows the new dashboard in place.
-    expect(await screen.findByText('New Board')).toBeInTheDocument()
-  })
-
-  it('blank creation stays in Admin, closes the form, invalidates both lists and navigates nowhere', async () => {
-    const user = userEvent.setup()
-    mockCreateDashboard.mockResolvedValue({ id: 'blank-keep', name: 'Stays Here' } as never)
-    mockGetDashboards
-      .mockResolvedValueOnce([salesDashboard])
-      .mockResolvedValue([salesDashboard, adminRow('blank-keep', 'Stays Here')])
-
-    renderAdmin()
-    const dialog = await openCreateDialog()
-    await user.type(within(dialog).getByLabelText('Name'), 'Stays Here')
-    await user.click(createButton(dialog))
-
-    await waitFor(() => expect(mockCreateDashboard).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(screen.queryByTestId('location')).toBeNull()
-    expect(visited).toEqual([])
-    expect(invalidated).toContainEqual(['admin', 'dashboards'])
-    expect(invalidated).toContainEqual(['dashboards', 'my'])
-    // The refreshed admin list shows the created row without leaving the page.
-    expect(await screen.findByText('Stays Here')).toBeInTheDocument()
-
-    // The form was reset: the next open is a fresh blank form in Admin.
-    const reopened = await openCreateDialog()
-    expect(within(reopened).getByLabelText('Name')).toHaveValue('')
-    expect(visited).toEqual([])
-  })
-
-  it('a refused blank creation keeps the form, the input and the Admin route', async () => {
-    const user = userEvent.setup()
-    mockCreateDashboard.mockRejectedValue({
-      response: { status: 403, data: { code: 'PERMISSION_DENIED', detail: 'not allowed' } },
-    })
-    renderAdmin()
-    const dialog = await openCreateDialog()
-
-    await user.type(within(dialog).getByLabelText('Name'), 'Denied Board')
-    await user.click(createButton(dialog))
-
-    expect(await within(dialog).findByText(/Correct the fields/)).toBeInTheDocument()
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(within(dialog).getByLabelText('Name')).toHaveValue('Denied Board')
-    expect(screen.queryByTestId('location')).toBeNull()
-    expect(visited).toEqual([])
-    expect(invalidated).toHaveLength(0)
-  })
-
-  it('blocks submission and shows the generic ASCII field error for an invalid name', async () => {
-    const user = userEvent.setup()
-    renderAdmin()
-    const dialog = await openCreateDialog()
-
-    await user.type(within(dialog).getByLabelText('Name'), 'ab')
-    await user.click(createButton(dialog))
-
-    expect(await within(dialog).findByText('Name must be at least 3 characters')).toBeInTheDocument()
-    expect(mockCreateDashboard).not.toHaveBeenCalled()
-  })
-
-  it('keeps the form open and reports the refusal when the generic client rejects', async () => {
-    const user = userEvent.setup()
-    mockCreateDashboard.mockRejectedValue({
-      response: { status: 400, data: { code: 'VALIDATION_ERROR', detail: 'bad payload' } },
-    })
-    renderAdmin()
-    const dialog = await openCreateDialog()
-
-    await user.type(within(dialog).getByLabelText('Name'), 'Good Name')
-    await user.click(within(dialog).getByRole('combobox'))
-    await user.click(await screen.findByRole('option', { name: 'Two columns' }))
-    await user.click(createButton(dialog))
-
-    // The mutation reported the refusal through the shared toast; the form keeps its input.
-    await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Administrative data validation error'))
-    // One owner per occurrence: the create request opted out of the interceptor
-    // toast, and this local toast is the only notification for the refusal.
-    expect(mockToast.error).toHaveBeenCalledTimes(1)
-    expect(await within(screen.getByRole('dialog')).findByText(/Correct the fields/)).toBeInTheDocument()
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-  })
-})
-
-describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS }, () => {
-  it('sends exactly one apply POST with the chosen package, name and description', async () => {
-    const user = userEvent.setup()
-    renderAdmin()
-    const dialog = await openCreateDialog()
-
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
-    await choosePackage(user, 'Theiss')
-
-    // The package supplies the layout: the generic Layout selector is gone.
+    expect(within(dialog).queryByRole('button', { name: 'Blank dashboard' })).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'From package' })).toBeNull()
     expect(within(dialog).queryByLabelText('Layout')).toBeNull()
+    expect(within(dialog).getByRole('combobox', { name: /dashboard template/i })).toBeInTheDocument()
     expect(within(dialog).getByText(/supplies the charts, filters and layout/i)).toBeInTheDocument()
+  })
 
+  it('refuses submission without a template selection and sends no apply request', async () => {
+    const user = userEvent.setup()
+    renderAdmin()
+    const dialog = await openCreateDialog()
+
+    await user.type(within(dialog).getByLabelText(/^Name/), 'Valid name')
+    await user.click(createButton(dialog))
+
+    expect(await within(dialog).findByText('Select a template to create a dashboard from')).toBeInTheDocument()
+    expect(applyCalls).toHaveLength(0)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(visited).toEqual([])
+  })
+
+  it('sends exactly one apply POST with the chosen template, name and description', async () => {
+    const user = userEvent.setup()
+    renderAdmin()
+    const dialog = await openCreateDialog()
+
+    await choosePackage(user, dialog, 'Theiss')
+
+    expect(within(dialog).queryByLabelText('Layout')).toBeNull()
     const name = within(dialog).getByLabelText(/^Name/)
     expect(name).toHaveValue('Theiss')
     await user.clear(name)
@@ -461,36 +363,15 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     // The apply body is exactly name + description: no dashboard id, layout,
     // config or acknowledgment.
     expect(JSON.parse(String(applyCalls[0]))).toEqual({ name: 'Рынок Москвы', description: 'Café · рынок' })
-    // No generic create or metadata update accompanied it.
-    expect(mockCreateDashboard).not.toHaveBeenCalled()
   })
 
-  it('navigates to the returned id and invalidates both real list caches', async () => {
-    const user = userEvent.setup()
-    renderAdmin()
-    const dialog = await openCreateDialog()
-
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
-    await choosePackage(user, 'Theiss')
-    await user.click(createButton(dialog))
-    await waitFor(() => expect(pendingApplies).toHaveLength(1))
-    successfulApply('01234567-89ab-4cde-8f01-23456789abcd')
-    await flush()
-
-    expect(await screen.findByTestId('location')).toHaveTextContent('/dashboard/01234567-89ab-4cde-8f01-23456789abcd')
-    expect(invalidated).toContainEqual(['admin', 'dashboards'])
-    expect(invalidated).toContainEqual(['dashboards', 'my'])
-    expect(screen.queryByRole('dialog')).toBeNull()
-  })
-
-  it('package creation navigates exactly once to the returned id and invalidates both lists', async () => {
+  it('navigates once to the returned id and invalidates both real list caches', async () => {
     const user = userEvent.setup()
     const returned = 'fedcba98-7654-4321-8abc-def012345678'
     renderAdmin()
     const dialog = await openCreateDialog()
 
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
-    await choosePackage(user, 'Theiss')
+    await choosePackage(user, dialog, 'Theiss')
     const submit = createButton(dialog)
     // Two clicks in one task must still dispatch a single apply.
     await act(async () => {
@@ -502,12 +383,10 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     successfulApply(returned)
     await flush()
 
-    // Exactly one navigation, to the exact id the apply returned.
     await waitFor(() => expect(visited).toEqual([`/dashboard/${returned}`]))
     expect(await screen.findByTestId('location')).toHaveTextContent(`/dashboard/${returned}`)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(applyCalls).toHaveLength(1)
-    expect(mockCreateDashboard).not.toHaveBeenCalled()
     expect(invalidated).toContainEqual(['admin', 'dashboards'])
     expect(invalidated).toContainEqual(['dashboards', 'my'])
   })
@@ -517,8 +396,7 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     renderAdmin()
     const dialog = await openCreateDialog()
 
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
-    await choosePackage(user, 'Theiss')
+    await choosePackage(user, dialog, 'Theiss')
     const submit = createButton(dialog)
 
     // Two clicks in the same task, then Enter on the focused field.
@@ -531,7 +409,7 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     await waitFor(() => expect(pendingApplies).toHaveLength(1))
     expect(applyCalls).toHaveLength(1)
     // The controls are frozen while the dispatch is in flight.
-    expect(within(dialog).getByRole('button', { name: 'From package' })).toBeDisabled()
+    expect(within(dialog).getByRole('combobox', { name: /dashboard template/i })).toBeDisabled()
     expect(within(dialog).getByLabelText(/^Name/)).toBeDisabled()
 
     successfulApply()
@@ -539,28 +417,36 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     expect(applyCalls).toHaveLength(1)
   })
 
-  it('keeps input and allows correction after a definite validation refusal', async () => {
+  it('surfaces the bounded served detail for a template validation refusal and keeps correction available', async () => {
     const user = userEvent.setup()
     renderAdmin()
     const dialog = await openCreateDialog()
 
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
-    await choosePackage(user, 'Theiss')
+    await choosePackage(user, dialog, 'Theiss')
     await user.click(createButton(dialog))
     await waitFor(() => expect(pendingApplies).toHaveLength(1))
-    refuseApply(422, { code: 'VALIDATION_ERROR', detail: 'description too long' })
+    refuseApply(422, {
+      code: 'VALIDATION_ERROR',
+      detail: "Unknown dashboard package: 'theiss'",
+    })
     await flush()
 
-    expect(await screen.findByText('Administrative data validation error')).toBeInTheDocument()
+    // The actionable template reason is visible instead of the generic catalogue copy.
+    expect(await within(dialog).findByText("Unknown dashboard package: 'theiss'")).toBeInTheDocument()
+    expect(within(dialog).queryByText('Administrative data validation error')).toBeNull()
     expect(within(dialog).getByLabelText(/^Name/)).toHaveValue('Theiss')
     expect(applyCalls).toHaveLength(1)
 
     // Correcting the input clears the refusal and re-enables submission.
     await user.type(within(dialog).getByLabelText('Description'), 'x')
-    expect(within(dialog).queryByText('Administrative data validation error')).toBeNull()
+    expect(within(dialog).queryByText("Unknown dashboard package: 'theiss'")).toBeNull()
+    // A different template can be selected and retried.
+    await choosePackage(user, dialog, 'Retail overview')
+    expect(within(dialog).getByLabelText(/^Name/)).toHaveValue('Retail overview')
     await user.click(createButton(dialog))
     await waitFor(() => expect(pendingApplies).toHaveLength(1))
     expect(applyCalls).toHaveLength(2)
+    expect(applyUrls[1]).toBe(`${CATALOG_PATH}/retail/apply`)
   })
 
   it('reports a duplicate name (409) as a correctable refusal, not uncertainty', async () => {
@@ -568,15 +454,13 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     renderAdmin()
     const dialog = await openCreateDialog()
 
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
-    await choosePackage(user, 'Theiss')
+    await choosePackage(user, dialog, 'Theiss')
     await user.click(createButton(dialog))
     await waitFor(() => expect(pendingApplies).toHaveLength(1))
     refuseApply(409, { code: 'DUPLICATE_RESOURCE', detail: 'A dashboard with this name already exists' })
     await flush()
 
-    // The conflict is shown in the form as a definite refusal; the view turns
-    // it into a correctable error, keeps the input and offers no uncertainty.
+    // Duplicate and permission refusals keep the admin catalogue copy.
     expect(await within(dialog).findByText('Duplicate resource')).toBeInTheDocument()
     expect(screen.queryByText('The dashboard may have been created')).toBeNull()
     expect(createButton(dialog)).toBeEnabled()
@@ -590,8 +474,7 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     renderAdmin()
     const dialog = await openCreateDialog()
 
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
-    await choosePackage(user, 'Theiss')
+    await choosePackage(user, dialog, 'Theiss')
     await user.click(createButton(dialog))
     await waitFor(() => expect(pendingApplies).toHaveLength(1))
     const [apply] = pendingApplies.splice(0, 1)
@@ -611,8 +494,7 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     renderAdmin()
     const dialog = await openCreateDialog()
 
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
-    await choosePackage(user, 'Theiss')
+    await choosePackage(user, dialog, 'Theiss')
     await user.click(createButton(dialog))
     await waitFor(() => expect(pendingApplies).toHaveLength(1))
     // A transport failure: no reply ever reached the client.
@@ -636,8 +518,7 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     renderAdmin()
     const dialog = await openCreateDialog()
 
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
-    await choosePackage(user, 'Theiss')
+    await choosePackage(user, dialog, 'Theiss')
     await user.click(createButton(dialog))
     await waitFor(() => expect(pendingApplies).toHaveLength(1))
 
@@ -655,32 +536,18 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     expect(invalidated).toHaveLength(0)
   })
 
-  it('never silently overwrites an edited name when another package is selected', async () => {
+  it('never silently overwrites an edited name when another template is selected', async () => {
     const user = userEvent.setup()
     renderAdmin()
     const dialog = await openCreateDialog()
 
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
-    await choosePackage(user, 'Theiss')
+    await choosePackage(user, dialog, 'Theiss')
     const name = within(dialog).getByLabelText(/^Name/)
     await user.clear(name)
     await user.type(name, 'My own market')
 
-    await choosePackage(user, 'Retail overview')
+    await choosePackage(user, dialog, 'Retail overview')
     expect(within(dialog).getByLabelText(/^Name/)).toHaveValue('My own market')
-  })
-
-  it('retains typed values across a mode change', async () => {
-    const user = userEvent.setup()
-    renderAdmin()
-    const dialog = await openCreateDialog()
-
-    await user.type(within(dialog).getByLabelText('Name'), 'Shared name')
-    await user.type(within(dialog).getByLabelText('Description'), 'Shared description')
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
-
-    expect(within(dialog).getByLabelText(/^Name/)).toHaveValue('Shared name')
-    expect(within(dialog).getByLabelText('Description')).toHaveValue('Shared description')
   })
 
   it('is reachable and operable by keyboard alone', async () => {
@@ -688,29 +555,16 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     renderAdmin()
     const dialog = await openCreateDialog()
 
-    // The mode switch is a keyboard-operable button group. MUI focuses the
-    // dialog's paper container first; two Tab presses reach the second toggle.
-    await user.tab()
-    const fromPackage = within(dialog).getByRole('button', { name: 'From package' })
-    while (!fromPackage.contains(document.activeElement) && document.activeElement !== fromPackage) {
-      const before = document.activeElement
-      await user.tab()
-      if (document.activeElement === before) break
-    }
-    expect(fromPackage).toHaveFocus()
-    await user.keyboard('{Enter}')
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'From package' })).toHaveAttribute('aria-pressed', 'true'))
-
-    // The package field is focusable and opens its searchable popup.
-    await user.tab()
-    const field = within(dialog).getByRole('combobox')
+    const field = within(dialog).getByRole('combobox', { name: /dashboard template/i })
+    field.focus()
     expect(field).toHaveFocus()
-    // A press on the field opens the popup, which reads its first page.
     fireEvent.mouseDown(field, { button: 0 })
-    await waitFor(() => expect(screen.queryByRole('group', { name: 'Package catalog pages' })).not.toBeNull())
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Template catalog pages' })).not.toBeNull())
+    await advanceDebounce()
+    await flush()
     await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(0))
 
-    // Arrow + Enter accepts the highlighted package without a pointer.
+    // Arrow + Enter accepts the highlighted template without a pointer.
     await user.keyboard('{ArrowDown}')
     await user.keyboard('{Enter}')
     await waitFor(() => expect(within(dialog).getByLabelText(/^Name/)).toHaveValue('Theiss'))
@@ -748,8 +602,7 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     renderAdmin()
     const dialog = await openCreateDialog()
 
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
-    await choosePackage(user, 'Theiss')
+    await choosePackage(user, dialog, 'Theiss')
     await user.click(createButton(dialog))
     await waitFor(() => expect(pendingApplies).toHaveLength(1))
     pendingApplies.shift()!.reject(new AxiosError('Network Error', 'ERR_NETWORK'))
@@ -769,69 +622,59 @@ describe('DashboardManagement — package creation', { timeout: SUITE_TIMEOUT_MS
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
     const reopened = await openCreateDialog()
-    expect(within(reopened).getByRole('button', { name: 'Blank dashboard' })).toHaveAttribute('aria-pressed', 'true')
-    expect(within(reopened).getByLabelText('Name')).toHaveValue('')
+    expect(within(reopened).getByLabelText(/^Name/)).toHaveValue('')
     expect(screen.queryByText('The dashboard may have been created')).toBeNull()
   })
 })
 
-describe('DashboardManagement — package catalog availability', { timeout: SUITE_TIMEOUT_MS }, () => {
-  it('keeps Blank creation independent when the catalog fails to load', async () => {
-    const user = userEvent.setup()
-    catalogFailure = 'network'
-    mockCreateDashboard.mockResolvedValue({ id: 'blank-1', name: 'Blank One' } as never)
-    mockGetDashboards
-      .mockResolvedValueOnce([salesDashboard])
-      .mockResolvedValue([salesDashboard, adminRow('blank-1', 'Blank One')])
-
-    renderAdmin()
-    const dialog = await openCreateDialog()
-    await user.type(within(dialog).getByLabelText('Name'), 'Blank One')
-    await user.click(createButton(dialog))
-
-    await waitFor(() => expect(mockCreateDashboard).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    // Blank creation stays in Admin even when the package catalog is unavailable.
-    expect(screen.queryByTestId('location')).toBeNull()
-    expect(visited).toEqual([])
-    expect(invalidated).toContainEqual(['admin', 'dashboards'])
-    expect(invalidated).toContainEqual(['dashboards', 'my'])
-    expect(await screen.findByText('Blank One')).toBeInTheDocument()
-  })
-
-  it('refuses packaged creation without an accepted selection on an empty catalog', async () => {
+describe('DashboardManagement — template catalog availability', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('keeps an empty catalog as no selection, refuses creation and sends no apply', async () => {
     const user = userEvent.setup()
     catalogItems = []
     renderAdmin()
     const dialog = await openCreateDialog()
 
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
+    await openTemplateCatalog(dialog)
+    await waitFor(() =>
+      expect(screen.getAllByText('No templates available').length).toBeGreaterThan(0),
+    )
+    expect(screen.queryByText('Templates are unavailable')).toBeNull()
+
+    await user.type(within(dialog).getByLabelText(/^Name/), 'Empty catalog')
     await user.click(createButton(dialog))
 
-    expect(await within(dialog).findByText('Select a package to create a dashboard from')).toBeInTheDocument()
+    expect(await within(dialog).findByText('Select a template to create a dashboard from')).toBeInTheDocument()
     expect(applyCalls).toHaveLength(0)
-    expect(mockCreateDashboard).not.toHaveBeenCalled()
+    expect(within(dialog).getByRole('combobox', { name: /dashboard template/i })).toBeInTheDocument()
   })
 
-  it('shows a catalog read failure as unavailable, not as an empty result', async () => {
+  it('shows a catalog read failure as unavailable and recovers on Retry', async () => {
     const user = userEvent.setup()
     catalogFailure = 'server'
     renderAdmin()
     const dialog = await openCreateDialog()
 
-    await user.click(within(dialog).getByRole('button', { name: 'From package' }))
-    fireEvent.mouseDown(within(dialog).getByRole('combobox'), { button: 0 })
+    await openTemplateCatalog(dialog)
+
+    expect(await screen.findAllByText('Templates are unavailable')).not.toHaveLength(0)
+    expect(screen.queryByText('No templates available')).toBeNull()
+    expect(screen.queryByText('No templates match this search')).toBeNull()
+    const retry = screen.getByRole('button', { name: 'Retry' })
+    expect(retry).toBeInTheDocument()
+
+    // A failed catalog is unavailable, not a hidden empty result: selection is still required.
+    await user.click(createButton(dialog))
+    expect(await within(dialog).findByText('Select a template to create a dashboard from')).toBeInTheDocument()
+    expect(applyCalls).toHaveLength(0)
+
+    // Retry recovers the real catalog and enables selecting a template.
+    catalogFailure = null
+    await user.click(retry)
+    await waitFor(() => expect(catalogReads.length).toBeGreaterThan(1), { timeout: 5000 })
     await advanceDebounce()
     await flush()
-
-    // The picker's footer announces the failure inside the popup; the empty
-    // result wording never appears for a failed read.
-    expect(await screen.findAllByText('Packages are unavailable')).not.toHaveLength(0)
-    expect(screen.queryByText('No packages match this search')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
-    // Blank creation is still available.
-    await user.click(within(dialog).getByRole('button', { name: 'Blank dashboard' }))
-    expect(within(dialog).getByLabelText('Name')).toBeEnabled()
+    await user.click(await screen.findByRole('option', { name: /Theiss/ }))
+    expect(within(dialog).getByLabelText(/^Name/)).toHaveValue('Theiss')
   })
 })
 

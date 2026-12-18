@@ -11,7 +11,6 @@ from sqlalchemy.exc import OperationalError
 from mkobi.core.security import create_access_token
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
-from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
 from mkobi.models.user import UserRead
@@ -117,7 +116,6 @@ class TestAccessGrantReferenceClassification:
         self, async_client: AsyncClient, async_db_session, test_user: dict
     ) -> None:
         """A caller outside the destination audience is refused, not told the user is absent."""
-        from mkobi.core.security import create_access_token
 
         viewer = await UserRepository().create(
             db=async_db_session,
@@ -314,77 +312,3 @@ class TestDashboardAccessFaultClassification:
         assert body["code"] == ErrorCode.INTERNAL_ERROR.value
         assert body["detail"] == "Internal server error"
         assert ran == []
-
-    async def _viewer_with_dashboard(self, async_db_session, async_client) -> tuple:
-        viewer = await UserRepository().create(
-            db=async_db_session,
-            email=f"fault_viewer_{uuid4().hex[:8]}@example.com",
-            password_hash="hash",
-            role=UserRole.VIEWER,
-        )
-        await async_db_session.flush()
-        dashboard = await DashboardRepository().create(
-            db=async_db_session,
-            name=f"fault-dashboard-{uuid4().hex[:8]}",
-            created_by=viewer.id,
-            template_release_id=THEISS_RELEASE_ID,
-        )
-        await async_db_session.commit()
-
-        token = create_access_token({"user_id": str(viewer.id), "email": viewer.email})
-        async_client.headers["Authorization"] = f"Bearer {token}"
-        return viewer, dashboard
-
-    @staticmethod
-    def _raise_unavailable(self, **_: object) -> None:
-        raise OperationalError("SELECT 1", {}, Exception("connection refused"))
-
-    async def test_data_route_answers_503_not_500_on_outage(
-        self, async_client: AsyncClient, async_db_session, monkeypatch
-    ) -> None:
-        """``GET /data/aggregated`` serves the availability problem as 503."""
-        _viewer, dashboard = await self._viewer_with_dashboard(
-            async_db_session, async_client
-        )
-        monkeypatch.setattr(AccessRepository, "check_access", self._raise_unavailable)
-
-        response = await async_client.get(
-            "/data/aggregated", params={"dashboard_id": str(dashboard.id)}
-        )
-
-        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-        assert response.headers["content-type"].startswith("application/problem+json")
-        body = response.json()
-        assert body["code"] == ErrorCode.SERVICE_UNAVAILABLE.value
-        assert body["detail"] == _ACCESS_CHECK_UNAVAILABLE_DETAIL
-
-    async def test_graph_route_answers_503_not_500_on_outage(
-        self, async_client: AsyncClient, async_db_session, monkeypatch
-    ) -> None:
-        """``GET /graphs/{graph_id}`` serves the availability problem as 503."""
-        from mkobi.models.graph import GraphCreate
-        from mkobi.services.graph_service import GraphService
-
-        _viewer, dashboard = await self._viewer_with_dashboard(
-            async_db_session, async_client
-        )
-        graph = await GraphService(GraphRepository()).create(
-            GraphCreate(
-                name=f"fault-graph-{uuid4().hex[:8]}",
-                type="bar",
-                dashboard_id=dashboard.id,
-                config={},
-                dimensions=["category"],
-                metrics=["revenue"],
-            ),
-            db=async_db_session,
-        )
-        monkeypatch.setattr(AccessRepository, "check_access", self._raise_unavailable)
-
-        response = await async_client.get(f"/graphs/{graph.id}")
-
-        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-        assert response.headers["content-type"].startswith("application/problem+json")
-        body = response.json()
-        assert body["code"] == ErrorCode.SERVICE_UNAVAILABLE.value
-        assert body["detail"] == _ACCESS_CHECK_UNAVAILABLE_DETAIL

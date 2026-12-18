@@ -1,24 +1,26 @@
 import { useParams } from 'react-router-dom'
 import { CircularProgress, Alert, Stack } from '@mui/material'
 import { useDashboard } from '../api/dashboardApi'
-import { UnmanagedDashboardView } from './UnmanagedDashboardView'
 import { ManagedDashboardView } from './managed/ManagedDashboardView'
 import { DASHBOARD_LOAD_FAILED_MESSAGE } from '../../../shared/api/errorSurfaces'
 import { isManagedV2 } from '../model/managedDashboardState'
 
+/** Shown when a stored dashboard has no trusted template binding to render. */
+export const DASHBOARD_UNBOUND_MESSAGE =
+  'This dashboard is not configured with a trusted template.'
+
 /**
  * Dashboard host.
  *
- * Loads the dashboard detail exactly once and selects a child view from the
- * activated package binding. This host issues no managed or legacy data
- * request of its own: the discriminated child owns every data hook, so the
- * managed and unmanaged hook orders never mix.
+ * Loads the dashboard detail exactly once and renders the managed view from the
+ * activated package binding. This host issues no data request of its own: the
+ * managed child owns every query, filter and export hook.
  *
- * The discriminator is the presence of `config.package_binding`: an absent
- * (or null) binding routes to the preserved legacy {@link UnmanagedDashboardView};
- * a present binding routes to {@link ManagedDashboardView}. The legacy
- * aggregate/static-filter pipeline is therefore never mounted for a managed
- * dashboard.
+ * The discriminator is the presence of `config.package_binding`: a present
+ * binding routes to {@link ManagedDashboardView} (preserving the V2 metadata
+ * recovery arm). A row without a trusted binding is unusable through the
+ * product routes and fails closed with an explicit error instead of a legacy
+ * generic view.
  */
 export function DashboardView() {
   const { id } = useParams()
@@ -51,11 +53,9 @@ export function DashboardView() {
     )
   }
 
-  // Keyed by the route id: a route-id change on this same mounted host remounts
-  // the unmanaged view, so its mount-time restore snapshot, its user-edited
-  // values and its derived seed are discarded together and cannot cross a
-  // dashboard boundary. The old subtree also tears down its aggregate observer,
-  // so a late response belonging to the previous dashboard cannot reach the new
-  // one.
-  return <UnmanagedDashboardView key={id || ''} />
+  return (
+    <Alert severity="error" sx={{ m: 2 }}>
+      {DASHBOARD_UNBOUND_MESSAGE}
+    </Alert>
+  )
 }

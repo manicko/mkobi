@@ -43,9 +43,7 @@ _FORBIDDEN_PATTERNS = ("detail=str(", 'detail=f"')
 # Accepted interpolations, pinned by the exact stripped source line so a *new*
 # site cannot hide behind a module-level exemption. Each entry names the value
 # and why disclosing it is intended; see the module docstring.
-_ALLOWED_LINES: frozenset[str] = frozenset({
-    'detail=f"File size exceeds maximum limit of {config.upload.max_file_size_mb}MB",',
-})
+_ALLOWED_LINES: frozenset[str] = frozenset()
 
 
 def _route_modules() -> list[Path]:
@@ -76,8 +74,8 @@ class TestNoRouteInterpolatesIntoDetail:
     def test_the_census_covers_every_route_module(self) -> None:
         """Guard against the meta-test silently scanning nothing."""
         modules = _route_modules()
-        assert len(modules) >= 11
-        assert any(p.name == "upload.py" for p in modules)
+        assert len(modules) >= 10
+        assert any(p.name == "dashboards_crud.py" for p in modules)
 
     def test_the_allow_list_is_not_stale(self) -> None:
         """Every allow-listed line still exists verbatim in some route module.
@@ -198,12 +196,6 @@ class TestFixedDetailAtTheBoundary:
         "admin.py",
         "auth.py",
         "dashboards_crud.py",
-        "dashboards_graphs.py",
-        "data.py",
-        "graphs.py",
-        "layouts.py",
-        "processing_configs.py",
-        "upload.py",
         "users.py",
     ],
 )

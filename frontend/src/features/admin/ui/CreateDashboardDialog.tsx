@@ -1,18 +1,12 @@
 /**
- * The create-dashboard form: one dialog with two explicit modes.
+ * The create-dashboard form: a required trusted-template selection.
  *
- * - Blank (default) is the unchanged generic form: name, description and the
- *   layout selector. Its request is validated by the shared generic schema and
- *   sent by the existing `createDashboard` client, owned by the management view.
- * - From package selects one trusted catalog package and asks the caller to
- *   create a new instance of it. The package owns charts, filters and layout, so
- *   the generic Layout selector is absent and the request carries only a name and
- *   an optional description.
- *
- * The component owns presentation, the raw draft and the synchronous
- * in-flight guard. Validation, title suggestion and request projection come from
- * `model/dashboardCreation`; catalog reads and apply dispatch come from the
- * caller. Nothing here retries, replays or navigates.
+ * The available templates come from the authenticated catalog picker. A
+ * template owns the dashboard's charts, filters and layout, so the request
+ * carries only a name and an optional description. Validation, title suggestion
+ * and request projection come from `model/dashboardCreation`; catalog reads and
+ * apply dispatch come from the caller. Nothing here retries, replays or
+ * navigates.
  */
 
 import { useMemo, useRef, useState, type FormEvent } from 'react'
@@ -24,16 +18,10 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  FormControl,
   FormHelperText,
-  InputLabel,
   Link,
-  MenuItem,
-  Select,
   Stack,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Typography,
   useMediaQuery,
   useTheme,
@@ -44,36 +32,15 @@ import type {
   DashboardPackageDescriptor,
 } from '../model/dashboardPackage.types'
 import {
-  DASHBOARD_CREATION_MODES,
-  type BlankDashboardDraft,
   type DashboardCreationDraftState,
   type DashboardCreationIssue,
-  type DashboardCreationMode,
   type DashboardCreationRequest,
-  createBlankDraft,
+  createPackageDraftWithNoSelection,
   suggestPackageName,
-  switchCreationMode,
   validateDashboardCreation,
 } from '../model/dashboardCreation'
 import { captureSessionAuthority } from '../api/dashboardPackageApi'
 import { DashboardPackagePicker } from './DashboardPackagePicker'
-
-/** One mode, as both the switch's rendered option and the MUI value. */
-interface ModeOption {
-  readonly mode: DashboardCreationMode
-  readonly label: string
-}
-
-const MODE_OPTIONS: readonly ModeOption[] = [
-  { mode: DASHBOARD_CREATION_MODES.BLANK, label: 'Blank dashboard' },
-  { mode: DASHBOARD_CREATION_MODES.FROM_PACKAGE, label: 'From package' },
-]
-
-const LAYOUT_OPTIONS = [
-  { value: 'single-column', label: 'Single column' },
-  { value: 'two-columns', label: 'Two columns' },
-  { value: 'grid', label: 'Grid' },
-] as const
 
 /** The failure surface a rejected create resolves to, decided by the caller. */
 export type CreateDashboardFailure =
@@ -92,33 +59,23 @@ export type CreateDashboardFailure =
  */
 export type CreateDashboardOutcome = { readonly dashboardId: string } | CreateDashboardFailure
 
-/**
- * A settled success: the created id and the mode that dispatched it.
- *
- * The caller owns completion, and the two modes complete differently: Blank
- * stays in Admin, From package navigates to the created dashboard.
- */
+/** A settled success: the created id. The caller invalidates lists and navigates once. */
 export interface CreatedDashboard {
   readonly dashboardId: string
-  readonly mode: DashboardCreationMode
 }
 
 export interface CreateDashboardDialogProps {
   readonly open: boolean
-  /** Generic mode: the caller's client creates a blank dashboard. */
-  readonly createBlank: (request: DashboardCreationRequest) => Promise<CreateDashboardOutcome>
-  /** Package mode: the caller's callable applies the selected package once. */
+  /** The caller's callable applies the selected template once. */
   readonly createFromPackage: (
     packageKey: string,
     request: DashboardPackageCreateRequest,
     authority: CapturedSessionAuthority,
   ) => Promise<CreateDashboardOutcome>
-  /** Settled success, with the mode that produced it. The caller completes. */
+  /** Settled success. The caller completes (invalidation, close and navigation). */
   readonly onCreated: (created: CreatedDashboard) => void
   /** Settled close that does not create anything (Cancel, Escape, dismissal). */
   readonly onClose: () => void
-  /** Generic-mode creation is in flight (the caller's mutation is pending). */
-  readonly isCreatingBlank?: boolean
   /** Request a fresh read of the dashboard list after an unknown outcome. */
   readonly onRefreshDashboards: () => void
   readonly packageCatalogActive?: boolean
@@ -128,46 +85,48 @@ function isPackageIssue(issue: DashboardCreationIssue): boolean {
   return issue.field === 'package'
 }
 
-function issueMessage(issues: readonly DashboardCreationIssue[], field: DashboardCreationIssue['field']): string | undefined {
+function issueMessage(
+  issues: readonly DashboardCreationIssue[],
+  field: DashboardCreationIssue['field'],
+): string | undefined {
   return issues.find((issue) => issue.field === field)?.message
 }
 
 /** The identity of the dashboard one already-settled unknown outcome covers. */
 function attemptKey(state: DashboardCreationDraftState, request: DashboardCreationRequest): string {
-  const packageKey = state.mode === DASHBOARD_CREATION_MODES.FROM_PACKAGE ? state.package?.key ?? null : null
-  return JSON.stringify([state.mode, packageKey, request.name, request.description ?? null])
+  return JSON.stringify([state.package?.key ?? null, request.name, request.description ?? null])
 }
 
 export function CreateDashboardDialog({
   open,
-  createBlank,
   createFromPackage,
   onCreated,
   onClose,
-  isCreatingBlank = false,
   onRefreshDashboards,
   packageCatalogActive = true,
 }: CreateDashboardDialogProps) {
   const theme = useTheme()
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'))
 
-  const [draft, setDraft] = useState<DashboardCreationDraftState>(() => createBlankDraft())
+  const [draft, setDraft] = useState<DashboardCreationDraftState>(() =>
+    createPackageDraftWithNoSelection(),
+  )
   const [issues, setIssues] = useState<readonly DashboardCreationIssue[]>([])
   const [error, setError] = useState<string | null>(null)
   const [uncertain, setUncertain] = useState<string | null>(null)
   const [superseded, setSuperseded] = useState<string | null>(null)
-  // The name a package title last supplied, so a typed name is never overwritten.
+  // The name a template title last supplied, so a typed name is never overwritten.
   const [lastSuggestion, setLastSuggestion] = useState<string | undefined>(undefined)
 
-  // A synchronous guard, not the pending flag: two clicks in one task, or a
-  // click racing `isPending`, must not dispatch a second create.
+  // A synchronous guard, not the pending flag: two clicks in one task must not
+  // dispatch a second create.
   const inFlightRef = useRef(false)
   const [isDispatching, setIsDispatching] = useState(false)
   // The last attempt whose outcome was unknown, so a repeat of the same form
   // is blocked while a different, explicit attempt stays available.
   const [uncertainAttempt, setUncertainAttempt] = useState<string | null>(null)
 
-  const locked = isDispatching || isCreatingBlank
+  const locked = isDispatching
 
   const clearFeedback = () => {
     setIssues([])
@@ -175,23 +134,11 @@ export function CreateDashboardDialog({
     setSuperseded(null)
   }
 
-  const setMode = (mode: DashboardCreationMode) => {
-    if (locked || mode === draft.mode) return
-    setDraft(switchCreationMode(draft, mode))
-    setLastSuggestion(undefined)
-    clearFeedback()
-  }
-
   const selectPackage = (descriptor: DashboardPackageDescriptor) => {
     if (locked) return
     const nextName = suggestPackageName(draft.name, descriptor, lastSuggestion)
     setLastSuggestion(nextName === descriptor.title ? descriptor.title : undefined)
-    setDraft({
-      mode: DASHBOARD_CREATION_MODES.FROM_PACKAGE,
-      package: descriptor,
-      name: nextName,
-      description: draft.description,
-    })
+    setDraft({ ...draft, package: descriptor, name: nextName })
     clearFeedback()
     setUncertain(null)
     setUncertainAttempt(null)
@@ -199,21 +146,12 @@ export function CreateDashboardDialog({
 
   const clearPackage = () => {
     if (locked) return
-    setDraft({
-      mode: DASHBOARD_CREATION_MODES.FROM_PACKAGE,
-      package: null,
-      name: draft.name,
-      description: draft.description,
-    })
+    setDraft({ ...draft, package: null })
     clearFeedback()
   }
 
-  const changeField = (field: 'name' | 'description' | 'layout', value: string) => {
+  const changeField = (field: 'name' | 'description', value: string) => {
     if (locked) return
-    if (field === 'layout') {
-      setDraft({ ...(draft as BlankDashboardDraft), layout: value })
-      return
-    }
     setDraft({ ...draft, [field]: value })
     // Editing is the user's correction: the refusal it answers no longer applies.
     if (error !== null || uncertain !== null) {
@@ -227,7 +165,7 @@ export function CreateDashboardDialog({
   const validation = useMemo(() => validateDashboardCreation(draft), [draft])
 
   /**
-   * Dispatch the validated request through the branch's own callable.
+   * Dispatch the validated request through the apply callable.
    *
    * The callable resolves to a typed outcome; a thrown value (which a caller
    * should never produce) is still treated as an unknown outcome, never as
@@ -238,12 +176,10 @@ export function CreateDashboardDialog({
     request: DashboardCreationRequest,
   ): Promise<CreateDashboardOutcome> => {
     try {
-      if (state.mode === DASHBOARD_CREATION_MODES.BLANK) return await createBlank(request)
-      const packageRequest = describePackageRequest(request)
-      if (state.package === null || packageRequest === null) {
-        return { kind: 'uncertain', message: 'The package selection is no longer available.' }
+      if (state.package === null) {
+        return { kind: 'uncertain', message: 'The template selection is no longer available.' }
       }
-      return await createFromPackage(state.package.key, packageRequest, captureSessionAuthority())
+      return await createFromPackage(state.package.key, request, captureSessionAuthority())
     } catch {
       return { kind: 'uncertain', message: 'The request did not complete.' }
     }
@@ -286,9 +222,7 @@ export function CreateDashboardDialog({
     setSuperseded(null)
     try {
       const outcome = await requestCreation(draft, request)
-      // The dispatched draft is frozen (`locked`), so `draft.mode` is the mode
-      // that produced this outcome, not a later selection.
-      if ('dashboardId' in outcome) onCreated({ dashboardId: outcome.dashboardId, mode: draft.mode })
+      if ('dashboardId' in outcome) onCreated({ dashboardId: outcome.dashboardId })
       else settleFailure(outcome, attempt)
     } finally {
       inFlightRef.current = false
@@ -306,7 +240,6 @@ export function CreateDashboardDialog({
     onClose()
   }
 
-  const isPackageMode = draft.mode === DASHBOARD_CREATION_MODES.FROM_PACKAGE
   const packageIssue = issues.find(isPackageIssue)?.message
   const pendingAttempt = validation.ok ? attemptKey(draft, validation.request) : null
   const blockedByUncertain = pendingAttempt !== null && pendingAttempt === uncertainAttempt
@@ -317,108 +250,44 @@ export function CreateDashboardDialog({
       <form onSubmit={onSubmit} noValidate>
         <DialogTitle>Create Dashboard</DialogTitle>
         <DialogContent>
-          <ToggleButtonGroup
-            exclusive
-            fullWidth
-            size="small"
-            color="primary"
-            aria-label="Dashboard source"
-            value={draft.mode}
-            onChange={(_, mode: DashboardCreationMode | null) => {
-              if (mode !== null) setMode(mode)
-            }}
-            disabled={locked}
-            sx={{ mt: 1, mb: 2 }}
-          >
-            {MODE_OPTIONS.map((option) => (
-              <ToggleButton key={option.mode} value={option.mode} aria-pressed={draft.mode === option.mode}>
-                {option.label}
-              </ToggleButton>
-            ))}
-          </ToggleButtonGroup>
-
-          {isPackageMode ? (
-            <Stack spacing={2}>
-              <DashboardPackagePicker
-                value={draft.package}
-                onChange={selectPackage}
-                onClear={clearPackage}
-                disabled={locked}
-                active={open && packageCatalogActive}
-              />
-              <Typography variant="body2" color="text.secondary">
-                The package supplies the charts, filters and layout of the new dashboard. Its
-                definition stays managed: you choose a name and description here, then upload the
-                data the dashboard reads.
-              </Typography>
-              {packageIssue !== undefined ? <FormHelperText error>{packageIssue}</FormHelperText> : null}
-              <TextField
-                fullWidth
-                required
-                label="Name"
-                value={draft.name}
-                onChange={(event) => changeField('name', event.target.value)}
-                error={issueMessage(issues, 'name') !== undefined}
-                helperText={issueMessage(issues, 'name')}
-                disabled={locked}
-                autoComplete="off"
-              />
-              <TextField
-                fullWidth
-                label="Description"
-                multiline
-                rows={2}
-                value={draft.description}
-                onChange={(event) => changeField('description', event.target.value)}
-                error={issueMessage(issues, 'description') !== undefined}
-                helperText={issueMessage(issues, 'description')}
-                disabled={locked}
-              />
-            </Stack>
-          ) : (
-            <Stack spacing={2}>
-              <TextField
-                fullWidth
-                label="Name"
-                value={draft.name}
-                onChange={(event) => changeField('name', event.target.value)}
-                error={issueMessage(issues, 'name') !== undefined}
-                helperText={issueMessage(issues, 'name')}
-                disabled={locked}
-                autoComplete="off"
-              />
-              <TextField
-                fullWidth
-                label="Description"
-                multiline
-                rows={3}
-                value={draft.description}
-                onChange={(event) => changeField('description', event.target.value)}
-                error={issueMessage(issues, 'description') !== undefined}
-                helperText={issueMessage(issues, 'description')}
-                disabled={locked}
-              />
-              <FormControl fullWidth error={issueMessage(issues, 'layout') !== undefined}>
-                <InputLabel id="create-dashboard-layout-label">Layout</InputLabel>
-                <Select
-                  labelId="create-dashboard-layout-label"
-                  label="Layout"
-                  value={draft.layout ?? ''}
-                  onChange={(event) => changeField('layout', event.target.value)}
-                  disabled={locked}
-                >
-                  {LAYOUT_OPTIONS.map((option) => (
-                    <MenuItem key={option.value} value={option.value}>
-                      {option.label}
-                    </MenuItem>
-                  ))}
-                </Select>
-                {issueMessage(issues, 'layout') !== undefined ? (
-                  <FormHelperText>{issueMessage(issues, 'layout')}</FormHelperText>
-                ) : null}
-              </FormControl>
-            </Stack>
-          )}
+          <Stack spacing={2} sx={{ mt: 1 }}>
+            <DashboardPackagePicker
+              value={draft.package}
+              onChange={selectPackage}
+              onClear={clearPackage}
+              disabled={locked}
+              active={open && packageCatalogActive}
+              label="Dashboard template"
+            />
+            <Typography variant="body2" color="text.secondary">
+              The template supplies the charts, filters and layout of the new dashboard. Its
+              definition stays managed: you choose a name and description here, then upload the
+              data the dashboard reads.
+            </Typography>
+            {packageIssue !== undefined ? <FormHelperText error>{packageIssue}</FormHelperText> : null}
+            <TextField
+              fullWidth
+              required
+              label="Name"
+              value={draft.name}
+              onChange={(event) => changeField('name', event.target.value)}
+              error={issueMessage(issues, 'name') !== undefined}
+              helperText={issueMessage(issues, 'name')}
+              disabled={locked}
+              autoComplete="off"
+            />
+            <TextField
+              fullWidth
+              label="Description"
+              multiline
+              rows={2}
+              value={draft.description}
+              onChange={(event) => changeField('description', event.target.value)}
+              error={issueMessage(issues, 'description') !== undefined}
+              helperText={issueMessage(issues, 'description')}
+              disabled={locked}
+            />
+          </Stack>
 
           {error !== null ? (
             <Alert severity="error" sx={{ mt: 2 }}>
@@ -448,20 +317,10 @@ export function CreateDashboardDialog({
             Cancel
           </Button>
           <Button type="submit" variant="contained" disabled={submitDisabled}>
-            {isDispatching || isCreatingBlank ? 'Creating…' : 'Create'}
+            {isDispatching ? 'Creating…' : 'Create'}
           </Button>
         </DialogActions>
       </form>
     </Dialog>
   )
-}
-
-
-/**
- * The closed package payload: name and a non-empty description, nothing else.
- * Validation guarantees the shape; this only drops an absent description.
- */
-function describePackageRequest(request: DashboardCreationRequest): DashboardPackageCreateRequest | null {
-  if (typeof request.name !== 'string') return null
-  return request.description ? { name: request.name, description: request.description } : { name: request.name }
 }

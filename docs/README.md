@@ -2,7 +2,7 @@
 
 ## Overview
 
-This directory contains the full project documentation for the mkobi BI Dashboard — a web application for uploading CSV data files, processing them with Polars, storing aggregated results in PostgreSQL, and visualizing data through configurable dashboards with role-based access control.
+This directory contains the full project documentation for the mkobi BI Dashboard — a web application for ingesting CSV data files into template-bound dashboards, processing them with Polars, storing aggregated results in PostgreSQL, and visualizing data through trusted template packages with role-based access control.
 
 **Technology stack:** FastAPI, React 18+, PostgreSQL, Polars, SQLAlchemy 2.0 (async), JWT + bcrypt.
 
@@ -14,8 +14,8 @@ This directory contains the full project documentation for the mkobi BI Dashboar
 |---|--------|------|-------------|
 | 00 | **Overview** | [`00-overview/`](./00-overview/) | Project overview, architecture summary, and data flow |
 | 01 | **Auth** | [`01-auth/`](./01-auth/) | Authentication and authorization API (JWT, registration, login) |
-| 02 | **Dashboards** | [`02-dashboards/`](./02-dashboards/) | Dashboard CRUD API, configuration, and the managed package-query surface |
-| 03 | **Processing** | [`03-processing/`](./03-processing/) | CSV upload, Polars processing pipeline, task queue |
+| 02 | **Dashboards** | [`02-dashboards/`](./02-dashboards/) | Dashboard metadata/access API, template package catalog/apply, and the managed package-query surface |
+| 03 | **Processing** | [`03-processing/`](./03-processing/) | Managed ingestion batches, Polars processing pipeline, task queue |
 | 04 | **Admin** | [`04-admin/`](./04-admin/) | Admin API for user and dashboard management |
 | 05 | **Health** | [`05-health/`](./05-health/) | Health check and monitoring endpoints |
 | 06 | **Backend** | [`06-backend/`](./06-backend/) | Backend architecture, configuration, logging, and testing |
@@ -72,7 +72,7 @@ Start here:
 - Health endpoints → [`05-health/health-api.md`](./05-health/health-api.md)
 
 ### Working on data processing?
-1. [`03-processing/processing-api.md`](./03-processing/processing-api.md) — upload and processing API
+1. [`03-processing/processing-api.md`](./03-processing/processing-api.md) — managed ingestion and processing API
 2. [`03-processing/task-queue.md`](./03-processing/task-queue.md) — background task queue
 3. [`09-database/schema-processing.md`](./09-database/schema-processing.md) — processing-related DB schemas
 
@@ -80,7 +80,7 @@ Start here:
 1. [`07-frontend/fsd-structure.md`](./07-frontend/fsd-structure.md) — Feature-Sliced Design structure
 2. [`07-frontend/pages.md`](./07-frontend/pages.md) — page components and routing
 3. [`07-frontend/auth-flow.md`](./07-frontend/auth-flow.md) — authentication flow on the frontend
-4. [`07-frontend/upload-ui.md`](./07-frontend/upload-ui.md) — file upload UI
+4. [`07-frontend/upload-ui.md`](./07-frontend/upload-ui.md) — managed batch upload UI
 
 ### Working on security?
 1. [`08-security/security-overview.md`](./08-security/security-overview.md) — security model

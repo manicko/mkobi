@@ -11,10 +11,6 @@ import {
 import type {
   DashboardSummary,
   DashboardDetail,
-  AggregatedDataRequest,
-  AggregatedDataResponse,
-  FilterState,
-  FilterValuesResponse,
   UserProfile,
 } from '../../../shared/types/api.types'
 import { registerFeatureErrorMessages } from '../../../shared/api/errorSurfaces'
@@ -45,10 +41,10 @@ export interface QueryAuthority {
 }
 
 /**
- * Reads the authority the protected list, aggregate and option keys are scoped
- * by. The revision comes from the token store (the single session boundary);
- * the actor id comes from the cached identity and is ``null`` only while that
- * identity is still resolving.
+ * Reads the authority the protected list and detail keys are scoped by. The
+ * revision comes from the token store (the single session boundary); the actor
+ * id comes from the cached identity and is ``null`` only while that identity is
+ * still resolving.
  */
 export function useQueryAuthority(): QueryAuthority {
   const { revision } = useAuthenticatedSessionAuthority()
@@ -207,28 +203,6 @@ export const dashboardApi = {
     if (response.data?.id !== id) throw new Error('Dashboard response does not match the request')
     return response.data
   },
-
-  getAggregatedData: async (
-    params: AggregatedDataRequest
-  ): Promise<AggregatedDataResponse> => {
-    const response = await axiosInstance.get<AggregatedDataResponse>('/data/aggregated', {
-      params,
-      skipErrorToast: true,
-      errorScope: 'dashboards',
-    })
-    return response.data
-  },
-
-  getFilterValues: async (
-    dashboardId: string,
-    filterName: string
-  ): Promise<FilterValuesResponse> => {
-    const response = await axiosInstance.get<FilterValuesResponse>(
-      `/dashboards/${dashboardId}/filter-values`,
-      { params: { filter_name: filterName }, errorScope: 'dashboards' }
-    )
-    return response.data
-  },
 }
 
 /** The normal detail query cannot write to a key reserved for validated recovery. */
@@ -282,98 +256,11 @@ export function useDashboard(id: string) {
   return { ...query, data: owned ? query.data : undefined, isLoading: identityLoading || query.isLoading, authority }
 }
 
-/**
- * Loads one dashboard's aggregated data under a filter selection.
- *
- * ``enabled`` is the first-request gate: the unmanaged view passes
- * ``detailReady && seeded`` so a dashboard with active defaults never issues a
- * preliminary unfiltered request. The query key still names the exact filters,
- * so the seeded first read and a later user-selected read are distinct cache
- * entries rather than one entry mutated in place.
- */
-/**
- * One authenticated session's aggregate cache entry.
- *
- * The four request-defining members keep their established order so the
- * dashboard-scoped invalidation prefix (``['aggregatedData', dashboardId]``)
- * still matches; the authority is appended so it can never be mistaken for a
- * filter value.
- */
-export function aggregatedDataQueryKey(
-  dashboardId: string,
-  graphId: string | undefined,
-  filters: FilterState | undefined,
-  authority: QueryAuthority,
-) {
-  return [
-    'aggregatedData',
-    dashboardId,
-    graphId ?? null,
-    filters,
-    authority.actorId,
-    authority.sessionRevision,
-  ] as const
-}
-
-export function useAggregatedData(
-  dashboardId: string,
-  filters?: FilterState,
-  graphId?: string,
-  enabled = true
-) {
-  const accessToken = useAuthToken()
-  const authority = useQueryAuthority()
-  return useQuery({
-    // ``graphId`` is part of the key: two per-graph fetches for one dashboard
-    // with identical filters must not collide on a single cache entry.
-    // ``graphId ?? null`` keeps the key unambiguous when it is absent. The
-    // authority is part of it too, so a previous session's result is never
-    // served to the current one.
-    queryKey: aggregatedDataQueryKey(dashboardId, graphId, filters, authority),
-    queryFn: () =>
-      dashboardApi.getAggregatedData({
-        dashboard_id: dashboardId,
-        graph_id: graphId,
-        filters: filters ? JSON.stringify(filters) : undefined,
-      }),
-    enabled: !!dashboardId && !!accessToken && enabled,
-  })
-}
-
-// The filter-values key names the *dashboard*, the *filter* and the
-// authenticated session, exactly as `useFilterValues` registers it. Exported so
-// the invalidation below and the hook share one factory: two hand-written key
-// literals that drift is the defect this factory exists to prevent. The
-// dashboard/filter prefix stays first so `['filterValues', dashboardId]`
-// invalidation reaches every session's entry.
-export function filterValuesQueryKey(
-  dashboardId: string,
-  filterName: string,
-  authority: QueryAuthority,
-) {
-  return [
-    'filterValues',
-    dashboardId,
-    filterName,
-    authority.actorId,
-    authority.sessionRevision,
-  ] as const
-}
-
 export function useInvalidateDashboard() {
   const queryClient = useQueryClient()
   return {
     invalidateDashboard: (id: string) =>
       queryClient.invalidateQueries({ queryKey: ['dashboards', id] }),
-    invalidateAggregatedData: (dashboardId: string) =>
-      queryClient.invalidateQueries({ queryKey: ['aggregatedData', dashboardId] }),
-    // One upload replaces the file the dashboards were built from, so both the
-    // aggregated data and the filter-option lists go stale together. The option
-    // lists are cached with `staleTime: Infinity` (D-16-7 option (b)); without
-    // this invalidation they would keep describing the previous file for the
-    // lifetime of the process.
-    invalidateFilterValues: (dashboardId: string) =>
-      queryClient.invalidateQueries({ queryKey: ['filterValues', dashboardId] }),
     // Managed seam for B06: a committed publication or reset changes the chart
     // results and the contextual option pages together. Both are dashboard- and
     // generation-scoped, so a single prefix match on the dashboard id is exact
@@ -398,29 +285,4 @@ export function useInvalidateDashboard() {
       })
     },
   }
-}
-
-/**
- * Loads the dynamic option vocabulary for one canonical filter field.
- *
- * ``enabled`` is the control's own gate: only a data-backed control
- * (``source === 'data'``) queries options. A static-option control renders the
- * projection's served options and issues no request, because its answer would
- * be discarded anyway.
- */
-export function useFilterValues(dashboardId: string, filterName: string, enabled = true) {
-  const accessToken = useAuthToken()
-  const authority = useQueryAuthority()
-  return useQuery({
-    queryKey: filterValuesQueryKey(dashboardId, filterName, authority),
-    queryFn: () => dashboardApi.getFilterValues(dashboardId, filterName),
-    enabled: !!dashboardId && !!filterName && !!accessToken && enabled,
-    // D-16-7 option (b): the option list is a function of the uploaded file, so
-    // it changes only on upload and there is no other producer of change. Pin
-    // it for the process lifetime and invalidate the key explicitly on upload;
-    // a bounded stale window would still show stale options for its duration.
-    // Placed on this query alone -- a global Infinity would silently disable
-    // background refetching for every query in the application.
-    staleTime: Infinity,
-  })
 }

@@ -482,8 +482,8 @@ target for the approved full import. What admission enforces is the staging
 reserve together with the aggregate artefact-and-log budget (see
 [Artefact and log volume budget](#artefact-and-log-volume-budget)): with
 `UPLOAD__DATA_VOLUME_RESERVE_BYTES` (`upload.data_volume_reserve_bytes`,
-default `4294967296`, i.e. 4 GiB; a deployed tier refuses `0`) positive, the legacy upload
-route, every managed member and the managed worker refuse any write that would
+default `4294967296`, i.e. 4 GiB; a deployed tier refuses `0`) positive, every managed
+member and the managed worker refuse any write that would
 consume the reserve, answering the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE`
 problem with a finite `Retry-After` and leaving no partial, accepted row or
 accepted member. Capacity refusal is owned by plan 06 (the ingestion-artifacts
@@ -833,16 +833,17 @@ Operator sequence for one coordinated deployment:
    other global rows survive, and no backfill or Generic compatibility route
    exists. Every allowed path leaves zero dashboards after the cutover.
 4. **Deploy API and worker from the same revision** with no mixed-version window.
-   Package apply binds the trusted release from the first dashboard INSERT;
-   `POST /dashboards/` remains importable but returns the typed RFC 9457 `422`
-   `VALIDATION_ERROR` (`details.reason = "template_release_required"`) with no
-   mutation until task 492 removes it.
+   Package apply binds the trusted release from the first dashboard INSERT; the
+   retired `POST /dashboards/` creation path is no longer registered (the
+   surviving collection path answers `405` for POST). Create dashboards only
+   through package apply.
 5. **Provision and smoke**: in development/test the `Demo` dashboard is provisioned
    by `ensure_demo_dashboard` through package apply and managed publication
    (re-runs are idempotent and preserve data); the legacy `test_media_dash` entry
    point only delegates to it. In production/staging Demo's registered scope
    refuses it, so the cutover leaves zero dashboards; smoke the empty release
-   reference check, the typed refusal, and `.\Makefile.ps1 migration-check`.
+   reference check, the package catalog/apply path, the retired collection POST
+   refusal (`405`), and `.\Makefile.ps1 migration-check`.
 
 If the database carries any legacy upload or managed batch row, Redis must be
 reachable from the migrate service during step 3; otherwise the queue delivery
@@ -970,12 +971,13 @@ is part of the app's declared 1 GiB limit, not extra headroom: a filled spool
 leaves roughly 768 MiB for the process. Sizing that limit is a separate capacity
 decision; the spool's own ceiling is what keeps the worst case bounded.
 
-**Parser slots are enforced; the per-body byte ceiling is not.** Both multipart
-routes take one of `UPLOAD__SPOOL_PARSER_SLOTS` (default `2`) parser slots before
-the body is read and refuse the extra concurrent admission with the retryable
+**Parser slots are enforced; the per-body byte ceiling is not.** The managed
+ingestion-batch member upload route takes one of
+`UPLOAD__SPOOL_PARSER_SLOTS` (default `2`) parser slots before
+the body is read and refuses the extra concurrent admission with the retryable
 `UPLOAD_STORAGE_UNAVAILABLE` problem (HTTP 503 with `Retry-After`), so the mount
 is never asked to spool more parts at once than the startup check proved
-sufficient. The streamed pre-parse ceiling for a *single* request belongs to plan
+sufficient. The legacy upload route was retired. The streamed pre-parse ceiling for a *single* request belongs to plan
 10 and is not implemented here: nginx accepts up to `512m` at the edge, so one
 oversized stream can still fail mid-request with `ENOSPC` rather than an early
 `413`.
@@ -1347,8 +1349,7 @@ budget **is** summed and enforced at admission as
 `counter + R * C_attempt + L + required <= B`, with the counter shared under the
 volume lock and corrected by a bounded walk; a declaration-only budget is rejected
 (`DP-10-7-v2`). (2) *Admission against free space* **is** enforced: the same guard
-probes the staging volume and refuses any legacy upload, managed member or worker
-intermediate that would consume the `UPLOAD__DATA_VOLUME_RESERVE_BYTES` reserve
+probes the staging volume and refuses any managed member or worker intermediate that would consume the `UPLOAD__DATA_VOLUME_RESERVE_BYTES` reserve
 (default `4294967296` bytes, i.e. 4 GiB; `0` disables it), under the cross-process
 lock, with the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem and a finite
 `Retry-After`. The check runs at **route admission** — after FastAPI/Starlette has

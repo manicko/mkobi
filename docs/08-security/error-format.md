@@ -126,8 +126,8 @@ stable per class, so a client can branch without parsing `detail`:
 
 | Code | Refusal reason | Typical producers |
 | --- | --- | --- |
-| `INSUFFICIENT_PERMISSIONS` | **Role prerequisite.** The caller's global role does not meet the minimum the route requires. Status stays `403`; the caller is authenticated but under-privileged for the operation. | `require_admin_role` (admin-only routes) and `require_editor_role` (editor+ routes), on the `/admin` and `/users` administrative surfaces, dashboard create and the package catalog. |
-| `PERMISSION_DENIED` | **Authorization policy.** A resource-level decision or business invariant refused the transition: dashboard read/write/delete access, a layout whose referencing dashboards are all unreadable, the last-active-administrator invariant on role, active-state and deletion, **and the layout write role denial**. | `check_dashboard_access` and its route dependencies, the layout referencing-set read, `UserService`'s last-active-admin guard, and `require_layout_admin_role` on layout `POST`/`PUT`/`DELETE`. |
+| `INSUFFICIENT_PERMISSIONS` | **Role prerequisite.** The caller's global role does not meet the minimum the route requires. Status stays `403`; the caller is authenticated but under-privileged for the operation. | `require_admin_role` (admin-only routes) and `require_editor_role` (editor+ routes), on the `/admin` and `/users` administrative surfaces, template package catalog/apply and other role-gated routes. |
+| `PERMISSION_DENIED` | **Authorization policy.** A resource-level decision or business invariant refused the transition: dashboard read/write/delete access, package/guard refusal, the last-active-administrator invariant on role, active-state and deletion, and the retained internal layout referencing-set check. | `check_dashboard_access` and its route dependencies, `ManagedDashboardGuard`, `UserService`'s last-active-admin guard, and the internal layout guard (its generic HTTP routes are retired). |
 | `ACCESS_DENIED` | Retained in the `ErrorCode` enum for wire compatibility only. After the refusal-code normalization **no route emits it**; treat a sighting as legacy. | None. |
 
 The two live classes are deliberately not interchangeable. A role prerequisite is
@@ -136,18 +136,15 @@ mutable resource state. The same 403 can therefore mean "you are the wrong kind
 of user" or "you cannot act on this resource", and the stable code keeps those
 apart for the client.
 
-**Layout writes are the one documented exception.** As a *role prerequisite*,
-a layout `POST`/`PUT`/`DELETE` refusal belongs in the first row; register row
-`DP-12-C` nevertheless normalises it to `PERMISSION_DENIED`, and the maintainer
-ruled the register authoritative on 2026-12-08. The route therefore resolves
-`require_layout_admin_role`, a layout-scoped guard that answers
-`403 PERMISSION_DENIED` with the existing `"Admin access required"` detail. The
-normalisation is scoped to the layout surface: the shared `require_admin_role`
-is unchanged, and every other consumer (`/admin`, `/users`, dashboard create,
-package catalog) keeps `INSUFFICIENT_PERMISSIONS`. The split is the *route
-scope*, not the reason: the code says which handler refused, and the layout
-writes are the only role checks whose register ruling moved them into the policy
-code.
+**Layout writes were the one documented exception while those routes existed.** As
+a *role prerequisite*, a layout `POST`/`PUT`/`DELETE` refusal belonged in the
+first row; register row `DP-12-C` normalised it to `PERMISSION_DENIED`, and the
+maintainer ruled the register authoritative on 2026-12-08. The generic layout
+write routes are now retired and answer `404`; the shared `require_admin_role`
+is unchanged, and every other consumer (`/admin`, `/users`, package catalog)
+keeps `INSUFFICIENT_PERMISSIONS`. The split was the *route scope*, not the
+reason: the code said which handler refused, and only that retired surface was
+governed by the policy code.
 
 ## Auth Gate: 503 Without a Challenge vs 401 With One
 
@@ -186,10 +183,10 @@ error.
 | `NOT_FOUND` | 404 | Resource not found | Resource |
 | `DASHBOARD_NOT_FOUND` | 404 | Dashboard not found | Resource |
 | `USER_NOT_FOUND` | 404 | User not found | Resource |
-| `GRAPH_NOT_FOUND` | 404 | Graph not found | Resource |
-| `FILTER_NOT_FOUND` | 404 | Filter not found | Resource |
-| `LAYOUT_NOT_FOUND` | 404 | Layout not found | Resource |
-| `PROCESSING_CONFIG_NOT_FOUND` | 404 | Processing config not found | Resource |
+| `GRAPH_NOT_FOUND` | 404 | Graph not found (retained vocabulary; also emitted internally by managed query for a missing chart graph) | Resource |
+| `FILTER_NOT_FOUND` | 404 | Filter not found (retained vocabulary; generic filter routes retired) | Resource |
+| `LAYOUT_NOT_FOUND` | 404 | Layout not found (retained vocabulary; generic layout routes retired) | Resource |
+| `PROCESSING_CONFIG_NOT_FOUND` | 404 | Processing config not found (retained vocabulary; generic processing-config routes retired) | Resource |
 | `VALIDATION_ERROR` | 422 | Validation error | Validation |
 | `INVALID_EMAIL` | 422 | Invalid email | Validation |
 | `INVALID_PASSWORD` | 422 | Invalid password | Validation |
@@ -202,7 +199,7 @@ error.
 | `UPLOAD_STORAGE_UNAVAILABLE` | 503 | Upload storage is temporarily unavailable; retry after the finite `Retry-After` interval | File |
 | `UPLOAD_QUEUE_UNAVAILABLE` | 503 | Upload queue is at its admission depth; retry after the finite `Retry-After` interval | File |
 | `EMAIL_ALREADY_EXISTS` | 409 | Email already exists | Conflict |
-| `FILTER_ALREADY_BOUND` | 409 | Filter already bound | Conflict |
+| `FILTER_ALREADY_BOUND` | 409 | Retained vocabulary; generic filter-binding routes retired | Conflict |
 | `DUPLICATE_RESOURCE` | 409 | Duplicate resource | Conflict |
 | `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` | 409 | Dashboard data requires reupload | Conflict |
 | `DASHBOARD_PACKAGE_GENERATION_CONFLICT` | 409 | Dashboard generation changed | Conflict |
@@ -232,8 +229,8 @@ responses:
 | --- | --- | --- |
 | `DASHBOARD_PACKAGE_GENERATION_CONFLICT` | The caller supplied `expected_generation` and it no longer matches the current published generation (binding, data state, or both changed since the client cached it). | **Recoverable.** Refetch the whole dashboard under the new generation. |
 | `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` | The retained aggregated data is incompatible with the activated dashboard definition (e.g. `REUPLOAD_REQUIRED`, or the published contract fingerprint does not match the binding's data-contract fingerprint). | **Unrecoverable via refetch.** Requires a reupload of data for that dashboard. |
-| `DASHBOARD_PACKAGE_QUERY_REQUIRED` | The legacy `GET /api/v1/data/aggregated` read was asked for a package-bound dashboard. Its flat scalar body has no field for a managed chart result or its coverage. | **Not retryable as issued.** Use `details.use`: `POST /api/v1/dashboards/{dashboard_id}/package-query`. |
-| `DASHBOARD_FILTER_DIMENSION_UNAVAILABLE` | A filtered `GET /api/v1/data/aggregated` request selected a declared filter field the stored rows cannot address yet. `details.state` is `dimension_absent` (the stored generation does not carry the canonical key) or `generation_mixed` (the rows carry both the pre-cutover bound-name key and the canonical key). | **Not retryable as issued.** Re-run processing for the dashboard, then retry; the unfiltered read stays available. `details` names `dashboard_id`, `field`, `declared_type`, `state` and `remedy`, never a row count or a configured limit. |
+| `DASHBOARD_PACKAGE_QUERY_REQUIRED` | 409 | Retained internal vocabulary for the guarded legacy aggregate service asked for a package-bound dashboard; the legacy `GET /api/v1/data/aggregated` route is retired and answers `404`. | **Not retryable as issued.** Use `POST /api/v1/dashboards/{dashboard_id}/package-query`. |
+| `DASHBOARD_FILTER_DIMENSION_UNAVAILABLE` | 409 | Retained internal vocabulary for a filtered legacy aggregate read whose declared filter field the stored rows cannot address yet (route retired). `details.state` is `dimension_absent` (the stored generation does not carry the canonical key) or `generation_mixed` (the rows carry both the pre-cutover bound-name key and the canonical key). | **Not retryable as issued.** Re-run processing for the dashboard, then retry; the managed query is the live read path. `details` names `dashboard_id`, `field`, `declared_type`, `state` and `remedy`, never a row count or a configured limit. |
 
 A stale client simply refetches under the new generation; genuine data-state drift
 requires reupload. See the [Managed Dashboard Query endpoint](../02-dashboards/dashboards-managed-query-api.md#33-calculate-managed-dashboard-charts-and-contextual-options)
@@ -246,8 +243,8 @@ statuses, because the disposition differs:
 
 | Code | Status | Meaning | Client action |
 | --- | --- | --- | --- |
-| `DASHBOARD_CHART_LIMIT_EXCEEDED` | 409 | Creating a chart (either create route or a package apply) would leave the dashboard above the `DATA__MAX_GRAPHS_PER_DASHBOARD` ceiling of stored **graph rows**. The ceiling counts rows, not charts, because several charts may share one stored graph. | **Client error.** Remove the chart(s) that use an excess graph row, or raise the deployment ceiling. |
-| `DASHBOARD_CHART_LIMIT_DRIFT` | 500 | The all-graphs aggregate read found a dashboard already above the stored-graph-row ceiling (externally drifted data). | **Server state.** Read one chart with `?graph_id=`, or remove charts through graph management, then retry. `details.observed_at_least` is `ceiling + 1`, not a true count. |
+| `DASHBOARD_CHART_LIMIT_EXCEEDED` | 409 | A package apply would leave the dashboard above the `DATA__MAX_GRAPHS_PER_DASHBOARD` ceiling of stored **graph rows**. The ceiling counts rows, not charts, because several charts may share one stored graph. | **Server/client refusal.** A trusted template whose result exceeds the ceiling is refused; raise the deployment ceiling only through a measured decision. |
+| `DASHBOARD_CHART_LIMIT_DRIFT` | 500 | Retained vocabulary for the retired all-graphs aggregate read finding a dashboard already above the stored-graph-row ceiling (externally drifted data). | **Retained vocabulary; legacy read retired.** `details.observed_at_least` is `ceiling + 1`, not a true count. |
 
 ## Security Considerations
 

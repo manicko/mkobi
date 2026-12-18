@@ -97,9 +97,7 @@ tests/
 ├── test_dashboard_scope_access_sweep.py # Meta-test: dashboard scope access sweep
 ├── test_dashboards_access_api.py        # Dashboard access API
 ├── test_dashboards_api.py               # Dashboard API endpoints
-├── test_dashboards_filters_api.py       # Dashboard filter API
 ├── test_data_csv_loader.py              # CSVLoader tests
-├── test_data_endpoint.py                # Aggregated-data endpoint
 ├── test_data_service.py                 # DataService unit tests
 ├── test_data_transformations.py         # Polars transformations
 ├── test_data_validator.py               # Upload data validation
@@ -108,23 +106,19 @@ tests/
 ├── test_dependency_scan.py              # Trivy dependency-scan wrapper contract
 ├── test_deps.py                         # FastAPI dependency wiring
 ├── test_dev_seeders.py                  # Development seeders
-├── test_e2e_upload.py                   # End-to-end upload workflow
 ├── test_enum_db_consistency.py          # Enum/DB consistency
 ├── test_error_code_vocabulary_guards.py # Meta-test: ErrorCode vocabulary guards
 ├── test_error_response_format.py        # RFC 9457 error format
 ├── test_file_cleanup.py                 # Stale temp-file sweep
-├── test_filter_payload_bounds.py        # Filter payload bounds
 ├── test_filter_persistence.py           # Filter persistence
 ├── test_filter_values_consistency.py    # Filter-value consistency
 ├── test_force_password_change_backend.py
 ├── test_force_password_change_enforcement.py
 ├── test_graph_name_boundary.py          # Graph-name boundary validation
 ├── test_graph_service.py                # GraphService unit tests
-├── test_graphs.py                       # Graph API tests
 ├── test_harness_smoke.py                # Infrastructure smoke for the covered entry point
 ├── test_health.py                       # Health endpoint
 ├── test_layout_service.py               # LayoutService unit tests
-├── test_layouts.py                      # Layout API tests
 ├── test_makefile_cleanup_isolation.py   # Makefile env-independent cleanup (host contract)
 ├── test_makefile_dev_env_guard.py       # Makefile dev-env guard (host contract)
 ├── test_makefile_test_shadow.py         # Makefile test-shadow plan (host contract)
@@ -167,13 +161,9 @@ tests/
 ├── test_static_bundle.py                # Static bundle serving
 ├── test_storage_manager.py              # File storage tests
 ├── test_storage_set_based_write.py      # Set-based storage write
-├── test_streaming_size_limit.py         # Streaming upload size limit
 ├── test_task_queue.py                   # Task-queue tests
 ├── test_time_utils.py                   # Time utilities
 ├── test_token_revocation.py             # Token revocation
-├── test_upload_api.py                   # Upload API endpoints
-├── test_upload_capacity.py              # Upload storage-capacity admission
-├── test_upload_error_classification.py  # Upload error classification
 ├── test_user_service.py                 # UserService unit tests
 ├── test_user_token_revocation_marker.py # User token-revocation marker
 ├── test_users_api.py                    # User management API
@@ -538,17 +528,16 @@ Two instruments carry these criteria:
   freeing space restores uploads without manual repair. The volume itself is
   documented under
   [Docker Guide · Constrained-volume acceptance](../11-guides/docker.md#constrained-volume-acceptance-staging).
-- `tests/test_live_joint_upload_acceptance.py` runs the live joint scenarios on
-  both upload routes through the edge, in **two configurations** selected by
-  scenario name:
+- `tests/test_live_joint_upload_acceptance.py` runs the live joint scenarios
+  through the edge, in **two configurations** selected by scenario name:
   - `.\Makefile.ps1 test-acceptance --scenario joint-ingestion` (or the module
-    path) runs against host-backed staging on the base reserve. It proves an
-    upload below and above the multipart rollover on both the legacy and managed
-    routes, the real worker lifecycle with its expected persisted results,
+    path) runs against host-backed staging on the base reserve. It proves a
+    managed member upload below and above the multipart rollover, the real
+    worker lifecycle with its expected persisted results,
     parser-slot saturation with `peak_in_use == slots`, the
     `503 UPLOAD_STORAGE_UNAVAILABLE` + `Retry-After` refusal of excess
     admission, and slot and temporary-resource release after success and after a
-    cancelled request.
+    cancelled request. The legacy upload route is retired.
   - `.\Makefile.ps1 test-acceptance --scenario joint-ingestion-constrained` runs
     on the bounded staging volume from task 458. It proves the known-size and
     streamed refusals as separate paths, the absence of rows, members and
@@ -710,20 +699,16 @@ What the lane can and cannot carry is a property of the module, not of the lane:
 
 - A module that patches configuration in process is not live-service evidence
   merely because it ran against production-shaped services.
-  `tests/test_container_legacy_upload_residence.py` replaces
-  `mkobi.config.get_config` with a settings copy whose `upload.temp_dir` points
-  at a per-test directory, and it never travels through nginx or TLS.
-- A module that mocks the probe under test is not live evidence either.
   `tests/test_staging_capacity.py` replaces `shutil.disk_usage` with a fixed
   value, so it proves the guard's arithmetic against a constrained filesystem it
-  does not actually have.
+  does not actually have; it never travels through nginx or TLS.
 - A module that talks to the running services through their real addresses, and
   reaches the edge by service name or by the assigned loopback port, is the shape
   the lane adds. `--scenario edge-tls` is that shape in its smallest form: an
   HTTPS request through the real ingress and a plain-HTTP redirect check.
 
-The lane now runs the joint upload scenarios: both routes below and above the
-multipart rollover, parser-slot saturation, the known-size and streamed
+The lane now runs the joint upload scenarios: the managed member route below and
+above the multipart rollover, parser-slot saturation, the known-size and streamed
 rejections on the bounded volume, and release and recovery. It runs them as
 `tests/test_live_joint_upload_acceptance.py`, in the `joint-ingestion` and
 `joint-ingestion-constrained` scenarios registered for it; which configuration
@@ -2285,8 +2270,9 @@ own publication. Credentials stay in the environment (the handoff names the
 budget probe and stages no browsable origin of its own. A browser target is staged
 separately by `theiss_v2_browser_stage_driver`, which renders one disposable Compose
 project, copies the candidate bundle into it, seeds and publishes the three
-dashboards in-process against the staged data, supports the retained, unmanaged and
-frozen-V1 dashboards, and **retains** the target for a recorded lifetime until a
+dashboards in-process against the staged data, supports the retained and
+frozen-V1 dashboards plus a binding-less route (which exercises the fail-closed
+`DASHBOARD_UNBOUND_MESSAGE` state), and **retains** the target for a recorded lifetime until a
 reader writes the consumption sidecar. Recipe 14 of the
 [agent verification playbook](../99-reference/agent-verification-playbook.md#recipe-14--staged-browser-acceptance-target-populated-v2-retained-v1-unmanaged)
 carries the commands, the five routes, the lifetime and the teardown. Like the DV2

@@ -64,32 +64,31 @@ PostgreSQL
 
 **Dependency direction:** API → Service → Repository
 
-**Accepted debt — the API layer names repository classes.** Four route modules
-now import `mkobi.db.repositories.*` at module level: `api/routes/admin.py`,
-`api/routes/dashboards_filters.py` (two classes), `api/routes/dashboards_graphs.py`
-and `api/routes/data.py`. `api/deps.py` carries the same classes under its existing
-`TYPE_CHECKING` block. **No new runtime coupling was created.** Each of those routes
-already received a concrete repository from its `Depends` provider and already
-called methods on it; the provider's return type was `Any`, so the edge existed and
-was merely invisible to the type checker. What the change altered is
-**compile-time visibility, not runtime coupling**. The route-module imports are
-runtime rather than `TYPE_CHECKING`-only because FastAPI evaluates every `Depends`
-parameter annotation at function-definition time and those four modules do not
-declare `from __future__ import annotations`; a guarded import would raise
-`NameError` at application startup, which the type checker reports nothing about.
-`api/deps.py` does declare the future import and keeps its imports guarded. The
-interface-only alternative was unavailable for one provider:
-`DashboardFilterRepository` is a plain class with no interface in
-`interfaces/repository_interfaces.py`, so typing it against an interface would have
-meant authoring a new ABC. Clearing this debt therefore means introducing those
-interfaces or relocating the factories — restructuring decisions this section
-records rather than makes.
+**Accepted debt — the API layer names repository classes.** The remaining route
+modules `api/routes/admin.py` and `api/routes/auth.py` import
+`mkobi.db.repositories.*` for request-bound transaction dependencies, and
+`api/deps.py` carries overlapping classes under its existing `TYPE_CHECKING`
+block. The route modules removed with the Generic dashboard paths
+(`dashboards_filters.py`, `dashboards_graphs.py`, `data.py`) are no longer
+present, so their repository imports are gone. **No new runtime coupling was
+created.** Each remaining route already received a concrete repository from its
+`Depends` provider and already called methods on it; the provider's return type
+was `Any`, so the edge existed and was merely invisible to the type checker.
+What the change altered is **compile-time visibility, not runtime coupling**.
+The route-module imports are runtime rather than `TYPE_CHECKING`-only because
+FastAPI evaluates every `Depends` parameter annotation at function-definition
+time and those modules do not declare `from __future__ import annotations`; a
+guarded import would raise `NameError` at application startup, which the type
+checker reports nothing about. `api/deps.py` does declare the future import
+and keeps its imports guarded. Clearing this debt therefore means introducing
+repository interfaces or relocating the factories — restructuring decisions
+this section records rather than makes.
 
 ### Service Layer (`src/mkobi/services/`)
 
 - Contains all business logic
 - Orchestrates data access through repositories
-- Handles data processing pipeline (upload → parse → transform → aggregate → save)
+- Handles the managed processing pipeline (ingestion batch → parse → transform → aggregate → save)
 - Manages authentication, authorization, and rate limiting
 - Coordinates background task processing
 
@@ -110,7 +109,7 @@ records rather than makes.
 #### Single-pass transformation and derived completeness (PERF-R1, PERF-R2)
 
 Two rules bind the processing pipeline for **every dashboard template, existing and future**:
-the managed Theiss package, an ordinary dashboard, and the generic path alike. They are stated
+the managed Theiss package and any future packaged template alike. They are stated
 normatively here and argued in the register; this subsection states what a template must do, not
 why the alternative was rejected.
 
@@ -200,10 +199,11 @@ a template — with one processor per version over identical declarative resourc
 the same generic managed pipeline. The D1 violation therefore belonged to that generic pipeline,
 not to a template: it re-executed each member's canonical plan once per stored graph, and a claim
 of the form "theiss re-runs the transform" names the site imprecisely. D2 is a property of the
-managed read path; the legacy generic upload path is already D1-compliant — one materialised
-frame, one transformation pipeline applied to it, one group-by per graph — and has no census
-concept at all, so D2 does not apply to it. Its own redundancy is different: it holds every
+managed read path; the retired legacy generic upload path was D1-compliant — one materialised
+frame, one transformation pipeline applied to it, one group-by per graph — and had no census
+concept at all, so D2 did not apply to it. Its own redundancy is different: it held every
 aggregate record in memory before one set-based write, bounded by the legacy row caps. The
+generic upload route is retired and not an HTTP/UI surface. The
 delivered changes bind every template, because they sit in the shared pipeline and the shared read
 path, and a new template is bound by the rule from its first upload
 ([Create Dashboard → Plan the processing path](../11-guides/create-dashboard.md#plan-the-processing-path)).
@@ -512,11 +512,12 @@ available before that lands.
 ### Load profile
 
 `.ai/tools/load_profile.py` is the reproducible, sanitized workload behind the
-latency and capacity numbers. It drives layout metadata, legacy upload status,
-aggregate reads, a bounded single-worker upload burst and managed staging
-capability reads against an explicit `--base-url`, using synthetic identifiers
-and a synthetic CSV. A bearer token is read from `MKOBI_PROFILE_TOKEN` and never
-printed.
+latency and capacity numbers. It drives the current managed capability read and
+ingestion timings against an explicit `--base-url`, using synthetic identifiers
+and a synthetic CSV; it also retains probes of the retired layout-metadata,
+legacy upload-status, aggregate-read and legacy upload route templates, which now
+record their refusal statuses. A bearer token is read from `MKOBI_PROFILE_TOKEN`
+and never printed.
 
 ```powershell
 $env:MKOBI_PROFILE_TOKEN = '<editor-bearer-token>'

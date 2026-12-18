@@ -152,19 +152,7 @@ export const registerSchema = z.object({
 
 export type RegisterFormData = z.infer<typeof registerSchema>
 
-// Dashboard creation schema
-export const createDashboardSchema = z.object({
-  name: dashboardNameSchema,
-  description: boundedCodePoints(
-    DASHBOARD_DESCRIPTION_MAX_LENGTH,
-    `Description must be at most ${DASHBOARD_DESCRIPTION_MAX_LENGTH} characters`,
-  ).optional(),
-  layout: z.enum(['single-column', 'two-columns', 'grid']).optional(),
-})
-
-export type CreateDashboardFormData = z.infer<typeof createDashboardSchema>
-
-// Dashboard update schema (the strict request projection)
+// Dashboard metadata update schema (the strict request projection)
 export const updateDashboardSchema = z.object({
   name: dashboardNameSchema.optional(),
   description: boundedCodePoints(

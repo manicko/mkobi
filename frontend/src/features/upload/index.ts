@@ -8,10 +8,7 @@
  *
  * This module is the only static entry the dashboard feature may import from:
  * `shared/__tests__/layering.test.ts` rejects any dashboards → upload import
- * that bypasses it, and rejects every upload → dashboards import. The standalone
- * legacy `UploadModal` is intentionally not re-exported here — it is loaded via
- * a lazy dynamic import so its chunk stays narrow and never pulls the managed
- * dialog in; the layering test sanctions exactly that one lazy boundary.
+ * that bypasses it, and rejects every upload → dashboards import.
  */
 
 export {

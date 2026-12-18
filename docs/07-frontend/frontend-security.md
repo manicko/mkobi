@@ -181,11 +181,10 @@ app.add_middleware(
 
 ### Client-Side Validation
 
-The `FileDropzone` component performs client-side validation:
-
-1. **MIME type filtering:** `react-dropzone` is configured with `accept: { 'text/csv': ['.csv'], 'application/gzip': ['.gz'], 'application/x-gzip': ['.gz'] }`.
-2. **Extension validation:** Additional check ensures filenames end with `.csv` or `.csv.gz`.
-3. **User feedback:** Rejected files trigger toast error messages.
+The managed dialog uses `BatchFileDropzone`, which performs convenience checks for
+`.csv` and `.csv.gz` and the accepted MIME types (`text/csv`, `application/gzip`,
+`application/x-gzip`). The legacy unmanaged `UploadModal` and `uploadApi` client
+were deleted.
 
 ### Server-Side Enforcement
 
@@ -195,17 +194,21 @@ The backend enforces:
 
 | Constraint | Description |
 | --- | --- |
-| MIME type validation | Only `text/csv`, `application/gzip`, `application/x-gzip` accepted |
-| File size limit | Maximum file size enforced on the backend |
-| Rate limiting | Upload endpoints are rate-limited (Redis-based) |
-| Temporary file cleanup | Files deleted from temporary storage after processing |
-| File extension check | Server validates `.csv` and `.csv.gz` extensions |
+| MIME type validation | Content sniffing admits only `text/csv`, `application/gzip`, `application/x-gzip` |
+| File size limit | Maximum file size enforced on the backend, including the decompressed `.csv.gz` stream |
+| Rate limiting and storage reserves | Managed ingestion intake enforces the per-user limit, staging reserve and aggregate budget |
+| Temporary file cleanup | Input files removed from temporary storage on every terminal state |
+| Scope check | Every managed ingestion-batch operation is dashboard-scoped and write-authorized |
 
-### Upload Endpoint Security
+### Managed Ingestion Endpoint Security
 
-- **Authentication:** Requires valid JWT token (editor+ role).
-- **Rate limiting:** Applied to all `/api/v1/upload/*` endpoints.
-- **Task ownership validation:** The `POST /api/v1/upload/:dashboard_id/process` endpoint validates that the task belongs to the specified dashboard, preventing cross-dashboard task triggering.
+- **Authentication and authorization:** Every `/api/v1/dashboards/{dashboard_id}/ingestion-batches…`
+  operation and `DELETE /api/v1/dashboards/{dashboard_id}/data` requires a valid
+  credential and write access to the target managed dashboard.
+- **Removed legacy routes:** `POST /api/v1/upload/:dashboard_id`,
+  `GET /api/v1/upload/status/:task_id` and `/api/v1/admin/logs/*` are retired and
+  answer `404`; the former `/api/v1/upload/:dashboard_id/process` operation does
+  not exist.
 
 ---
 
@@ -236,7 +239,7 @@ Two components enforce access control at the route level:
 ### UI-Level Enforcement
 
 Individual UI elements are conditionally rendered based on role:
-- Upload button: visible only for `admin` and `editor`.
+- Managed dashboard upload action: visible only for callers with write access (`admin` or `editor` roles/permissions as resolved by the dashboard host).
 - Delete Account button: visible only for non-admin users.
 - Admin link in Header: visible only for `admin`.
 - Header shows navigation buttons (Dashboards, Admin, Profile) with user email and an AccountCircle menu for logout. Logout is handled via the Header user menu, not on a separate page.
@@ -256,12 +259,12 @@ The redirect is a convenience. The flag is enforced server-side: every protected
 
 ## Notification Ownership
 
-Each operation has exactly one notification owner. The response interceptor toasts any failed request that did not ask it not to, so a surface that renders its own message opts out per request with `skipErrorToast` — sign-in, registration, identity reads, password change, account deletion, admin commands, the log read, and the dashboard list and detail reads. Background reads that render no local error (the admin lists, the filter-value read) keep the interceptor notification.
+Each operation has exactly one notification owner. The response interceptor toasts any failed request that did not ask it not to, so a surface that renders its own message opts out per request with `skipErrorToast` - sign-in, registration, identity reads, password change, account deletion, admin commands, and the dashboard list and detail reads. Background reads that render no local error keep the interceptor notification.
 
 For credentials this has two security-relevant consequences:
 
 - A transient identity failure is a local recovery state, not a toast. `ProtectedRoute` offers a retry instead of redirecting a visitor whose session cannot be verified, and it never treats that state as signed out.
-- A retained result is never displayed over authoritative data loss. The stale marker used by the dashboard list, log viewer and profile page appears only for a retryable failure; an authentication rejection, a withdrawn permission or a missing resource hides the protected data instead of leaving it on screen. A `401` without a recognised problem code is authoritative for retention as well, because one predicate (`shared/api/authoritativeFailure.ts`) answers both this question and the credential classification above.
+- A retained result is never displayed over authoritative data loss. The stale marker used by the dashboard list and profile page appears only for a retryable failure; an authentication rejection, a withdrawn permission or a missing resource hides the protected data instead of leaving it on screen. A `401` without a recognised problem code is authoritative for retention as well, because one predicate (`shared/api/authoritativeFailure.ts`) answers both this question and the credential classification above.
 
 ---
 
@@ -303,9 +306,9 @@ Frontend dependencies are managed via `package.json` and should be audited regul
 ## Cross-References
 
 - [Auth Flow](auth-flow.md) — JWT storage, login/registration flows, role-based access
-- [Upload UI](upload-ui.md) — File upload validation and security
-- [Authentication API](../01-auth/auth-api.md) — Backend auth endpoint security
-- [Processing API](../03-processing/processing-api.md) — Upload endpoint security constraints
+- [Upload UI](upload-ui.md) - Managed upload dialog and validation
+- [Authentication API](../01-auth/auth-api.md) - Backend auth endpoint security
+- [Processing API](../03-processing/processing-api.md) - Managed ingestion contract and processing modes
 - [Frontend Architecture](architecture.md) — HTTP client and interceptor configuration
 - [Security Overview](../08-security/security-overview.md) — Backend security constraints: rate limiting, CORS, credential enforcement
 - [Access Control](../08-security/access-control.md) — Dashboard-level permission model

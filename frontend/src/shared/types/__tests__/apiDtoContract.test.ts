@@ -11,13 +11,11 @@ import type {
   DashboardEffectiveFilterDefinition,
   DashboardEffectiveFilters,
   DashboardEffectiveFilterOption,
-  ProcessingStatusResponse,
   Token,
-  UploadResponse,
   UserProfile,
 } from '../api.types'
 import type { BatchMemberStatus } from '../ingestionBatch.types'
-import { ProcessingStatus, UserRole } from '../enums'
+import { UserRole } from '../enums'
 
 // ---------------------------------------------------------------------------
 // FE-007 generated-wire contract parity.
@@ -65,8 +63,6 @@ describe('generated wire DTO derivation', () => {
     expectTypeOf<UserProfile>().toEqualTypeOf<components['schemas']['UserRead']>()
     expectTypeOf<Token>().toEqualTypeOf<components['schemas']['Token']>()
     expectTypeOf<AuthResponse>().toEqualTypeOf<components['schemas']['TokenWithUser']>()
-    expectTypeOf<UploadResponse>().toEqualTypeOf<components['schemas']['UploadResponse']>()
-    expectTypeOf<ProcessingStatusResponse>().toEqualTypeOf<components['schemas']['ProcessingStatusResponse']>()
   })
 
   it('derives the effective-filter projection and its nested parts, never a hand mirror', () => {
@@ -93,20 +89,6 @@ describe('generated wire DTO derivation', () => {
     // Optional on the wire: no fixture may require them back.
     expect(user.required).not.toContain('updated_at')
     expect(user.required).not.toContain('force_password_change')
-
-    const status = document.components.schemas.ProcessingStatusResponse
-    expect([...(status.required ?? [])].sort()).toEqual(
-      ['dashboard_id', 'filename', 'status', 'task_id'],
-    )
-    for (const optional of ['progress', 'started_at', 'finished_at', 'message', 'error_code', 'detail']) {
-      expect(status.properties?.[optional]).toBeDefined()
-      expect(status.required).not.toContain(optional)
-    }
-
-    const upload = document.components.schemas.UploadResponse
-    expect([...(upload.required ?? [])].sort()).toEqual(
-      ['dashboard_id', 'filename', 'message', 'status', 'task_id', 'uploaded_at'],
-    )
   })
 
   it('pins the effective-filter projection the dashboard detail read publishes', () => {
@@ -150,13 +132,10 @@ describe('generated wire DTO derivation', () => {
     expect(detail.required).not.toContain('effective_filters')
   })
 
-  it('keeps the finite status and role vocabularies equal to the generated enums', () => {
-    expectTypeOf<ProcessingStatus>().toEqualTypeOf<components['schemas']['ProcessingStatus']>()
+  it('keeps the finite role vocabulary equal to the generated enum', () => {
     expectTypeOf<UserRole>().toEqualTypeOf<components['schemas']['UserRole']>()
 
     const document = readOpenApiDocument()
-    expect([...(document.components.schemas.ProcessingStatus.enum ?? [])].sort())
-      .toEqual(Object.values(ProcessingStatus).slice().sort())
     expect([...(document.components.schemas.UserRole.enum ?? [])].sort())
       .toEqual(Object.values(UserRole).slice().sort())
   })

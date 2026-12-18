@@ -138,126 +138,51 @@ The application consists of **7 UI pages** (plus a 404 fallback). Authenticated 
 **Component:** `features/dashboards/ui/DashboardView.tsx`
 **Access:** Authenticated users
 
+The host loads the dashboard detail and routes a row with a trusted template
+binding (`config.package_binding`) to `ManagedDashboardView`. A stored row
+without a trusted template binding **fails closed** with the configuration error
+`DASHBOARD_UNBOUND_MESSAGE` ("This dashboard is not configured with a trusted
+template."). There is no `UnmanagedDashboardView`, legacy chart renderer or
+generic filter/upload client.
+
 ### UI Elements
 
 | Element | Type | Description |
 | --- | --- | --- |
-| Dashboard title | `Typography` | Dashboard name header |
-| Filters panel | `DashboardFilters` | Dynamic filters (Select / Multiselect / Date) based on dashboard config. An edit stages a local draft — **Apply** commits it, **Discard** returns the draft to the applied selection — and a declared type with no evaluable control renders a **non-blocking warning inside the panel** and sends no value |
-| Charts grid | Chart components | Plotly.js charts (Bar, Line, Pie, Table) arranged in a grid |
-| Upload button | `Button` | Visible only for `admin` and `editor` roles; opens `UploadModal` dialog |
-| Upload modal | `UploadModal` | Dialog with mode toggle, file dropzone, upload queue, processing status polling |
+| Dashboard title | `Typography` | Dashboard name header from the detail response |
+| Managed view | `ManagedDashboardView` | Packaged controls, chart cards, exports and data actions; owns every managed query/filter/export hook |
+| Filters panel | Managed filters | Controls declared by the trusted template; edits stage in a draft and **Apply** commits the selection, **Discard** returns to the applied selection — see [Managed filters](#managed-filters-draft-apply-and-restore) |
+| Upload data | `ManagedDashboardActions` → `ManagedBatchUploadModal` | Opens the managed ingestion-batch dialog (no legacy upload modal) |
+| Reset data | `ManagedDashboardActions` → `ClearDashboardDataDialog` | One confirmed `DELETE …/data` |
+| Configuration error | `Alert` | Shown for a binding-less row instead of rendering any legacy view |
 
 ### API Endpoints
 
-| Action | Method | Endpoint | Query Params |
-| --- | --- | --- | --- |
-| Get dashboard | `GET` | `/api/v1/dashboards/:id` | — |
-| Get aggregated data | `GET` | `/api/v1/data/aggregated` | `dashboard_id`, `filters` (optional) — the client **omits** `graph_id` and issues one dashboard-wide request |
-| Get filter values | `GET` | `/api/v1/dashboards/:id/filter-values` | `filter_name` |
-| Upload file | `POST` | `/api/v1/upload/:dashboard_id` | Query: `mode=overwrite\|append`; Body: `multipart/form-data` |
-| Check status | `GET` | `/api/v1/upload/status/:task_id` | Polled after upload |
+| Action | Method | Endpoint |
+| --- | --- | --- |
+| Get dashboard detail | `GET` | `/api/v1/dashboards/:id` |
+| Managed chart/option query | `POST` | `/api/v1/dashboards/:id/package-query` |
+| Read upload capabilities | `GET` | `/api/v1/dashboards/:id/ingestion-batches/capabilities` |
+| Create/upload/finalize/load/cancel batch | `POST`/`PUT` | `/api/v1/dashboards/:id/ingestion-batches…` |
+| Clear data | `DELETE` | `/api/v1/dashboards/:id/data` |
+
+The legacy `GET /api/v1/data/aggregated`, `GET /api/v1/dashboards/:id/filter-values`,
+`POST /api/v1/upload/:dashboard_id` and `GET /api/v1/upload/status/:task_id` routes
+were retired and are not called by any frontend client.
 
 ### Flow
 
-1. Page loads with dashboard ID from URL params.
-2. Filters panel renders based on dashboard configuration.
-3. Charts are fetched and rendered using Plotly.js React.
-4. In the unmanaged view, an edit is staged in the panel's local draft: **Apply**
-   sends the whole draft as one filtered request (filtered on the backend) and
-   **Discard** returns the draft to the applied selection. A `multiselect` sends a
-   **`list[str]`**, which the server matches as a membership union. Managed package
-   dashboards stage edits behind Apply as well — see
-   [Managed filters](#managed-filters-draft-apply-and-restore).
-5. Clicking "Upload Data" opens the `UploadModal` dialog (no page navigation).
-6. After successful upload and processing, dashboard data refreshes automatically: the aggregated data **and** the cached filter-option lists are invalidated together, so the options never describe the previous file.
+1. `GET /api/v1/dashboards/:id` loads the dashboard metadata and package binding.
+2. A binding routes to `ManagedDashboardView`; a binding-less row renders
+   `DASHBOARD_UNBOUND_MESSAGE` and issues no data request.
+3. The managed view requests charts and contextual options through
+   `POST /api/v1/dashboards/:id/package-query`; all filter staging, Apply,
+   restore, chart states and export behaviour are described below.
+4. Upload opens `ManagedBatchUploadModal` over the managed ingestion-batch
+   routes; after a data write, the host fences the dashboards cache so charts and
+   filter options never describe the previous data.
 
-### Render states
-
-The unmanaged view does not have one "no data" state. It has **four**, defined in
-`chartStates.ts` and classified over the served response, plus a fifth for a failed
-refetch. The distinction that matters: **a present `0` is never the absent state.**
-
-| # | State | Predicate | What the user sees |
-| - | ----- | --------- | ------------------ |
-| 1 | `NO_CHARTS` | the served graph list is empty (or there is no response) | An info alert: *"This dashboard has no charts to display."* |
-| 2 | `NO_ROWS` | the graph served no rows | The chart frame with *"No data available for this chart"*. The graph itself still appears — it is **not** omitted from the response |
-| 3 | `MEASURE_ABSENT` | rows exist, but **none of the resolved measure columns is present on them** | Every affected series drawn as a **gap** — explicit `null` points — with the empty-state text **suppressed**, plus a per-chart caption naming the column, and one dashboard-scope warning. A `0` is a value, so this state is not reached by zero-valued rows |
-| 4 | `RENDERED` | rows exist and at least one resolved measure column carries a value on them | The chart |
-| 5 | Stale retained data | a **background refetch of an already-succeeded query failed** | The **last good data stays visible**, with an out-of-date warning naming the time of the last successful update, instead of being replaced by an error page |
-
-**The measure resolution is one rule, shared with the trace builder.** Every resolved
-measure is its own series (`chartStates.ts::resolveMeasureColumns`): the configured keys
-that occur in the response's served `metrics` first, then every remaining served key; a
-legacy payload without served metadata falls back to the configured metrics observed on
-the rows, then `config.y`, then the literal `y`. A measure absent from the rows affects
-only its own series — the graph is `MEASURE_ABSENT` only when *no* resolved measure is
-present. Because the predicate and the traces call the same resolver, a chart can never
-claim one column and draw another. The axis resolves against the served `dimensions`
-(`config.x` if served, else the first served dimension); an unresolvable **colour**
-column produces **no grouping** rather than a guessed dimension.
-
-**How many dashboards were quietly drawing flat zeros before this was fixed is
-UNKNOWN.** Counting them needs a query over stored graph configs and aggregate rows that
-nobody is authorised to run, so the magnitude is deliberately not estimated here —
-including as zero. The state is defined by the served response, not by the historical
-data: any graph whose resolved measures are absent from every served row is drawn as a
-gap now, whether or not it was ever wrong before.
-
-State 5's condition is deliberately narrow: it requires an `error`, a non-empty served
-graph list, and a prior successful update. A first-load failure is state 1's cousin — a
-plain error alert — not a stale-data view.
-
-**Current behaviour (task 376); compliance is unverified.** The unmanaged view
-stages an edit in the filter panel's local draft instead of committing it:
-**Apply** is the one commit, **Discard** drops the draft back to the applied
-selection, and **Reset** clears the draft only, so a keystroke or a drag issues no
-`/data/aggregated` request and renders no figure. A commit that changes nothing
-sends no request and writes no storage record, and applying an empty selection is
-the explicit cleared state the next load restores
-(`filterStaging.ts::sameFilterState` is the one staged/unchanged rule the panel
-and the host share). The draft/applied boundary of the platform-wide
-[dashboard interaction standard](architecture.md#dashboard-interaction-standard-normative)
-(`DIA-1`–`DIA-3`) is therefore current behaviour on this surface. The legacy read
-still has no per-control option validity authority — vocabularies come from a
-per-field read keyed only by `filter_name`, and nothing gates Apply on an affected
-selection — so the `DIA-2`/`DIA-3` evidence rule stays a known gap here (audit
-residuals `R1`/`R2`), and no rule on this surface is claimed compliant until task
-382 reports.
-
-Current behaviour (task 369): a managed V2 dashboard does not use these states
-for filter staging — its chart surface is built from the applied selection, so a
-draft edit produces no chart request and no plot render, and Apply follows
-per-control option evidence over the backend-declared invalidation set. The
-workflow is in
-[Managed filters](#managed-filters-draft-apply-and-restore); the rules are
-normative in
-[Dashboard interaction standard](architecture.md#dashboard-interaction-standard-normative).
-
-### Bounded response presentation
-
-The aggregate response is bounded server-side (per-graph and per-dashboard row
-caps; see [Dashboards API](../02-dashboards/dashboards-api.md)). The client
-presents this without inventing its own signal: when a graph's
-`rows_truncated` field is `true`, the chart renders a status line reading
-**"Showing N of M"**, where both numbers come from the server —
-`N` is the server's `returned_rows` (the number of rows the server actually
-placed in `data`) and `M` is the server's `total_rows`. The client never derives
-either number from its own array length (`DP-13-C`): a client that later
-transforms `data` would otherwise show a count that stops describing what the
-server sent. A graph that is not truncated renders **no** status line.
-
-The dashboard-wide fetch is unchanged: the view issues one request for the
-whole dashboard (`graph_id` absent) and each chart reads its own graph's
-server-supplied counts out of that single bounded response. There is no
-per-graph fan-out (`DP-13-A`).
-
-The column names the states resolve against are the response's served `metrics`
-and `dimensions` — the **post-alias** keys actually present on the rows, read off
-the stored aggregate. They are not `config.metrics` / `config.x`, which are the
-operator's **pre-alias** input, and the client applies no `_{metric_agg}` suffix
-rule to them. See
-[Processing API → Served measure and dimension names](../03-processing/processing-api.md#served-measure-and-dimension-names).
+---
 
 ### Managed (packaged) dashboards
 
@@ -465,9 +390,9 @@ and the cap bounds grouped output rows, not distinct chart series.
 `true_row_count` is the exact grouped-row count from the typed payload, rendered
 by the same formatter and never a client literal. The sentence appears only when
 a real technical limit is exceeded — never for a missing source value, incomplete
-coverage or an ordinary NULL. The ordinary (unmanaged) branch keeps its own, row-level truncation
-statement under `DP-11-B` (see
-[Bounded response presentation](#bounded-response-presentation) above). See
+coverage or an ordinary NULL. The ordinary (unmanaged) row-level truncation presentation was retired with the
+legacy aggregate-read surface; every product dashboard uses the managed query
+contract above. See
 [Managed Dashboard Query API → Per-chart metric coverage](../02-dashboards/dashboards-managed-query-api.md#33-calculate-managed-dashboard-charts-and-contextual-options).
 
 ---
@@ -557,14 +482,13 @@ Force mode is triggered automatically when the sign-in response or the shared id
 
 ### UI Elements
 
-The admin panel uses a tabbed interface with 4 sections. Tab state (pagination, sorting) is preserved when switching between tabs by keeping all tab content mounted but hidden (`display: none/block` pattern).
+The admin panel uses a tabbed interface with 3 sections. Tab state (pagination, sorting) is preserved when switching between tabs by keeping all tab content mounted but hidden (`display: none/block` pattern).
 
 | Tab | Component | Description |
 | --- | --- | --- |
 | User Management | `UserManagement` | DataGrid with inline role editing (singleSelect dropdown), row highlight during save, ConfirmDialog for delete and reset password, toast notifications, ResetPasswordResultDialog for displaying temp password |
 | Registration Requests | `RegistrationRequests` | DataGrid with approve/reject actions via ConfirmDialog with configurable labels ("Approve"/"Reject"), toast notifications |
-| Dashboard Management | `DashboardManagement` | DataGrid with short UUID, create/edit dialogs, ConfirmDialog for delete, toast notifications |
-| Log Viewer | `LogViewer` | Processing logs with filtering and pagination |
+| Dashboard Management | `DashboardManagement` | DataGrid with short UUID, template-only Create Dashboard dialog, metadata-only edit dialog, ConfirmDialog for delete, toast notifications |
 
 ### API Endpoints
 
@@ -577,9 +501,24 @@ The admin panel uses a tabbed interface with 4 sections. Tab state (pagination, 
 | List registration requests | `GET` | `/api/v1/admin/registration-requests` |
 | Approve request | `POST` | `/api/v1/admin/registration-requests/:id/approve` |
 | Reject request | `POST` | `/api/v1/admin/registration-requests/:id/reject` |
-| List processing logs | `GET` | `/api/v1/admin/logs/` |
-| Get single log | `GET` | `/api/v1/admin/logs/:log_id` |
-| Dashboard CRUD | `GET/POST/PUT/DELETE` | `/api/v1/dashboards/` |
+| List/manage dashboards | `GET`/`PUT`/`DELETE` | `/api/v1/dashboards/:id` (metadata-only update; template creation via `/api/v1/dashboards/packages/{package_key}/apply`) |
+
+### Dashboard Management Tab — Template-Only Creation
+
+1. **Create Dashboard** opens `CreateDashboardDialog` with a **required** trusted
+   template picker (`DashboardPackagePicker`).
+2. The picker renders loading, empty, unavailable-with-retry and selected states
+   against the bounded package catalog (`GET /api/v1/dashboards/packages`); it
+   never offers a Blank mode or generic layout selector.
+3. A selection is required before submit. The dialog collects name and optional
+   description and sends **one** `POST /api/v1/dashboards/packages/{package_key}/apply`
+   request; a definite `VALIDATION_ERROR` shows the bounded server detail, and
+   unknown outcomes/stale-session handling prevent blind replay.
+4. On success the admin invalidates dashboard lists and navigates to
+   `/dashboard/{id}`.
+5. Row edit updates metadata only (`name`, `description`); delete removes the
+   dashboard. There is no Log Viewer tab; the generic admin log routes were
+   retired.
 
 ### User Management Tab — Password Reset Flow
 
@@ -621,9 +560,9 @@ The admin panel uses a tabbed interface with 4 sections. Tab state (pagination, 
 ## Cross-References
 
 - [Auth Flow](auth-flow.md) — Detailed authentication and authorization flow
-- [Upload UI](upload-ui.md) — Upload modal and file handling details
+- [Upload UI](upload-ui.md) — Managed batch dialog and file handling details
 - [Frontend Security](frontend-security.md) — Security measures for all pages
 - [Authentication API](../01-auth/auth-api.md) — Backend auth endpoint specs
-- [Processing API](../03-processing/processing-api.md) — Upload, data endpoint specs, and the served `metrics` / `dimensions` / `layout` contract
-- [Dashboards API](../02-dashboards/dashboards-api.md) — Dashboard and graph CRUD
+- [Processing API](../03-processing/processing-api.md) — Managed ingestion batch contract, processing modes and reset
+- [Dashboards API](../02-dashboards/dashboards-api.md) — Dashboard list/detail, metadata update, access, package catalog/apply and managed reads
 - [Admin API](../04-admin/admin-api.md) — Admin panel endpoints

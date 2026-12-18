@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from fastapi import status
 from httpx import AsyncClient
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.db.models import dashboard as dashboard_model
@@ -225,10 +225,12 @@ class TestGetDashboardDetail:
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
-class TestCreateDashboard:
-    """The Generic blank-create route imports cleanly and refuses through the service."""
+class TestGenericCreateRetired:
+    """The Generic blank-create route is retired; POST answers 405 with no writes."""
 
-    async def _table_counts(self, async_db_session: AsyncSession) -> dict[str, int]:
+    async def test_post_dashboards_is_method_not_allowed_without_mutation(
+        self, authenticated_client: AsyncClient, async_db_session: AsyncSession
+    ) -> None:
         models = (
             dashboard_model.Dashboard,
             Layout,
@@ -237,115 +239,34 @@ class TestCreateDashboard:
             DashboardAccess,
             ProcessingConfig,
         )
-        return {
+        before = {
             model.__name__: int(
                 await async_db_session.scalar(select(func.count()).select_from(model))
                 or 0
             )
             for model in models
         }
-
-    async def test_create_dashboard_admin_returns_typed_refusal_without_mutation(
-        self,
-        authenticated_client: AsyncClient,
-        async_db_session: AsyncSession,
-        test_user: dict,
-    ) -> None:
-        """Blank creation is refused before any read or write with a typed 422."""
-        before = await self._table_counts(async_db_session)
         response = await authenticated_client.post(
             "/dashboards/",
-            json={
-                "name": f"new-dashboard-{uuid.uuid4().hex[:8]}",
-                "description": "Test desc",
-            },
+            json={"name": f"retired-{uuid.uuid4().hex[:8]}"},
         )
-        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
-        assert response.headers["content-type"].startswith("application/problem+json")
-        problem = response.json()
-        assert problem["code"] == ErrorCode.VALIDATION_ERROR
-        assert problem["status"] == status.HTTP_422_UNPROCESSABLE_CONTENT
-        assert problem["details"] == {"reason": "template_release_required"}
-        assert "trusted template release" in problem["detail"]
-        assert await self._table_counts(async_db_session) == before
+        assert response.status_code == status.HTTP_405_METHOD_NOT_ALLOWED
+        after = {
+            model.__name__: int(
+                await async_db_session.scalar(select(func.count()).select_from(model))
+                or 0
+            )
+            for model in models
+        }
+        assert after == before
+        assert (
+            await authenticated_client.get("/dashboards/")
+        ).status_code == status.HTTP_200_OK
 
-    async def test_create_dashboard_unknown_layout_is_refused_before_lookup(
-        self, authenticated_client: AsyncClient, test_user: dict
-    ) -> None:
-        """The service refuses blank creation before any layout reference lookup."""
-        response = await authenticated_client.post(
-            "/dashboards/",
-            json={
-                "name": f"unknown-layout-create-{uuid.uuid4().hex[:8]}",
-                "layout_id": str(uuid.uuid4()),
-            },
-        )
-        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
-        assert response.json()["code"] == ErrorCode.VALIDATION_ERROR
-        assert response.json()["details"] == {"reason": "template_release_required"}
+    def test_dashboard_service_has_no_generic_create(self) -> None:
+        from mkobi.services.dashboard_service import DashboardService
 
-    async def test_create_dashboard_forbidden(
-        self, async_client: AsyncClient, async_db_session
-    ) -> None:
-        """Test creating dashboard without admin role (403)."""
-        # Create viewer user
-        from mkobi.db.repositories.user_repo import UserRepository
-
-        repo = UserRepository()
-        user = await repo.create(
-            db=async_db_session,
-            email="viewer@example.com",
-            password_hash="hash",
-            role=UserRole.VIEWER,
-        )
-        await async_db_session.flush()
-
-        # Login as viewer
-        from mkobi.core.security import create_access_token
-
-        token = create_access_token({"user_id": str(user.id), "email": user.email})
-        async_client.headers["Authorization"] = f"Bearer {token}"
-
-        response = await async_client.post(
-            "/dashboards/",
-            json={"name": "forbidden-dashboard"},
-        )
-        assert response.status_code == status.HTTP_403_FORBIDDEN
-
-    async def test_create_dashboard_duplicate_name_is_refused_without_second_row(
-        self,
-        async_db_session: AsyncSession,
-        authenticated_client: AsyncClient,
-        test_user: dict,
-    ) -> None:
-        """A duplicate name is refused by the typed cutover guard, not created."""
-        name = f"dup-dashboard-{uuid.uuid4().hex[:8]}"
-        existing = await DashboardRepository().create(
-            db=async_db_session,
-            name=name,
-            created_by=test_user["id"],
-            description="existing",
-            template_release_id=THEISS_RELEASE_ID,
-        )
-        assert existing is not None
-        await async_db_session.flush()
-        before = await async_db_session.scalar(
-            select(func.count())
-            .select_from(dashboard_model.Dashboard)
-            .where(dashboard_model.Dashboard.name == name)
-        )
-        response = await authenticated_client.post(
-            "/dashboards/",
-            json={"name": name, "description": "duplicate probe"},
-        )
-        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
-        assert response.json()["details"] == {"reason": "template_release_required"}
-        after = await async_db_session.scalar(
-            select(func.count())
-            .select_from(dashboard_model.Dashboard)
-            .where(dashboard_model.Dashboard.name == name)
-        )
-        assert after == before == 1
+        assert not hasattr(DashboardService, "create_dashboard")
 
 
 class TestUpdateDashboard:
@@ -373,279 +294,40 @@ class TestUpdateDashboard:
         data = response.json()
         assert data["name"] == "updated_name"
 
-    async def _seed_binding_fixture(self, async_db_session):
-        """Create an editor, a layout, a destination and a layout source dashboard."""
-        from mkobi.core.security import create_access_token
-        from mkobi.db.repositories.layout_repo import LayoutRepository
-        from mkobi.db.repositories.user_repo import UserRepository
-
-        user_repo = UserRepository()
-        editor = await user_repo.create(
-            db=async_db_session,
-            email=f"bind_editor_{uuid.uuid4().hex[:8]}@example.com",
-            password_hash="hash",
-            role=UserRole.EDITOR,
-        )
-        await async_db_session.flush()
-
-        layout = await LayoutRepository().create(
-            db=async_db_session,
-            name=f"bind-layout-{uuid.uuid4().hex[:8]}",
-            definition={"grid": []},
-        )
-        await async_db_session.flush()
-        assert layout is not None
-
-        dashboard_repo = DashboardRepository()
-        destination = await dashboard_repo.create(
-            db=async_db_session,
-            name=f"bind-destination-{uuid.uuid4().hex[:8]}",
-            created_by=editor.id,
-            template_release_id=THEISS_RELEASE_ID,
-        )
-        source = await dashboard_repo.create(
-            db=async_db_session,
-            name=f"bind-source-{uuid.uuid4().hex[:8]}",
-            created_by=editor.id,
-            layout_id=layout.id,
-            template_release_id=THEISS_RELEASE_ID,
-        )
-        await async_db_session.flush()
-        token = create_access_token({"user_id": str(editor.id), "email": editor.email})
-        return editor, layout, destination, source, token
-
-    async def _cleanup_committed_binding(
-        self, async_session_maker, dashboard_ids, layout_id, user_id
+    async def test_update_dashboard_metadata_only_rejects_structure_fields(
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        test_user: dict,
     ) -> None:
-        """Remove rows a successful request committed to the root transaction."""
-        from mkobi.db.models.layout import Layout as LayoutModel
-        from mkobi.db.models.user import User as UserModel
-
-        async with async_session_maker() as cleanup:
-            await cleanup.execute(
-                delete(dashboard_model.Dashboard).where(
-                    dashboard_model.Dashboard.id.in_(dashboard_ids)
-                )
-            )
-            await cleanup.execute(
-                delete(LayoutModel).where(LayoutModel.id == layout_id)
-            )
-            await cleanup.execute(delete(UserModel).where(UserModel.id == user_id))
-            await cleanup.commit()
-
-    async def test_update_dashboard_binds_layout_with_read_access(
-        self, async_client: AsyncClient, async_db_session, async_session_maker
-    ) -> None:
-        """Sharing works: EDIT on the destination plus VIEW on a referencing dashboard."""
-        editor, layout, destination, source, token = await self._seed_binding_fixture(
-            async_db_session
-        )
-        access_repo = AccessRepository()
-        await access_repo.grant_access(
-            db=async_db_session,
-            user_id=editor.id,
-            dashboard_id=destination.id,
-            permission=DashboardPermission.EDIT,
-        )
-        await access_repo.grant_access(
-            db=async_db_session,
-            user_id=editor.id,
-            dashboard_id=source.id,
-            permission=DashboardPermission.VIEW,
-        )
-        await async_db_session.flush()
-
-        try:
-            async_client.headers["Authorization"] = f"Bearer {token}"
-            response = await async_client.put(
-                f"/dashboards/{destination.id}",
-                json={"layout_id": str(layout.id)},
-            )
-            assert response.status_code == status.HTTP_200_OK
-            assert response.json()["layout_id"] == str(layout.id)
-        finally:
-            await self._cleanup_committed_binding(
-                async_session_maker,
-                [destination.id, source.id],
-                layout.id,
-                editor.id,
-            )
-
-    async def test_update_dashboard_attach_without_layout_view_is_refused(
-        self, async_client: AsyncClient, async_db_session
-    ) -> None:
-        """EDIT on the destination is not enough without VIEW on the layout."""
-        editor, layout, destination, _source, token = await self._seed_binding_fixture(
-            async_db_session
-        )
-        await AccessRepository().grant_access(
-            db=async_db_session,
-            user_id=editor.id,
-            dashboard_id=destination.id,
-            permission=DashboardPermission.EDIT,
-        )
-        await async_db_session.flush()
-
-        async_client.headers["Authorization"] = f"Bearer {token}"
-        response = await async_client.put(
-            f"/dashboards/{destination.id}",
-            json={"layout_id": str(layout.id)},
-        )
-        assert response.status_code == status.HTTP_403_FORBIDDEN
-
-        await async_db_session.refresh(destination)
-        assert destination.layout_id is None, (
-            "a refused bind must not mutate the destination"
-        )
-
-    async def test_update_dashboard_null_detach_layout(
-        self, async_client: AsyncClient, async_db_session, async_session_maker
-    ) -> None:
-        """Null detach is allowed for a caller with EDIT on the destination."""
-        editor, layout, destination, source, token = await self._seed_binding_fixture(
-            async_db_session
-        )
-        destination.layout_id = layout.id
-        await async_db_session.flush()
-        await AccessRepository().grant_access(
-            db=async_db_session,
-            user_id=editor.id,
-            dashboard_id=destination.id,
-            permission=DashboardPermission.EDIT,
-        )
-        await async_db_session.flush()
-
-        try:
-            async_client.headers["Authorization"] = f"Bearer {token}"
-            response = await async_client.put(
-                f"/dashboards/{destination.id}",
-                json={"layout_id": None},
-            )
-            assert response.status_code == status.HTTP_200_OK
-            assert response.json()["layout_id"] is None
-        finally:
-            await self._cleanup_committed_binding(
-                async_session_maker,
-                [destination.id, source.id],
-                layout.id,
-                editor.id,
-            )
-
-    async def test_update_dashboard_unknown_layout_returns_typed_404(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """An unknown layout id is a typed 404 after the destination gate."""
+        """config/layout_id/template_release_id are rejected 422 with no mutation."""
         dashboard = await DashboardRepository().create(
             db=async_db_session,
-            name=f"unknown-layout-dashboard-{uuid.uuid4().hex[:8]}",
+            name=f"metadata-only-{uuid.uuid4().hex[:8]}",
             created_by=test_user["id"],
+            config={"graph_types": ["bar"], "marker": "unchanged"},
+            description="original",
             template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
-
-        response = await authenticated_client.put(
-            f"/dashboards/{dashboard.id}",
-            json={"layout_id": str(uuid.uuid4())},
-        )
-        assert response.status_code == status.HTTP_404_NOT_FOUND
-        assert response.json()["code"] == ErrorCode.LAYOUT_NOT_FOUND
-
-    async def test_update_dashboard_draft_bind_requires_global_admin(
-        self, async_client: AsyncClient, async_db_session
-    ) -> None:
-        """An unbound draft is bound by a global administrator only."""
-        from mkobi.db.repositories.layout_repo import LayoutRepository
-
-        (
-            editor,
-            _referenced_layout,
-            destination,
-            _source,
-            token,
-        ) = await self._seed_binding_fixture(async_db_session)
-        # A genuinely unbound layout: no dashboard references it, so the bind is
-        # a first bind of a draft rather than an existing shared layout.
-        draft_layout = await LayoutRepository().create(
-            db=async_db_session,
-            name=f"draft-layout-{uuid.uuid4().hex[:8]}",
-            definition={"grid": []},
-        )
-        await async_db_session.flush()
-        assert draft_layout is not None
-        await AccessRepository().grant_access(
-            db=async_db_session,
-            user_id=editor.id,
-            dashboard_id=destination.id,
-            permission=DashboardPermission.EDIT,
-        )
-        await async_db_session.flush()
-
-        # The editor holds EDIT on the destination, but the draft layout has no
-        # referencing dashboard, so a first bind is reserved for a global admin.
-        async_client.headers["Authorization"] = f"Bearer {token}"
-        refused = await async_client.put(
-            f"/dashboards/{destination.id}",
-            json={"layout_id": str(draft_layout.id)},
-        )
-        assert refused.status_code == status.HTTP_403_FORBIDDEN
-
-        await async_db_session.refresh(destination)
-        assert destination.layout_id is None
-
-    async def test_update_dashboard_draft_bind_allowed_for_global_admin(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """A global administrator may bind an unbound draft first."""
-        from mkobi.db.repositories.layout_repo import LayoutRepository
-
-        layout = await LayoutRepository().create(
-            db=async_db_session,
-            name=f"draft-bind-layout-{uuid.uuid4().hex[:8]}",
-            definition={"grid": []},
-        )
-        await async_db_session.flush()
-        assert layout is not None
-        dashboard = await DashboardRepository().create(
-            db=async_db_session,
-            name=f"draft-bind-dashboard-{uuid.uuid4().hex[:8]}",
-            created_by=test_user["id"],
-            template_release_id=THEISS_RELEASE_ID,
-        )
-        await async_db_session.flush()
-
-        response = await authenticated_client.put(
-            f"/dashboards/{dashboard.id}",
-            json={"layout_id": str(layout.id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        assert response.json()["layout_id"] == str(layout.id)
-
-    async def test_update_dashboard_package_owned_layout_is_reserved(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """A package-owned layout cannot be attached through the generic gate."""
-        from mkobi.db.repositories.layout_repo import LayoutRepository
-
-        layout = await LayoutRepository().create(
-            db=async_db_session,
-            name=f"pkg.{uuid.uuid4()}.layout",
-            definition={"grid": []},
-        )
-        await async_db_session.flush()
-        assert layout is not None
-        dashboard = await DashboardRepository().create(
-            db=async_db_session,
-            name=f"reserved-layout-dashboard-{uuid.uuid4().hex[:8]}",
-            created_by=test_user["id"],
-            template_release_id=THEISS_RELEASE_ID,
-        )
-        await async_db_session.flush()
-
-        response = await authenticated_client.put(
-            f"/dashboards/{dashboard.id}",
-            json={"layout_id": str(layout.id)},
-        )
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        for field, value in (
+            ("config", {"graph_types": ["line"]}),
+            ("layout_id", str(uuid.uuid4())),
+            ("template_release_id", str(uuid.uuid4())),
+        ):
+            response = await authenticated_client.put(
+                f"/dashboards/{dashboard.id}",
+                json={"name": f"changed-{uuid.uuid4().hex[:8]}", field: value},
+            )
+            assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+            assert response.headers["content-type"].startswith(
+                "application/problem+json"
+            )
+        await async_db_session.refresh(dashboard)
+        assert dashboard.name.startswith("metadata-only-")
+        assert dashboard.config == {"graph_types": ["bar"], "marker": "unchanged"}
+        assert dashboard.layout_id is None
+        assert dashboard.template_release_id == THEISS_RELEASE_ID
 
     async def test_update_dashboard_forbidden(
         self, async_client: AsyncClient, async_db_session
@@ -1164,63 +846,12 @@ class TestAdminBypass:
 
 
 class TestDashboardFilterTypeBoundary:
-    """The dashboard write boundary refuses an unevaluable declared filter type.
+    """The dashboard read shape stays tolerant of stored filter declarations.
 
-    ``DashboardWriteConfig`` types each ``filters`` element with
-    ``EvaluableFilterType``, while ``DashboardRead.config`` keeps the tolerant
-    ``DashboardConfig``. The last two tests are tripwires against making the
-    element shared between the write and read paths.
+    ``DashboardConfig`` reads stored rows unchanged. The generic write boundary
+    that validated filter submissions was retired with the Generic dashboard
+    routes. These tests are tripwires against tightening the read element.
     """
-
-    async def test_stored_range_filter_is_refused_by_name(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """A ``range`` filter is refused with the RFC 7807 body naming the field."""
-        response = await authenticated_client.post(
-            "/dashboards/",
-            json={
-                "name": "range-refused-dashboard",
-                "config": {
-                    "graph_types": ["bar"],
-                    "filters": [{"field": "price", "type": "range"}],
-                },
-            },
-        )
-
-        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
-        body = response.json()
-        assert body["code"] == "VALIDATION_ERROR"
-        assert body["status"] == status.HTTP_422_UNPROCESSABLE_ENTITY
-        error = body["errors"][0]
-        # The RFC 7807 handler prefixes the body location, so the tail is what
-        # names the failing field: ``config.filters.0.type``.
-        assert error["loc"][-4:] == ["config", "filters", 0, "type"]
-        assert "'select', 'multiselect' or 'date'" in error["msg"]
-
-    async def test_stored_multiselect_filter_is_accepted(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """A ``multiselect`` filter is accepted, so the vocabulary is not over-tight."""
-        from tests.template_release_support import create_dashboard_row
-
-        dashboard = await create_dashboard_row(
-            async_db_session,
-            name=f"multiselect-accepted-{uuid.uuid4().hex[:8]}",
-            config={"graph_types": ["bar"]},
-            created_by=test_user["id"],
-            grant_user_id=test_user["id"],
-        )
-        await async_db_session.flush()
-        response = await authenticated_client.put(
-            f"/dashboards/{dashboard.id}",
-            json={
-                "config": {
-                    "graph_types": ["bar"],
-                    "filters": [{"field": "category", "type": "multiselect"}],
-                }
-            },
-        )
-        assert response.status_code == status.HTTP_200_OK
 
     async def test_a_stored_range_filter_still_reads_back(
         self, authenticated_client: AsyncClient, async_db_session, test_user: dict
@@ -1535,10 +1166,10 @@ class TestDashboardEffectiveFilters:
             {"field": "legacy_field", "type": "select"}
         ]
 
-    async def test_create_and_update_responses_carry_the_same_projection_as_the_detail_read(
+    async def test_detail_after_metadata_update_carries_the_same_projection(
         self, authenticated_client: AsyncClient, async_db_session, test_user: dict
     ) -> None:
-        """Every detail-shaped response carries one identical projection."""
+        """Metadata edits leave the effective-filter projection identical."""
         from tests.template_release_support import create_dashboard_fixture
 
         created = await create_dashboard_fixture(
@@ -1564,12 +1195,7 @@ class TestDashboardEffectiveFilters:
 
         updated = await authenticated_client.put(
             f"/dashboards/{dashboard_id}",
-            json={
-                "config": {
-                    "graph_types": ["bar"],
-                    "filters": [{"field": "region", "type": "multiselect"}],
-                }
-            },
+            json={"description": "metadata only"},
         )
         assert updated.status_code == status.HTTP_200_OK
         detail_after_update = await authenticated_client.get(
@@ -1582,7 +1208,7 @@ class TestDashboardEffectiveFilters:
         )
         assert (
             detail_after_update.json()["effective_filters"]["definitions"][0]["type"]
-            == "multiselect"
+            == "select"
         )
 
 
@@ -1867,21 +1493,6 @@ class TestDashboardListTotalOrder:
 
 class TestDashboardNameBoundary:
     """The single published 3..100 code-point dashboard name rule on the routes."""
-
-    async def test_create_with_101_code_points_is_refused(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """A 101-code-point name is a field-level RFC 9457 422, not a stored row."""
-        response = await authenticated_client.post(
-            "/dashboards/",
-            json={"name": "a" * 101},
-        )
-
-        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
-        assert response.headers["content-type"].startswith("application/problem+json")
-        body = response.json()
-        assert body["code"] == ErrorCode.VALIDATION_ERROR
-        assert any(error["loc"][-1] == "name" for error in body["errors"])
 
     async def test_update_with_explicit_null_is_refused_naming_the_field(
         self, authenticated_client: AsyncClient, async_db_session, test_user: dict

@@ -44,13 +44,7 @@ if TYPE_CHECKING:
     from mkobi.services.auth_service import AuthService
     from mkobi.services.dashboard_query_service import DashboardQueryService
     from mkobi.services.dashboard_service import DashboardService
-    from mkobi.services.data_service import DataService
     from mkobi.services.filter_service import FilterService
-    from mkobi.services.filter_values_service import FilterValuesService
-    from mkobi.services.graph_service import GraphService
-    from mkobi.services.layout_service import LayoutService
-    from mkobi.services.processing_config_service import ProcessingConfigService
-    from mkobi.services.processing_log_service import ProcessingLogService
     from mkobi.services.user_service import UserService
 
 from mkobi.core.permissions import (
@@ -89,7 +83,6 @@ __all__ = [
     "is_password_change_completion_path",
     "require_admin_role",
     "require_editor_role",
-    "require_layout_admin_role",
     "require_dashboard_read_access",
     "require_dashboard_write_access",
     "require_dashboard_admin_access",
@@ -102,7 +95,6 @@ __all__ = [
     "get_dashboard_query_service",
     "CurrentUser",
     "AdminUser",
-    "LayoutAdminUser",
     "EditorUser",
     "get_accessible_dashboard_ids",
     "get_user_repository",
@@ -121,12 +113,6 @@ __all__ = [
     "get_temp_password_store",
     "get_user_service",
     "get_filter_service",
-    "get_filter_values_service",
-    "get_layout_service",
-    "get_graph_service",
-    "get_data_service",
-    "get_processing_config_service",
-    "get_processing_log_service",
     "get_token_from_header",
     "check_dashboard_access",
     "get_redis_client_dependency",
@@ -708,41 +694,6 @@ def require_admin_role(
     return user
 
 
-def require_layout_admin_role(
-    user: UserRead = Depends(get_current_user_dependency),
-) -> UserRead:
-    """Require the admin role for a layout write.
-
-    This is the layout-scoped twin of :func:`require_admin_role`. Register row
-    ``DP-12-C`` normalises the same-class 403 on the layout surface to
-    ``PERMISSION_DENIED``, so the three layout writes resolve this dependency
-    and answer the policy code with the existing ``"Admin access required"``
-    detail. Every other consumer of ``AdminUser`` keeps
-    ``INSUFFICIENT_PERMISSIONS``: the ruling is scoped to the layout surface,
-    not to the role-prerequisite class in general.
-
-    Args:
-        user: Current authenticated user.
-
-    Returns:
-        UserRead: User if has the admin role.
-
-    Raises:
-        AppException: ``PERMISSION_DENIED`` if the user is not an admin.
-    """
-    if not check_role(user.role, UserRole.ADMIN):
-        logger.warning(
-            "Layout admin access denied: user_id=%s, role=%s",
-            user.id,
-            user.role,
-        )
-        raise AppException(
-            code=ErrorCode.PERMISSION_DENIED,
-            detail="Admin access required",
-        )
-    return user
-
-
 def require_editor_role(
     user: UserRead = Depends(get_current_user_dependency),
 ) -> UserRead:
@@ -1007,119 +958,6 @@ def get_filter_service(
     return FilterService(filter_repo, guard=guard)
 
 
-def get_layout_service(
-    layout_repo: LayoutRepository = Depends(get_layout_repository),
-    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
-) -> LayoutService:
-    """DI factory for layout service.
-
-    Args:
-        layout_repo: Injected layout repository.
-
-    Returns:
-        LayoutService: Layout service implementation.
-    """
-    from mkobi.services.layout_service import LayoutService
-
-    return LayoutService(layout_repo, guard=guard)
-
-
-def get_graph_service(
-    graph_repo: GraphRepository = Depends(get_graph_repository),
-    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
-) -> GraphService:
-    """DI factory for graph service.
-
-    Args:
-        graph_repo: Injected graph repository.
-
-    Returns:
-        GraphService: Graph service implementation.
-    """
-    from mkobi.services.graph_service import GraphService
-
-    return GraphService(graph_repo, guard=guard)
-
-
-def get_filter_values_service(
-    filter_values_repo: IDashboardFilterValuesRepository = Depends(
-        get_dashboard_filter_values_repository
-    ),
-    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
-) -> FilterValuesService:
-    """DI factory for filter values service.
-
-    Args:
-        filter_values_repo: Injected dashboard filter values repository.
-
-    Returns:
-        FilterValuesService: Filter values service implementation.
-    """
-    from mkobi.services.filter_values_service import FilterValuesService
-
-    return FilterValuesService(repo=filter_values_repo, guard=guard)
-
-
-def get_processing_config_service(
-    config_repo: ProcessingConfigRepository = Depends(get_processing_config_repository),
-    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
-) -> ProcessingConfigService:
-    """DI factory for processing config service.
-
-    Args:
-        config_repo: Injected processing config repository.
-
-    Returns:
-        ProcessingConfigService: Processing config service implementation.
-    """
-    from mkobi.services.processing_config_service import ProcessingConfigService
-
-    return ProcessingConfigService(config_repo, guard=guard)
-
-
-def get_processing_log_service(
-    log_repo: ProcessingLogRepository = Depends(get_processing_log_repository),
-) -> ProcessingLogService:
-    """DI factory for processing log service.
-
-    Args:
-        log_repo: Injected processing log repository.
-
-    Returns:
-        ProcessingLogService: Processing log service implementation.
-    """
-    from mkobi.services.processing_log_service import ProcessingLogService
-
-    return ProcessingLogService(log_repo)
-
-
-def get_data_service(
-    agg_repo: AggregatedDataRepository = Depends(get_aggregated_data_repository),
-    log_repo: ProcessingLogRepository = Depends(get_processing_log_repository),
-    graph_repo: GraphRepository = Depends(get_graph_repository),
-    config_service: ProcessingConfigService = Depends(get_processing_config_service),
-    dashboard_repo: DashboardRepository = Depends(get_dashboard_repository),
-    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
-) -> DataService:
-    """DI factory for data service.
-
-    Args:
-        agg_repo: Injected aggregated data repository.
-        log_repo: Injected processing log repository.
-        graph_repo: Injected graph repository.
-        config_service: Injected processing config service.
-        dashboard_repo: Injected dashboard repository for existence checks.
-
-    Returns:
-        DataService: Data service implementation.
-    """
-    from mkobi.services.data_service import DataService
-
-    return DataService(
-        agg_repo, log_repo, graph_repo, config_service, dashboard_repo, guard=guard
-    )
-
-
 async def get_accessible_dashboard_ids(
     user: UserRead = Depends(get_current_user_dependency),
     db: AsyncSession = Depends(get_db_dependency),
@@ -1169,7 +1007,4 @@ async def get_accessible_dashboard_ids(
 # Typed aliases for convenience
 CurrentUser = Annotated[UserRead, Depends(get_current_user_dependency)]
 AdminUser = Annotated[UserRead, Depends(require_admin_role)]
-# Layout writes only: keeps ``PERMISSION_DENIED`` (DP-12-C) without retyping the
-# shared guard every other consumer resolves.
-LayoutAdminUser = Annotated[UserRead, Depends(require_layout_admin_role)]
 EditorUser = Annotated[UserRead, Depends(require_editor_role)]

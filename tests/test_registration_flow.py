@@ -17,9 +17,8 @@ from httpx import AsyncClient
 from mkobi.core.security import create_access_token, hash_password
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
-from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.user_repo import UserRepository
-from mkobi.models.enums import DashboardPermission, GraphType, UserRole
+from mkobi.models.enums import DashboardPermission, UserRole
 from tests.template_release_support import THEISS_RELEASE_ID
 
 
@@ -157,24 +156,12 @@ class TestRegistrationFlow:
 
         # Step 6: Create a dashboard and grant access to the new user
         dashboard_repo = DashboardRepository()
-        graph_repo = GraphRepository()
 
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name=f"test_dashboard_{uuid.uuid4().hex[:8]}",
             created_by=admin_user.id,
             template_release_id=THEISS_RELEASE_ID,
-        )
-        await async_db_session.flush()
-
-        graph = await graph_repo.create(
-            db=async_db_session,
-            dashboard_id=dashboard.id,
-            name=f"test_graph_{uuid.uuid4().hex[:8]}",
-            type=GraphType.TABLE,
-            dimensions=["category"],
-            metrics=["sales"],
-            config={},
         )
         await async_db_session.flush()
 
@@ -187,31 +174,24 @@ class TestRegistrationFlow:
         )
         await async_db_session.commit()
 
-        # Step 7: User accesses dashboard data
-        data_response = await async_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard.id), "graph_id": str(graph.id)},
+        # Step 7: User reads the shared dashboard detail with their grant
+        detail_response = await async_client.get(
+            f"/dashboards/{dashboard.id}",
             headers={"Authorization": f"Bearer {user_token}"},
         )
 
-        # The published contract for this endpoint is 200 OK with an
-        # AggregatedDataResponse (docs/03-processing/processing-api.md). The
-        # graph exists and is readable, but no rows were uploaded yet, so its
-        # entry carries empty data; 404 is reserved for a missing dashboard or
-        # graph and would be a contract violation here.
-        assert data_response.status_code == status.HTTP_200_OK
-        payload = data_response.json()
-        assert payload["total_rows"] == 0
-        assert payload["truncated"] is False
-        assert len(payload["graphs"]) == 1
-        graph_entry = payload["graphs"][0]
-        assert graph_entry["graph_id"] == str(graph.id)
-        assert graph_entry["data"] == []
-        assert graph_entry["metrics"] == []
-        assert graph_entry["dimensions"] == []
-        assert graph_entry["returned_rows"] == 0
-        assert graph_entry["total_rows"] == 0
-        assert graph_entry["rows_truncated"] is False
+        assert detail_response.status_code == status.HTTP_200_OK
+        payload = detail_response.json()
+        assert payload["id"] == str(dashboard.id)
+        assert payload["permission"] == DashboardPermission.VIEW.value
+        # The legacy aggregate read route is retired; the detail read remains.
+        assert (
+            await async_client.get(
+                "/data/aggregated",
+                params={"dashboard_id": str(dashboard.id)},
+                headers={"Authorization": f"Bearer {user_token}"},
+            )
+        ).status_code == status.HTTP_404_NOT_FOUND
 
 
 class TestRegistrationFlowEdgeCases:

@@ -144,44 +144,41 @@ User Action → React Component → API Call (Axios) → FastAPI Endpoint
 4. FastAPI processes the request and returns JSON.
 5. TanStack Query caches the response; component re-renders.
 
-## Admin dashboard creation (Blank or From package)
+## Admin dashboard creation (trusted template only)
 
-`Admin → Dashboard Management → Create Dashboard` opens one dialog with two explicit modes, both
-owned by `features/admin/ui/CreateDashboardDialog.tsx` and wired by
+`Admin → Dashboard Management → Create Dashboard` opens one dialog that
+requires a **trusted template** selection; there is no Blank mode and no generic
+layout selector. The dialog is owned by
+`features/admin/ui/CreateDashboardDialog.tsx` and wired by
 `features/admin/ui/DashboardManagement.tsx`.
 
 | Concern | Where it lives |
 | --- | --- |
-| Branch validation, title suggestion, request projection | `features/admin/model/dashboardCreation.ts` (pure; no React, no transport) |
+| Required template validation, request projection | `features/admin/model/dashboardCreation.ts` (pure; no React, no transport) |
 | Package catalog read | `features/admin/api/dashboardPackageApi.ts` (`listDashboardPackages`) with `features/admin/model/useDashboardPackageCatalog.ts` |
 | Package creation call | `dashboardPackageApi.createDashboardFromPackage` — one `POST`, `skipAuthRefresh`, session-fenced |
-| Package selection control | `features/admin/ui/DashboardPackagePicker.tsx` (bounded page + accepted selection) |
-| Blank creation | The existing `adminApi.createDashboard` client, unchanged |
+| Package selection control | `features/admin/ui/DashboardPackagePicker.tsx` (bounded page + accepted selection; loading, empty, unavailable-with-retry and selection states) |
 
-**Form.** Blank is the default and keeps the generic fields (name, description, Layout). From
-package replaces the Layout selector with the catalog picker and explains that the package owns
-the charts, filters and layout; name and description stay editable. Switching modes carries the
-typed name and description across; only the branch-specific part changes.
+**Form.** The trusted template picker is required and renders explicit loading,
+empty, unavailable-with-retry and selection states against the bounded package
+catalog. Name and optional description stay editable; the template owns the
+charts, filters and layout.
 
-**Submission.** Blank uses the existing mutation. Package mode dispatches the apply client once —
-no preliminary blank dashboard, no preview, no post-create metadata update. A synchronous
-in-flight ref plus disabled controls freeze the form, so a duplicate click, `Enter` and a
-re-render cannot send twice. The dialog never retries and never replays after a `401`.
+**Submission.** The dialog dispatches the apply client once — no preliminary
+blank dashboard, no preview, no post-create metadata update. A synchronous
+in-flight ref plus disabled controls freeze the form, so a duplicate click,
+`Enter` and a re-render cannot send twice. The dialog never retries and never
+replays after a `401`. A definite server `VALIDATION_ERROR` shows the bounded
+server detail; unknown outcomes (transport failure, lost response, server error)
+state the dashboard may have been created, disable inline resubmission and offer
+a check of the dashboard list; a superseded session neither navigates nor writes
+the next session's cache.
 
-**Failure handling.** The caller classifies the outcome, the dialog renders it:
-
-- *Definite refusal* (validation, duplicate name `409`, permission) keeps the input editable.
-- *Unknown outcome* (transport failure, lost response, server error) states the dashboard may
-  have been created, disables inline resubmission, and offers a check of the dashboard list.
-- *Superseded session* neither navigates nor writes the next session's cache.
-
-**Completion.** Both modes invalidate exactly `['admin', 'dashboards']` and
-`['dashboards', 'my']` and close the dialog. A **Blank** success stays in Admin: the admin table
-re-renders in place with the new row and the form is reset for the next open. A **From package**
-success navigates once to `/dashboard/{dashboard_id}` through the existing router; no second detail
-request is a condition of navigation. The dialog is keyed per open, so every open is a fresh form
-with no leaked mode, selection or error.
-
+**Completion.** Success invalidates exactly `['admin', 'dashboards']` and
+`['dashboards', 'my']`, closes the dialog and navigates once to
+`/dashboard/{dashboard_id}` through the existing router; no second detail
+request is a condition of navigation. The dialog is keyed per open, so every
+open is a fresh form with no leaked selection or error.
 ## Managed V2 surface
 
 The managed (packaged) dashboard has three capabilities that are **client-side
@@ -255,8 +252,9 @@ G05–G10 (including horizontal stacks) adopt the segment rule through the singl
 `yearSeriesStyle` slots on `year % 3`, so three consecutive years stay distinct
 while any two years congruent modulo 3 (for example 2023 and 2026) share a slot
 whenever both render, and a four-year comparison is the recorded residual. The
-legacy V1 `buildGroupColorMap` path, the unmanaged `ChartRenderer` colorway and
-G11 (single colour, legend hidden) are out of scope and unchanged. PNG and PDF
+legacy V1 `buildGroupColorMap` path is retained for V1 bindings; the retired
+unmanaged `ChartRenderer` colorway and G11 (single colour, legend hidden) are
+out of scope. PNG and PDF
 consume the compiled figure, so they inherit every fill unchanged.
 
 **Residuals.** Legend toggles cannot re-open a pure figure assignment: hiding an
@@ -346,7 +344,7 @@ pre-task geometry remain valid: below the threshold nothing changes.
 | PDF page plan | `model/managedDashboardPdfPlan.ts` | Pure planner: A3 landscape, declared order, ≤2 charts per page, title/context/caption lines measured and wrapped once, 9 pt post-fit label floor (a refusal, never a clamp; a pair that would fall below 9 pt is refused and its charts are placed on their own pages, so no sub-floor image ever reaches a page), ≤24 pages |
 | PDF encoder | `ui/managed/managedDashboardPdf.ts` | Browser-only `pdfmake@0.3.13`, each page a `stack` of planned leaves; renders the plan's measured title/context/status/caption lines rather than re-deriving them; bundled Roboto (format-4 cmap, as shipped); `info` carries the same snapshot string |
 | Constructor inspection | `inspection/pdf/inspectManagedDashboardPdf.ts`, `inspection/png/inspectManagedChartPng.ts` | Read a stored artifact back under `mkobi.export.snapshot.v2`; a v1 artifact is read under `mkobi.export.snapshot.v1` and reports legacy coverage |
-| UI wiring | `ui/managed/useManagedChartPngAction.ts`, `ui/managed/useManagedDashboardPdfAction.tsx`, `ui/managed/ManagedChartCard.tsx`, `ui/managed/ManagedDashboardView.tsx` | Card-level PNG action, action-panel PDF action; V1/unmanaged cards are untouched |
+| UI wiring | `ui/managed/useManagedChartPngAction.ts`, `ui/managed/useManagedDashboardPdfAction.tsx`, `ui/managed/ManagedChartCard.tsx`, `ui/managed/ManagedDashboardView.tsx` | Card-level PNG action, action-panel PDF action; managed V1 and V2 cards use the one pipeline (the unmanaged card surface was retired) |
 
 **Snapshot v2 embeds per-chart coverage.** The projection's `metadata` gained a
 `charts` array of `{chart_id, state, note}` entries, one per included position,
@@ -385,9 +383,9 @@ abbreviation or a bare `%` suffix), data labels and hover tooltips, so tick,
 label and tooltip agree for one unit. Calendar labels (`DD/MM/YYYY`, year categories) and identity
 labels keep their own formats. Only display text is formatted: plotted
 coordinates, aggregates and shares keep raw precision, and no database-side
-rounding is applied. Hidden value axes stay hidden. The
-legacy unmanaged renderer (`ChartRenderer.tsx`/`chartConversion.ts`) is outside
-this managed presentation policy and remains unchanged.
+rounding is applied. Hidden value axes stay hidden. The retired unmanaged
+renderer (`ChartRenderer.tsx`/`chartConversion.ts`) was deleted with the legacy
+surface and is no longer part of the product.
 
 **Chart-level cutoff labels and captions are driven only by the accepted chart
 range.** `ChartResult.observed_range` (not the query-level `CoverageMetadata` and
@@ -496,8 +494,9 @@ dashboard's initial graph.
 
 ### Managed batch upload
 
-Legacy upload (`UploadModal` → `POST /upload/{dashboard_id}`) is unchanged. The
-managed flow is separate and lives in `features/upload/`:
+The managed batch dialog is the sole upload path; the legacy `UploadModal` and
+`uploadApi` client were deleted with the Generic upload route. The managed flow
+lives in `features/upload/`:
 
 | Layer | Module | Responsibility |
 | --- | --- | --- |
@@ -767,15 +766,12 @@ verdict.
 **Known gaps.** The standard binds every dashboard template that renders charts,
 not the Theiss dashboard alone. The task 375 compliance audit, judging the
 committed tree while tasks 369–374 were still in flight, found that neither the
-Managed V1 host nor the unmanaged dashboard view met the standard. Task 376 then
-closed the unmanaged view's draft/applied finding (`C14`): its panel stages edits
-and Apply is the one commit — current behaviour, recorded in
-[Pages → the unmanaged view](pages.md#render-states). The unmanaged surface still
-has no per-control option validity authority, because its vocabularies come from a
-per-field read keyed only by `filter_name`, so the declared-dependency and
-evidence-based-Apply rules remain a known gap there (audit residuals `R1`/`R2`,
-returned to the maintainer as a new wire contract or the surface's retirement).
-The Managed V1 host keeps all three findings (`C11`–`C13`) as accepted escalations:
+Managed V1 host nor the unmanaged dashboard view met the standard. The unmanaged
+dashboard view and its draft/applied surface were subsequently retired with the
+Generic dashboard paths: `DashboardView` is managed-only and fails closed for a
+binding-less row, so the unmanaged-surface residuals no longer describe a live
+product surface. The Managed V1 host keeps all three findings (`C11`–`C13`) as
+accepted escalations:
 no shipped package declares a V1 binding, though a retained pre-2.0.0 binding keeps
 routing to V1 until an operator re-applies (`R-A`), and the 082/088 acceptance
 stacks seed a frozen-V1 binding on purpose and stay test-only (`R-B`). Only the
@@ -798,9 +794,9 @@ verdict) remains, tracked in
 - [FSD Structure](fsd-structure.md) — Detailed project folder tree
 - [Pages](pages.md) — All 7 UI pages with endpoints and elements
 - [Auth Flow](auth-flow.md) — JWT handling, role-based access, email validation
-- [Upload UI](upload-ui.md) — Legacy upload modal and the managed batch dialog
+- [Upload UI](upload-ui.md) — Managed batch dialog
 - [Frontend Security](frontend-security.md) — CORS, file upload security, JWT handling
 - [API capability inventory](../99-reference/api-capability-inventory.md) — every operation and client-side callable with its verifying test
 - [Authentication API](../01-auth/auth-api.md) — Backend auth endpoints
-- [Processing API](../03-processing/processing-api.md) — Upload and data endpoints
+- [Processing API](../03-processing/processing-api.md) — Managed ingestion batches, processing modes and reset
 - [System Overview](../00-overview/overview.md) — Technology stack and system context

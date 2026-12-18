@@ -695,7 +695,7 @@ authoritative base file under the production profile and executes a selected
 module through the Dockerfile `test` stage against those services:
 
 ```powershell
-.\Makefile.ps1 test-acceptance tests/test_container_legacy_upload_residence.py
+.\Makefile.ps1 test-acceptance tests/test_staging_capacity.py
 .\Makefile.ps1 test-acceptance tests/test_auth_service.py::TestAuthService::test_case
 .\Makefile.ps1 test-acceptance --scenario edge-tls      # nginx + TLS smoke
 ```
@@ -743,8 +743,7 @@ module through the Dockerfile `test` stage against those services:
   Keep the printed preflight, the `docker compose config` render and the
   `docker inspect` output as the run's evidence; nothing is written into the
   repository.
-- **What it cannot carry.** A module that patches configuration in process
-  (`tests/test_container_legacy_upload_residence.py` patches `get_config`) or
+- **What it cannot carry.** A module that patches configuration in process or
   mocks a filesystem probe (`tests/test_staging_capacity.py` replaces
   `shutil.disk_usage`) does not become live-service evidence by running here: the
   lane supplies the production-shaped services, and the module still decides what
@@ -800,13 +799,14 @@ runs through the lane above; there is no second entry point:
   unbounded empty directory at the staging path.
 - **Two refusals, never one.** With a positive reserve the application's
   `503 UPLOAD_STORAGE_UNAVAILABLE` + `Retry-After` necessarily precedes the
-  filesystem's `ENOSPC` for any app-mediated write, so "an ordinary upload
-  yields `ENOSPC`" can never happen. The lane therefore produces the
-  filesystem's refusal with a direct, non-preflighting write **inside the `app`
-  container**, and the module asserts, separately, that an ordinary upload is
-  refused by the reserve preflight with `503` + `Retry-After` and that no
-  accepted row, batch member or retained partial is left behind. Freeing space
-  alone restores the ordinary path; no manual repair is needed.
+  filesystem's `ENOSPC` for any app-mediated write, so "a managed upload yields
+  `ENOSPC`" can never happen. The lane therefore produces the filesystem's
+  refusal with a direct, non-preflighting write **inside the `app` container**,
+  and the module asserts, separately, that a managed member upload is refused by
+  the reserve preflight with `503` + `Retry-After` and that no accepted aggregate
+  or retained partial is left behind (the declared member stays undeclared).
+  Freeing space alone restores the managed member path; no manual repair is
+  needed.
 - **Ordering.** Provision: create the labelled volume → attach it (the tmpfs
   root is already `uid=100,gid=101,mode=0700`). Clean up: `compose down -v` →
   `docker volume rm`, with the volume's `com.mkobi.acceptance.worktree` label
@@ -880,35 +880,32 @@ scenario name (and the module's explicit node ids), never by a hidden flag:
   the worker. Raising the bound until the worker fits (~512 MiB of VM RAM on a
   3.83 GiB VM) was rejected: it would distort the measured constrained volume
   rather than change the production budget.
-- **live (`joint-ingestion`).** Both routes carry a payload below and above the
-  multipart rollover threshold the shipped parser applies (read from
-  `MultiPartParser.spool_max_size`, never hardcoded); every one of the four
-  combinations is followed through the real worker to a terminal completed state
-  (one completed `processing_logs` row and the uploaded CSV's dashboard data for
-  a legacy upload with zero `ingestion_batch_members`; one completed managed
-  batch/member for a managed upload). It also proves parser-slot saturation and
-  the clean-baseline occupancy guard: the first read is an offset, every later
-  read is non-decreasing, and the refusal/peak deltas equal the module's own
-  ledger. The burst stops when the published record shows `peak_in_use == slots`
-  and an excess admission was refused with the same retryable
-  `503 UPLOAD_STORAGE_UNAVAILABLE` + `Retry-After` problem, distinguished by the
-  slot reason. Slots and temporary resources must return to the baseline after
-  success, refusal and a cancelled request.
+- **live (`joint-ingestion`).** Managed member uploads carry a payload below and
+  above the multipart rollover threshold the shipped parser applies (read from
+  `MultiPartParser.spool_max_size`, never hardcoded); each is followed through
+  the real worker to a terminal completed state with one completed
+  batch/member and the uploaded CSV's persisted dashboard data. It also proves
+  parser-slot saturation and the clean-baseline occupancy guard: the first read
+  is an offset, every later read is non-decreasing, and the refusal/peak deltas
+  equal the module's own ledger. The burst stops when the published record shows
+  `peak_in_use == slots` and an excess admission was refused with the same
+  retryable `503 UPLOAD_STORAGE_UNAVAILABLE` + `Retry-After` problem,
+  distinguished by the slot reason. Slots and temporary resources must return to
+  the baseline after success, refusal and a cancelled request.
 - **constrained (`joint-ingestion-constrained`).** Only the refusal scenarios
   run. The known-size refusal is decided before a partial exists
-  (`_preflight_staging_capacity` legacy, `_preflight_member_capacity` managed);
-  the legacy known-size case is already the procedure above, so this adds the
-  managed known-size refusal for the managed member/partial absence. The
-  streamed refusal is decided while the body is written block by block
-  (`_write_admitted_block`): the volume is given just enough headroom for the
-  up-front preflight to pass, then two real concurrent uploads contend for it. A
-  genuinely length-less part is not producible through the buffering edge, so the
-  recorded discriminator is the seam (the refused block size), and the module
-  says so rather than faking a transport. After each rejection no row, member,
-  partial or leaked reserve remains; freeing only the module's own `.acceptance/`
-  filler restores capacity with no restart, and the module's `statvfs` reading
-  tracks the app's published `capacity.observed_free_bytes` with the mount total
-  equal to the declared bound and app/worker sharing it.
+  (`ingestion_batch_service.py::_preflight_member_capacity`); the mid-write
+  refusal is decided while the body is written block by block
+  (`_write_admitted_member_block`): the volume is given just enough headroom for
+  both up-front preflights to pass, then two real concurrent managed member
+  uploads contend for it. A genuinely length-less part is not producible through
+  the buffering edge, so the recorded discriminator is the seam (the refused
+  block size), and the module says so rather than faking a transport. After each
+  rejection no aggregate, partial or leaked reserve remains and the declared
+  member stays undeclared; freeing only the module's own `.acceptance/` filler
+  restores managed member admission with no restart, and the module's `statvfs`
+  reading tracks the app's published `capacity.observed_free_bytes` with the
+  mount total equal to the declared bound and app/worker sharing it.
 - **What it does not do.** It is the instrument, not the acceptance: task 282
   runs the joint gate and owns the verdict. It does not derive the production
   reserve (`X-3`), does not choose the maintainer's operations reserve value
@@ -1757,11 +1754,12 @@ exception: the multipart spool.
   is this tmpfs. tmpfs pages are charged to the
   container's memory cgroup, so the spool ceiling is inside the app's declared
   memory limit rather than extra headroom.
-- **Parser slots are enforced; the per-body byte ceiling is not:** both
-  multipart routes take one of `UPLOAD__SPOOL_PARSER_SLOTS` (default 2) parser
-  slots before the body is read and refuse the extra concurrent admission with
-  the retryable `UPLOAD_STORAGE_UNAVAILABLE` problem, so the mount can never be
-  asked to spool more parts at once than the startup check proved sufficient.
+- **Parser slots are enforced; the per-body byte ceiling is not:** the managed
+  ingestion-batch member upload route takes one of `UPLOAD__SPOOL_PARSER_SLOTS`
+  (default 2) parser slots before the body is read and refuses the extra
+  concurrent admission with the retryable `UPLOAD_STORAGE_UNAVAILABLE` problem,
+  so the mount can never be asked to spool more parts at once than the startup
+  check proved sufficient. The legacy upload route was retired.
   The streamed pre-parse body ceiling for a *single* request is still unimplemented
   and belongs to plan 10: nginx accepts up to `512m` at the edge, so one oversized
   stream can still fail mid-request with `ENOSPC` instead of an early `413`.
@@ -1828,9 +1826,9 @@ There is one configured staging root, `UPLOAD__TEMP_DIR` (defaults to
 Docker to `/app/data/tmp_uploads`). Two sweep bases derive from it, and
 `cleanup_stale_temp_files()` sweeps both:
 
-- **Owned per-user residence** — `<UploadSettings.temp_dir>/users/<uuid>`, i.e.
+- **Owned per-user residence** - `<UploadSettings.temp_dir>/users/<uuid>`, i.e.
   `/app/data/tmp_uploads/users/<user_id>` in Docker. `get_user_temp_dir`
-  creates it; the upload route streams the incoming bytes into it
+  creates it; the managed member upload route streams the incoming bytes into it
   (`get_user_temp_dir(current_user.id)`), and the accepting transaction renames
   the streamed file to `<log_id><extension>` in that same directory. The worker
   reads the admitted path from there. The periodic sweep enters each UUID-named

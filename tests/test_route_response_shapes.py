@@ -39,8 +39,6 @@ _EDITED_OPERATIONS: tuple[tuple[str, str], ...] = (
     ("post", f"{API_PREFIX}/admin/temp-passwords"),
     ("post", f"{API_PREFIX}/dashboards/{{dashboard_id}}/access"),
     ("delete", f"{API_PREFIX}/dashboards/{{dashboard_id}}/access/{{user_id}}"),
-    ("post", f"{API_PREFIX}/dashboards/{{dashboard_id}}/filters"),
-    ("delete", f"{API_PREFIX}/dashboards/{{dashboard_id}}/filters/{{filter_id}}"),
 )
 
 # The credential responses that must now name the field the caller reads.

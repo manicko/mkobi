@@ -47,7 +47,6 @@ Rate limiting is applied to sensitive endpoints to prevent brute-force attacks a
 | `POST /api/v1/auth/refresh` | 10 attempts per 5 minutes per presented session (cookie digest), 100 per 5 minutes per peer | Per session and per peer |
 | `POST /api/v1/auth/register-request` | 3 attempts per hour per email, 30 per hour per peer | Per identifier and per peer |
 | `POST /api/v1/auth/change-password` | 5 attempts per 5 minutes per authenticated user, 50 per 5 minutes per peer | Per user and per peer |
-| `POST /api/v1/upload/:dashboard_id` | Configured via env | Per user |
 
 The change-password site bounds current-password verification: the per-user key is the
 authenticated user id (digested, never written raw into a key) and the per-peer key is the
@@ -74,9 +73,12 @@ locked out when one user exhausts their own budget. Both bounds are enforced in 
 Because the identifier is the submitted email rather than the peer alone, a caller cannot infer
 whether an address is registered by watching which key is rate-limited.
 
-Two surfaces are **excluded** from the dual bound and keep their own single, peer-keyed limit:
-`POST /api/v1/client-errors` and `POST /api/v1/upload/:dashboard_id`. They belong to a later phase
-and are deliberately not migrated; `_rate_limit_keys` does not cover them.
+One surface is **excluded** from the dual bound and keeps its own single,
+peer-keyed limit: `POST /api/v1/client-errors`. It belongs to a later phase and
+is deliberately not migrated; `_rate_limit_keys` does not cover it. The legacy
+upload endpoint and its rate limit were retired; managed ingestion intake is
+bounded by dashboard write authorization, request-body admission and the storage
+reserve.
 
 A request whose client peer is absent or unparseable falls back to a shared `unknown` sentinel
 bucket rather than raising — a malformed peer is still rate-limited and can never become a bypass.
@@ -107,19 +109,20 @@ The rate limiter depends on Redis. When Redis is unavailable, the system operate
 
 ### Validation Chain
 
-1. **Frontend (UX):** `react-dropzone` filters by MIME type; extension check on filename.
+1. **Frontend (UX):** `BatchFileDropzone` in the managed batch dialog filters by extension (`.csv`, `.csv.gz`).
 2. **Backend (security boundary):**
    - MIME type detection from file content using `python-magic` (server-side content sniffing from first 2KB of file bytes — does not trust the client `Content-Type` header). `libmagic` is a **hard startup dependency**: `main.check_dependencies` refuses to start the backend when it is unavailable, so there is **no fallback** and a host without libmagic cannot start the backend. The accepted set is `MimeTypeEnum`'s members alone; the `UPLOAD__ALLOWED_MIME_TYPES` key and its unread property were removed.
    - File extension validation (`.csv`, `.csv.gz`)
    - Maximum file size enforcement (cumulative byte tracking during streaming — applies even when the client does not provide `Content-Length`, preventing disk exhaustion attacks)
-   - Rate limiting on upload endpoints
+   - Dashboard-scoped write authorization and bounded admission for every managed ingestion-batch operation
+   - Storage free-space reserve and aggregate artefact/log budget preflight
 
 ### File Lifecycle
 
-1. File is uploaded to the per-user staging residence `<UploadSettings.temp_dir>/users/<uuid>` under the configured staging root
+1. A managed ingestion-batch member is uploaded to the per-user staging residence `<UploadSettings.temp_dir>/users/<uuid>` under the configured staging root
 2. File is parsed and processed (Polars)
 3. Aggregated data is saved to PostgreSQL
-4. **Temporary file is deleted** after processing (success or failure)
+4. **Temporary file is deleted** on every terminal state (completed, failed or cancelled)
 
 > **Critical:** Temporary files MUST always be deleted after processing. Failure to clean up may expose sensitive data on disk.
 
@@ -651,5 +654,5 @@ See [Error Format → Stable 403 Codes by Refusal Reason](error-format.md#stable
 - [Error Format](error-format.md) — RFC 9457 error response format and ErrorCode reference
 - [Frontend Security](../07-frontend/frontend-security.md) — JWT handling, CORS, file upload security
 - [Configuration](../06-backend/configuration.md) — Secrets management, environment variables
-- [Processing API](../03-processing/processing-api.md) — Upload security constraints and rate limiting
+- [Processing API](../03-processing/processing-api.md) - Managed ingestion security constraints and processing modes
 - [Client Error Reporting](client-error-reporting.md) — Frontend error logging endpoint for React Error Boundary and uncaught exceptions

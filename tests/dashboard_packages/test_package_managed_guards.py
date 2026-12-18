@@ -34,7 +34,6 @@ package_env = lifecycle.package_env
 @pytest.mark.parametrize(
     "operation",
     [
-        "dashboard",
         "graph_create",
         "graph_update",
         "graph_delete",
@@ -55,16 +54,7 @@ async def test_generic_managed_mutation_rejected(package_env, operation):
     layout_id = result.binding.runtime_ids.layouts["layout"]
     async with maker() as db:
         with pytest.raises(AppException):
-            if operation == "dashboard":
-                await DashboardService(
-                    DashboardRepository(), AccessRepository(), guard
-                ).update_dashboard(
-                    result.dashboard_id,
-                    db,
-                    DashboardSubject(user_id=guard.actor_user_id, role=UserRole.ADMIN),
-                    config={"graph_types": ["bar"]},
-                )
-            elif operation == "graph_create":
+            if operation == "graph_create":
                 await GraphService(GraphRepository(), guard).create_graph(
                     result.dashboard_id, "New", "bar", {}, db, dimensions=[], metrics=[]
                 )
@@ -90,6 +80,52 @@ async def test_generic_managed_mutation_rejected(package_env, operation):
                 await guard.mutation(result.dashboard_id, db)
             else:
                 await guard.attachment(filter_id, db)
+
+
+async def test_metadata_update_succeeds_on_managed_row_without_touching_binding(
+    package_env,
+):
+    maker, _, service = package_env
+    result = await activate(package_env)
+    guard = service.guard
+    assert guard.actor_user_id is not None
+    async with maker() as observer:
+        before = await observer.get(Dashboard, result.dashboard_id)
+        assert before is not None
+        before_config = before.config
+        before_layout = before.layout_id
+        before_release = before.template_release_id
+    dashboard_service = DashboardService(
+        DashboardRepository(), AccessRepository(), guard
+    )
+    async with maker() as db:
+        with pytest.raises(AppException) as refusal:
+            await dashboard_service.update_dashboard(
+                result.dashboard_id,
+                db,
+                DashboardSubject(user_id=guard.actor_user_id, role=UserRole.ADMIN),
+                update_data={"config": {"graph_types": ["bar"]}},
+            )
+        assert refusal.value.code is ErrorCode.VALIDATION_ERROR
+        await db.rollback()
+    async with maker() as db:
+        updated = await dashboard_service.update_dashboard(
+            result.dashboard_id,
+            db,
+            DashboardSubject(user_id=guard.actor_user_id, role=UserRole.ADMIN),
+            update_data={"name": "Renamed managed", "description": "Metadata only"},
+        )
+        assert updated is not None
+        assert updated.name == "Renamed managed"
+        assert updated.description == "Metadata only"
+    async with maker() as observer:
+        row = await observer.get(Dashboard, result.dashboard_id)
+        assert row is not None
+        assert row.name == "Renamed managed"
+        assert row.description == "Metadata only"
+        assert row.config == before_config
+        assert row.layout_id == before_layout
+        assert row.template_release_id == before_release
 
 
 async def test_mutation_returns_a_scalar_only_dashboard(package_env):

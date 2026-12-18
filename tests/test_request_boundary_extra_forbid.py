@@ -50,14 +50,13 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
 from pydantic import ValidationError
 
 from mkobi.models.dashboard import (
-    DashboardCreate,
     DashboardRead,
     DashboardUpdate,
 )
@@ -89,17 +88,9 @@ DECLARED_GRAPH_UPDATE_KEYS: frozenset[str] = frozenset({
     "dimensions",
     "metrics",
 })
-DECLARED_DASHBOARD_CREATE_KEYS: frozenset[str] = frozenset({
-    "name",
-    "description",
-    "config",
-    "layout_id",
-})
 DECLARED_DASHBOARD_UPDATE_KEYS: frozenset[str] = frozenset({
     "name",
     "description",
-    "config",
-    "layout_id",
 })
 DECLARED_LAYOUT_CREATE_KEYS: frozenset[str] = frozenset({"name", "definition"})
 DECLARED_LAYOUT_UPDATE_KEYS: frozenset[str] = frozenset({"name", "definition"})
@@ -123,13 +114,6 @@ VALID_GRAPH_CREATE: dict[str, Any] = {
     "metrics": ["revenue"],
 }
 
-VALID_DASHBOARD_CREATE: dict[str, Any] = {
-    "name": "Boundary Dashboard",
-    "description": "Boundary description",
-    "config": {"graph_types": ["bar"]},
-    "layout_id": "550e8400-e29b-41d4-a716-446655440000",
-}
-
 VALID_LAYOUT_CREATE: dict[str, Any] = {
     "name": "boundary_layout",
     "definition": {"grid": []},
@@ -149,19 +133,10 @@ VALID_USER_CREATE: dict[str, Any] = {
 # The routes that consume each model, used by the OpenAPI tripwire.
 _ROUTE_BODY_PATHS: dict[str, tuple[str, str]] = {
     # selector -> (path suffix, method)
-    "GraphCreate (POST /graphs/)": ("/graphs/", "post"),
-    "GraphUpdate (PUT /graphs/{graph_id})": ("/graphs/{graph_id}", "put"),
-    "DashboardCreate (POST /dashboards/)": ("/dashboards/", "post"),
     "DashboardUpdate (PUT /dashboards/{dashboard_id})": (
         "/dashboards/{dashboard_id}",
         "put",
     ),
-    "ProcessingConfigUpdate (PUT /processing-configs/{dashboard_id})": (
-        "/processing-configs/{dashboard_id}",
-        "put",
-    ),
-    "LayoutCreate (POST /layouts)": ("/layouts", "post"),
-    "LayoutUpdate (PUT /layouts/{layout_id})": ("/layouts/{layout_id}", "put"),
     "UserCreateRequest (POST /users/)": ("/users/", "post"),
     "UserUpdateRequest (PUT /users/{user_id})": ("/users/{user_id}", "put"),
     "UserUpdateRequest (PATCH /admin/users/{user_id}/role)": (
@@ -211,26 +186,6 @@ def _resolve_ref(schema: dict[str, Any], node: dict[str, Any]) -> dict[str, Any]
 class TestUndeclaredKeyIs422:
     """Each route rejects an undeclared key with the standard error envelope."""
 
-    async def test_t1_create_graph_rejects_undeclared_key(
-        self, authenticated_client: AsyncClient
-    ) -> None:
-        """T1: ``POST /graphs/`` rejects an undeclared key with 422."""
-        body = {**VALID_GRAPH_CREATE, "bogus_key": 1}
-        response = await authenticated_client.post("/graphs/", json=body)
-        assert response.status_code == 422
-        assert response.json()["code"] == ErrorCode.VALIDATION_ERROR.value
-
-    async def test_t2_update_graph_rejects_undeclared_key(
-        self, authenticated_client: AsyncClient
-    ) -> None:
-        """T2: ``PUT /graphs/{graph_id}`` rejects an undeclared key with 422."""
-        response = await authenticated_client.put(
-            f"/graphs/{uuid4()}",
-            json={"name": "Updated", "bogus_key": 1},
-        )
-        assert response.status_code == 422
-        assert response.json()["code"] == ErrorCode.VALIDATION_ERROR.value
-
     async def test_t3_update_dashboard_rejects_undeclared_key(
         self, authenticated_client: AsyncClient
     ) -> None:
@@ -242,60 +197,20 @@ class TestUndeclaredKeyIs422:
         assert response.status_code == 422
         assert response.json()["code"] == ErrorCode.VALIDATION_ERROR.value
 
-    async def test_t4_update_processing_config_rejects_undeclared_key(
+    async def test_t3b_update_dashboard_rejects_template_structure_fields(
         self, authenticated_client: AsyncClient
     ) -> None:
-        """T4: ``PUT /processing-configs/{dashboard_id}`` rejects an undeclared key.
-
-        ``settings`` itself is already strict (DP-014); this pins the *top-level*
-        request body, which previously ignored unknown keys.
-
-        The processing-config PUT access check now runs on ``Depends``
-        (TC-1b / TEST-101), which resolves before the body is parsed. This test's
-        client can still reach the body-validation arm: the ``authenticated_client``
-        fixture authenticates as an **admin**, and the admin bypass in
-        ``check_dashboard_access`` grants dashboard access to any dashboard, so
-        the dependency passes and the undeclared key is rejected with ``422``.
-        (A non-admin client with no grant on the dashboard would instead receive
-        ``403`` before validation; that ordering is covered by
-        ``tests/test_processing_config_boundary.py``.)
-        """
-        response = await authenticated_client.put(
-            f"/processing-configs/{uuid4()}",
-            json={"metric_agg": "sum", "bogus_key": 1},
-        )
-        assert response.status_code == 422
-        assert response.json()["code"] == ErrorCode.VALIDATION_ERROR.value
-
-    async def test_t12_create_dashboard_rejects_undeclared_key(
-        self, authenticated_client: AsyncClient
-    ) -> None:
-        """T12: ``POST /dashboards/`` names the undeclared key in a 422."""
-        response = await authenticated_client.post(
-            "/dashboards/",
-            json={**VALID_DASHBOARD_CREATE, "bogus_envelope_key": 1},
-        )
-        _assert_undeclared_field_rejected(response, "bogus_envelope_key")
-
-    async def test_t13_create_layout_rejects_undeclared_key(
-        self, authenticated_client: AsyncClient
-    ) -> None:
-        """T13: ``POST /layouts`` names the undeclared key in a 422."""
-        response = await authenticated_client.post(
-            "/layouts",
-            json={**VALID_LAYOUT_CREATE, "bogus_envelope_key": 1},
-        )
-        _assert_undeclared_field_rejected(response, "bogus_envelope_key")
-
-    async def test_t14_update_layout_rejects_undeclared_key(
-        self, authenticated_client: AsyncClient
-    ) -> None:
-        """T14: ``PUT /layouts/{layout_id}`` names the undeclared key in a 422."""
-        response = await authenticated_client.put(
-            f"/layouts/{uuid4()}",
-            json={**VALID_LAYOUT_UPDATE, "bogus_envelope_key": 1},
-        )
-        _assert_undeclared_field_rejected(response, "bogus_envelope_key")
+        """``config``, ``layout_id`` and ``template_release_id`` are undeclared."""
+        for field, value in (
+            ("config", {"graph_types": ["bar"]}),
+            ("layout_id", str(uuid4())),
+            ("template_release_id", str(uuid4())),
+        ):
+            response = await authenticated_client.put(
+                f"/dashboards/{uuid4()}",
+                json={"name": "Updated", field: value},
+            )
+            _assert_undeclared_field_rejected(response, field)
 
     async def test_t15_create_user_rejects_undeclared_key(
         self, authenticated_client: AsyncClient
@@ -371,10 +286,13 @@ class TestDeclaredKeysStillAccepted:
         model = DashboardUpdate.model_validate({
             "name": "Updated",
             "description": "Updated description",
-            "config": {"graph_types": ["bar"]},
-            "layout_id": "550e8400-e29b-41d4-a716-446655440001",
         })
         assert set(type(model).model_fields) == DECLARED_DASHBOARD_UPDATE_KEYS
+        with pytest.raises(ValidationError):
+            DashboardUpdate.model_validate({
+                "name": "Updated",
+                "config": {"graph_types": ["bar"]},
+            })
 
     def test_t8_processing_config_update_accepts_declared_keys(self) -> None:
         """T8: every declared ``ProcessingConfigUpdate`` key still validates."""
@@ -383,13 +301,6 @@ class TestDeclaredKeysStillAccepted:
             "metric_agg": "sum",
         })
         assert set(type(model).model_fields) == DECLARED_PROCESSING_CONFIG_UPDATE_KEYS
-
-    def test_t19_dashboard_create_accepts_declared_keys(self) -> None:
-        """T19: every declared ``DashboardCreate`` key still validates."""
-        model = DashboardCreate.model_validate(VALID_DASHBOARD_CREATE)
-        assert set(type(model).model_fields) == DECLARED_DASHBOARD_CREATE_KEYS
-        assert model.name == VALID_DASHBOARD_CREATE["name"]
-        assert model.layout_id == UUID(str(VALID_DASHBOARD_CREATE["layout_id"]))
 
     def test_t20_layout_create_accepts_declared_keys(self) -> None:
         """T20: every declared ``LayoutCreate`` key still validates."""
@@ -580,39 +491,8 @@ class TestGraphConfigNestedVocabulary:
             GraphCreate.model_validate({**VALID_GRAPH_CREATE, "bogus_top": 1})
         assert "bogus_top" in str(exc_info.value)
 
-    async def test_unknown_nested_key_is_refused_through_the_route(
-        self, authenticated_client: AsyncClient
-    ) -> None:
-        """The nested refusal reaches the HTTP boundary as a 422."""
-        response = await authenticated_client.post(
-            "/graphs/",
-            json={**VALID_GRAPH_CREATE, "config": {"bogus": 1}},
-        )
-        assert response.status_code == 422
-        assert response.json()["code"] == ErrorCode.VALIDATION_ERROR.value
-
 
 # ==================== T25-T27: nested maps and read shapes stay tolerant ====================
-
-# Nested extension data a stored dashboard may carry. ``filters`` elements are
-# ``DashboardFilterConfig`` (``extra="allow"``), so operator keys survive a save
-# round trip; ``aggregations``/``charts`` are plain maps on the write config.
-_DASHBOARD_CREATE_NESTED_CONFIG: dict[str, Any] = {
-    "graph_types": ["bar", "line"],
-    "filters": [
-        {
-            "field": "year",
-            "type": "select",
-            "options": ["2025", "2026"],
-            "default": "2026",
-        },
-        {"field": "category", "type": "multiselect", "options": ["a", "b"]},
-    ],
-    "aggregations": [{"type": "sum", "field": "revenue"}],
-    "charts": [{"type": "bar", "x": "category", "y": "revenue"}],
-    "title": "Sales",
-    "description": "Nested extensions",
-}
 
 _STORED_LAYOUT_DEFINITION: dict[str, Any] = {
     "grid": [{"columns": [{"graph_id": "g1", "width": 12}]}],
@@ -660,30 +540,6 @@ class _FakeDashboardRow:
 
 class TestNestedAndReadShapesStayTolerant:
     """``extra="forbid"`` ends at the write envelope, not at nested data or reads."""
-
-    def test_t25_dashboard_create_round_trips_nested_config_extensions(self) -> None:
-        """T25: nested filter/chart/aggregation data survives create validation."""
-        payload = {
-            **VALID_DASHBOARD_CREATE,
-            "config": _DASHBOARD_CREATE_NESTED_CONFIG,
-        }
-        model = DashboardCreate.model_validate(payload)
-
-        filters = model.config.filters
-        assert filters is not None
-        assert filters[0].field == "year"
-        # ``DashboardFilterConfig`` keeps the operator keys on the element.
-        assert filters[0].model_dump()["options"] == ["2025", "2026"]
-        assert filters[0].model_dump()["default"] == "2026"
-        assert (
-            model.config.aggregations == _DASHBOARD_CREATE_NESTED_CONFIG["aggregations"]
-        )
-        assert model.config.charts == _DASHBOARD_CREATE_NESTED_CONFIG["charts"]
-
-        # The serialised write body still validates on the way back in.
-        revalidated = DashboardCreate.model_validate(model.model_dump(mode="json"))
-        assert revalidated.config.title == "Sales"
-        assert revalidated.config.description == "Nested extensions"
 
     def test_t26_layout_create_round_trips_definition(self) -> None:
         """T26: an arbitrary nested ``definition`` map validates and round-trips."""

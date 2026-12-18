@@ -1,5 +1,7 @@
 """Request boundaries preserve atomicity and service authorization."""
 
+from uuid import uuid4
+
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -9,8 +11,6 @@ from sqlalchemy.exc import IntegrityError
 from mkobi.api import deps
 from mkobi.api.routes.dashboard_packages import apply_dashboard_package_endpoint
 from mkobi.api.routes.dashboards import router as dashboard_router
-from mkobi.api.routes.graphs import router as graph_router
-from mkobi.api.routes.layouts import router as layout_router
 from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
@@ -161,27 +161,20 @@ async def test_apply_and_preview_refuse_missing_installed_release_without_writes
     assert await _owned_table_counts(maker) == before
 
 
-async def test_generic_create_service_and_http_route_refuse_without_mutation(
+async def test_generic_create_route_and_service_are_retired_without_mutation(
     package_env,
 ):
+    """The Generic blank-create route and service callable are gone."""
     maker, actor, service = package_env
     before = await _owned_table_counts(maker)
     from mkobi.db.repositories.access_repo import AccessRepository
     from mkobi.db.repositories.dashboard_repo import DashboardRepository
     from mkobi.services.dashboard_service import DashboardService
 
-    direct = DashboardService(DashboardRepository(), AccessRepository())
-    async with maker() as db:
-        with pytest.raises(AppException) as refusal:
-            await direct.create_dashboard(
-                name="Blank refused",
-                config={"graph_types": ["bar"]},
-                owner_id=actor,
-                db=db,
-            )
-        assert refusal.value.code == ErrorCode.VALIDATION_ERROR
-        assert refusal.value.details == {"reason": "template_release_required"}
-        assert "trusted template release" in refusal.value.detail
+    assert not hasattr(DashboardService, "create_dashboard")
+    assert not hasattr(
+        DashboardService(DashboardRepository(), AccessRepository()), "create_dashboard"
+    )
     async with maker() as db:
         current_user = UserRead.model_validate(await db.get(User, actor))
     app = FastAPI()
@@ -201,11 +194,7 @@ async def test_generic_create_service_and_http_route_refuse_without_mutation(
         response = await client.post(
             "/dashboards/", json={"name": "Blank refused over HTTP"}
         )
-        assert response.status_code == 422, response.text
-        assert response.headers["content-type"].startswith("application/problem+json")
-        problem = response.json()
-        assert problem["code"] == ErrorCode.VALIDATION_ERROR
-        assert problem["details"] == {"reason": "template_release_required"}
+        assert response.status_code == 405, response.text
         # Shared authorized operations remain callable on the same router.
         assert (await client.get("/dashboards/my")).status_code == 200
         preview = await client.post("/dashboards/packages/theiss/preview", json={})
@@ -321,9 +310,19 @@ async def test_unmanaged_adoption_and_cross_package_rejected(package_env):
         "graph_update",
         "graph_delete",
         "config_replace",
+        "layout_bind",
+        "template_release_swap",
     ],
 )
-async def test_http_managed_mutation_paths_reject_system_admin(package_env, operation):
+async def test_http_retired_mutation_paths_and_structure_update_refuse_without_mutation(
+    package_env, operation
+):
+    """Removed Generic mutation routes answer 404/405/422 and change no rows.
+
+    The shared dashboard router still mounts the metadata update; ``config``,
+    ``layout_id`` and ``template_release_id`` are undeclared fields there and
+    are refused at the request boundary before any read or write.
+    """
     maker, actor, service = package_env
     result = await activate(package_env)
     async with maker() as db:
@@ -331,7 +330,6 @@ async def test_http_managed_mutation_paths_reject_system_admin(package_env, oper
     app = FastAPI()
     add_exception_handlers(app)
     app.include_router(dashboard_router)
-    app.include_router(graph_router)
 
     async def session():
         async with maker() as db:
@@ -343,6 +341,7 @@ async def test_http_managed_mutation_paths_reject_system_admin(package_env, oper
     dashboard_id = str(result.dashboard_id)
     graph_id = str(next(iter(result.binding.runtime_ids.graphs.values())))
     filter_id = str(next(iter(result.binding.runtime_ids.filters.values())))
+    layout_id = str(result.binding.runtime_ids.layouts["layout"])
     graph = {
         "name": "Forbidden",
         "type": "bar",
@@ -351,6 +350,20 @@ async def test_http_managed_mutation_paths_reject_system_admin(package_env, oper
         "metrics": [],
         "config": {},
     }
+    async with maker() as observer:
+        before = {
+            table.__name__: await observer.scalar(
+                select(func.count()).select_from(table)
+            )
+            for table in (
+                Dashboard,
+                Layout,
+                Graph,
+                Filter,
+                DashboardAccess,
+                ProcessingConfig,
+            )
+        }
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -358,39 +371,79 @@ async def test_http_managed_mutation_paths_reject_system_admin(package_env, oper
             response = await client.post(
                 f"/dashboards/{dashboard_id}/filters", params={"filter_id": filter_id}
             )
+            expected = {404}
         elif operation == "unbind":
             response = await client.delete(
                 f"/dashboards/{dashboard_id}/filters/{filter_id}"
             )
+            expected = {404}
         elif operation == "nested_graph":
             response = await client.post(
                 f"/dashboards/{dashboard_id}/graphs", json=graph
             )
+            expected = {404}
         elif operation == "graph_create":
             response = await client.post("/graphs/", json=graph)
+            expected = {404}
         elif operation == "graph_update":
             response = await client.put(
                 f"/graphs/{graph_id}", json={"name": "Forbidden"}
             )
+            expected = {404}
         elif operation == "graph_delete":
             response = await client.delete(f"/graphs/{graph_id}")
+            expected = {404}
+        elif operation == "config_replace":
+            response = await client.put(
+                f"/dashboards/{dashboard_id}",
+                json={"config": {"graph_types": ["bar"]}},
+            )
+            expected = {422}
+        elif operation == "layout_bind":
+            response = await client.put(
+                f"/dashboards/{dashboard_id}", json={"layout_id": layout_id}
+            )
+            expected = {422}
         else:
             response = await client.put(
-                f"/dashboards/{dashboard_id}", json={"config": {"graph_types": ["bar"]}}
+                f"/dashboards/{dashboard_id}",
+                json={"template_release_id": str(uuid4())},
             )
-    assert response.status_code == 403, response.text
-    assert response.json()["code"] == "PERMISSION_DENIED"
+            expected = {422}
+    assert response.status_code in expected, response.text
+    if response.status_code == 422:
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.json()["code"] == ErrorCode.VALIDATION_ERROR
+    async with maker() as observer:
+        after = {
+            table.__name__: await observer.scalar(
+                select(func.count()).select_from(table)
+            )
+            for table in (
+                Dashboard,
+                Layout,
+                Graph,
+                Filter,
+                DashboardAccess,
+                ProcessingConfig,
+            )
+        }
+        dashboard = await observer.get(Dashboard, result.dashboard_id)
+    assert after == before
+    assert dashboard is not None
+    assert dashboard.config["package_binding"] == result.binding.model_dump(mode="json")
+    assert dashboard.template_release_id == THEISS_RELEASE_ID
 
 
 @pytest.mark.parametrize(
-    ("operation", "expected_status", "expected_code"),
+    ("operation", "expected_status"),
     [
-        ("reserved_layout", 403, "PERMISSION_DENIED"),
-        ("dashboard_package_state", 422, "VALIDATION_ERROR"),
+        ("reserved_layout", 404),
+        ("dashboard_package_state", 405),
     ],
 )
-async def test_http_create_guards_preserve_problem_details_without_writes(
-    package_env, operation, expected_status, expected_code
+async def test_http_retired_create_entry_points_have_no_side_effects(
+    package_env, operation, expected_status
 ):
     maker, actor, service = package_env
     tables = (Dashboard, Layout, Graph, Filter, DashboardAccess, ProcessingConfig)
@@ -402,7 +455,6 @@ async def test_http_create_guards_preserve_problem_details_without_writes(
     app = FastAPI()
     add_exception_handlers(app)
     app.include_router(dashboard_router)
-    app.include_router(layout_router)
 
     async def session():
         async with maker() as db:
@@ -430,13 +482,6 @@ async def test_http_create_guards_preserve_problem_details_without_writes(
                 },
             )
     assert response.status_code == expected_status, response.text
-    assert response.headers["content-type"].startswith("application/problem+json")
-    problem = response.json()
-    assert problem["code"] == expected_code
-    assert problem["status"] == expected_status
-    assert {"type", "title", "detail"}.issubset(problem)
-    if operation == "dashboard_package_state":
-        assert problem["details"] == {"reason": "template_release_required"}
     async with maker() as observer:
         after = [
             await observer.scalar(select(func.count()).select_from(table))
@@ -953,4 +998,176 @@ async def test_http_apply_demo_refused_in_production_without_mutation(
     assert "not available in the 'production' environment" in response.json()["detail"]
     assert preview.status_code == 422, preview.text
     assert preview.json()["code"] == ErrorCode.VALIDATION_ERROR.value
+    assert await _count_owned(maker) == before
+
+
+async def test_http_metadata_put_updates_package_bound_row_without_touching_template_structure(
+    package_env,
+):
+    maker, actor, service = package_env
+    original = await activate(package_env)
+    current_user = await _prepare_actor(maker, actor)
+    app = _apply_app(maker, service, actor)
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    async with maker() as observer:
+        row = await observer.get(Dashboard, original.dashboard_id)
+        assert row is not None
+        before_config = row.config
+        before_layout = row.layout_id
+        before_release = row.template_release_id
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.put(
+            f"/dashboards/{original.dashboard_id}",
+            json={"name": "Renamed managed", "description": "Metadata only"},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["name"] == "Renamed managed"
+        assert body["description"] == "Metadata only"
+        assert body["permission"] == "admin"
+    async with maker() as observer:
+        row = await observer.get(Dashboard, original.dashboard_id)
+        assert row is not None
+        assert row.name == "Renamed managed"
+        assert row.description == "Metadata only"
+        assert row.config == before_config
+        assert row.layout_id == before_layout
+        assert row.template_release_id == before_release
+
+
+async def test_metadata_put_structure_fields_and_direct_service_allowlist_refuse(
+    package_env,
+):
+    from mkobi.core.permissions import DashboardSubject
+    from mkobi.db.repositories.access_repo import AccessRepository
+    from mkobi.db.repositories.dashboard_repo import DashboardRepository
+    from mkobi.services.dashboard_service import DashboardService
+
+    maker, actor, service = package_env
+    original = await activate(package_env)
+    current_user = await _prepare_actor(maker, actor)
+    app = _apply_app(maker, service, actor)
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    async with maker() as observer:
+        row = await observer.get(Dashboard, original.dashboard_id)
+        assert row is not None
+        before = (
+            row.name,
+            row.description,
+            row.config,
+            row.layout_id,
+            row.template_release_id,
+        )
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for field, value in (
+            ("config", {"graph_types": ["bar"]}),
+            ("layout_id", str(uuid4())),
+            ("template_release_id", str(uuid4())),
+        ):
+            response = await client.put(
+                f"/dashboards/{original.dashboard_id}",
+                json={"name": "Must not persist", field: value},
+            )
+            assert response.status_code == 422, response.text
+            assert response.headers["content-type"].startswith(
+                "application/problem+json"
+            )
+            assert response.json()["code"] == ErrorCode.VALIDATION_ERROR
+    direct = DashboardService(
+        DashboardRepository(),
+        AccessRepository(),
+        ManagedDashboardGuard(actor_user_id=actor),
+    )
+    async with maker() as db:
+        for payload in (
+            {"config": {"graph_types": ["bar"]}},
+            {"layout_id": str(uuid4())},
+            {"template_release_id": str(uuid4())},
+        ):
+            with pytest.raises(AppException) as refusal:
+                await direct.update_dashboard(
+                    original.dashboard_id,
+                    db,
+                    DashboardSubject(user_id=actor, role=UserRole.ADMIN),
+                    update_data=payload,
+                )
+            assert refusal.value.code == ErrorCode.VALIDATION_ERROR
+            assert refusal.value.details == {"fields": list(payload)}
+            await db.rollback()
+    async with maker() as observer:
+        row = await observer.get(Dashboard, original.dashboard_id)
+        assert row is not None
+        assert (
+            row.name,
+            row.description,
+            row.config,
+            row.layout_id,
+            row.template_release_id,
+        ) == before
+
+
+async def test_http_template_refusal_matrix_unknown_retired_missing_without_mutation(
+    package_env,
+):
+    maker, actor, service = package_env
+    before = await _count_owned(maker)
+    current_user = await _prepare_actor(maker, actor)
+    app = _apply_app(maker, service, actor)
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for key in ("retired", "unknown"):
+            for action in ("apply", "preview"):
+                response = await client.post(
+                    f"/dashboards/packages/{key}/{action}",
+                    json={"name": f"Refused {key}"} if action == "apply" else {},
+                )
+                assert response.status_code == 422, response.text
+                assert response.headers["content-type"].startswith(
+                    "application/problem+json"
+                )
+                problem = response.json()
+                assert problem["code"] == ErrorCode.VALIDATION_ERROR
+                assert f"Unknown dashboard package: '{key}'" in problem["detail"]
+    async with maker() as db:
+        for method in (
+            lambda: service.apply("", DashboardPackageApplyRequest(), db),
+            lambda: service.preview("", DashboardPackagePreviewRequest(), db),
+        ):
+            with pytest.raises(AppException) as refusal:
+                await method()
+            assert refusal.value.code == ErrorCode.VALIDATION_ERROR
+            await db.rollback()
+    assert await _count_owned(maker) == before
+
+
+async def test_http_template_create_unauthorized_refuses_without_mutation(
+    package_env,
+):
+    maker, actor, service = package_env
+    async with maker() as db:
+        user = await db.get(User, actor)
+        assert user is not None
+        user.role = UserRole.EDITOR
+        await db.commit()
+    before = await _count_owned(maker)
+    current_user = await _prepare_actor(maker, actor)
+    app = _apply_app(maker, service, actor)
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/dashboards/packages/theiss/apply", json={"name": "Unauthorized"}
+        )
+    assert response.status_code == 403, response.text
+    assert response.headers["content-type"].startswith("application/problem+json")
+    problem = response.json()
+    assert problem["code"] == ErrorCode.PERMISSION_DENIED
+    assert problem["status"] == 403
     assert await _count_owned(maker) == before

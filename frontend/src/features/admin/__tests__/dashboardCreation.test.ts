@@ -1,14 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { createDashboardSchema } from '../../../shared/types/formSchemas'
+import * as creation from '../model/dashboardCreation'
 import {
-  DASHBOARD_CREATION_MODES,
-  createBlankDraft,
   createPackageDraft,
-  genericDashboardDraftSchema,
+  createPackageDraftWithNoSelection,
   packageDashboardDraftSchema,
   selectPackage,
   suggestPackageName,
-  switchCreationMode,
   validateDashboardCreation,
 } from '../model/dashboardCreation'
 import type { DashboardPackageDescriptor } from '../model/dashboardPackage.types'
@@ -17,91 +14,57 @@ const THEISS: DashboardPackageDescriptor = { key: 'theiss', title: 'Тейсс �
 const OTHER: DashboardPackageDescriptor = { key: 'retail', title: 'Retail overview', version: '1.0.0' }
 const CATALOG: readonly DashboardPackageDescriptor[] = [THEISS, OTHER]
 
-describe('creation mode shape', () => {
-  it('defaults to the blank mode with no package reference', () => {
-    const draft = createBlankDraft()
-    expect(draft.mode).toBe(DASHBOARD_CREATION_MODES.BLANK)
-    expect(draft).not.toHaveProperty('package')
-  })
-
-  it('represents the package mode only through an explicit package slot', () => {
-    const draft = createPackageDraft(THEISS, 'Рынок')
-    expect(draft.mode).toBe(DASHBOARD_CREATION_MODES.FROM_PACKAGE)
-    expect(draft.package).toBe(THEISS)
-  })
-})
-
-describe('blank mode', () => {
-  it('projects name, description and layout for the unchanged generic path', () => {
-    const result = validateDashboardCreation(createBlankDraft('My Dashboard', 'A description', 'grid'))
-    expect(result).toEqual({
-      ok: true,
-      request: { name: 'My Dashboard', description: 'A description', layout: 'grid' },
+describe('template-only draft shape', () => {
+  it('starts with no template selection and the shared text fields', () => {
+    expect(createPackageDraftWithNoSelection()).toEqual({ package: null, name: '', description: '' })
+    expect(createPackageDraft(THEISS, 'Рынок', 'Описание')).toEqual({
+      package: THEISS,
+      name: 'Рынок',
+      description: 'Описание',
     })
   })
 
-  it('accepts Unicode names under the shared code-point rule', () => {
-    const result = validateDashboardCreation(createBlankDraft('Рынок Москвы'))
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.request).toMatchObject({ name: 'Рынок Москвы' })
-  })
-
-  it('accepts "Рынок Москвы" in the package mode too', () => {
-    const result = validateDashboardCreation(createPackageDraft(THEISS, 'Рынок Москвы'))
-    expect(result.ok).toBe(true)
-  })
-
-  it('keeps the generic length bounds', () => {
-    const short = validateDashboardCreation(createBlankDraft('ab'))
-    const long = validateDashboardCreation(createBlankDraft('a'.repeat(101)))
-    expect(short.ok).toBe(false)
-    expect(long.ok).toBe(false)
-  })
-
-  it('rejects a description beyond the generic bound', () => {
-    const result = validateDashboardCreation(createBlankDraft('Valid name', 'x'.repeat(201)))
-    expect(result.ok).toBe(false)
-  })
-
-  it('behaves identically to the owned generic schema for the same inputs', () => {
-    const inputs = [
-      { name: 'My Dashboard', description: undefined, layout: undefined },
-      { name: 'Рынок', description: '', layout: undefined },
-      { name: 'a'.repeat(101), description: undefined, layout: 'grid' },
-      { name: 'ok name', description: 'x'.repeat(201), layout: 'two-columns' },
-    ] as const
-    for (const input of inputs) {
-      const generic = createDashboardSchema.safeParse(input)
-      const local = genericDashboardDraftSchema.safeParse(input)
-      expect(local.success).toBe(generic.success)
+  it('has no legacy blank mode or generic create schema exports', () => {
+    for (const removed of [
+      'DASHBOARD_CREATION_MODES',
+      'genericDashboardDraftSchema',
+      'createBlankDraft',
+      'switchCreationMode',
+    ]) {
+      expect(removed in creation, removed).toBe(false)
     }
   })
 })
 
-describe('package mode', () => {
-  it('projects only name and description; a hidden layout never reaches the request', () => {
+describe('template selection validation', () => {
+  it('refuses a missing template selection with the required message and no request', () => {
+    const result = validateDashboardCreation(createPackageDraftWithNoSelection('Valid name'))
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.issues).toEqual([
+      { field: 'package', message: 'Select a template to create a dashboard from' },
+    ])
+  })
+
+  it('reports both the missing selection and field issues together', () => {
+    const result = validateDashboardCreation(createPackageDraftWithNoSelection('ab'))
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.issues.map((issue) => issue.field)).toEqual(['package', 'name'])
+  })
+
+  it('projects only name and description for the selected template', () => {
     const draft = { ...createPackageDraft(THEISS, 'Рынок Москвы', 'Café'), layout: 'grid' }
     const result = validateDashboardCreation(draft)
     expect(result).toEqual({ ok: true, request: { name: 'Рынок Москвы', description: 'Café' } })
     if (!result.ok) return
     expect(result.request).not.toHaveProperty('layout')
+    expect(result.request).not.toHaveProperty('config')
     expect(result.request).not.toHaveProperty('dashboard_id')
   })
 
   it('accepts Unicode instance names under the shared rule', () => {
-    const result = validateDashboardCreation(createPackageDraft(THEISS, 'Рынок Москвы (2026)'))
-    expect(result.ok).toBe(true)
-  })
-
-  it('rejects a missing package selection even with a valid name', () => {
-    const draft = switchCreationMode(createBlankDraft('Valid name'), DASHBOARD_CREATION_MODES.FROM_PACKAGE)
-    const result = validateDashboardCreation(draft)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.issues).toEqual([
-      { field: 'package', message: 'Select a package to create a dashboard from' },
-    ])
+    expect(validateDashboardCreation(createPackageDraft(THEISS, 'Рынок Москвы (2026)')).ok).toBe(true)
   })
 
   it('bounds the name at 3 and 100 characters', () => {
@@ -119,20 +82,17 @@ describe('package mode', () => {
     })
   })
 
-  it('shares one name rule with the generic schema', () => {
-    const unicode = { name: 'Рынок Москвы', description: undefined }
-    expect(packageDashboardDraftSchema.safeParse(unicode).success).toBe(true)
-    expect(genericDashboardDraftSchema.safeParse(unicode).success).toBe(true)
+  it('applies the shared 3..100 Unicode code-point rule to the draft schema', () => {
+    expect(packageDashboardDraftSchema.safeParse({ name: 'Рынок Москвы' }).success).toBe(true)
     for (const name of ['ab', 'a'.repeat(100), 'a'.repeat(101), '😀'.repeat(100), '😀'.repeat(101)]) {
-      const input = { name, description: undefined }
-      expect(packageDashboardDraftSchema.safeParse(input).success).toBe(
-        genericDashboardDraftSchema.safeParse(input).success,
+      expect(packageDashboardDraftSchema.safeParse({ name }).success).toBe(
+        validateDashboardCreation(createPackageDraft(THEISS, name)).ok,
       )
     }
   })
 })
 
-describe('package selection policy', () => {
+describe('template selection policy', () => {
   it('resolves a selected descriptor only when it is in the supplied catalog', () => {
     expect(selectPackage(CATALOG, THEISS)).toBe(THEISS)
     expect(selectPackage(CATALOG, { key: 'theiss', title: 'spoofed' })).toBe(THEISS)
@@ -148,37 +108,7 @@ describe('package selection policy', () => {
   })
 })
 
-describe('mode changes', () => {
-  it('keeps the common values and drops the hidden blank layout', () => {
-    const blank = createBlankDraft('Shared name', 'Shared desc', 'grid')
-    const pkg = switchCreationMode(blank, DASHBOARD_CREATION_MODES.FROM_PACKAGE)
-    expect(pkg).toEqual({
-      mode: DASHBOARD_CREATION_MODES.FROM_PACKAGE,
-      package: null,
-      name: 'Shared name',
-      description: 'Shared desc',
-    })
-    expect(pkg).not.toHaveProperty('layout')
-  })
-
-  it('drops the package reference going back to blank and keeps the text', () => {
-    const pkg = createPackageDraft(THEISS, 'Kept name', 'Kept desc')
-    const blank = switchCreationMode(pkg, DASHBOARD_CREATION_MODES.BLANK)
-    expect(blank).toEqual({
-      mode: DASHBOARD_CREATION_MODES.BLANK,
-      name: 'Kept name',
-      description: 'Kept desc',
-      layout: undefined,
-    })
-  })
-
-  it('is a no-op when the mode is unchanged', () => {
-    const pkg = createPackageDraft(THEISS, 'Same')
-    expect(switchCreationMode(pkg, DASHBOARD_CREATION_MODES.FROM_PACKAGE)).toBe(pkg)
-  })
-})
-
-describe('package title suggestion', () => {
+describe('template title suggestion', () => {
   it('fills an empty name with the title and never truncates it', () => {
     const longTitle = { ...THEISS, title: 'T'.repeat(140) }
     expect(suggestPackageName('', THEISS)).toBe(THEISS.title)
@@ -198,7 +128,7 @@ describe('package title suggestion', () => {
     expect(suggestPackageName('My own name', OTHER, first)).toBe('My own name')
   })
 
-  it('preserves a dirty name across a package switch', () => {
+  it('preserves a dirty name across a template switch', () => {
     const dirty = suggestPackageName('Рынок мой', THEISS, '')
     expect(dirty).toBe('Рынок мой')
     expect(suggestPackageName(dirty, OTHER, '')).toBe('Рынок мой')

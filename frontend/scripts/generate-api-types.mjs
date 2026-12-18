@@ -40,11 +40,10 @@ const OUTPUT_API = join(GENERATED_DIR, 'api.ts')
 const OUTPUT_CONSTRAINTS = join(GENERATED_DIR, 'constraints.ts')
 
 // Allow-list of the schema/field pairs whose constraints are projected.
-const DASHBOARD_DESCRIPTION_SCHEMAS = ['DashboardCreate', 'DashboardUpdate']
-// The single published dashboard-name rule (QLT-001). All three write DTOs
+const DASHBOARD_DESCRIPTION_SCHEMAS = ['DashboardUpdate']
+// The single published dashboard-name rule (QLT-001). Both write DTOs
 // point at the same neutral annotation, so the projection rejects any divergence.
 const DASHBOARD_NAME_FIELDS = [
-  ['DashboardCreate', 'name'],
   ['DashboardUpdate', 'name'],
   ['DashboardPackageApplyRequest', 'name'],
 ]
@@ -290,7 +289,7 @@ function renderConstraints(document) {
     '/**',
     ' * Maximum length, in Unicode code points, of a dashboard description.',
     ' *',
-    ' * Published by the backend `DashboardCreate` and `DashboardUpdate` DTOs. The',
+    ' * Published by the backend `DashboardUpdate` DTO. The',
     ' * server validator measures Unicode code points, so a client check must count',
     ' * the same unit rather than UTF-16 code units.',
     ' */',
@@ -299,8 +298,8 @@ function renderConstraints(document) {
     '/**',
     ' * The single published dashboard-name length rule, in Unicode code points.',
     ' *',
-    ' * Published by `DashboardCreate`, `DashboardUpdate` and',
-    ' * `DashboardPackageApplyRequest` from one backend annotation. The server',
+    ' * Published by `DashboardUpdate` and `DashboardPackageApplyRequest` from one',
+    ' * backend annotation. The server',
     ' * measures code points, so a client check must count the same unit, never',
     ' * UTF-16 code units. Text is kept verbatim; only the length is bounded.',
     ' */',

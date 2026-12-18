@@ -22,7 +22,6 @@ from mkobi.models.auth import (
 )
 from mkobi.models.dashboard import (
     DashboardConfig,
-    DashboardCreate,
     DashboardRead,
     DashboardSummary,
     DashboardUpdate,
@@ -171,17 +170,11 @@ class TestDashboardModels:
         with pytest.raises(ValidationError):
             DashboardConfig(graph_types=["invalid_type"])
 
-    def test_dashboard_create_valid(self):
-        """Test valid dashboard creation."""
-        dashboard = DashboardCreate(
-            name="Sales Dashboard",
-            config=DashboardConfig(
-                graph_types=[GraphType.BAR, GraphType.LINE],
-                filters=[{"field": "year", "type": FilterType.SELECT}],
-            ),
-        )
-        assert dashboard.name == "Sales Dashboard"
-        assert dashboard.config.graph_types == [GraphType.BAR, GraphType.LINE]
+    def test_dashboard_update_rejects_template_structure_fields(self):
+        """Template structure and release are not editable through DashboardUpdate."""
+        for key in ("config", "layout_id", "template_release_id"):
+            with pytest.raises(ValidationError):
+                DashboardUpdate.model_validate({"name": "Sales Dashboard", key: None})
 
     def test_dashboard_read_valid(self):
         """Test dashboard read model creation."""
@@ -199,10 +192,10 @@ class TestDashboardModels:
         assert dashboard.config.graph_types == [GraphType.BAR]
 
     def test_dashboard_update_partial(self):
-        """Test partial dashboard update."""
+        """Test partial metadata update."""
         update = DashboardUpdate(name="New Name")
         assert update.name == "New Name"
-        assert update.config is None
+        assert update.description is None
 
     def test_dashboard_config_with_charts(self):
         """Test configuration with charts."""
@@ -259,31 +252,31 @@ class TestDashboardNameConstraint:
     """The single published 3..100 code-point dashboard name rule."""
 
     @pytest.mark.parametrize("length", [2, 101])
-    def test_dashboard_create_rejects_out_of_bounds_code_points(self, length):
+    def test_dashboard_update_rejects_out_of_bounds_code_points(self, length):
         with pytest.raises(ValidationError) as excinfo:
-            DashboardCreate(name="a" * length)
+            DashboardUpdate(name="a" * length)
         assert "name" in str(excinfo.value)
 
     @pytest.mark.parametrize("length", [3, 100])
-    def test_dashboard_create_accepts_in_bounds_code_points(self, length):
-        dashboard = DashboardCreate(name="a" * length)
-        assert dashboard.name == "a" * length
+    def test_dashboard_update_accepts_in_bounds_code_points(self, length):
+        update = DashboardUpdate(name="a" * length)
+        assert update.name == "a" * length
 
-    def test_dashboard_create_counts_a_supplementary_character_once(self):
+    def test_dashboard_update_counts_a_supplementary_character_once(self):
         # A supplementary character is one code point, not two UTF-16 units: a
         # 100-emoji name satisfies the 100 ceiling and 101 exceeds it.
-        assert DashboardCreate(name="😀" * 100).name == "😀" * 100
+        assert DashboardUpdate(name="😀" * 100).name == "😀" * 100
         with pytest.raises(ValidationError):
-            DashboardCreate(name="😀" * 101)
+            DashboardUpdate(name="😀" * 101)
         # Two code points are below the floor even though they are four units.
         with pytest.raises(ValidationError):
-            DashboardCreate(name="😀" * 2)
+            DashboardUpdate(name="😀" * 2)
 
-    def test_dashboard_create_keeps_text_verbatim(self):
+    def test_dashboard_update_keeps_text_verbatim(self):
         # Punctuation and non-ASCII text are accepted and never rewritten: the
         # policy is a length rule, not a character-class rule.
         name = "Отчёт — 2026 (итог)!"
-        assert DashboardCreate(name=name).name == name
+        assert DashboardUpdate(name=name).name == name
 
     def test_dashboard_update_refuses_an_explicit_null(self):
         with pytest.raises(ValidationError) as excinfo:

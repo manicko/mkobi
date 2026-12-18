@@ -13,9 +13,7 @@ nothing about the shared staging volume. These cases pin the block B14 contract:
   shared budget with the strict batch -> volume order (no deadlock).
 
 The free-space figure is faked through ``shutil.disk_usage`` on the guard module:
-a real full disk is neither portable nor safe to arrange in a test lane. The
-legacy route's own concurrency case lives in ``tests/test_upload_capacity.py`` and
-uses the same primitive and order.
+a real full disk is neither portable nor safe to arrange in a test lane.
 """
 
 from __future__ import annotations
@@ -509,8 +507,6 @@ class TestBudgetRefusal:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The unlocked early check is refuse-only: no delete, no decrement."""
-        from mkobi.api.routes import upload as upload_route
-
         _patch_free_bytes(monkeypatch, 64 * MIB)
         config = _budget_settings(tmp_path, budget=1)
 
@@ -526,8 +522,8 @@ class TestBudgetRefusal:
         monkeypatch.setattr(staging_capacity, "decrement_staged", _must_not_decrement)
 
         with pytest.raises(AppException) as raised:
-            await upload_route._preflight_staging_capacity(
-                tmp_path, 100, 0, config=config, count_rows=_zero_rows
+            await service_module._preflight_member_capacity(
+                str(tmp_path), 100, 0, config=config, count_rows=_zero_rows
             )
 
         assert raised.value.code is ErrorCode.UPLOAD_STORAGE_UNAVAILABLE

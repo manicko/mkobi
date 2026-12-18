@@ -88,124 +88,105 @@ Most endpoints require authentication. Here's how to authorize:
 
 Now you can access all protected endpoints!
 
-## Testing Layout API
+## Testing Dashboard Template and Managed APIs
 
-After completing TASK_012 and TASK_016, the Layout API should be fully functional. Here's how to test it:
+The generic layout, graph, filter, upload, aggregate-read, processing-config and
+admin-log endpoints were retired and answer `404`. Use the kept endpoints below
+in Swagger UI.
 
-### List All Layouts (GET /api/v1/layouts)
+### Browse Dashboard Package Catalog (`GET /api/v1/dashboards/packages`)
 
-1. Find the **"layouts"** section
-2. Expand **"GET /api/v1/layouts"**
-3. Click **"Try it out"**
-4. Click **"Execute"**
-5. Expected response: **200 OK** with array of layouts
+1. Find the **"dashboards"** section and expand **"GET /api/v1/dashboards/packages"**.
+2. Click **"Try it out"** (admin token required), optionally set `q`, `offset`, `limit`.
+3. Click **"Execute"**.
+4. Expected response: **200 OK** with `DashboardPackageCatalogPage` (manifest-only
+   descriptors `key`, `title`, `version`).
 
-### Create Layout (POST /api/v1/layouts)
+### Preview and Apply a Trusted Template
 
-1. Expand **"POST /api/v1/layouts"**
-2. Click **"Try it out"**
-3. Enter in the request body:
-   ```json
-   {
-     "name": "test_layout",
-     "definition": {
-       "grid": [
-         {"columns": [{"graph_id": "g1", "width": 12}]
-       ],
-       "graphs": [
-         {"id": "g1", "type": "bar", "title": "Sample Chart"}
-       ]
-     }
-   }
-   ```
-4. Click **"Execute"**
-5. Expected response: **201 Created** with created layout data
+1. Expand **"POST /api/v1/dashboards/packages/{package_key}/preview"** and execute
+   with `{}` (or `{"dashboard_id": "<uuid>"}` for an existing instance). Expected:
+   **200 OK** `DashboardPackagePreview`.
+2. Expand **"POST /api/v1/dashboards/packages/{package_key}/apply"** and execute
+   with `{"name": "My Dashboard", "description": "Optional"}` (no `dashboard_id`
+   creates a new instance). Expected: **200 OK** `DashboardPackageApplyResult`.
+3. Copy the returned `dashboard_id` for the next calls.
 
-### Get Layout by ID (GET /api/v1/layouts/{layout_id})
+### Dashboard Metadata and Access
 
-1. Expand **"GET /api/v1/layouts/{layout_id}"**
-2. Click **"Try it out"**
-3. Paste the layout ID in the `layout_id` field (copy from the list above)
-4. Click **"Execute"**
-5. Expected response: **200 OK** with layout data
+1. **GET /api/v1/dashboards/{dashboard_id}** -> `200 OK` `DashboardRead`; note
+   `config.package_binding`.
+2. **PUT /api/v1/dashboards/{dashboard_id}** with `{"name": "Updated Name"}` or
+   `{"description": "..."}` -> `200 OK` `DashboardRead`. Metadata-only: `config`,
+   `layout_id`, `template_release_id` and undeclared keys answer `422`.
+3. **GET/POST /api/v1/dashboards/{dashboard_id}/access** and
+   **DELETE /api/v1/dashboards/{dashboard_id}/access/{user_id}** manage grants.
 
-### Update Layout (PUT /api/v1/layouts/{layout_id})
+### Managed Query and Ingestion
 
-1. Expand **"PUT /api/v1/layouts/{layout_id}"**
-2. Click **"Try it out"**
-3. Enter the layout ID
-4. Enter in the request body:
-   ```json
-   {
-     "name": "updated_layout_name"
-   }
-   ```
-   (Note: Only specify fields you want to update)
-5. Click **"Execute"**
-6. Expected response: **200 OK** with updated layout data
+1. **POST /api/v1/dashboards/{dashboard_id}/package-query** with
+   `{"chart_ids": [], "options": []}` -> `200 OK` `DashboardPackageQueryResponse`
+   (options-only discovery); see [Managed Dashboard Query API](../02-dashboards/dashboards-managed-query-api.md).
+2. **GET /api/v1/dashboards/{dashboard_id}/ingestion-batches/capabilities** ->
+   `200 OK` `BatchCapabilities`.
+3. **POST /api/v1/dashboards/{dashboard_id}/ingestion-batches** with
+   `{"members": [{"filename": "a.csv", "extension": "csv"}]}` -> `201 Created`
+   `BatchStatus`; then upload member files, finalize and load/cancel through the
+   remaining ingestion-batch routes (see [Agent verification playbook → Recipe 8](agent-verification-playbook.md#recipe-8--managed-batch-ingestion-create--members--finalize--loadcancel--clear)).
+4. **DELETE /api/v1/dashboards/{dashboard_id}/data** -> `200 OK`
+   `BatchClearResult`.
 
-### Delete Layout (DELETE /api/v1/layouts/{layout_id})
-
-1. Expand **"DELETE /api/v1/layouts/{layout_id}"**
-2. Click **"Try it out"**
-3. Enter the layout ID
-4. Click **"Execute"**
-5. Expected response: **204 No Content**
+Retired paths such as `/api/v1/layouts*`, `/api/v1/graphs*`, `/api/v1/filters*`,
+`/api/v1/processing-configs/*`, `/api/v1/admin/logs/*`,
+`/api/v1/upload/*` and `/api/v1/data/aggregated` answer `404`; do not use them
+as examples.
 
 ## Other Useful Endpoints
 
 ### Health Check
-- **GET /health** - Check application health
-- **GET /health/detailed** - Detailed health with database status
+- **GET /health** - Check application health (root-mounted)
+- **GET /health/detailed** - Detailed health with database status (admin, root-mounted)
 
 ### Authentication
 - **POST /api/v1/auth/login** - Login and get JWT token
 - **POST /api/v1/auth/register-request** - Request registration
 - **GET /api/v1/auth/me** - Get current user info
 
-### Dashboards
-- **GET /api/v1/dashboards/my** - List user's dashboards
-- **GET /api/v1/dashboards/** - List all dashboards (admin)
-- **POST /api/v1/dashboards/** - Create dashboard (admin)
-- **GET /api/v1/dashboards/{id}** - Get dashboard details
-- **PUT /api/v1/dashboards/{id}** - Update dashboard (admin)
-- **DELETE /api/v1/dashboards/{id}** - Delete dashboard (admin)
-
 ### Collection paths
-The four collection endpoints below are declared — and served — with a trailing
+The surviving collection paths are declared — and served — with a trailing
 slash. A request without the slash is **not** redirected; it answers `404`, the
 same as an undeclared path, so an unauthenticated caller cannot enumerate which
 collection paths exist.
 - **GET /api/v1/users/** - List all users (admin)
 - **POST /api/v1/users/** - Create user (admin)
-- **GET /api/v1/graphs/** - List graphs available to the user
-- **POST /api/v1/graphs/** - Create graph (admin)
-- **GET /api/v1/admin/logs/** - List processing logs (admin)
+- **GET /api/v1/dashboards/** - List all dashboards (admin)
+
+`/api/v1/graphs/` and `/api/v1/admin/logs/` were retired and answer `404`.
 
 > **Both redirect directions are disabled.** Setting `redirect_slashes=False`
 > removed the reverse redirect too: a declared non-slash path requested **with**
 > a trailing slash (for example `GET /health/`, previously `307 → 200`) now
-> answers `404`. The scope of the flag is therefore wider than the four
-> collection paths above — no in-repo caller relies on that direction (the
-> SPA's only trailing-slash requests are exactly the four collection paths; the
-> `Dockerfile` healthcheck and the anchored nginx `location` are unaffected).
-
-### Data
-- **GET /api/v1/data/aggregated** - Get aggregated data for charts
-- **POST /api/v1/upload/{dashboard_id}** - Upload CSV data (editor+)
+> answers `404`. The scope of the flag is wider than the collection paths
+> above — no in-repo caller relies on that direction.
 
 ## Troubleshooting
 
 ### 405 Method Not Allowed
-If you get 405 errors on layout endpoints, ensure:
-1. The layouts router is registered in `src/mkobi/app.py`
-2. The routes in `src/mkobi/api/routes/layouts.py` don't have leading slashes (use `""` not `"/"`)
+If you get `405` on `POST /api/v1/dashboards/`, that is expected: dashboard
+creation moved to `POST /api/v1/dashboards/packages/{package_key}/apply` and the
+surviving collection path serves only `GET`.
 
-### 500 Internal Server Error
-If updates return 500:
-1. Check that `LayoutUpdate` model uses proper PATCH-style updates
-2. Ensure `None` values don't overwrite existing data
-3. Check `src/mkobi/services/layout_service.py` uses `model_dump(exclude_unset=True)`
+If a removed path such as `/api/v1/layouts*` returns `404`, it was retired with
+the Generic dashboard configuration surface; no route module registers it.
+
+### 422 / 500 on Dashboard Updates
+1. `PUT /api/v1/dashboards/{id}` accepts only `name` and `description`; a
+   `config`, `layout_id`, `template_release_id` or other undeclared key answers
+   `422` naming the field.
+2. Check the trusted template apply response for validation errors on package
+   preview/apply; package structure is owned there, not by dashboard metadata update.
+3. A removed route that appears to 500 is not a route — verify the path against
+   the OpenAPI document and the current capability inventory.
 
 ### Authentication Issues
 - **401 Unauthorized**: Token missing or invalid
@@ -224,7 +205,7 @@ If updates return 500:
 ## Project Structure
 
 The API implementation follows Clean Architecture:
-- `src/mkobi/api/routes/` — API route handlers per domain (auth, dashboards, layouts, graphs, filters, upload, admin, client-errors)
+- `src/mkobi/api/routes/` — API route handlers per domain (auth, users, admin, dashboards, dashboard packages/queries, ingestion batches, client errors; `filters.py` is a route-less placeholder)
 - `src/mkobi/services/` — Business logic services
 - `src/mkobi/db/repositories/` — Data access layer
 - `src/mkobi/models/` — Pydantic models for request/response validation

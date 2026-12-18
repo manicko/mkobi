@@ -2091,6 +2091,9 @@ def _derived_findings(
       publishes exactly one ``dependency`` finding naming that reference, so a
       durable archive receipt or a lawful cancellation that resolves a
       historical edge is never pinned as a finding;
+    * every resolved task prerequisite that names a cancelled or superseded
+      target without an archive receipt publishes the same ``dependency``
+      finding, because those states never satisfy a dependent;
     * a milestone that is ``in-progress`` with no open task publishes exactly one
       ``milestone-continuation`` finding, because nothing distinguishes its
       acceptance from its abandonment;
@@ -2109,6 +2112,19 @@ def _derived_findings(
                 task_id,
                 resolution.reference,
             ))
+        for resolution in graph.prerequisites.get(task_id, ()):
+            if not resolution.resolved or resolution.receipt is not None:
+                continue
+            target = graph.tasks.get(resolution.target or "")
+            if target is not None and target.status.strip().lower() in {
+                "cancelled",
+                "superseded",
+            }:
+                expected.add((
+                    planning_graph.CHECK_DEPENDENCY,
+                    task_id,
+                    resolution.reference,
+                ))
     for milestone_id in sorted(graph.milestones):
         if graph.milestones[milestone_id].status != "in-progress":
             continue

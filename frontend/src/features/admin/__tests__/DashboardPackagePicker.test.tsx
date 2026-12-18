@@ -255,7 +255,7 @@ function options(): HTMLElement[] {
 }
 
 function footerGroup(): HTMLElement {
-  return screen.getByRole('group', { name: 'Package catalog pages' })
+  return screen.getByRole('group', { name: 'Template catalog pages' })
 }
 
 /** The popup is mounted as soon as the field is opened, before any row exists. */
@@ -266,7 +266,7 @@ async function openPopup(): Promise<void> {
   act(() => {
     fireEvent.mouseDown(searchInput(), { button: 0 })
   })
-  await waitUntil(() => expect(screen.queryByRole('group', { name: 'Package catalog pages' })).not.toBeNull())
+  await waitUntil(() => expect(screen.queryByRole('group', { name: 'Template catalog pages' })).not.toBeNull())
   // The popup mounts in its own task; let it paint before the test reads nodes.
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
@@ -553,10 +553,10 @@ describe('DashboardPackagePicker states', () => {
     await openPopup()
 
     // Both the option list and the footer announce the read in progress.
-    expect(screen.getAllByText('Loading packages…').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Loading templates…').length).toBeGreaterThan(0)
     await settleAll()
-    await waitUntil(() => expect(within(footerGroup()).getByText('No packages match this search')).toBeInTheDocument())
-    expect(screen.queryByText('Packages are unavailable')).toBeNull()
+    await waitUntil(() => expect(within(footerGroup()).getByText('No templates available')).toBeInTheDocument())
+    expect(screen.queryByText('Templates are unavailable')).toBeNull()
     expect(options()).toHaveLength(0)
   })
 
@@ -607,8 +607,8 @@ describe('DashboardPackagePicker states', () => {
     await openPopup()
     await failAll()
 
-    await waitUntil(() => expect(within(footerGroup()).getByText('Packages are unavailable')).toBeInTheDocument())
-    expect(within(footerGroup()).queryByText(/No packages match/)).toBeNull()
+    await waitUntil(() => expect(within(footerGroup()).getByText('Templates are unavailable')).toBeInTheDocument())
+    expect(within(footerGroup()).queryByText(/No templates/)).toBeNull()
     expect(options()).toHaveLength(0)
 
     const retry = within(footerGroup()).getByRole('button', { name: 'Retry' })
@@ -639,7 +639,7 @@ describe('DashboardPackagePicker states', () => {
     await waitUntil(() => expect(requests).toHaveLength(requestsBefore + 1))
     await failAll()
 
-    await waitUntil(() => expect(within(footerGroup()).getByText('Packages are unavailable')).toBeInTheDocument())
+    await waitUntil(() => expect(within(footerGroup()).getByText('Templates are unavailable')).toBeInTheDocument())
     // Only the accepted package remains reachable; nothing was chosen for the user.
     await waitUntil(() => expect(options()).toHaveLength(1))
     expect(options()[0].textContent).toContain('Accepted package')

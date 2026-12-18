@@ -304,14 +304,15 @@ CREATE TABLE filters (
 **Indexes:**
 - `idx_filters_name` — `UNIQUE` index on `name`
 
-> **Intent note (CQ-101b):** Filter rows are seeded directly — there is no global-filter
-> creation/update/delete HTTP route. The global filter CRUD routes (`GET/POST/PUT/DELETE
-> /api/v1/filters`) were retired as orphaned. The service-layer home for any future
-> filter-management route is deliberately retained: `FilterService` / `IFilterService` /
-> `get_filter_service` (`src/mkobi/services/filter_service.py`,
-> `src/mkobi/api/deps.py`). This layer is kept for future global/saved-filter use cases
-> and must not be treated as dead code. See [Dashboards API](../02-dashboards/dashboards-api.md)
-> for the removal notice.
+> **Intent note (CQ-101b):** Filter rows are provisioned by trusted template packages and
+> shared infrastructure — there is no global-filter or dashboard-filter-binding HTTP route at
+> all. The global filter CRUD routes (`GET/POST/PUT/DELETE /api/v1/filters`) and the
+> dashboard filter/filter-values routes were retired; `src/mkobi/api/routes/filters.py` is a
+> placeholder module that registers no route. The shared service layer (`FilterService` /
+> `IFilterService` / `get_filter_service` in `src/mkobi/services/filter_service.py` and
+> `src/mkobi/api/deps.py`) is retained as route-less guarded internal infrastructure and must
+> not be treated as dead code. See [Dashboards API](../02-dashboards/dashboards-api.md)
+> for the retirement notice.
 
 ---
 
@@ -340,11 +341,11 @@ dashboards
 
 ## Cross-References
 
-- [Processing Schema](./schema-processing.md) — `aggregated_data`, `processing_logs`, `processing_configs`
+- [Processing Schema](./schema-processing.md) — `aggregated_data`, retained `processing_logs`, and internal `processing_configs`
 - [Access Schema](./schema-access.md) — `dashboard_access`, `registration_requests`, `dashboard_filters`
 - [Indexes](./indexes.md) — All index definitions
 - [Enums](./enums.md) — All StrEnum definitions
-- [Dashboards API](../02-dashboards/dashboards-api.md) — API endpoints using these tables
+- [Dashboards API](../02-dashboards/dashboards-api.md) — Dashboard, access, package catalog/apply and managed query endpoints
 - [Auth API](../01-auth/auth-api.md) — Authentication and user management
 - [Data Flow](../00-overview/data-flow.md) — How data flows through these tables
 - [Access Control](../08-security/access-control.md) — Permission model and enforcement

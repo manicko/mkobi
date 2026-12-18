@@ -38,7 +38,7 @@ from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.models.enums import DashboardPermission
-from mkobi.models.graph import GraphCreate, GraphRead, GraphUpdate
+from mkobi.models.graph import GraphCreate, GraphRead
 from mkobi.services.dashboard_service import DashboardService
 from mkobi.services.graph_service import GraphService
 from mkobi.utils.exceptions import AppException
@@ -996,70 +996,6 @@ class TestSharedConfigProjection:
 class TestAggregateResponseShape:
     """The endpoint's output shape is unchanged by the read-path fix."""
 
-    async def test_single_graph_response_has_expected_shape(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """The single-graph response keeps its structural shape and payload.
-
-        Structural comparison against the expected keys, not an incidental
-        ordering snapshot. This fixture's graph stores ``config={"title":
-        "Revenue"}`` with no nested ``layout``, so the top-level ``title`` is
-        lifted into the served ``layout`` while the raw ``config`` is unchanged.
-        """
-        dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=2
-        )
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        body = response.json()
-
-        assert set(body.keys()) == {"graphs", "total_rows", "truncated"}
-        assert len(body["graphs"]) == 1
-        graph = body["graphs"][0]
-        assert set(graph.keys()) == {
-            "graph_id",
-            "type",
-            "name",
-            "data",
-            "metrics",
-            "dimensions",
-            "returned_rows",
-            "total_rows",
-            "rows_truncated",
-            "layout",
-            "config",
-        }
-        assert graph["graph_id"] == str(graph_id)
-        assert graph["type"] == "bar"
-        assert graph["name"] == "Aggregate Read Graph"
-        # The served key lists name the row's own shape: measure and axis.
-        assert graph["metrics"] == ["revenue"]
-        assert graph["dimensions"] == ["category"]
-        assert graph["config"] == {"title": "Revenue"}
-        # No nested layout: the legacy top-level title is lifted.
-        assert graph["layout"] == {"title": "Revenue"}
-        # Two stored rows: under both caps, so nothing is truncated.
-        assert body["truncated"] is False
-        assert body["total_rows"] == 2
-        # DP-13-C: the server supplies the returned-row count the client
-        # renders; it is not the client's `data.length`.
-        assert graph["returned_rows"] == 2
-        assert graph["total_rows"] == 2
-        assert graph["rows_truncated"] is False
-
-        # Two rows were stored; each row is one data point whose dict is the
-        # merge of dims and metrics.
-        data_points = graph["data"]
-        assert len(data_points) == 2
-        categories = sorted(point["category"] for point in data_points)
-        assert categories == ["cat-0", "cat-1"]
-        for point in data_points:
-            assert set(point.keys()) == {"category", "revenue"}
-
 
 class TestServedRowKeys:
     """R3 / ``CHTB-2``: the response names the served measure and dimension keys.
@@ -1076,240 +1012,6 @@ class TestServedRowKeys:
     ``DataService.get_bounded_aggregated_data`` and passed through at both route
     construction sites; the derivation is never re-run from ``config``.
     """
-
-    async def test_served_measure_name_is_a_key_on_the_served_row(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """The served measure name is a key on every served row, not ``revenue_sum``."""
-        dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=2
-        )
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        graph = response.json()["graphs"][0]
-
-        served = set(graph["metrics"])
-        assert served, "a graph with rows must name its measure"
-        assert graph["data"], "the fixture stored rows"
-        # Stronger than intersecting one row: the served measure names are a
-        # subset of the keys of *every* served row.
-        for row in graph["data"]:
-            assert served <= set(row), (
-                f"served measure names {served} are not keys on row {row}"
-            )
-        # The stored row is keyed ``revenue`` (not ``revenue_sum``): re-deriving
-        # the ``_{metric_agg}`` name from config would serve a name on no row.
-        assert graph["metrics"] == ["revenue"]
-
-    async def test_served_dimension_names_are_keys_on_the_served_row(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """The symmetric half: served dimension names are keys on every row."""
-        dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=2
-        )
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        graph = response.json()["graphs"][0]
-
-        assert graph["dimensions"] == ["category"]
-        served = set(graph["dimensions"])
-        assert served
-        for row in graph["data"]:
-            assert served <= set(row), (
-                f"served dimension names {served} are not keys on row {row}"
-            )
-
-    async def test_served_names_are_unaffected_by_the_current_metric_agg(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """Flipping ``metric_agg`` after the rows were stored does not rename them.
-
-        Precondition: ``metric_agg`` is mutable without re-aggregation --
-        ``ProcessingConfigService.upsert`` writes it and returns, reachable from
-        ``PUT /processing-configs/{dashboard_id}``. A derivation that re-applied
-        the naming rule would then serve ``revenue_mean``, absent from every
-        stored row.
-        """
-        from mkobi.db.repositories.processing_config_repo import (
-            ProcessingConfigRepository,
-        )
-        from mkobi.models.types import ProcessingSettingsModel
-        from mkobi.services.processing_config_service import ProcessingConfigService
-
-        dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=2
-        )
-
-        await ProcessingConfigService(ProcessingConfigRepository()).upsert(
-            dashboard_id=dashboard_id,
-            db=async_db_session,
-            settings=ProcessingSettingsModel(),
-            metric_agg="mean",
-        )
-        await async_db_session.commit()
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        graph = response.json()["graphs"][0]
-
-        assert graph["metrics"] == ["revenue"]
-        assert "revenue_mean" not in graph["metrics"]
-
-    async def test_zero_row_graph_serves_empty_key_lists(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """A graph with no stored rows appears with ``[]`` key lists, not absent.
-
-        The endpoint enumerates the ``graphs`` table, so a zero-row graph is
-        present with an empty ``data`` list and an honest ``[]`` for both key
-        lists -- never ``None`` and never a fabricated name.
-        """
-        dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=0
-        )
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        body = response.json()
-
-        graphs = {entry["graph_id"]: entry for entry in body["graphs"]}
-        assert str(graph_id) in graphs, "the zero-row graph is present, not absent"
-        entry = graphs[str(graph_id)]
-        assert entry["data"] == []
-        assert entry["returned_rows"] == 0
-        assert entry["metrics"] == []
-        assert entry["dimensions"] == []
-
-    async def test_both_response_branches_serve_the_same_key_lists(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """The all-graphs and single-graph branches serve identical key lists.
-
-        A change applied at only one construction site is invisible without
-        this: the all-graphs loop and the single-graph branch must agree.
-        """
-        dashboard_id, graph_a_id = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=2
-        )
-        _, graph_b_id = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=3
-        )
-        graph_b = await GraphRepository().get(id=graph_b_id, db=async_db_session)
-        assert graph_b is not None
-        graph_b.dashboard_id = dashboard_id
-        graph_b.name = "Aggregate Read Graph B"
-        await async_db_session.commit()
-
-        all_response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id)},
-        )
-        assert all_response.status_code == status.HTTP_200_OK
-        all_entries = {
-            entry["graph_id"]: entry for entry in all_response.json()["graphs"]
-        }
-
-        single_a = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_a_id)},
-        )
-        single_b = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_b_id)},
-        )
-        assert single_a.status_code == status.HTTP_200_OK
-        assert single_b.status_code == status.HTTP_200_OK
-
-        for graph_id, single_response in (
-            (graph_a_id, single_a),
-            (graph_b_id, single_b),
-        ):
-            single = single_response.json()["graphs"][0]
-            all_entry = all_entries[str(graph_id)]
-            assert single["metrics"] == all_entry["metrics"]
-            assert single["dimensions"] == all_entry["dimensions"]
-
-    async def test_every_metric_key_of_a_multi_metric_graph_is_served(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """Both stored metric keys are served, not only the first.
-
-        Guards against an implementation that serves ``metrics[0]`` only -- the
-        exact ``[0]`` bug class the renderer has. The expected order is the
-        stored row's own key order: PostgreSQL ``jsonb`` canonicalises object
-        keys (length-then-bytes) on write, so the stored order is
-        input-independent. The served list must match that stored order rather
-        than reorder it or drop all but the first key.
-        """
-        dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
-            async_db_session,
-            test_user["id"],
-            rows=2,
-            metric_keys=("revenue", "profit"),
-        )
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        graph = response.json()["graphs"][0]
-
-        assert set(graph["metrics"]) == {"revenue", "profit"}
-        # The served order is the served row's key order, not a guess.
-        assert graph["metrics"] == list(graph["data"][0].keys())[1:]
-        for row in graph["data"]:
-            assert set(graph["metrics"]) <= set(row)
-
-    async def test_served_keys_ignore_a_config_metric_no_row_carries(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """The served list reports the row's real keys, not the config's guess.
-
-        The actual ``CHT-001`` failure mode: ``config["metrics"]`` names a column
-        no stored row carries. The served list must equal the row's real keys.
-
-        This does **not** fix the renderer: ``config.metrics[0]`` still points at
-        a missing key and ``convertToPlotlyData`` still collapses to ``0``. The
-        ``?? 0`` collapse and the nameable-vs-known gap are ``R4``'s and
-        ``R6``'s.
-        """
-        dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=2
-        )
-
-        # The graph's config names a measure that no stored row carries.
-        graph_repo = GraphRepository()
-        stored_graph = await graph_repo.get(id=graph_id, db=async_db_session)
-        assert stored_graph is not None
-        stored_graph.config = {**stored_graph.config, "metrics": ["ghost_metric"]}
-        await async_db_session.commit()
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        graph = response.json()["graphs"][0]
-
-        assert graph["metrics"] == ["revenue"]
-        assert "ghost_metric" not in graph["metrics"]
-        assert "revenue" in graph["data"][0]
 
     async def test_service_returns_the_served_key_lists(
         self, async_db_session, test_user: dict
@@ -1356,72 +1058,6 @@ class TestServedRowKeys:
             assert set(metric_keys) <= set(row)
             assert set(dimension_keys) <= set(row)
 
-    async def test_served_keys_union_a_later_row_that_row_zero_lacks(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """A key carried only by a later row is still served, never dropped.
-
-        ``_served_row_keys`` is required to take an order-preserving union over
-        the **whole page**, never ``records[0]``. Every other fixture in this
-        class stores **uniform** keys across rows, so row 0 already carries every
-        key and a ``records[0]``-only implementation would pass them all; the
-        requirement is otherwise unguarded.
-
-        Heterogeneous **stored** rows are reachable here: the only unique index
-        is ``uq_aggregated_data_dashboard_graph_dims`` on
-        ``(dashboard_id, graph_id, dims::text)``, keyed on ``dims`` only. Two
-        rows of one graph whose ``dims`` differ are two rows, and each keeps its
-        own ``metrics`` mapping -- so row 0 can carry ``revenue`` alone while
-        row 1 adds ``profit`` and ``segment``. This test stores exactly that and
-        asserts the served lists contain **all** of ``revenue`` / ``profit`` and
-        ``category`` / ``segment``.
-
-        Red against a ``records[0]``-only implementation: it would serve
-        ``["revenue"]`` / ``["category"]``, missing the keys that appear only on
-        row 1.
-        """
-        dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=0
-        )
-
-        # Two rows of one graph that disagree on their key sets. Distinct
-        # ``dims`` make them distinct rows; ``ORDER BY id`` serves row 0 first.
-        storage = StorageManager(db=async_db_session)
-        await storage.save_aggregates(
-            dashboard_id=dashboard_id,
-            aggregates=[
-                {
-                    "graph_id": graph_id,
-                    "dims": {"category": "cat-0"},
-                    "metrics": {"revenue": 1},
-                },
-                {
-                    "graph_id": graph_id,
-                    "dims": {"category": "cat-1", "segment": "seg-1"},
-                    "metrics": {"revenue": 2, "profit": 3},
-                },
-            ],
-            clear_old=True,
-        )
-        await async_db_session.commit()
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        graph = response.json()["graphs"][0]
-
-        # Row 0 really lacks the keys later rows carry: the fixture is not
-        # accidentally uniform, which is what would make the test vacuous.
-        assert "profit" not in graph["data"][0]
-        assert "segment" not in graph["data"][0]
-        assert "profit" in graph["data"][1]
-        assert "segment" in graph["data"][1]
-
-        assert set(graph["metrics"]) == {"revenue", "profit"}
-        assert set(graph["dimensions"]) == {"category", "segment"}
-
 
 class TestServedGraphLayout:
     """The served ``layout`` is a precedence projection of the stored config.
@@ -1436,244 +1072,6 @@ class TestServedGraphLayout:
     stored ``config`` is always served unchanged.
     """
 
-    async def test_single_graph_branch_serves_the_stored_layout_verbatim(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """The single-graph branch serves graph A's stored layout as stored."""
-        (
-            dashboard_id,
-            graph_a_id,
-            _graph_b_id,
-        ) = await _setup_dashboard_with_two_layout_graphs(
-            async_db_session, test_user["id"]
-        )
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_a_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        graph = response.json()["graphs"][0]
-
-        assert graph["layout"] == SERVED_LAYOUT_A
-        # Additive change: the stored config is still served untouched.
-        assert graph["config"] == {"layout": SERVED_LAYOUT_A}
-
-    async def test_all_graphs_branch_serves_the_stored_layout_verbatim(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """The all-graphs branch serves A's layout and B's ``None``."""
-        (
-            dashboard_id,
-            graph_a_id,
-            graph_b_id,
-        ) = await _setup_dashboard_with_two_layout_graphs(
-            async_db_session, test_user["id"]
-        )
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        entries = {entry["graph_id"]: entry for entry in response.json()["graphs"]}
-
-        assert entries[str(graph_a_id)]["layout"] == SERVED_LAYOUT_A
-        assert entries[str(graph_b_id)]["layout"] is None
-
-    async def test_config_level_axis_keys_are_not_lifted_into_layout(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """Graph B's config-level ``xaxis`` / ``yaxis`` stay out of ``layout``.
-
-        Axis keys remain deliberately unwired (Decision 1 of residual block
-        ``R2``): graph B stores only config-level axes and no title/showlegend,
-        so the projection has nothing to lift and stays ``None``.
-        """
-        (
-            dashboard_id,
-            _graph_a_id,
-            graph_b_id,
-        ) = await _setup_dashboard_with_two_layout_graphs(
-            async_db_session, test_user["id"]
-        )
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_b_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        graph = response.json()["graphs"][0]
-
-        # The fixture really carries the config-level axis ...
-        assert graph["config"]["xaxis"] == {
-            "title": "Config X",
-            "type": "category",
-        }
-        # ... and it is deliberately not lifted into layout.
-        assert graph["layout"] is None
-
-    async def test_nested_layout_wins_over_top_level_twins(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """A nested title and ``showlegend: false`` win over the top-level twins."""
-        dashboard_id, graph_ids = await _setup_dashboard_with_layout_precedence_graphs(
-            async_db_session, test_user["id"]
-        )
-        graph_id = graph_ids["nested_wins"]
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        graph = response.json()["graphs"][0]
-
-        assert graph["layout"] == {"title": "Nested title", "showlegend": False}
-        # The raw config still carries the overridden top-level twins untouched.
-        assert graph["config"] == {
-            "title": "Top-level title",
-            "showlegend": True,
-            "layout": {"title": "Nested title", "showlegend": False},
-        }
-
-    async def test_empty_nested_title_wins_over_top_level_title(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """An explicit empty nested title is a value, not an absence."""
-        dashboard_id, graph_ids = await _setup_dashboard_with_layout_precedence_graphs(
-            async_db_session, test_user["id"]
-        )
-        graph_id = graph_ids["nested_empty_title"]
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        graph = response.json()["graphs"][0]
-
-        assert graph["layout"] == {"title": ""}
-        assert graph["config"] == {
-            "title": "Top-level title",
-            "layout": {"title": ""},
-        }
-
-    async def test_layout_free_config_lifts_title_and_showlegend(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """With no nested layout, both top-level fallbacks are lifted."""
-        dashboard_id, graph_ids = await _setup_dashboard_with_layout_precedence_graphs(
-            async_db_session, test_user["id"]
-        )
-        graph_id = graph_ids["layout_free_fallback"]
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        graph = response.json()["graphs"][0]
-
-        assert graph["layout"] == {"title": "Fallback title", "showlegend": False}
-        assert graph["config"] == {
-            "title": "Fallback title",
-            "showlegend": False,
-        }
-
-    async def test_partial_nested_layout_receives_only_absent_fallbacks(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """A nested layout keeps its members and gains only the absent fallbacks."""
-        dashboard_id, graph_ids = await _setup_dashboard_with_layout_precedence_graphs(
-            async_db_session, test_user["id"]
-        )
-        graph_id = graph_ids["partial_nested_fallback"]
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        graph = response.json()["graphs"][0]
-
-        assert graph["layout"] == {
-            "height": 300,
-            "title": "Fallback title",
-            "showlegend": True,
-        }
-
-    async def test_reserved_axis_label_leaves_active_title_unchanged(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """A reserved axis ``label`` never displaces the active axis ``title``."""
-        dashboard_id, graph_ids = await _setup_dashboard_with_layout_precedence_graphs(
-            async_db_session, test_user["id"]
-        )
-        graph_id = graph_ids["reserved_label"]
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        graph = response.json()["graphs"][0]
-
-        # The reserved label survives the wire ...
-        assert graph["layout"]["xaxis"]["label"] == "Reserved label"
-        # ... and the active caption is still the layout/axis ``title``.
-        assert graph["layout"]["title"] == "Active title"
-        assert graph["layout"]["xaxis"]["title"] == "Active x"
-        assert graph["layout"] == {
-            "title": "Active title",
-            "xaxis": {"title": "Active x", "label": "Reserved label"},
-        }
-
-    async def test_config_round_trip_serves_precedence_and_preserves_raw_config(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """Write/read/update/read: the served layout follows the rule, config round-trips."""
-        dashboard_id, graph_ids = await _setup_dashboard_with_layout_precedence_graphs(
-            async_db_session, test_user["id"]
-        )
-        graph_id = graph_ids["nested_wins"]
-        params = {"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)}
-
-        first = await authenticated_client.get("/data/aggregated", params=params)
-        assert first.status_code == status.HTTP_200_OK
-        first_graph = first.json()["graphs"][0]
-        assert first_graph["layout"] == {
-            "title": "Nested title",
-            "showlegend": False,
-        }
-        assert first_graph["config"] == {
-            "title": "Top-level title",
-            "showlegend": True,
-            "layout": {"title": "Nested title", "showlegend": False},
-        }
-
-        # Replace the nested layout as the client's read-modify-write would,
-        # keeping the legacy twins that must remain inert.
-        updated_config: dict[str, object] = {
-            "title": "Top-level title",
-            "showlegend": True,
-            "layout": {"title": "Updated nested title", "showlegend": True},
-        }
-        await GraphService(GraphRepository()).update(
-            graph_id,
-            GraphUpdate(config=updated_config),
-            db=async_db_session,
-        )
-
-        second = await authenticated_client.get("/data/aggregated", params=params)
-        assert second.status_code == status.HTTP_200_OK
-        second_graph = second.json()["graphs"][0]
-        assert second_graph["layout"] == {
-            "title": "Updated nested title",
-            "showlegend": True,
-        }
-        assert second_graph["config"] == updated_config
-
 
 class TestAggregateGraphScoping:
     """AZ-8: a supplied ``graph_id`` is scoped to the named ``dashboard_id``.
@@ -1685,84 +1083,6 @@ class TestAggregateGraphScoping:
     belonging assertion; it must stay *after* that authorization or the endpoint
     becomes a graph-existence oracle for dashboards the caller cannot read.
     """
-
-    async def test_graph_of_another_dashboard_is_refused(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """A and B are readable by the same caller; A's endpoint must refuse B's graph."""
-        dashboard_a, _graph_a = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=1
-        )
-        dashboard_b, graph_b = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=1
-        )
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_a), "graph_id": str(graph_b)},
-        )
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND
-        assert response.json()["code"] == "GRAPH_NOT_FOUND"
-
-    async def test_legitimate_pair_still_returns_its_rows(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """The matching pair is unchanged: the same rows as before this fix."""
-        dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=3
-        )
-
-        response = await authenticated_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-        )
-
-        assert response.status_code == status.HTTP_200_OK
-        body = response.json()
-        assert len(body["graphs"]) == 1
-        assert body["graphs"][0]["graph_id"] == str(graph_id)
-        assert len(body["graphs"][0]["data"]) == 3
-        assert body["total_rows"] == 3
-
-    async def test_caller_without_access_to_named_dashboard_is_refused_first(
-        self, async_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """The caller cannot read B; naming B's dashboard is refused before any graph lookup."""
-        from mkobi.core.security import create_access_token
-        from mkobi.db.repositories.user_repo import UserRepository
-        from mkobi.models.enums import UserRole
-
-        dashboard_b, graph_b = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=1
-        )
-
-        outsider = await UserRepository().create(
-            db=async_db_session,
-            email=f"az8_outsider_{uuid4().hex[:8]}@example.com",
-            password_hash="hash",
-            role=UserRole.EDITOR,
-        )
-        assert outsider is not None
-        await async_db_session.flush()
-        token = create_access_token({
-            "user_id": str(outsider.id),
-            "email": outsider.email,
-        })
-
-        # The outsider has no grant on B and asks for B's graph on B's endpoint.
-        # The response must be a refusal, and must not be GRAPH_NOT_FOUND: the
-        # graph exists, and the authorization runs first, so the endpoint is not
-        # an existence oracle. The refusal code is normalized to PERMISSION_DENIED
-        # by the AZ-11 work item; this test pins the status and that the refusal
-        # is not the graph-not-found branch.
-        response = await async_client.get(
-            "/data/aggregated",
-            params={"dashboard_id": str(dashboard_b), "graph_id": str(graph_b)},
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert response.json()["code"] != "GRAPH_NOT_FOUND"
 
 
 class TestDashboardMetadataReads:
@@ -2380,53 +1700,6 @@ class TestGraphMetadataReads:
             == dashboard_id
         )
 
-    async def test_both_route_branches_issue_no_aggregate_relationship_read(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """Both branches read counts and rows with two aggregate statements.
-
-        The all-graphs branch runs one bounded page statement (grouped counts and
-        rows from one snapshot) plus the dashboard-wide unfiltered total; the
-        single-graph branch runs the same page statement narrowed to one chart
-        plus the same total. The all-graphs metadata read is bounded at
-        ``ceiling + 1``, which is the request's only ``LIMIT``.
-        """
-        dashboard_id, graph_id = await _setup_dashboard_with_aggregates(
-            async_db_session, test_user["id"], rows=3
-        )
-        connection = (await async_db_session.connection()).sync_connection
-
-        with _StatementCounter(connection) as counter:
-            response = await authenticated_client.get(
-                "/data/aggregated", params={"dashboard_id": str(dashboard_id)}
-            )
-        assert response.status_code == status.HTTP_200_OK
-        assert counter.count_matching("from aggregated_data") == 2, counter.statements
-        assert counter.count_matching("graph_id in") == 0, counter.statements
-        assert counter.count_matching("dashboard_id in") == 0, counter.statements
-        # The bounded metadata read is the only LIMIT; the page statement has
-        # none (its rows are bounded by ROW_NUMBER, not a variable LIMIT).
-        assert counter.count_matching("limit") == 1, counter.statements
-        page_statements = [
-            statement
-            for statement in counter.statements
-            if "row_number" in statement.lower()
-        ]
-        assert len(page_statements) == 1, counter.statements
-        assert " limit " not in f" {page_statements[0].lower()} "
-        assert counter.count_matching("count(") == 2, counter.statements
-
-        with _StatementCounter(connection) as counter:
-            response = await authenticated_client.get(
-                "/data/aggregated",
-                params={"dashboard_id": str(dashboard_id), "graph_id": str(graph_id)},
-            )
-        assert response.status_code == status.HTTP_200_OK
-        assert counter.count_matching("from aggregated_data") == 2, counter.statements
-        assert counter.count_matching("graph_id in") == 0, counter.statements
-        assert counter.count_matching("dashboard_id in") == 0, counter.statements
-        assert counter.count_matching("count(") == 2, counter.statements
-
 
 class TestGraphCreationMetadataReads:
     """Creating a graph must not read the dashboard's aggregate volume.
@@ -2513,64 +1786,6 @@ class TestGraphCreationMetadataReads:
             commit_counter.statements
         )
         assert created.created_at is not None
-
-    async def test_public_create_path_reads_no_aggregate_rows(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
-    ) -> None:
-        """``POST /graphs`` keeps its 201 contract without an aggregate read.
-
-        The guard must still read the dashboard row -- the package-managed
-        refusal inspects ``config`` -- but as metadata only: no relationship
-        select, no ``aggregated_data`` statement, no ``IN (…)`` row read.
-        """
-        (
-            dashboard_id,
-            _graph_a,
-            _graph_b,
-        ) = await _setup_dashboard_with_two_layout_graphs(
-            async_db_session, test_user["id"]
-        )
-        async_db_session.expunge_all()
-
-        connection = (await async_db_session.connection()).sync_connection
-        with _StatementCounter(connection) as counter:
-            response = await authenticated_client.post(
-                "/graphs/",
-                json={"dashboard_id": str(dashboard_id), **self.CREATE_FIELDS},
-            )
-
-        assert response.status_code == status.HTTP_201_CREATED
-        body = response.json()
-        assert sorted(body) == [
-            "config",
-            "created_at",
-            "dashboard_id",
-            "dimensions",
-            "id",
-            "metrics",
-            "name",
-            "type",
-        ]
-        assert body["dashboard_id"] == str(dashboard_id)
-        assert body["name"] == self.CREATE_FIELDS["name"]
-        assert body["type"] == "bar"
-        assert body["created_at"]
-
-        statements = [_normalize(statement) for statement in counter.statements]
-        assert counter.count_matching("from aggregated_data") == 0, statements
-        assert counter.count_matching("graph_id in") == 0, statements
-        assert counter.count_matching("dashboard_id in") == 0, statements
-        # Exactly one dashboard statement: the guard's own row, no joins and no
-        # relationship select riding along.
-        assert counter.count_matching("from dashboards") == 1, statements
-        guard_read = next(
-            statement
-            for statement in statements
-            if " from dashboards" in statement.lower()
-        )
-        assert " JOIN " not in guard_read, guard_read
-        assert "processing_logs" not in guard_read.lower(), guard_read
-        assert "aggregated_data" not in guard_read.lower(), guard_read
 
     async def test_package_apply_create_seam_issues_only_the_insert(
         self, async_session_maker
@@ -2792,13 +2007,11 @@ class TestDashboardUpdateMetadataReads:
             _ = updated.aggregated_data
         await async_db_session.commit()
 
-    @pytest.mark.parametrize("layout_mode", ["unchanged", "replaced", "cleared"])
     async def test_public_put_after_guard_preload_reads_no_aggregate(
         self,
         authenticated_client: AsyncClient,
         async_db_session,
         test_user: dict,
-        layout_mode: str,
     ) -> None:
         """The identity-map PUT path keeps the trigger value and the layout.
 
@@ -2807,7 +2020,8 @@ class TestDashboardUpdateMetadataReads:
         existing instance and the old ``refresh`` would re-apply the eager
         defaults. The captured window starts at the guard call, which is the
         real public path, and the response is compared against a scalar read of
-        the persisted row.
+        the persisted row. The update is metadata-only; the stored layout is
+        untouched.
         """
         from sqlalchemy.exc import InvalidRequestError
 
@@ -2816,16 +2030,10 @@ class TestDashboardUpdateMetadataReads:
         dashboard_id, _graph_id = await _setup_dashboard_with_aggregates(
             async_db_session, test_user["id"], rows=2
         )
-        original_layout_id = await self._attach_layout(async_db_session, dashboard_id)
-        expected_layout_id: UUID | None = original_layout_id
-        payload: dict[str, object] = {"name": f"Renamed Via Route {layout_mode}"}
-        if layout_mode == "replaced":
-            expected_layout_id = await self._create_layout(async_db_session)
-            await async_db_session.commit()
-            payload["layout_id"] = str(expected_layout_id)
-        elif layout_mode == "cleared":
-            expected_layout_id = None
-            payload["layout_id"] = None
+        expected_layout_id: UUID | None = await self._attach_layout(
+            async_db_session, dashboard_id
+        )
+        payload: dict[str, object] = {"name": "Renamed Via Route"}
         before = await self._persisted(async_db_session, dashboard_id)
         async_db_session.expunge_all()
 
@@ -2867,15 +2075,8 @@ class TestDashboardUpdateMetadataReads:
         assert _as_datetime(body["created_at"]) == persisted.created_at
         assert _as_datetime(body["updated_at"]) == persisted.updated_at
         assert persisted.updated_at != before.updated_at
-
-        if expected_layout_id is None:
-            assert body["layout"] is None
-            assert preloaded.layout is None
-        else:
-            assert body["layout"] is not None
-            assert body["layout"]["id"] == str(expected_layout_id)
-            assert preloaded.layout is not None
-            assert preloaded.layout.id == expected_layout_id
+        assert body["layout"] is not None
+        assert body["layout"]["id"] == str(expected_layout_id)
 
     async def test_missing_dashboard_update_still_reports_not_found(
         self, authenticated_client: AsyncClient, async_db_session, test_user: dict

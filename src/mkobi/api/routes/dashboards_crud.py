@@ -1,15 +1,14 @@
 """Dashboard CRUD routes.
 
-This module provides endpoints for create, read, update, delete operations on dashboards.
+This module provides endpoints for read, metadata update and delete operations
+on dashboards. Creation goes through the trusted template package apply route.
 Access to most operations is restricted and requires authentication.
-Create, update and delete operations are available only to owners.
 """
 
 import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, status
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
@@ -26,7 +25,6 @@ from mkobi.api.schemas.responses import (
     error_401,
     error_403,
     error_404,
-    error_409,
     error_422,
     error_429,
     error_500,
@@ -34,7 +32,6 @@ from mkobi.api.schemas.responses import (
 from mkobi.core.permissions import DashboardSubject
 from mkobi.models.dashboard import (
     DashboardAdmin,
-    DashboardCreate,
     DashboardRead,
     DashboardSummary,
     DashboardUpdate,
@@ -98,102 +95,6 @@ async def get_dashboards_admin_endpoint(
         raise AppException(
             code=ErrorCode.INTERNAL_ERROR,
             detail="Error getting dashboards",
-        ) from e
-
-
-@router.post(
-    "/",
-    response_model=DashboardRead,
-    status_code=status.HTTP_201_CREATED,
-    summary="Create dashboard",
-    description="Creates new dashboard. Available only to admins.",
-    responses={
-        401: error_401,
-        403: error_403,
-        404: error_404,
-        409: error_409,
-        422: error_422,
-        429: error_429,
-        500: error_500,
-    },
-)
-async def create_dashboard_endpoint(
-    dashboard_data: DashboardCreate,
-    admin_user: AdminUser,
-    db: AsyncSession = Depends(get_db_dependency),
-    dashboard_service: DashboardService = Depends(get_dashboard_service),
-) -> DashboardRead:
-    """Create new dashboard.
-
-    Current authenticated user automatically becomes
-    the owner (admin) of the created dashboard.
-
-    Args:
-        dashboard: Dashboard creation data model.
-        admin_user: Current authenticated admin user.
-        db: Database session.
-        dashboard_service: Injected dashboard service.
-
-    Returns:
-        DashboardRead: Model of the created dashboard.
-
-    Raises:
-        AppException 422: If data validation failed.
-        AppException 500: On database error.
-    """
-    logger.info(
-        "Creating dashboard: name=%s, owner_id=%s",
-        dashboard_data.name,
-        admin_user.id,
-    )
-
-    try:
-        result = await dashboard_service.create_dashboard(
-            name=dashboard_data.name,
-            config=dashboard_data.config.model_dump(),
-            owner_id=admin_user.id,
-            description=dashboard_data.description,
-            layout_id=dashboard_data.layout_id,
-            db=db,
-        )
-        await db.commit()
-
-        logger.info(
-            "Dashboard created successfully: id=%s, name=%s",
-            result.id,
-            result.name,
-        )
-        return result
-    except AppException:
-        raise
-    except ValueError as e:
-        logger.warning("Validation error creating dashboard: %s", e)
-        raise AppException(
-            code=ErrorCode.VALIDATION_ERROR,
-            detail="Invalid dashboard data",
-        ) from e
-    except IntegrityError:
-        # A flush-time integrity error leaves the transaction aborted, so the
-        # next statement on this session would raise PendingRollbackError.
-        await db.rollback()
-        logger.error(
-            "Integrity error creating dashboard name=%s",
-            dashboard_data.name,
-            exc_info=True,
-        )
-        raise AppException(
-            code=ErrorCode.DUPLICATE_RESOURCE,
-            detail="Conflict: dashboard creation failed",
-        ) from None
-    except Exception as e:
-        logger.error(
-            "Error creating dashboard name=%s",
-            dashboard_data.name,
-            exc_info=True,
-        )
-        raise AppException(
-            code=ErrorCode.INTERNAL_ERROR,
-            detail="Error creating dashboard",
         ) from e
 
 
@@ -351,9 +252,10 @@ async def get_dashboard_endpoint(
     status_code=status.HTTP_200_OK,
     summary="Update dashboard",
     description=(
-        "Updates dashboard configuration. Available to admins or editors with "
-        "edit access. The response `permission` is the effective grant resolved "
-        "from the authenticated subject (a global administrator reports `admin`)."
+        "Updates dashboard metadata (name and description). Template structure is "
+        "owned by package apply. Available to admins or editors with edit access. "
+        "The response `permission` is the effective grant resolved from the "
+        "authenticated subject (a global administrator reports `admin`)."
     ),
     responses={
         401: error_401,
@@ -371,13 +273,13 @@ async def update_dashboard_endpoint(
     db: AsyncSession = Depends(get_db_dependency),
     dashboard_service: DashboardService = Depends(get_dashboard_service),
 ) -> DashboardRead:
-    """Update dashboard.
+    """Update dashboard metadata.
 
     Available to dashboard owners (users with admin/edit permission) or system admins.
 
     Args:
         dashboard_id: Dashboard ID to update.
-        dashboard_update: Model with new data.
+        dashboard_update: Metadata fields to update (name and description only).
         current_user: Current authenticated user with write access (gate ensures it).
         db: Database session.
         dashboard_service: Injected dashboard service.

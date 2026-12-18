@@ -20,7 +20,7 @@ related:
 
 ## Overview
 
-The processing schema contains tables related to data processing: aggregated data storage, processing logs, and processing configurations. These tables support the CSV upload, transformation, aggregation, and visualization pipeline.
+The processing schema contains tables related to data processing: aggregated data storage, retained processing logs history, and package-owned processing configuration. These tables support the managed ingestion-batch, transformation, aggregation and managed query pipeline. The generic upload, aggregate-read, processing-configuration and admin-log HTTP routes were retired; these tables remain internal infrastructure and retained history.
 
 **Schema file:** `src/mkobi/db/models/`
 
@@ -30,9 +30,9 @@ The processing schema contains tables related to data processing: aggregated dat
 
 The system stores only aggregated data — raw CSV files are processed and discarded. The processing pipeline:
 
-1. CSV file uploaded to the per-user staging residence `<UploadSettings.temp_dir>/users/<uuid>` under the configured staging root (`UPLOAD__TEMP_DIR`)
+1. CSV/CSV.gz batch member uploaded to the per-user staging residence `<UploadSettings.temp_dir>/users/<uuid>` under the configured staging root (`UPLOAD__TEMP_DIR`)
 2. File parsed with **Polars**
-3. Data transformed per `processing_configs.settings`
+3. Data transformed per the trusted template package's processing configuration (`processing_configs.settings`)
 4. Aggregations computed (groupby, YoY, shares, custom metrics)
 5. Results stored in `aggregated_data` (`dims` + `metrics` JSONB)
 6. Temporary file deleted
@@ -302,7 +302,10 @@ Using `AggregatedData.dims` (a plain column reference) would generate `ON CONFLI
 
 **Affected methods:** `StorageManager.upsert_aggregate()` (single-row UPSERT) and `StorageManager._bulk_upsert()`, which delegates the set-based statement to `StorageManager._write_set_based()`.
 
-**Bind form:** the rows of one chunk are bound as a single typed JSON document — one `JSONB` bind plus one dashboard UUID bind — and expanded by `jsonb_to_recordset` into the insert-from-select, so a statement carries two parameters regardless of its row count; the conflict target and the canonical `dims` are unchanged. The conflict action still assigns `excluded.metrics` (a **replace**), which is what every generic and legacy caller keeps; the managed APPEND path pre-merges the incoming document additively before this unchanged UPSERT (see [APPEND additive merge](#append-additive-merge-managed-write-contract)). The single document replaced the array form because that form encoded every UUID and JSON value client-side per row, and that encoding dominated the write's client CPU.
+**Bind form:** the rows of one chunk are bound as a single typed JSON document — one `JSONB` bind plus one dashboard UUID bind — and expanded by `jsonb_to_recordset` into the insert-from-select, so a statement carries two parameters regardless of its row count; the conflict target and the canonical `dims` are unchanged. The conflict action still assigns
+`excluded.metrics` (a **replace**), which the route-less shared/legacy internal callers keep;
+the managed APPEND path pre-merges the incoming document additively before this unchanged
+UPSERT (see [APPEND additive merge](#append-additive-merge-managed-write-contract)). The single document replaced the array form because that form encoded every UUID and JSON value client-side per row, and that encoding dominated the write's client CPU.
 
 **Measured shape** (delivery store, 677,349 rows, 2026-12-14; `PERF-R11`): the
 arbiter is 317,923,328 B (303.2 MiB); the keys it copies total 139,556,265 B at a
@@ -362,7 +365,7 @@ CREATE TABLE dashboard_filter_values (
 | `filter_name` | `VARCHAR(255)` | `NOT NULL`                             | Filter/dimension name          |
 | `filter_value`| `VARCHAR(1024)` | `NOT NULL`                             | Distinct value for the filter  |
 
-**Lifecycle:** Values are extracted from aggregated data after each CSV upload and cleared/re-populated on subsequent uploads (idempotent overwrite). This table acts as a cache — it contains no data that cannot be regenerated from `aggregated_data`.
+**Lifecycle:** Values are extracted from aggregated data after each managed ingestion publication and cleared/re-populated on subsequent publications (idempotent overwrite). The standalone filter-values endpoint was retired; the table remains shared infrastructure for retained history and internal filter vocabulary. This table acts as a cache — it contains no data that cannot be regenerated from `aggregated_data`.
 
 **Indexes:**
 - `uq_dashboard_filter_values` — `UNIQUE` index on `(dashboard_id, filter_name, filter_value)` for idempotent writes
@@ -372,9 +375,11 @@ See [Filter Value Source](../02-dashboards/dashboard-configuration-api.md#filter
 
 ---
 
-### `processing_logs` — Processing History
+### `processing_logs` — Processing History (retained)
 
-Tracks the status of data processing tasks from start to completion or failure.
+Retains the status history of data processing tasks from start to completion or failure.
+The admin processing-log HTTP routes were retired and the table remains retained history
+for worker diagnostics and cleanup sweeps.
 
 ```sql
 CREATE TABLE processing_logs (
@@ -440,6 +445,8 @@ the nullable `detail` column was added by revision `e5f6a7b8c9d0` (DP-104).
 ### `processing_configs` — Processing Configuration
 
 Stores data processing settings for each dashboard. One-to-one relationship with `dashboards`.
+The generic processing-config HTTP endpoints were retired; the table is provisioned by
+trusted template package apply and read by the worker and package internals.
 
 ```sql
 CREATE TABLE processing_configs (
@@ -520,7 +527,7 @@ dashboards (1) ──────── (*) aggregated_data
 - [Access Schema](./schema-access.md) — `dashboard_access`, `registration_requests`, `dashboard_filters`
 - [Indexes](./indexes.md) — All index definitions
 - [Enums](./enums.md) — All StrEnum definitions
-- [Processing API](../03-processing/processing-api.md) — Upload and processing endpoints
+- [Processing API](../03-processing/processing-api.md) — Managed ingestion batch contract, processing modes and reset
 - [Task Queue](../03-processing/task-queue.md) — Background processing architecture
 - [Data Flow](../00-overview/data-flow.md) — End-to-end data processing pipeline
 - [Admin API](../04-admin/admin-api.md) — Processing log viewer

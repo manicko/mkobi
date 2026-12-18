@@ -1,11 +1,11 @@
 /**
- * Pure dashboard-creation model: two explicit modes, branch validation and
+ * Pure dashboard-creation model: one trusted-template draft, validation and
  * request projection. Nothing here imports React or the transport, so the same
  * rules are callable from a form, a CLI or a test.
  *
- * The two modes are structurally disjoint (`mode` discriminant) instead of
- * optional fields, so a state that is half "blank" and half "package" cannot be
- * represented at all.
+ * Creation always selects one trusted template from the catalog; the template
+ * owns the dashboard's charts, filters and layout, so the request can carry
+ * only a name and an optional description.
  */
 
 import { z } from 'zod'
@@ -21,13 +21,6 @@ import {
 } from '../../../shared/api/generated/constraints'
 import { boundedCodePoints, dashboardNameSchema } from '../../../shared/types/formSchemas'
 
-export const DASHBOARD_CREATION_MODES = {
-  BLANK: 'blank',
-  FROM_PACKAGE: 'from-package',
-} as const
-
-export type DashboardCreationMode = (typeof DASHBOARD_CREATION_MODES)[keyof typeof DASHBOARD_CREATION_MODES]
-
 // Aliases of the generated projection, kept so existing imports keep working.
 export const PACKAGE_NAME_MIN_LENGTH = DASHBOARD_NAME_MIN_LENGTH
 export const PACKAGE_NAME_MAX_LENGTH = DASHBOARD_NAME_MAX_LENGTH
@@ -35,35 +28,8 @@ export const PACKAGE_NAME_MAX_LENGTH = DASHBOARD_NAME_MAX_LENGTH
 // limit, so this copy cannot drift from the contract it mirrors.
 export const PACKAGE_DESCRIPTION_MAX_LENGTH = DASHBOARD_DESCRIPTION_MAX_LENGTH
 
-/** What the user typed in each shared field, before any branch interpretation. */
-export interface DashboardCreationDraft {
-  readonly name: string
-  readonly description: string
-}
-
 /**
- * The mirror of the generic `createDashboardSchema` (`shared/types/formSchemas`).
- *
- * It reuses the shared `dashboardNameSchema` (the strict request rule), so the
- * blank and package branches cannot drift. The description bound is the
- * generated `DASHBOARD_DESCRIPTION_MAX_LENGTH` projection, shared through
- * `boundedCodePoints`. `dashboardCreation.test.ts` pins this schema to the
- * shared rule so the two cannot drift apart unnoticed.
- *
- * `layout` lives here so a real mode change carries it over; only the blank
- * mode ever projects it.
- */
-export const genericDashboardDraftSchema = z.object({
-  name: dashboardNameSchema,
-  description: boundedCodePoints(
-    DASHBOARD_DESCRIPTION_MAX_LENGTH,
-    `Description must be at most ${DASHBOARD_DESCRIPTION_MAX_LENGTH} characters`,
-  ).optional(),
-  layout: z.enum(['single-column', 'two-columns', 'grid']).optional(),
-})
-
-/**
- * Package-mode rules: the same shared 3..100 code-point name rule (Unicode kept
+ * Template-mode rules: the same shared 3..100 code-point name rule (Unicode kept
  * verbatim). The name is required because a new instance is created.
  */
 export const packageDashboardDraftSchema = z.object({
@@ -74,26 +40,19 @@ export const packageDashboardDraftSchema = z.object({
   ).optional(),
 })
 
-export interface BlankDashboardDraft extends DashboardCreationDraft {
-  readonly mode: typeof DASHBOARD_CREATION_MODES.BLANK
-  readonly layout: string | undefined
-}
-
-export interface FromPackageDashboardDraft extends DashboardCreationDraft {
-  readonly mode: typeof DASHBOARD_CREATION_MODES.FROM_PACKAGE
+/** The one creation draft: a shared name/description plus a selected template. */
+export interface DashboardCreationDraftState {
   /** The selected descriptor itself, never a free-text key. */
   readonly package: DashboardPackageDescriptor | null
+  readonly name: string
+  readonly description: string
 }
 
-export type DashboardCreationDraftState = BlankDashboardDraft | FromPackageDashboardDraft
-
-/** A closed create payload; a package payload can never carry layout or config. */
-export type DashboardCreationRequest =
-  | { readonly name: string; readonly description?: string; readonly layout?: string }
-  | DashboardPackageCreateRequest
+/** A closed create payload; a template creation can never carry layout or config. */
+export type DashboardCreationRequest = DashboardPackageCreateRequest
 
 export interface DashboardCreationIssue {
-  readonly field: 'package' | 'name' | 'description' | 'layout'
+  readonly field: 'package' | 'name' | 'description'
   readonly message: string
 }
 
@@ -108,23 +67,22 @@ export type DashboardCreationClient = (
   authority: CapturedSessionAuthority,
 ) => Promise<{ dashboardId: string }>
 
-export function createBlankDraft(
+export function createPackageDraftWithNoSelection(
   name = '',
   description = '',
-  layout?: string,
-): BlankDashboardDraft {
-  return { mode: DASHBOARD_CREATION_MODES.BLANK, name, description, layout }
+): DashboardCreationDraftState {
+  return { package: null, name, description }
 }
 
 export function createPackageDraft(
   pkg: DashboardPackageDescriptor,
   name: string,
   description = '',
-): FromPackageDashboardDraft {
-  return { mode: DASHBOARD_CREATION_MODES.FROM_PACKAGE, package: pkg, name, description }
+): DashboardCreationDraftState {
+  return { package: pkg, name, description }
 }
 
-const DRAFT_FIELD_NAMES = ['name', 'description', 'layout'] as const
+const DRAFT_FIELD_NAMES = ['name', 'description'] as const
 
 type DraftFieldName = (typeof DRAFT_FIELD_NAMES)[number]
 
@@ -139,25 +97,16 @@ function issuesFrom(error: z.ZodError, fallback: DashboardCreationIssue['field']
   })
 }
 
-/** Validate one draft under its own branch rules and project only that branch. */
+/** Validate the draft with a required template selection and project the closed request. */
 export function validateDashboardCreation(state: DashboardCreationDraftState): DashboardCreationValidation {
-  const shared = { name: state.name, description: state.description }
-  if (state.mode === DASHBOARD_CREATION_MODES.BLANK) {
-    const parsed = genericDashboardDraftSchema.safeParse({ ...shared, layout: state.layout })
-    if (!parsed.success) return { ok: false, issues: issuesFrom(parsed.error, 'name') }
-    const request: DashboardCreationRequest = {
-      name: parsed.data.name,
-      description: parsed.data.description,
-      layout: parsed.data.layout,
-    }
-    return { ok: true, request }
-  }
-
   const issues: DashboardCreationIssue[] = []
   if (state.package === null) {
-    issues.push({ field: 'package', message: 'Select a package to create a dashboard from' })
+    issues.push({ field: 'package', message: 'Select a template to create a dashboard from' })
   }
-  const parsed = packageDashboardDraftSchema.safeParse(shared)
+  const parsed = packageDashboardDraftSchema.safeParse({
+    name: state.name,
+    description: state.description,
+  })
   if (!parsed.success) {
     issues.push(...issuesFrom(parsed.error, 'name'))
     return { ok: false, issues }
@@ -168,32 +117,6 @@ export function validateDashboardCreation(state: DashboardCreationDraftState): D
     ? { name: parsed.data.name, description: parsed.data.description }
     : { name: parsed.data.name }
   return { ok: true, request }
-}
-
-/**
- * Switch modes while keeping the common values the user already typed.
- *
- * The hidden branch is what changes: blank -> package drops `layout` and starts
- * with no selection; package -> blank carries no package reference and has no
- * layout to restore.
- */
-export function switchCreationMode(
-  state: DashboardCreationDraftState,
-  mode: DashboardCreationMode,
-): DashboardCreationDraftState {
-  if (state.mode === mode) return state
-  if (mode === DASHBOARD_CREATION_MODES.FROM_PACKAGE) {
-    return createPackageDraftWithNoSelection(state.name, state.description)
-  }
-  const layout = state.mode === DASHBOARD_CREATION_MODES.BLANK ? state.layout : undefined
-  return createBlankDraft(state.name, state.description, layout)
-}
-
-function createPackageDraftWithNoSelection(
-  name: string,
-  description: string,
-): FromPackageDashboardDraft {
-  return { mode: DASHBOARD_CREATION_MODES.FROM_PACKAGE, package: null, name, description }
 }
 
 /**
@@ -211,7 +134,7 @@ export function selectPackage(
 }
 
 /**
- * Offer the package's title as the instance name.
+ * Offer the template's title as the instance name.
  *
  * A dirty name (anything the user typed that differs from the previous
  * suggestion) is preserved untouched. An unchanged name is replaced verbatim:

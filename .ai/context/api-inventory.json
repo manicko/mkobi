@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-10T17:43:32Z",
+  "generated_at": "2026-12-18T15:34:42Z",
   "generator": "See docs/99-reference/api-capability-inventory.md > Maintenance",
   "operations": [
     {
@@ -10,26 +10,6 @@
       "response_model": "dict[str, str]",
       "tags": [
         "health"
-      ]
-    },
-    {
-      "auth": "admin",
-      "method": "GET",
-      "path": "/api/v1/admin/logs/",
-      "response_model": "list[ProcessingLogRead]",
-      "tags": [
-        "admin",
-        "processing_logs"
-      ]
-    },
-    {
-      "auth": "admin",
-      "method": "GET",
-      "path": "/api/v1/admin/logs/{log_id}",
-      "response_model": "ProcessingLogRead",
-      "tags": [
-        "admin",
-        "processing_logs"
       ]
     },
     {
@@ -204,15 +184,6 @@
       ]
     },
     {
-      "auth": "admin",
-      "method": "POST",
-      "path": "/api/v1/dashboards/",
-      "response_model": "DashboardRead",
-      "tags": [
-        "dashboards"
-      ]
-    },
-    {
       "auth": "authenticated",
       "method": "GET",
       "path": "/api/v1/dashboards/my",
@@ -313,60 +284,6 @@
       ]
     },
     {
-      "auth": "dashboard:view",
-      "method": "GET",
-      "path": "/api/v1/dashboards/{dashboard_id}/filter-values",
-      "response_model": "FilterValuesResponse",
-      "tags": [
-        "dashboards"
-      ]
-    },
-    {
-      "auth": "dashboard:view",
-      "method": "GET",
-      "path": "/api/v1/dashboards/{dashboard_id}/filters",
-      "response_model": "list[dict]",
-      "tags": [
-        "dashboards"
-      ]
-    },
-    {
-      "auth": "dashboard:admin",
-      "method": "POST",
-      "path": "/api/v1/dashboards/{dashboard_id}/filters",
-      "response_model": "DashboardFilterBindResponse",
-      "tags": [
-        "dashboards"
-      ]
-    },
-    {
-      "auth": "dashboard:admin",
-      "method": "DELETE",
-      "path": "/api/v1/dashboards/{dashboard_id}/filters/{filter_id}",
-      "response_model": "SuccessResponse",
-      "tags": [
-        "dashboards"
-      ]
-    },
-    {
-      "auth": "dashboard:view",
-      "method": "GET",
-      "path": "/api/v1/dashboards/{dashboard_id}/graphs",
-      "response_model": "list[GraphRead]",
-      "tags": [
-        "dashboards"
-      ]
-    },
-    {
-      "auth": "dashboard:admin",
-      "method": "POST",
-      "path": "/api/v1/dashboards/{dashboard_id}/graphs",
-      "response_model": "GraphRead",
-      "tags": [
-        "dashboards"
-      ]
-    },
-    {
       "auth": "service:ingestion-batch(edit)",
       "method": "POST",
       "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches",
@@ -444,159 +361,6 @@
       "tags": [
         "dashboard-queries",
         "dashboards"
-      ]
-    },
-    {
-      "auth": "authenticated",
-      "method": "GET",
-      "path": "/api/v1/data/aggregated",
-      "response_model": "AggregatedDataResponse",
-      "tags": [
-        "data"
-      ]
-    },
-    {
-      "auth": "authenticated",
-      "method": "GET",
-      "path": "/api/v1/graphs/",
-      "response_model": "list[GraphRead]",
-      "tags": [
-        "graphs"
-      ]
-    },
-    {
-      "auth": "authenticated",
-      "method": "POST",
-      "path": "/api/v1/graphs/",
-      "response_model": "GraphRead",
-      "tags": [
-        "graphs"
-      ]
-    },
-    {
-      "auth": "authenticated",
-      "method": "DELETE",
-      "path": "/api/v1/graphs/{graph_id}",
-      "response_model": null,
-      "tags": [
-        "graphs"
-      ]
-    },
-    {
-      "auth": "authenticated",
-      "method": "GET",
-      "path": "/api/v1/graphs/{graph_id}",
-      "response_model": "GraphRead",
-      "tags": [
-        "graphs"
-      ]
-    },
-    {
-      "auth": "authenticated",
-      "method": "PUT",
-      "path": "/api/v1/graphs/{graph_id}",
-      "response_model": "GraphRead",
-      "tags": [
-        "graphs"
-      ]
-    },
-    {
-      "auth": "authenticated",
-      "method": "GET",
-      "path": "/api/v1/layouts",
-      "response_model": "list[LayoutRead]",
-      "tags": [
-        "layouts"
-      ]
-    },
-    {
-      "auth": "admin",
-      "method": "POST",
-      "path": "/api/v1/layouts",
-      "response_model": "LayoutRead",
-      "tags": [
-        "layouts"
-      ]
-    },
-    {
-      "auth": "admin",
-      "method": "DELETE",
-      "path": "/api/v1/layouts/{layout_id}",
-      "response_model": null,
-      "tags": [
-        "layouts"
-      ]
-    },
-    {
-      "auth": "authenticated",
-      "method": "GET",
-      "path": "/api/v1/layouts/{layout_id}",
-      "response_model": "LayoutRead",
-      "tags": [
-        "layouts"
-      ]
-    },
-    {
-      "auth": "admin",
-      "method": "PUT",
-      "path": "/api/v1/layouts/{layout_id}",
-      "response_model": "LayoutRead",
-      "tags": [
-        "layouts"
-      ]
-    },
-    {
-      "auth": "dashboard:edit",
-      "method": "DELETE",
-      "path": "/api/v1/processing-configs/{dashboard_id}",
-      "response_model": null,
-      "tags": [
-        "processing_configs"
-      ]
-    },
-    {
-      "auth": "dashboard:view",
-      "method": "GET",
-      "path": "/api/v1/processing-configs/{dashboard_id}",
-      "response_model": "ProcessingConfigRead",
-      "tags": [
-        "processing_configs"
-      ]
-    },
-    {
-      "auth": "dashboard:edit",
-      "method": "PUT",
-      "path": "/api/v1/processing-configs/{dashboard_id}",
-      "response_model": "ProcessingConfigRead",
-      "tags": [
-        "processing_configs"
-      ]
-    },
-    {
-      "auth": "authenticated",
-      "method": "GET",
-      "path": "/api/v1/upload/result/{task_id}",
-      "response_model": "ProcessingResult",
-      "tags": [
-        "upload"
-      ]
-    },
-    {
-      "auth": "authenticated",
-      "method": "GET",
-      "path": "/api/v1/upload/status/{task_id}",
-      "response_model": "ProcessingStatusResponse",
-      "tags": [
-        "upload"
-      ]
-    },
-    {
-      "auth": "authenticated",
-      "method": "POST",
-      "path": "/api/v1/upload/{dashboard_id}",
-      "response_model": "UploadResponse",
-      "tags": [
-        "upload"
       ]
     },
     {

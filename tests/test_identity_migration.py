@@ -44,8 +44,6 @@ from sqlalchemy.ext.asyncio import (
 from alembic import command
 from mkobi.config import get_config
 from mkobi.core.security import hash_password
-from mkobi.db.models.access import DashboardAccess
-from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.registration_request import RegistrationRequest
 from mkobi.db.models.user import User
 from mkobi.db.repositories.registration_request_repo import (
@@ -440,31 +438,58 @@ async def test_upgrade_canonicalizes_both_tables_and_preserves_identity() -> Non
         await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
 
-        async with scratch.maker() as db:
-            user = await db.get(User, user_id)
-            assert user is not None
-            assert user.email == "alice.smith@example.com"
-            assert user.password_hash == "fixed-editor-hash"
-            assert user.role == UserRole.EDITOR
-
-            keeper = await db.get(User, keeper_id)
-            assert keeper is not None and keeper.email == "bob@example.com"
-
-            request = await db.get(RegistrationRequest, request_id)
-            assert request is not None
-            assert request.email == "pending.user@example.com"
-            assert request.status == RegistrationStatus.APPROVED
-            assert request.reviewed_by == user_id
-
-            dashboard = await db.get(Dashboard, dashboard_id)
-            assert dashboard is not None and dashboard.created_by == user_id
-            access = await db.scalar(
-                select(DashboardAccess).where(
-                    DashboardAccess.user_id == user_id,
-                    DashboardAccess.dashboard_id == dashboard_id,
+        # Verify through SQL at the subject revision: revision 000000000014
+        # later adds ``dashboards.template_release_id``, so the current ORM
+        # entity (which includes that column) cannot select from this schema.
+        async with scratch.engine.connect() as connection:
+            user_row = (
+                await connection.execute(
+                    text(
+                        "SELECT email, password_hash, role::text, is_active "
+                        "FROM users WHERE id = :id"
+                    ),
+                    {"id": user_id},
                 )
+            ).one()
+            assert user_row[0] == "alice.smith@example.com"
+            assert user_row[1] == "fixed-editor-hash"
+            assert user_row[2] == UserRole.EDITOR.value
+            assert user_row[3] is True
+
+            keeper_email = await connection.scalar(
+                text("SELECT email FROM users WHERE id = :id"),
+                {"id": keeper_id},
             )
-            assert access is not None
+            assert keeper_email == "bob@example.com"
+
+            request_row = (
+                await connection.execute(
+                    text(
+                        "SELECT email, status::text, reviewed_by "
+                        "FROM registration_requests WHERE id = :id"
+                    ),
+                    {"id": request_id},
+                )
+            ).one()
+            assert request_row[0] == "pending.user@example.com"
+            assert request_row[1] == RegistrationStatus.APPROVED.value
+            assert request_row[2] == user_id
+
+            dashboard_row = (
+                await connection.execute(
+                    text("SELECT id, created_by FROM dashboards WHERE id = :id"),
+                    {"id": dashboard_id},
+                )
+            ).one_or_none()
+            assert dashboard_row is not None and dashboard_row[1] == user_id
+            access_count = await connection.scalar(
+                text(
+                    "SELECT count(*) FROM dashboard_access "
+                    "WHERE user_id = :user_id AND dashboard_id = :dashboard_id"
+                ),
+                {"user_id": user_id, "dashboard_id": dashboard_id},
+            )
+            assert access_count == 1
 
         # The existing byte-exact unique index still rejects the canonical value.
         with pytest.raises(IntegrityError):
@@ -483,6 +508,10 @@ async def test_renamed_bootstrap_row_keeps_its_id_and_signs_in() -> None:
         )
 
         await _upgrade(scratch.migration, _SUBJECT_REVISION)
+        assert await _version(scratch.engine) == _SUBJECT_REVISION
+        # Advance the disposable database to the current schema so the current
+        # ORM entity (including later dashboard columns) can load the row.
+        await _upgrade(scratch.migration, "head")
 
         async with scratch.maker() as db:
             stored = await db.get(User, admin_id)
@@ -508,14 +537,24 @@ async def test_downgrade_is_an_explicit_noop_and_data_stays_canonical() -> None:
         await _downgrade(scratch.migration, _PREVIOUS_HEAD)
 
         assert await _version(scratch.engine) == _PREVIOUS_HEAD
-        async with scratch.maker() as db:
-            user = await db.get(User, user_id)
-            assert user is not None
-            assert user.email == "mixed.case@example.com"
+        # Revision 7/8 predates head-only dashboard columns, so verify the
+        # stored identity through SQL rather than the current ORM entity.
+        async with scratch.engine.connect() as connection:
+            email = await connection.scalar(
+                text("SELECT email FROM users WHERE id = :id"),
+                {"id": user_id},
+            )
+        assert email == "mixed.case@example.com"
 
         # The revision is re-appliable and finds nothing left to rewrite.
         await _upgrade(scratch.migration, _SUBJECT_REVISION)
         assert await _version(scratch.engine) == _SUBJECT_REVISION
+        async with scratch.engine.connect() as connection:
+            email = await connection.scalar(
+                text("SELECT email FROM users WHERE id = :id"),
+                {"id": user_id},
+            )
+        assert email == "mixed.case@example.com"
 
 
 async def test_shared_suite_schema_holds_only_canonical_emails(

@@ -22,110 +22,99 @@ related:
 
 ## Overview
 
-The processing API handles CSV file upload, data processing (via Polars), background task execution, and aggregated data retrieval. All endpoints are part of the `/api/v1` route group.
+The processing API handles **managed ingestion batches**, data processing (via
+Polars), background execution and managed dashboard reads through the
+package-query API. All endpoints are part of the `/api/v1` route group. The
+legacy upload, status, result, aggregate-read, processing-configuration and
+processing-log HTTP routes were retired and answer `404`; the shared services and
+tables remain internal infrastructure and retained legacy history.
 
-**Processing trigger:** File upload recalculates the dashboard's aggregates, with the semantics determined by the `mode` query parameter (default `overwrite`) — see [Processing Modes](#processing-modes).
+**Processing trigger:** A managed ingestion batch creates membership, uploads
+member files, finalizes preparation and loads (publishes) the batch. APPEND
+semantics are determined by the trusted template's `append_policy` — see
+[Processing Modes](#processing-modes).
 
 **Base path:** `/api/v1`
 
 ---
 
-## Data Upload
+## Managed Ingestion Contract
 
-### Upload CSV File
+Managed data writes use the ingestion-batch routes under
+`/api/v1/dashboards/{dashboard_id}/ingestion-batches`:
 
-Upload a CSV or CSV.gz file to a specific dashboard. The file is streamed to the per-user staging residence `<UploadSettings.temp_dir>/users/<uuid>` under the configured staging root (`UPLOAD__TEMP_DIR`), read once, and then removed. File history is not retained, and a run that reaches a terminal state leaves nothing on disk to reprocess from — see [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule).
+| Operation | Method and path |
+| --- | --- |
+| Discover capabilities | `GET /api/v1/dashboards/{dashboard_id}/ingestion-batches/capabilities` |
+| Create a batch | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches` |
+| Read batch status | `GET /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}` |
+| Upload a member | `PUT /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id}` |
+| Finalize preparation | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize` |
+| Load (publish) the prepared batch | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load` |
+| Cancel a batch | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/cancel` |
+| Clear dashboard data | `DELETE /api/v1/dashboards/{dashboard_id}/data` |
 
-| Attribute      | Value                                              |
-| -------------- | -------------------------------------------------- |
-| **Method**     | `POST`                                             |
-| **Path**       | `/api/v1/upload/:dashboard_id`                     |
-| **Auth level** | Editor+                                            |
-| **Query param**| `mode` — `overwrite` (default) or `append`         |
-| **Body**       | `multipart/form-data` with file field              |
+Every operation is dashboard-scoped and requires write access to the managed
+dashboard. The capability read declares the member ceiling and accepted
+extensions; clients never invent a policy default. The batch status is the
+authoritative state machine, and `BatchStatus.overlap` carries the shared
+overlap report described under [Processing Modes](#processing-modes). See the
+[API capability inventory → Ingestion batches](../99-reference/api-capability-inventory.md#ingestion-batches-managed-eight-operations)
+for the operation-by-operation contract.
 
-**Request headers:**
-
-```
-Authorization: Bearer <token>
-Content-Type: multipart/form-data
-```
-
-**Constraints:**
+**Managed member admission.** A member file is streamed to the per-user staging
+residence `<UploadSettings.temp_dir>/users/<uuid>` under the configured staging
+root (`UPLOAD__TEMP_DIR`), read once, and then removed. File history is not
+retained, and a run that reaches a terminal state leaves nothing on disk to
+reprocess from — see [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule).
 
 - Allowed file extensions: `.csv`, `.csv.gz`
-- **Admitted MIME types**: exactly the three `MimeTypeEnum` members — `text/csv`, `application/gzip`, `application/x-gzip`. There is **no configuration key** for this set any more: `UPLOAD__ALLOWED_MIME_TYPES` was removed from `config.py` (field and property) and from `settings/app.yaml`, so `MimeTypeEnum` is the **single declaration site** of what is admitted. See [Configuration](../06-backend/configuration.md).
-- **MIME type detection:** Server-side content sniffing using `python-magic` (reads the first 2 KB of file bytes; the client `Content-Type` header is not trusted). **libmagic is a hard startup dependency**: `main.check_dependencies` refuses to start the backend when `python-magic` is not importable, and the admitted set is the **image's**, not the host's — every shipped image (dev, test, prod) installs `libmagic1`, and a host without it cannot start the backend at all. There is **no generic heuristic fallback** of the kind this project used to carry, but there **is** one narrow structural re-check: when libmagic reports `text/plain`, the bytes are re-checked with Polars (`pl.read_csv`, first 10 rows); input that parses to **two or more comma-separated columns** is admitted as `text/csv` (stored extension `.csv`). A single-column `text/plain` file — plain prose, or semicolon-delimited text — is still refused. The structural probe is an admission aid only; the **full well-formedness check remains the loader's reader boundary** (`CSVLoader`), which is the single rejection point for malformed input.
-- **Small comma CSVs and the final newline.** libmagic sniffs only the first 2 KB and needs a minimum number of evidence lines, so a small comma CSV whose last record lacks a trailing newline — or a file with a header and only one or two data records — is reported `text/plain` even though Polars reads it without error. Admission for comma-structured input therefore does **not** depend on the libmagic verdict: the structural re-check admits it. A small unterminated aggregate CSV is no longer refused at the door.
-- **Rejection is RFC 9457** ([Error Format](../08-security/error-format.md)): a detected type outside the admitted set raises `AppException(ErrorCode.INVALID_FILE_TYPE)`, which answers **`415 Unsupported Media Type`** with `code = INVALID_FILE_TYPE`.
-- **Behaviour change — stricter admission.** The deleted heuristic used to admit text as `text/csv`; libmagic does not, and the structural fallback admits only comma-structured input. **Semicolon-delimited** plain text is the notable casualty: it stays `text/plain` — Polars' default comma delimiter reads it as a single column, so the structural fallback declines it — and it is **refused**. A CSV must actually be comma-delimited to be admitted as `text/csv`.
-- **Character Support:** UTF-8 encoding with full Cyrillic and Latin character support. All string data is stored and rendered in Unicode without restrictions.
-- **Date Format:** Input dates are parsed according to `processing_config.settings.date_format`. Standard user-facing display format is `dd/mm/yyyy`.
-- Rate limiting is enforced on upload endpoints
-- **Staging free-space reserve.** When `UPLOAD__DATA_VOLUME_RESERVE_BYTES` is positive, an upload
-  the staging volume cannot hold **above that reserve** is refused before the staging
-  partial exists, with the retryable `503` `UPLOAD_STORAGE_UNAVAILABLE` problem and a
-  finite `Retry-After`; no temporary partial and no accepted row are left behind. The
-  same contract covers every managed member (no partial, no accepted member) and the
-  managed worker's intermediates (the previous published generation is preserved). A
-  part that declares no length is reserved at the per-file ceiling, so an unknown-length
-  stream cannot consume the reserve either.
-- **Aggregate artefact-and-log budget.** The same preflight also enforces
-  `UPLOAD__DATA_VOLUME_BUDGET_BYTES` (default `53687091200`, i.e. 50 GiB; `0`
-  disables it and is allowed only outside a guarded tier) as
-  `counter + R * C_attempt + L + required <= B` (`DP-10-7-v2`). A budget refusal
-  answers the same retryable `503` with the same no-partial guarantee.
-  `/health/detailed` publishes the last decision's observed free bytes, required
-  bytes, effective reserve and cumulative refusal count under the existing
-  `stale_processing_reconciler` component, plus the budget counters
-  (`staged_bytes`, `budget_bytes`, `budget_reserved_bytes`,
-  `budget_refusal_count`, `budget_probe_failures`); a budget refusal advances only
-  `budget_refusal_count` (see
-  [Health API → The capacity observation](../05-health/health-api.md#the-capacity-observation)).
-  That is how an operator distinguishes capacity pressure from a hard failure; the
-  derivation and the correcting walk are in
-  [Temp File Cleanup → The Aggregate Budget](file-cleanup.md#the-aggregate-budget-dp-10-7-v2).
-- Maximum file size is enforced on the backend, including cumulative byte tracking during streaming writes (applies even when the client does not provide `Content-Length`). The ceiling comes from configuration (`UploadSettings.max_file_size_mb`, default 100 MB), not a literal in the loader, and it applies to the **decompressed** stream for `.csv.gz`: the gzip member is measured through `gzip.open` in bounded chunks and the read aborts the moment it passes the budget, so a small gzip of a multi-gigabyte CSV is rejected rather than fully expanded by the reader. The default value is unchanged.
-- The input file is **removed on every terminal state** — see [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule)
-
-**Response** (`200 OK`):
-
-```json
-{
-  "task_id": "<uuid>",
-  "filename": "data.csv",
-  "dashboard_id": "<uuid>",
-  "status": "started",
-  "message": "File uploaded successfully. Processing queued.",
-  "uploaded_at": "2026-05-31T12:00:00Z"
-}
-```
-
-The upload endpoint returns a structured `UploadResponse` model (not an ad-hoc dict), providing consistent fields for frontend consumption.
+- **Admitted MIME types**: exactly the three `MimeTypeEnum` members —
+  `text/csv`, `application/gzip`, `application/x-gzip`. `UPLOAD__ALLOWED_MIME_TYPES`
+  was removed; `MimeTypeEnum` is the single declaration site of what is
+  admitted. See [Configuration](../06-backend/configuration.md).
+- **MIME type detection:** Server-side content sniffing using `python-magic`
+  (the first 2 KB; the client `Content-Type` is not trusted). `libmagic` is a
+  hard startup dependency. When libmagic reports `text/plain`, bytes are
+  re-checked with Polars; comma-structured input with two or more columns is
+  admitted as `text/csv` (stored extension `.csv`). Semicolon-delimited plain
+  text is refused. Rejection is RFC 9457 `415 INVALID_FILE_TYPE`.
+- **Character support:** UTF-8 with full Cyrillic and Latin character support.
+  All string data is stored and rendered in Unicode without restrictions.
+- **Date format:** Input dates are parsed according to the processing
+  configuration's `date_format`; the standard user-facing display format is
+  `dd/mm/yyyy`.
+- Managed member transfer attempts are quota-bounded per actor; intake also enforces the dashboard write authorization, request-body admission bound, and effective storage policy.
+- **Staging free-space reserve** (`UPLOAD__DATA_VOLUME_RESERVE_BYTES`) and the
+  **aggregate artefact-and-log budget** (`UPLOAD__DATA_VOLUME_BUDGET_BYTES`)
+  refuse an intake before a partial exists with the retryable
+  `503 UPLOAD_STORAGE_UNAVAILABLE` problem and a finite `Retry-After`; no partial
+  file, accepted row or accepted member is left behind. See
+  [Temp File Cleanup → The Aggregate Budget](file-cleanup.md#the-aggregate-budget-dp-10-7-v2)
+  and [Health API → The capacity observation](../05-health/health-api.md#the-capacity-observation).
+- Maximum file size is enforced on the backend, including cumulative byte
+  tracking during streaming writes. The ceiling comes from configuration
+  (`UploadSettings.max_file_size_mb`, default 100 MB) and applies to the
+  **decompressed** stream for `.csv.gz`, measured through `gzip.open` in bounded
+  chunks.
+- The input file is **removed on every terminal state** — see
+  [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule).
 
 ### What a stored artefact is called
 
-Once the upload is accepted the file is moved to
-`{UPLOAD__TEMP_DIR}/{processing_log_id}{extension}` — the processing-log id, plus an
-extension **derived from the detector's verdict at admission**, never from the caller's
-filename. The mapping lives on `MimeTypeEnum.extension`:
+Once a member is accepted the file is moved to
+`{UPLOAD__TEMP_DIR}/{processing_log_id}{extension}` — the log id, plus an
+extension **derived from the detector's verdict at admission**, never from the
+caller's filename. The mapping lives on `MimeTypeEnum.extension`:
 
 | Detected type | Stored extension |
 | ------------- | ---------------- |
 | `text/csv` | `.csv` |
 | `application/gzip`, `application/x-gzip` | `.csv.gz` |
 
-So a plain CSV the uploader named `*.csv.gz` is stored as `.csv`, and a real gzip the
-uploader named `.csv` is stored as `.csv.gz`. **The stored name can never claim a
-compression the bytes do not have.** This matters to anyone reading the directory: the
-extension is evidence, not decoration.
-
-The `.csv.gz` reader is still selected **by the path**, so the naming rule is what keeps
-that selection sound. One residual is stated rather than relied upon: for a path ending
-`.gz`, `data/loaders/loader.py::_validate_file_size` reads the gzip stream in pure Python
-and fails a mislabelled archive **before either reader is selected**, at any size — not
-only above `lazy_threshold_mb`. So the reader's ability to sniff bytes is not a guarantee
-any code should depend on, and no branch relies on it.
+So a plain CSV the uploader named `*.csv.gz` is stored as `.csv`, and a real gzip
+the uploader named `.csv` is stored as `.csv.gz`. **The stored name can never claim a
+compression the bytes do not have.**
 
 ---
 
@@ -133,12 +122,13 @@ any code should depend on, and no branch relies on it.
 
 ### Pipeline Stages
 
-The data processing pipeline is triggered by file upload. There is no manual trigger: the
-`POST /upload/:dashboard_id/process` endpoint described in earlier revisions of this page
-does not exist, and no re-run endpoint exists for an already-uploaded file.
+The data processing pipeline is triggered by a managed ingestion batch. There is no
+manual trigger: the `POST /upload/:dashboard_id/process` endpoint described in
+earlier revisions of this page does not exist, and no legacy upload or re-run
+endpoint exists for an already-uploaded file.
 
 ```
-Upload → Parse (Polars) → Transform (processing_config) → Aggregate → Save to PostgreSQL
+Ingestion batch member → Parse (Polars) → Transform (processing configuration) → Aggregate → Save to PostgreSQL
 ```
 
 The stages are a contract about **work**, not only about output: one member's transformation
@@ -153,8 +143,8 @@ an implementation detail of this page.
 
 | Stage | Description |
 | ----- | ----------- |
-| **1. Upload** | File streamed to the per-user staging residence `<UploadSettings.temp_dir>/users/<uuid>` under the configured staging root (`UPLOAD__TEMP_DIR`, the admission temp dir; see [Docker Guide](../11-guides/docker.md#application-data-directories) for mounted paths). MIME type and size validated; the stored extension is derived from the detector's verdict, not the caller's filename (see [What a stored artefact is called](#what-a-stored-artefact-is-called)). |
-| **2. Parse** | File read using Polars; CSV parsing config (separator, encoding) applied from `processing_config`. The generic loader reads and validates the frame only — `column_types` is not a parse setting, and its casts belong to stage 3. |
+| **1. Intake** | File streamed to the per-user staging residence `<UploadSettings.temp_dir>/users/<uuid>` under the configured staging root (`UPLOAD__TEMP_DIR`, the admission temp dir; see [Docker Guide](../11-guides/docker.md#application-data-directories) for mounted paths). MIME type and size validated; the stored extension is derived from the detector's verdict, not the caller's filename (see [What a stored artefact is called](#what-a-stored-artefact-is-called)). |
+| **2. Parse** | File read using Polars; CSV parsing config (separator, encoding) applied from the processing configuration. The generic loader reads and validates the frame only — `column_types` is not a parse setting, and its casts belong to stage 3. |
 | **3. Cast and rename** | `column_types` casts applied per column, then `renames` applied. A `column_types` key naming an absent column is logged and skipped; a `date` declared without a `date_format` is not parsed, and the validator reports the uncast dtype as a warning. |
 | **4. Validate** | `DataValidator.validate(df)` runs **after** the casts and the renames, so it inspects the namespace the frame actually has. `required_columns` naming a post-rename name resolves; a `column_types` check inspects the post-cast dtype. Failures fail the run with `VALIDATION_ERROR`; warnings are carried into the completion message. |
 | **5. Transform** | Row `filters` applied, then base `groupby`, then `computed_fields` |
@@ -163,20 +153,20 @@ an implementation detail of this page.
 | **8. Save** | Aggregated records written to `aggregated_data`; `dashboard_filter_values` is cleared unconditionally, then rebuilt from one bounded `SELECT DISTINCT` read over the accumulated rows (both modes) |
 | **9. Cleanup** | The input file is unlinked. On success this happens **after** the transaction commits, never before — see [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule) |
 
-**Important:** Recalculation semantics depend on the `mode` query parameter (default
-`overwrite`) — there is no incremental aggregation within either mode.
+**Important:** Recalculation semantics follow the trusted template's declared
+processing mode. There is no incremental aggregation within either mode.
 
-- **`OVERWRITE`** (default): a **full recalculation** — `aggregated_data` is
-  deleted and rebuilt from the uploaded file, which is the single source of truth
-  for the dashboard.
-- **`APPEND`**: the new aggregates are **upserted** onto the existing rows (every prior
-  row is kept) rather than rebuilding from the file, so the result accumulates across
-  appends. For a **managed package batch**, `APPEND` **adds**: a key that already
-  exists merges the incoming additive components, while a new key inserts; a **partial
-  batch is valid** and there is no channel-completeness rule. The **legacy/generic
-  upload** `APPEND` is unchanged: it still replaces an existing key's finished metric
-  value, because those metrics have no stored additive components. The three overlap outcomes, the grain and
-  key selection and the confirmation rule are stated once under
+- **`OVERWRITE`**: a **full recalculation** — `aggregated_data` is deleted and
+  rebuilt from the ingested batch, which is the single source of truth for the
+  dashboard.
+- **`APPEND`**: the new aggregates are merged onto the existing rows (every prior
+  row is kept) rather than rebuilding from the batch, so the result accumulates
+  across appends. For a **managed package batch**, `APPEND` **adds**: a key that
+  already exists merges the incoming additive components, while a new key
+  inserts; a **partial batch is valid** and there is no channel-completeness rule.
+  The legacy upload `APPEND` route that replaced an existing key's finished metric
+  value was retired with the Generic dashboard paths. The three overlap outcomes,
+  the grain and key selection and the confirmation rule are stated once under
   [Processing Modes](#processing-modes); this stage only writes the prepared batch.
   Before writing, it enforces a **stored measure-key contract**: for each
   affected chart the expected keys — one `models/measure_keys.py::build_measure_key`
@@ -224,7 +214,7 @@ above still fails the run for any chart that produces no rows.
 
 A managed package `apply` that moves the **data-contract fingerprint** (for example the grain
 change that dropped `source_channel`) invalidates the dashboard's retained rows. Until the data
-is reset, both reads and uploads are refused:
+is reset, both reads and uploads are refused (the legacy read route is retired):
 
 - a managed package query (`POST /api/v1/dashboards/{dashboard_id}/package-query`) returns
   `409 application/problem+json` with `code: DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` and
@@ -287,7 +277,33 @@ These are the settings keys the worker actually reads, and what each one does.
 | `share_config` | **Supported.** `value / group total * 100` when `group_cols` is supplied, otherwise against the frame-wide total; a zero total yields `0.0` |
 | `custom_metrics` | **Supported.** Formula expressions evaluated by `_add_computed_fields` on the aggregated frame |
 | `sort_by` + `descending` | Orders the aggregated frame, so the sort and the limit describe one operation ("top N by this metric"). A configured sort key is commonly an aggregate column that does not exist until aggregation has run |
-| `limit` | Applied **after** aggregation, not before. A bare `limit` therefore keeps N groups of a fully aggregated frame instead of aggregating a truncated one. The truncation is **global across the frame** — `limit` is a frame-level setting, not per-graph — and a bare limit without `sort_by` keeps N groups but does not define which |
+| `limit` | Applied **after** aggregation, not before. A bare `limit` therefore keeps N groups of a fully aggregated frame instead of aggregating a truncated one. The truncation is **global across the frame** - `limit` is a frame-level setting, not per-graph - and a bare limit without `sort_by` keeps N groups but does not define which |
+
+### Processing settings boundary
+
+`ProcessingSettingsModel` (`src/mkobi/models/types.py`) is the strict
+`extra="forbid"` settings boundary for a template's processing definition. Worker-read
+keys are `separator`, `encoding`, `column_types`, `required_columns`,
+`decimal_separator`, `date_format`, `renames`, `computed_fields` and `metric_agg`;
+the transformation keys above are reached through `ProcessingConfig`, and the guide's
+[processing settings reference](../11-guides/create-dashboard.md#processing-settings-reference)
+lists the complete vocabulary.
+
+| Boundary | Accepted keys |
+| --- | --- |
+| Accepted compatibility keys | `loader`, `date_column`, `timezone` - accepted compatibility fields with no worker behaviour; year-over-year reads `yoy_config` (`year_column`, `month_column`) |
+
+An example settings object inside a template's processing definition:
+
+```json
+{
+  "settings": {
+    "encoding": "utf-8",
+    "separator": ",",
+    "date_format": "%Y-%m-%d"
+  }
+}
+```
 
 ### Validation Warnings
 
@@ -317,9 +333,9 @@ out is reported as in-progress rather than failed.
 | ---- | ----------- |
 | `VALIDATION_ERROR` | `DataValidator` rejected the frame, the processing config is malformed, an unsupported aggregation function was requested, or an `APPEND` found stored measure keys that differ from the configured metrics and aggregation (see [Processing Modes](#processing-modes)); the repair is an explicit full `OVERWRITE` from complete inputs |
 | `FILE_UPLOAD_ERROR` | The input file was not found |
-| `FILE_PROCESSING_ERROR` | In the worker: an encoding fault, or a CSV read/parse fault. On the **upload** path, separately: the job could not be submitted to RQ |
+| `FILE_PROCESSING_ERROR` | In the worker: an encoding fault, or a CSV read/parse fault. On the **admission** path, separately: the job could not be submitted to RQ |
 | `FILE_TOO_LARGE` | The file — the **decompressed** stream for `.csv.gz` — exceeds the configured ceiling |
-| `INVALID_FILE_TYPE` | The detected MIME type is not one of `MimeTypeEnum`'s members. On the **upload** path this is an admission refusal (`415`); in the **worker** it is a malformed archive or a path ending `.gz` over non-gzip bytes, refused by the loader's reader boundary |
+| `INVALID_FILE_TYPE` | The detected MIME type is not one of `MimeTypeEnum`'s members. On the **admission** path this is a refusal (`415`); in the **worker** it is a malformed archive or a path ending `.gz` over non-gzip bytes, refused by the loader's reader boundary |
 | `UPLOAD_STORAGE_UNAVAILABLE` | The staging volume cannot currently accept the declared bytes above the configured free-space reserve (`UPLOAD__DATA_VOLUME_RESERVE_BYTES`; `0` disables the check), or the aggregate artefact-and-log budget (`UPLOAD__DATA_VOLUME_BUDGET_BYTES`, default 50 GiB, `DP-10-7-v2`) cannot hold the write plus the in-flight preparation reservation. The refusal is **retryable**: wait for the finite `Retry-After` interval before retrying, and no partial file, accepted row or accepted member is left behind. A busy volume lock and a filesystem-reported `ENOSPC` answer the same code, so a temporary storage condition is never reported as a generic failure. The last decision is visible on `/health/detailed` (`stale_processing_reconciler.capacity`: observed free, required, reserve, refusal count, and the budget counters) — see [Health API → The capacity observation](../05-health/health-api.md#the-capacity-observation) |
 | `UPLOAD_QUEUE_UNAVAILABLE` | The shared RQ queue is at its admission depth (`waiting jobs + outstanding admission permits` against the derived depth). The refusal is **retryable**: wait for the finite `Retry-After` interval before retrying, and it is raised **before** anything durable exists, so no processing log, `QUEUED` row, batch transition, generation bump or artefact change is left behind. The same answer is returned when the broker cannot be verified (fail closed). The permit set and refusal counter are exported by `queue-metrics` (`mkobi_rq_queue_admission_*`) — see [Deployment → Queue telemetry](../10-deployment/deployment.md#queue-telemetry-collected-internally-alerting-operator-gated) |
 | `PROCESSING_IN_PROGRESS` | Another rebuild holds this dashboard's exclusion and the wait timed out |
@@ -335,7 +351,11 @@ surface ever carries raw exception text.
 
 ### Processing Configuration Wiring
 
-The upload pipeline automatically fetches the dashboard's `processing_config` from the database and passes it through to the background worker. This ensures that data transformations (LoaderConfig, custom metrics, timezone settings defined in `processing_configs.settings` JSONB) are applied consistently without manual intervention. When no config exists, the pipeline uses safe defaults.
+The managed ingestion pipeline reads the dashboard's processing configuration from the trusted
+package definition and passes it through to the background worker. This ensures that data
+transformations (loader settings, custom metrics, timezone settings defined in the
+processing configuration JSONB) are applied consistently without manual intervention. The
+generic `/api/v1/processing-configs/{dashboard_id}` HTTP endpoints were retired.
 
 ### Processing Modes
 
@@ -493,15 +513,12 @@ bumps `reset_epoch`; a full re-import then starts from an empty dashboard. An
 incompatible data definition is recovered by reset then re-import — see
 [Clear incompatible dashboard data before uploading](#clear-incompatible-dashboard-data-before-uploading).
 
-**Shipped write contracts.** Merge capability differs by write contract today:
-
-- the **managed** write contract (`POST /api/v1/dashboards/{dashboard_id}/ingestion-batches`,
-  published under `AggregateMergePolicy.ADDITIVE`) already implements additive component
-  merging and reports the three levels;
-- the **legacy upload**
-  (`POST /api/v1/upload/{dashboard_id}?mode=append`) and an **ordinary dashboard** still
-  replace an existing key's finished metric value. This compatibility path has no
-  overlap check. `TRR-R10` governs its planned retirement.
+**Shipped write contracts.** The **managed** write contract is the only HTTP
+write surface (`POST /api/v1/dashboards/{dashboard_id}/ingestion-batches`,
+published under `AggregateMergePolicy.ADDITIVE`). It implements additive component
+merging and reports the three overlap levels. The legacy upload route and the
+unmanaged ordinary-dashboard write path were retired with the Generic dashboard
+paths and are not HTTP surfaces.
 
 ### Managed batch stage and timing
 
@@ -556,6 +573,9 @@ work at a time.
 ## Background Processing
 
 CSV loading and processing runs asynchronously through a background task queue.
+The legacy status and result HTTP routes (`/api/v1/upload/status/:task_id` and
+`/api/v1/upload/result/:task_id`) were retired; managed progress is read through
+`GET /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}`.
 
 ### Task Lifecycle
 
@@ -600,8 +620,8 @@ See [Temp File Cleanup](file-cleanup.md).
 | Completed | `ProcessingStatus.COMPLETED` | Processing completed successfully |
 | Failed | `ProcessingStatus.FAILED` | Processing encountered an error |
 
-`GET /upload/status/{task_id}` can now genuinely return `status="processing"`
-with `progress=50` mid-job; previously the row stayed `uploaded` until it
+A worker's status response can genuinely return `status="processing"` with
+`progress=50` mid-job; previously the row stayed `uploaded` until it
 jumped straight to `completed`, so that branch was unreachable.
 
 A `completed` or `failed` row is the **end of the file's life**, though the unlink timing
@@ -622,105 +642,18 @@ in-process `asyncio.Queue` implementation was removed in 2026-09-30 and a test a
 its symbols stay absent. See [Task Queue](task-queue.md) for the historical record and
 [Task Queue Migration](../11-guides/task-queue-migration.md) for the migration record.
 
-### Check Processing Status
+### Processing Status and Result Surfaces
 
-| Attribute      | Value                                              |
-| -------------- | -------------------------------------------------- |
-| **Method**     | `GET`                                              |
-| **Path**       | `/api/v1/upload/status/:task_id`                   |
-| **Auth level** | Editor+                                            |
-
-**Response** (`200 OK`):
-
- ```json
-{
-    "task_id": "<uuid>",
-    "status": "processing",
-    "progress": 50,
-    "message": "Aggregating data...",
-    "error_code": null,
-    "detail": null,
-    "started_at": "2026-05-18T12:00:00Z",
-    "finished_at": null
-  }
-  ```
-
-#### `detail` carries structured failure context
-
-`ProcessingStatusResponse.detail` is `null` for a run that is not failed and for
-every failure whose `message` and `error_code` already say everything. It is
-populated for `PROCESSING_EMPTY_SELECTION`, where it names the charts that
-produced no aggregates (or, for a graph-less dashboard, a fixed sentence naming
-the missing charts), and for the `APPEND` measure-contract refusal described in
-[Processing Modes](#processing-modes), where it names the affected charts and
-the repair. It is composed from chart names and fixed sentences only and
-**never carries raw exception text**. It mirrors the durable
-`processing_logs.detail` column. Existing clients that ignore the field are
-unaffected: it is additive and optional.
-
-#### `filename` is display-only
-
-`ProcessingStatusResponse.filename` is **display text, not a locator**. Its value is
-filled from the processing log's `message` column (falling back to the literal `"unknown"`)
-— the *message*, not a stored file name.
-
-- There is **no durable filename anywhere**. `processing_logs` stores no name and no path
-  column, and none is being added, because the artefact is scratch space that is removed
-  on every terminal state.
-- **No code may use this field to open, locate or re-process a file.** It names nothing on
-  disk.
-- The field's **name and `str` type are unchanged** and it is never `null`, so clients
-  that have always received a string here receive a string. That is the whole of its
-  contract: wire compatibility.
-
-Two helpers that would have made this field actionable were **deleted** —
-`find_task_file` and `DataService.trigger_processing` (with the
-`IDataService.trigger_processing` protocol declaration). See
-[Temp File Cleanup](file-cleanup.md#the-csv-glob-is-an-age-sweep-not-a-selector).
-
-### Get Processing Result
-
-| Attribute      | Value                                              |
-| -------------- | -------------------------------------------------- |
-| **Method**     | `GET`                                              |
-| **Path**       | `/api/v1/upload/result/:task_id`                   |
-| **Auth level** | Editor+                                            |
-
-**Response** (`200 OK`):
-
-```json
-{
-  "success": true,
-  "task_id": "<uuid>",
-  "dashboard_id": "<uuid>",
-  "rows_processed": 15000,
-  "message": "Processing completed successfully"
-}
-```
-
-The success flag is a **boolean on the result**, not a `ProcessingStatus` value. While
-the run is not `COMPLETED` the endpoint answers `200` with `success: false`, `rows_processed: 0`,
-and a message naming the current status. `ProcessingStatus` itself never takes the
-value `success`.
-
-> The `ProcessingResult` model also includes an optional `data` field with details about the processed data (columns, row count and a preview). See [Processing result data](#processing-result-data) below.
-
-#### Processing result data
-
-The optional `data` object is `ProcessingResultData` in the published contract
-([`.ai/context/openapi.json`](../../.ai/context/openapi.json)); the artifact is the source of truth for
-the field names and types below.
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `columns` | `string[]` | Column names of the processed dataset |
-| `rows` | `integer` | Row count of the processed dataset |
-| `preview` | `object[]` or `null` | Leading rows of the processed dataset, one object per row |
-| `dashboard_id` | `integer` | Declared by the schema; no published example populates it |
-
-The parent object's `success`, `task_id`, `dashboard_id`, `rows_processed` and `message` are required,
-while `data` is optional, so a client treats its absence as "no detail reported" rather than as an
-empty result.
+The legacy status (`GET /api/v1/upload/status/:task_id`) and result
+(`GET /api/v1/upload/result/:task_id`) routes were retired and answer `404`.
+Managed processing progress is the authoritative `BatchStatus` returned by
+`GET /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}` and the
+other ingestion-batch operations. The durable `processing_logs` table remains
+retained history for worker diagnostics; generic admin log reads were retired.
+The former `ProcessingStatusResponse` display-contract notes (`detail` carrying
+structured failure context, `filename` being display-only, and the deleted
+`find_task_file` / `DataService.trigger_processing` helpers) are retained only
+as historical implementation records in git.
 
 ---
 
@@ -746,278 +679,21 @@ Formulas are validated before processing. Invalid formulas produce clear error m
 
 ---
 
-## Data Endpoints
+## Managed Data Read
 
-### Get Aggregated Data
-
-Retrieve aggregated data for dashboard visualization. Supports filtering by graph and dimension values.
-
-| Attribute      | Value                                              |
-| -------------- | -------------------------------------------------- |
-| **Method**     | `GET`                                              |
-| **Path**       | `/api/v1/data/aggregated`                          |
-| **Auth level** | Viewer+                                            |
-| **Query params**| `dashboard_id`, `graph_id`, `filters` (optional)  |
-
-**Request headers:**
-
-```
-Authorization: Bearer <token>
-```
-
-**Query parameters:**
-
-| Parameter | Type | Required | Description |
-| --------- | ---- | -------- | ----------- |
-| `dashboard_id` | UUID | Yes | Target dashboard |
-| `graph_id` | UUID | No | Specific graph (returns all graphs if omitted). The graph must belong to `dashboard_id`: a `graph_id` for another dashboard's graph is reported as `404 GRAPH_NOT_FOUND`, so access to one dashboard cannot read another's graph. |
-| `filters` | JSON string | No | Filter values. A **scalar** value is one `->>` equality; a **list** of strings is a membership union over the listed values, and an **empty list** imposes no constraint. Bounded: at most 20 keys, 64-character key names, 256-character values **per element**, 4 KB serialised (`PRF-5`; see [Filter payload bounds](../02-dashboards/dashboards-api.md#filter-payload-bounds-prf-5)). See [Filter values and admissibility](#filter-values-and-admissibility) below. |
-
-**Response** (`200 OK`):
-
-The response is an `AggregatedDataResponse`: a **list of graphs**, each carrying its own
-rows, its served column names, its layout and its row counts, plus two
-dashboard-level counts.
-
-```json
-{
-  "graphs": [
-    {
-      "graph_id": "550e8400-e29b-41d4-a716-446655440000",
-      "type": "bar",
-      "name": "Sales by Category",
-      "data": [
-        {"year": "2024", "category": "A", "revenue_sum": 100000, "cost_sum": 60000}
-      ],
-      "metrics": ["revenue_sum", "cost_sum"],
-      "dimensions": ["year", "category"],
-      "returned_rows": 1,
-      "total_rows": 5000,
-      "rows_truncated": true,
-      "layout": {"title": "Sales by Category"},
-      "config": {"x": "category", "metrics": ["revenue"], "orientation": "v"}
-    }
-  ],
-  "total_rows": 5000,
-  "truncated": true
-}
-```
-
-**`data` rows are flat and merged.** A row is one dict holding the record's dimension
-keys and its metric keys **in the same object** — there is no nested `dims` /
-`metrics` pair on the wire. When a dimension and a measure share a name the metric
-value wins, because the merge is `{**dims, **metrics}`.
-
-**Notes:**
-
-- Data is filtered on the backend (SQL/Polars)
-- Global filters (year, category, brand) apply to all graphs
-- Rows are returned in a deterministic order: ascending row id. Under `overwrite` this reproduces the computed chart order, because the dashboard's rows are deleted before the rebuild re-inserts them.
-- **Append-mode limitation.** Ascending id is *wrong* for `append`: an upsert updates an existing `(dashboard_id, graph_id, dims)` row in place and keeps its original id, while new rows take fresh, larger ids. A re-ranked existing row keeps a stale position and new rows sort after all existing ones, so the read order diverges from the freshly computed chart order. Closing that needs a dedicated `aggregated_data.ordinal` column populated from the chart order — schema DDL that another phase owns. This limitation is recorded here and in the repository module, not fixed here.
-- `dims` values are stored with an injective canonical form, so one logical category is one row: a missing value is JSON `null` (distinct from the empty string `""`), a non-finite number is `null`, and a finite `bool`/`int`/`float` renders through the shared `render_dimension_scalar` rule rather than a bare `str()` (so an integral `1.0` stores as `"1"`; see above), while any other scalar uses `str()`. `dims` keys are sorted recursively before writes, but that is cosmetic: JSONB canonicalises object key order itself, so the sorting is not what makes the UPSERT work. See [Dimension-identity migration and rollout](#dimension-identity-migration-and-rollout-high-risk) for the identity rule and the backfill.
+Dashboard data is served only through the managed package-query operation,
+`POST /api/v1/dashboards/{dashboard_id}/package-query`, documented in
+[Managed Dashboard Query API](../02-dashboards/dashboards-managed-query-api.md).
+The legacy `GET /api/v1/data/aggregated` endpoint, its per-graph fan-out and its
+flat scalar payload were retired and answer `404`. Shared query helpers and
+the stored `aggregated_data` schema remain internal infrastructure for the
+managed query, ingestion batches and retained legacy history.
 
 ---
 
-### Package-bound dashboards are refused (`409`)
+## Retired Upload Endpoint Version History
 
-A dashboard whose stored `config.package_binding` is activated **cannot** be served by
-this endpoint. Its retained rows carry a server-calculated chart result and the reserved
-`__mkobi_coverage` object, and the flat scalar `data` projection above has no field for
-either. The endpoint therefore refuses the dashboard instead of reporting "not found"
-for a resource that exists and is readable:
-
-| Attribute | Value |
-| --------- | ----- |
-| **Status** | `409 Conflict` |
-| **Media type** | `application/problem+json` ([RFC 9457](../08-security/error-format.md)) |
-| **Code** | `DASHBOARD_PACKAGE_QUERY_REQUIRED` |
-| **Title** | Managed dashboard requires package query |
-
-```json
-{
-  "type": "https://api.mkobi.com/errors/dashboard_package_query_required",
-  "title": "Managed dashboard requires package query",
-  "status": 409,
-  "detail": "This dashboard is package-bound, so the legacy aggregate projection cannot serve it. Read it with POST /api/v1/dashboards/{dashboard_id}/package-query",
-  "code": "DASHBOARD_PACKAGE_QUERY_REQUIRED",
-  "details": {
-    "use": {
-      "method": "POST",
-      "path": "/api/v1/dashboards/{dashboard_id}/package-query",
-      "contract": "docs/02-dashboards/dashboards-managed-query-api.md"
-    }
-  }
-}
-```
-
-`detail` states that the dashboard is package-bound and that the legacy projection
-cannot serve it; `details.use` is the machine-readable replacement — the exact POST
-route template and the document that owns its contract. An **empty** dashboard with an
-activated binding is refused the same way: the binding, not the row count, decides.
-
-**Precedence.** The refusal is decided in this order, and every earlier answer wins:
-
-1. authentication and `VIEW` permission on `dashboard_id` (`401` / `403`);
-2. `filters` shape and admissibility (`422`, see [Filter values and
-   admissibility](#filter-values-and-admissibility));
-3. a supplied `graph_id`'s lookup and ownership (`404 GRAPH_NOT_FOUND`, identical for a
-   missing and a foreign graph, so existence is not leaked);
-4. the package-binding refusal (`409`);
-5. and only then any aggregate read.
-
-The decision reads one scalar `dashboards.config` projection, so a refusal issues
-**zero** `aggregated_data` statements and loads no `Dashboard` entity. A
-reupload-required binding keeps its established position: the shared compatibility rule
-raises `409 DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` from step 2, before graph ownership,
-exactly as before this refusal existed.
-
-Both request forms — with and without `graph_id` — answer the same problem document. A
-dashboard with no `package_binding` is unaffected: both forms keep their `200` body.
-
----
-
-### Served measure and dimension names
-
-Each graph entry carries two name lists. They are the single source of truth for
-"which columns can this chart read", and they are **correct by construction**:
-
-| Field | Meaning |
-| ----- | ------- |
-| `metrics` | The **post-alias measure keys actually present on the rows in `data`**, in first-seen order over the whole bounded page. |
-| `dimensions` | The **post-alias dimension keys actually present on the rows in `data`**, same order. |
-
-Both are read directly off the stored aggregate row's `metrics` / `dims` columns —
-the same two columns the rows were merged from — so every name they list is a key
-on a served row. Nothing is derived from the graph's `config`, and no `_{metric_agg}`
-suffix rule is applied or implied.
-
-> **The distinction that is easy to get backwards.**
-> A top-level `metrics` on this
-> response is the **served, post-alias** key set. `config["metrics"]` on the *same
-> object* is the operator's **pre-alias input**. They routinely differ: an operator
-> who writes `"metrics": ["revenue"]` under a `mean` aggregation receives rows keyed
-> `revenue_mean`, so the response says `metrics: ["revenue_mean"]` while `config`
-> still says `["revenue"]`. **A client reads the served names and applies no suffix
-> rule to them.**
-
-> **The number of stored graphs whose `config` names a column the served rows no longer
-> carry is UNKNOWN.** Measuring it needs a query nobody is authorised to run, so no
-> magnitude is stated here — not an estimate, and not zero. Nothing about the contract
-> depends on it: the served names are correct by construction for every graph, affected
-> or not.
-
-Both fields are **optional with an empty default**, so neither appears in the
-OpenAPI `required` list. A graph with no served rows serves `[]` for both — and such
-a graph **still appears** in the response, carrying its counts and an empty `data`
-list. It is not omitted.
-
-### How a client resolves the measure, axis and colour columns
-
-A dimension role resolves by one rule, applied to a configured name against the
-served names (`chartStates.ts::resolveColumnName`):
-
-- a configured name that **is** among the served names wins;
-- an **absent or empty** served list is no authority at all, so the configured name stands;
-- otherwise the configured name is **unresolved**.
-
-| Role | Resolution | If unresolved |
-| ---- | ---------- | -------------- |
-| Axis (`x`) | `config.x` if served, else the **first served dimension** | Falls back to the literal column name `x`, which no row carries |
-| Colour (`color`) | `config.color` if it is among the served **dimension** names | **No grouping.** The chart draws one ungrouped trace — never a guessed dimension |
-
-Measures are **plural** (`chartStates.ts::resolveMeasureColumns`): every resolved
-measure becomes its own series, so a graph serving several measures is no longer
-reduced to the first one.
-
-| Payload | Resolution order |
-| ------- | ---------------- |
-| Served `metrics` list present | the exact configured keys that occur in it, in configured order, then every remaining served key in served order — each kept once at its first position |
-| No served `metrics` list (legacy flat payload) | the configured metrics **observed on the rows**, then the documented `config.y` column, then the literal `y` when it is observed |
-
-A configured measure that the rows do not carry stays the selection and is drawn as
-that series' **gap**; it neither disturbs its siblings nor reports `NO_ROWS` unless
-no measure resolves at all. The measure resolution is shared with the render-state
-predicate, so the traces and the state classification can never disagree about which
-columns are the measures.
-
-### Layout
-
-`layout` is the graph's **served** layout, validated as `ChartLayoutConfig`. The nested
-`config["layout"]` is authoritative; the legacy top-level `config["title"]` and
-`config["showlegend"]` are lifted into the served layout **only** when the
-corresponding nested member is absent (`api/routes/data.py::_chart_layout`), so an
-explicit nested `showlegend: false` or `title: ""` wins. Config-level `xaxis` /
-`yaxis` are never lifted — they are deliberately unwired (see
-[Extend Graphs](../11-guides/extend-graphs.md#the-config-vocabulary)). It is `null`
-only when there is no nested layout and no liftable fallback, and the stored `config`
-is served unchanged. A bar chart's axis type is `'category'` unless a stored layout
-supplies one.
-
-`AxisConfig.label` is a reserved key inside the layout: the client's converter reads
-`title`, `type` and `range` only, so a stored `label` survives the wire and is
-dropped at render time.
-
----
-
-### Filter values and admissibility
-
-Two independent rules apply to a submitted `filters` payload, and they are decided
-in two different layers.
-
-**Shape** — enforced by `AggregatedFiltersRequest` in `src/mkobi/models/data.py`. A
-value is a scalar (`str`, `int`, `float`, `bool`) or a `list[str]`. The bounds
-(20 keys, 64-character key names, 256 characters **per element**, 4 KB serialised)
-apply to lists element-wise, so a multi-element list is not refused by the scalar
-branch's length check; the payload-size bound still caps the total.
-
-**Admissibility** — enforced by `DataService.validate_filter_values`, from the
-dashboard's stored `config["filters"]`. Per submitted key:
-
-| Declared type of the key | Submitted value | Outcome |
-| ------------------------ | --------------- | ------- |
-| absent, or the dashboard declares no filters | anything | Permitted |
-| not declared among the stored filters' `field` values | anything | Permitted |
-| `range` | anything, scalar or list | **Refused by name** |
-| not `multiselect` | a `list` | **Refused by name** |
-| `multiselect` | a `list` | Permitted — matched as a membership union |
-| `select`, `date`, `multiselect` | a scalar | Permitted — matched as `->>` equality |
-
-A refusal is an [RFC 9457](../08-security/error-format.md) **`422`** with `code = VALIDATION_ERROR`, a `detail` naming
-the filter and its reason, and `details` carrying `{filter, declared_type, reason}`.
-
-**Semantics of a list value.** A `list[str]` means *membership*: the returned rows
-are the union over the listed values, compiled as one `->> … IN (…)` predicate over
-the **same** `->>` operator a scalar uses, so a `select` and a `multiselect` over one
-dimension can never disagree. An **empty list imposes no constraint** and returns
-everything; it is deliberately not `IN ()`, which would blank every chart with no
-visible cause.
-
-### Bound: the retired `range` type is not fully closed
-
-The `range` filter type is **retired**. It has no control in the filters panel, and a
-stored `range` filter is refused by name on both a dashboard save and this read. The
-`FilterType.RANGE` enum member and the `filter_type` PostgreSQL label both still
-exist and are inert; their removal is deferred to phase 14 (`C14-17`). See
-[Database Enums](../09-database/enums.md#4-filtertype).
-
-What is **not** closed is the value union, and this is a bound rather than a closed
-hole:
-
-- A filter value of two strings — for example `["0", "100"]` — is
-  **indistinguishable on the wire** from a legitimate two-value multiselect.
-- A dashboard that declares **no** filters at all, and receives such a value, is
-  **permitted** and matched as a membership test. An undeclared filter carries no
-  type to discriminate with.
-- That path is **unreachable from any input the application itself produces** (the
-  range slider is gone, so nothing in the product emits a `number[]`), and it is
-  **not covered for a non-browser client**.
-
-No value union can discriminate the two forms, because the wire shape is identical.
-This is stated as a bound; it is not a claim that the hole is closed.
-
----
-
-## Upload Endpoint Version History
+Historical record of the retired legacy upload endpoint (`POST /api/v1/upload/:dashboard_id`). The route and its status/result companions no longer exist.
 
 | Version | Date       | Change Description                              |
 | ------- | ---------- | ----------------------------------------------- |
@@ -1029,94 +705,15 @@ This is stated as a bound; it is not a claim that the hole is closed.
 
 ---
 
-## Processing Config Endpoints
+## Processing Configuration and Logs Surfaces (Retired)
 
-### Get Processing Configuration
-
-| Attribute      | Value                                              |
-| -------------- | -------------------------------------------------- |
-| **Method**     | `GET`                                              |
-| **Path**       | `/api/v1/processing-configs/:dashboard_id`         |
-| **Auth level** | Viewer+                                            |
-
-**Response** (`200 OK`):
-
-```json
-{
-  "dashboard_id": "<uuid>",
-  "settings": {
-    "loader": "sales_loader",
-    "date_column": "event_date",
-    "timezone": "UTC"
-  },
-  "metric_agg": "sum",
-  "updated_at": "2026-05-18T12:00:00Z"
-}
-```
-
-**Note:** The `metric_agg` field is exposed at the top level of the processing config response, defining the default aggregation function for metrics. It accepts any of the ten `AggregationFunctionEnum` values (`sum`, `mean`, `count`, `min`, `max`, `median`, `std`, `var`, `first`, `last`); anything else is rejected.
-
-### Update Processing Configuration
-
-| Attribute      | Value                                              |
-| -------------- | -------------------------------------------------- |
-| **Method**     | `PUT`                                              |
-| **Path**       | `/api/v1/processing-configs/:dashboard_id`         |
-| **Auth level** | Editor+                                            |
-
-**Request body:** JSON with a `settings` object and an optional top-level `metric_agg`.
-
-**Declared settings keys.** `ProcessingConfigBase.settings` is `ProcessingSettingsModel`,
-configured `extra="forbid"`. It declares **twenty-two** keys: the nineteen the pipeline
-reads, plus three kept only for stored payloads.
-
-| Read by | Keys |
-| ------- | ---- |
-| The worker, directly | `separator`, `encoding`, `column_types`, `required_columns`, `decimal_separator`, `date_format`, `renames`, `computed_fields`, `metric_agg` |
-| Reached through `ProcessingConfig` | `filters`, `groupby`, `aggregations`, `sort_by`, `descending`, `limit`, `yoy_config`, `share_config`, `custom_metrics`, `metrics` |
-| Accepted compatibility keys, no worker behaviour | `loader`, `date_column`, `timezone` — stored and returned, read by nothing in `src/`; kept because the development seeder writes them and stored payloads may carry them. Year-over-year configuration is `yoy_config`, which reads its own `year_column` and optional `month_column`; `date_column` is never a YoY source |
-
-**An unknown key is a `422`.** A `settings` object containing a key the model does not
-declare is rejected at the request boundary with `code = VALIDATION_ERROR`. The RFC 9457
-`detail` is the generic `"Request validation failed"`; the unknown key is named in
-`errors[].loc`, not in `detail`. This is a **request-body contract, not a new response**:
-the route already declared its `422` before the boundary tightened, so no status code
-was added and no OpenAPI response entry is new. Previously an unknown key was silently
-dropped, so a misspelled setting had no effect and no diagnostic.
-
-> **Note:** No default is given to `timezone`, `encoding` or `separator`. A default the
-> stored column never had would make a read model assert something the database does not say.
-
-### Delete Processing Configuration
-
-| Attribute      | Value                                              |
-| -------------- | -------------------------------------------------- |
-| **Method**     | `DELETE`                                           |
-| **Path**       | `/api/v1/processing-configs/:dashboard_id`         |
-| **Auth level** | Editor+                                            |
-
----
-
-## Processing Logs (Admin)
-
-### List Processing Logs
-
-| Attribute      | Value                                              |
-| -------------- | -------------------------------------------------- |
-| **Method**     | `GET`                                              |
-| **Path**       | `/api/v1/admin/logs/`                              |
-| **Auth level** | Admin                                              |
-| **Query params**| `status_filter`, `dashboard_id`, `date_from`, `date_to`, `skip`, `limit`     |
-
-**Response** (`200 OK`): List of `ProcessingLogRead` objects, filtered and sorted by `started_at` DESC.
-
-### Get Single Processing Log
-
-| Attribute      | Value                                              |
-| -------------- | -------------------------------------------------- |
-| **Method**     | `GET`                                              |
-| **Path**       | `/api/v1/admin/logs/:log_id`                       |
-| **Auth level** | Admin                                              |
+The processing-configuration endpoints (`GET`/`PUT`/`DELETE
+/api/v1/processing-configs/:dashboard_id`) and the admin processing-log
+endpoints (`GET /api/v1/admin/logs/` and `GET /api/v1/admin/logs/:log_id`)
+were retired and answer `404`. Processing configuration is owned by the
+trusted template package; the `processing_configs` and `processing_logs`
+tables remain internal infrastructure and retained history for workers and
+diagnostics. No new `ErrorCode` was added.
 
 ---
 
@@ -1136,10 +733,11 @@ Only aggregated data is stored. The structure uses a single `aggregated_data` ta
 - [Task Queue](task-queue.md) — Historical record of the in-process queue and its removal
 - [Task Queue Migration](../11-guides/task-queue-migration.md) — The RQ migration decision record and operational documentation
 - [Temp File Cleanup](file-cleanup.md) — Temp file cleanup architecture and the age-based reconciler sweeps
-- [Dashboards API](../02-dashboards/dashboards-api.md) — Dashboard and graph CRUD
+- [Dashboards API](../02-dashboards/dashboards-api.md) — Dashboard listing, metadata, access, package catalog/apply
+- [Managed Dashboard Query API](../02-dashboards/dashboards-managed-query-api.md) — Managed package-query read contract
 - [Authentication API](../01-auth/auth-api.md) — JWT auth and role definitions
-- [Database Schema](../09-database/schema-core.md) — `aggregated_data`, `processing_configs`, `processing_logs` table definitions
+- [Database Schema](../09-database/schema-core.md) — `aggregated_data`, `processing_configs`, `processing_logs` table definitions (retained infrastructure and history)
 - [Security Overview](../08-security/security-overview.md) — Rate limiting, MIME-type validation, file size limits
 - [Overview](../00-overview/overview.md) — System architecture and data flow
-- [Data Flow](../00-overview/data-flow.md) — End-to-end upload-to-display pipeline
-- [Upload UI](../07-frontend/upload-ui.md) — Frontend upload modal and file handling
+- [Data Flow](../00-overview/data-flow.md) — End-to-end managed ingestion-to-display pipeline
+- [Upload UI](../07-frontend/upload-ui.md) — Managed ingestion batch dialog and file handling

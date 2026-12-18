@@ -158,8 +158,8 @@ class FilterType(StrEnum):
     DATE = "date"
 ```
 
-| Value         | UI Control       | Evaluable on `GET /data/aggregated` |
-| ------------- | ---------------- | ------------------------------------ |
+| Value         | UI Control       | Evaluable (shared filter rule / managed query) |
+| ------------- | ---------------- | ---------------------------------------------- |
 | `select`      | Dropdown         | Yes — scalar `->>` equality |
 | `multiselect` | Multi-select     | Yes — a `list[str]` membership union |
 | `range`       | **None. No control is rendered.** | **No — refused by name** |
@@ -172,11 +172,11 @@ that is deliberate.** The retirement is in the *evaluation*, not in the schema:
   exist. The `filters.type` column therefore still **accepts** the label, and this
   table's value list remains accurate as a storage vocabulary.
 - `range` has no control in the filters panel, and a stored `range` filter is
-  refused **by name** on a dashboard save (`422`, naming the field and the supported
-  set) and on the aggregate read (`422`, naming the filter and its reason). A
-  dashboard that already stores one renders a **non-blocking warning inside the
-  filters panel** and sends no value — it is **not** blanked, and it is **not** an
-  empty state.
+  refused **by name** at the shared evaluation/package validation boundary (the
+  generic dashboard save and aggregate-read HTTP routes are retired). A dashboard
+  that already stores one renders a **non-blocking warning inside the filters
+  panel** and sends no value — it is **not** blanked, and it is **not** an empty
+  state.
 - The label's removal and the migration of stored rows are **deferred to phase 14**
   (`C14-17`). Until that lands, the member must stay: a stored `range` row still has
   to round-trip through `FilterType` on the read path, and deleting the label from
@@ -229,9 +229,9 @@ class UploadMode(StrEnum):
 | Value       | Description                                  |
 | ----------- | -------------------------------------------- |
 | `overwrite` | Replace all existing data for the dashboard  |
-| `append`    | Add to existing data: the managed path merges the incoming **additive components** into an existing key and inserts a new key; the shipped legacy APPEND still replaces by key. An aggregated-key match at the dashboard's overlap grain raises the possible-double-counting warning; a date-only overlap publishes with an informational notice. See [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard). |
+| `append`    | Add to existing data: the managed path merges the incoming **additive components** into an existing key and inserts a new key. The legacy replace-by-key APPEND route was retired. An aggregated-key match at the dashboard's overlap grain raises the possible-double-counting warning; a date-only overlap publishes with an informational notice. See [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard). |
 
-**Not a PostgreSQL ENUM** — used as an API query parameter.
+**Not a PostgreSQL ENUM** — retained API vocabulary; the generic upload query parameter that used `UploadMode` was retired.
 
 ---
 
@@ -410,7 +410,7 @@ class ButtonVariant(StrEnum):
     DARK = "dark"
 ```
 
-**Not a PostgreSQL ENUM** — declared in `src/mkobi/models/enums.py` as the shared vocabulary for dashboard layout presentation, and **not enforced by the server**: `layouts.definition` is unconstrained `JSONB` and `LayoutService.create_layout` performs no variant check, so a definition carrying an unknown variant is stored unchanged. Server-side validation of layout definitions is a stated intent, not an implemented capability, and the accepted shape of a valid definition is undecided. The frontend keeps its own button-styling vocabulary and records `ButtonVariant` in `SERVER_ONLY_FAMILIES` (`frontend/src/shared/types/enums.ts`), with no import of this enum.
+**Not a PostgreSQL ENUM** — declared in `src/mkobi/models/enums.py` as the shared vocabulary for dashboard layout presentation, and **not enforced by the server**: `layouts.definition` is unconstrained `JSONB` and the retained `LayoutService` performs no variant check, so a definition carrying an unknown variant is stored unchanged. Generic layout write routes are retired; layout definitions arrive through trusted template package definitions. Server-side validation of layout definitions remains a stated intent, not an implemented capability, and the accepted shape of a valid definition is undecided. The frontend keeps its own button-styling vocabulary and records `ButtonVariant` in `SERVER_ONLY_FAMILIES` (`frontend/src/shared/types/enums.ts`), with no import of this enum.
 
 ---
 
@@ -425,7 +425,7 @@ class ComponentSize(StrEnum):
     LARGE = "lg"
 ```
 
-**Not a PostgreSQL ENUM** — declared in `src/mkobi/models/enums.py` as the shared vocabulary for dashboard layout presentation, and **not enforced by the server**: `layouts.definition` is unconstrained `JSONB` and `LayoutService.create_layout` performs no size check, so a definition carrying an unknown size is stored unchanged. Server-side validation of layout definitions is a stated intent, not an implemented capability, and the accepted shape of a valid definition is undecided. The frontend keeps its own component-sizing vocabulary and records `ComponentSize` in `SERVER_ONLY_FAMILIES` (`frontend/src/shared/types/enums.ts`), with no import of this enum.
+**Not a PostgreSQL ENUM** — declared in `src/mkobi/models/enums.py` as the shared vocabulary for dashboard layout presentation, and **not enforced by the server**: `layouts.definition` is unconstrained `JSONB` and the retained `LayoutService` performs no size check, so a definition carrying an unknown size is stored unchanged. Generic layout write routes are retired; layout definitions arrive through trusted template package definitions. Server-side validation of layout definitions remains a stated intent, not an implemented capability, and the accepted shape of a valid definition is undecided. The frontend keeps its own component-sizing vocabulary and records `ComponentSize` in `SERVER_ONLY_FAMILIES` (`frontend/src/shared/types/enums.ts`), with no import of this enum.
 
 ---
 
@@ -634,7 +634,7 @@ class AggregateMergePolicy(StrEnum):
 
 | Value | Description |
 | ----- | ----------- |
-| `replace` | The stored `metrics` document is overwritten by the incoming one. Legacy and generic APPEND keep this policy because those rows store finished, non-additive values. |
+| `replace` | The stored `metrics` document is overwritten by the incoming one. Retained route-less legacy/generic internal callers keep this policy for rows storing finished, non-additive values; no legacy HTTP route exposes it. |
 | `additive` | The managed publication path merges the row's additive components — measure sums, observation counts, joint pair sums, `eligible_facts` and coverage — instead of overwriting them. |
 
 **Not a PostgreSQL ENUM** — declared in `src/mkobi/models/enums.py` and selected

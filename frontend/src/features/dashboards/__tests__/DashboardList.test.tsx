@@ -81,7 +81,7 @@ vi.mock('@mui/x-data-grid', () => {
   }
 })
 
-import { myDashboardsQueryKey, useAggregatedData, useMyDashboards } from '../api/dashboardApi'
+import { myDashboardsQueryKey, useMyDashboards } from '../api/dashboardApi'
 import { authIdentityQueryKey } from '../../../shared/auth/identity'
 import { beginAuthenticatedSession, setToken } from '../../../shared/auth/tokenStore'
 import { DashboardList } from '../ui/DashboardList'
@@ -157,15 +157,11 @@ const ACTOR_TWO: UserProfile = {
   display_name: 'Actor Two',
 }
 
-/** Renders both protected reads so a session transition can be observed on both. */
+/** Renders the protected list read so a session transition can be observed. */
 function SessionTransitionProbe() {
   const list = useMyDashboards()
-  const aggregated = useAggregatedData('d1', { region: 'North' })
   return (
-    <>
-      <div data-testid="list">{(list.data ?? []).map((dashboard) => dashboard.name).join(',')}</div>
-      <div data-testid="aggregate">{aggregated.data ? 'aggregate-ready' : 'aggregate-none'}</div>
-    </>
+    <div data-testid="list">{(list.data ?? []).map((dashboard) => dashboard.name).join(',')}</div>
   )
 }
 
@@ -281,9 +277,9 @@ describe('DashboardList', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(screen.queryByRole('link', { name: 'Alpha' })).not.toBeInTheDocument()
   })
 
-  it('never reads the previous session list or aggregate after a session transition', async () => {
+  it('never reads the previous session list after a session transition', async () => {
     // Two authenticated session revisions over one mounted probe. The first
-    // session's results are cached; the second session's reads are left pending,
+    // session's result is cached; the second session's read is left pending,
     // so anything still rendered can only be the previous session's entry.
     const queryClient = createClient()
     const never = new Promise<never>(() => {})
@@ -291,9 +287,7 @@ describe('DashboardList', { timeout: SUITE_TIMEOUT_MS }, () => {
     get.mockImplementation((url: string) => {
       if (session2) return never
       if (url === '/dashboards/my') return Promise.resolve({ data: DASHBOARDS })
-      return Promise.resolve({
-        data: { graphs: [], total_rows: 0, truncated: false },
-      })
+      return Promise.reject(new Error(`unexpected ${url}`))
     })
 
     act(() => {
@@ -310,7 +304,6 @@ describe('DashboardList', { timeout: SUITE_TIMEOUT_MS }, () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('list')).toHaveTextContent('Alpha,Beta')
-      expect(screen.getByTestId('aggregate')).toHaveTextContent('aggregate-ready')
     })
 
     // Warm transition to a second authenticated session in the same tree.
@@ -323,7 +316,6 @@ describe('DashboardList', { timeout: SUITE_TIMEOUT_MS }, () => {
 
     await waitFor(() => expect(get).toHaveBeenCalled())
     expect(screen.getByTestId('list')).toBeEmptyDOMElement()
-    expect(screen.getByTestId('aggregate')).toHaveTextContent('aggregate-none')
   })
 
   it('reuses the same session cache across a re-render and a token refresh', async () => {

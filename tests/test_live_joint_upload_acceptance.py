@@ -1,11 +1,12 @@
-"""Live joint upload acceptance scenarios (task 372).
+"""Live joint managed upload acceptance scenarios (task 372, managed lifecycle).
 
 The instrument for task 282's verification step 2 ("upload valid payloads below
-and above the multipart rollover threshold on both the legacy and managed routes
-and confirm successful processing") and its pass criterion 5 ("the independent
-spool stays within the declared spool_parser_slots for the whole run, measured
-rather than asserted"). It is **not** the acceptance: task 282 runs the joint
-gate and owns the verdict.
+and above the multipart rollover threshold ... and confirm successful
+processing") and its pass criterion 5 ("the independent spool stays within the
+declared spool_parser_slots for the whole run, measured rather than asserted").
+It is **not** the acceptance: task 282 runs the joint gate and owns the verdict.
+Only the managed ingestion-batch route is exercised; the legacy upload route is
+retired by task 492.
 
 How it reaches the application
 ------------------------------
@@ -24,22 +25,23 @@ The scenarios are split by ``MKOBI_ACCEPTANCE_STAGE_MODE``, which the acceptance
 lane writes per scenario. The same module proves different criteria in each run:
 
 * **live** (default host-backed staging, no artificial bound): everything that
-  must complete successfully - both routes below and above the rollover
-  (criterion 2), the real worker lifecycle and persisted results (criterion 3),
-  parser-slot saturation, the measured peak and the retryable 503 (criteria
-  4-6), the clean-baseline counter guard (criterion 7), and slot/temp release
-  (criterion 8). The spool is a separate 256 MiB tmpfs, so saturation does not
-  depend on the staging bound.
+  must complete successfully - managed member uploads below and above the
+  rollover (criterion 2), the real worker lifecycle and persisted results
+  (criterion 3), parser-slot saturation, the measured peak and the retryable 503
+  (criteria 4-6), the clean-baseline counter guard (criterion 7), and
+  slot/temp release (criterion 8). The spool is a separate 256 MiB tmpfs, so
+  saturation does not depend on the staging bound.
 * **constrained** (task 370's bounded ``tmpfs``): only where an upload must be
-  refused - the known-size and streamed seams (criterion 9), the absence of
-  rows/members/partials after each refusal (criterion 10), recovery once
-  capacity returns (criterion 11), and the shared-filesystem identity
-  (criterion 12). A refused upload never reaches the worker, so the managed
-  worker's intermediate budget is irrelevant to these tests.
+  refused - the managed known-size and mid-write seams (criterion 9), the absence
+  of aggregate/published rows and retained partials after each refusal
+  (criterion 10), recovery once capacity returns (criterion 11), and the
+  shared-filesystem identity (criterion 12). A refused upload never reaches the
+  worker, so the managed worker's intermediate budget is irrelevant to these
+  tests.
 
 The split is not a weakening. ``managed_batch.max_intermediate_bytes`` (128 MiB)
 plus the reserve cannot fit a small bound by construction (the worker reserves
-that cap above the reserve), so a *successful* managed upload cannot run on the
+that cap above the reserve), so a *successful* managed batch cannot run on the
 bounded volume. No criterion asks it to: the refusal criteria never reach the
 worker. The rejected alternative was to raise the bound until the worker fits
 (~512 MiB of VM RAM on a 3.83 GiB VM), which would distort the measured
@@ -60,19 +62,13 @@ derives two payload sizes from it: ``BELOW_BYTES`` (half the threshold, stays in
 memory) and ``ABOVE_BYTES`` (twice the threshold, spooled to disk). The value the
 run observed is logged and asserted.
 
-The two routes
---------------
-* Legacy: ``POST /api/v1/upload/{dashboard_id}`` (``upload.py::
-  upload_file_endpoint``) with ``MultipartSpoolSlotRoute``.
-* Managed: ``POST /api/v1/dashboards/{dashboard_id}/ingestion-batches``,
-  ``PUT .../ingestion-batches/{batch_id}/members/{member_id}`` and
-  ``POST .../ingestion-batches/{batch_id}/finalize``
-  (``ingestion_batches.py::create_batch`` / ``upload_member`` / ``finalize``).
-
-Legacy uploads are only accepted on an unbound dashboard (a package-bound one is
-refused by ``ManagedDashboardGuard.legacy_upload``), so the legacy dashboards get
-their throwaway graph through the API. Managed uploads need the trusted
-``theiss`` package, applied through the API.
+The managed route
+-----------------
+Every upload uses ``POST /api/v1/dashboards/{dashboard_id}/ingestion-batches``,
+``PUT .../ingestion-batches/{batch_id}/members/{member_id}``, ``POST
+.../ingestion-batches/{batch_id}/finalize`` and the status ``GET``
+(``ingestion_batches.py::create_batch`` / ``upload_member`` / ``finalize``).
+Managed uploads need the trusted ``theiss`` package, applied through the API.
 
 Clean baseline for occupancy
 ----------------------------
@@ -89,23 +85,16 @@ restart. No test here assumes an empty history.
 
 The two constrained-storage decision seams
 ------------------------------------------
-* Known size: ``upload.py::_preflight_staging_capacity`` (legacy) and
-  ``ingestion_batch_service.py::_preflight_member_capacity`` (managed) decide
+* Known size: ``ingestion_batch_service.py::_preflight_member_capacity`` decides
   before any partial exists. ``tests/test_constrained_volume_acceptance.py``
-  already covers the legacy known-size refusal live; this module does not repeat
-  it, and instead adds the managed known-size refusal so the absence of a
-  ``ingestion_batch_members`` state and a retained partial is evidenced for the
-  managed route too.
-* Streamed: ``upload.py::_write_admitted_block`` decides while the body is
-  written into the bounded volume one capacity block at a time. It is produced by
-  giving the volume just enough headroom for the up-front preflight to pass and
-  then letting two concurrent real uploads contend for it, which is the
-  concurrent-writer interleaving the unlocked preflight's own contract
-  anticipates. A genuinely length-less multipart **part** is not producible over
-  the live path: nginx buffers the request and the parser always reports the
-  length it consumed, so the streamed discriminator here is the *seam*, recorded
-  by the refused block size (``CAPACITY_BLOCK_SIZE``) rather than a missing
-  ``Content-Length``. The two requests are sent with ``httpx`` ``content=`` async
+  covers the managed known-size refusal on the reusable constrained procedure;
+  this module also asserts the managed known-size seam so the absence of an
+  accepted state and a retained partial is evidenced for the live route too.
+* Mid-write: ``ingestion_batch_service.py::_write_admitted_member_block`` decides
+  while the body is written into the bounded volume one capacity block at a time.
+  It is produced by giving the volume just enough headroom for both up-front
+  preflights to pass and then letting two concurrent real managed member uploads
+  contend for it. The two requests are sent with ``httpx`` ``content=`` async
   generators (no ``Content-Length``, chunked) so the client side is streamed as
   well.
 
@@ -123,7 +112,7 @@ Run it through the production acceptance lane:
 
     # live: success, worker lifecycle, saturation, release
     .\\Makefile.ps1 test-acceptance --scenario joint-ingestion
-    # constrained: known-size/streamed refusal, side effects, recovery, identity
+    # constrained: known-size/mid-write refusal, side effects, recovery, identity
     .\\Makefile.ps1 test-acceptance --scenario joint-ingestion-constrained
     # a module-path run defaults to live (the failure scenarios need the scenario)
     .\\Makefile.ps1 test-acceptance tests/test_live_joint_upload_acceptance.py
@@ -179,8 +168,7 @@ ACCOUNTING_FILES = frozenset({
     ".staged_bytes.tmp",
 })
 
-#: One capacity admission block, matching ``upload.py::CAPACITY_BLOCK_SIZE``. A
-#: streamed refusal names a required count at most one block plus one read chunk.
+#: One capacity admission block, matching ``_MEMBER_CAPACITY_BLOCK_SIZE``.
 CAPACITY_BLOCK_SIZE = 1024 * 1024
 
 #: A block write admits ``CAPACITY_BLOCK_SIZE`` plus the last 8 KiB read that
@@ -335,8 +323,8 @@ async def _db_connect() -> asyncpg.Connection:
     )
 
 
-async def _legacy_counts(dashboard_id: UUID) -> tuple[int, int, int]:
-    """Count ``(completed logs, batch members, aggregate rows)`` for a dashboard."""
+async def _dashboard_counts(dashboard_id: UUID) -> tuple[int, int, int]:
+    """Count ``(completed legacy logs, batch members, aggregate rows)``."""
     connection = await _db_connect()
     try:
         logs = await connection.fetchval(
@@ -394,23 +382,6 @@ async def _accepted_policy(dashboard_id: UUID) -> dict[str, Any]:
 
 
 # --- payload builders --------------------------------------------------------
-
-
-def _legacy_csv(target_bytes: int) -> bytes:
-    """Build a valid ``category,sales`` CSV at least ``target_bytes`` long.
-
-    The ``sales`` value varies per row so the frame carries no duplicate-row
-    warning; the three categories still aggregate to a small, checkable result.
-    """
-    body = bytearray(b"category,sales\n")
-    categories = (b"A", b"B", b"C")
-    index = 0
-    while len(body) < target_bytes:
-        category = categories[index % len(categories)]
-        value = f"{index + 1}.{(index % 97) + 1:02d}".encode()
-        body.extend(category + b"," + value + b"\n")
-        index += 1
-    return bytes(body)
 
 
 _THEISS_HEADER = (
@@ -491,21 +462,6 @@ class LaneState:
 
 
 @dataclass
-class LegacyRun:
-    """One legacy upload and its terminal lifecycle outcome."""
-
-    label: str
-    dashboard_id: UUID
-    graph_id: UUID
-    payload_bytes: int
-    response_status: int
-    response_text: str
-    task_id: UUID | None = None
-    final_status: str = ""
-    final_message: str = ""
-
-
-@dataclass
 class ManagedRun:
     """One managed batch upload and its terminal lifecycle outcome."""
 
@@ -521,10 +477,8 @@ class ManagedRun:
 
 @dataclass
 class AcceptedSet:
-    """The four accepted-upload combinations and the rollover arithmetic."""
+    """The accepted managed-upload combinations and the rollover arithmetic."""
 
-    legacy_below: LegacyRun
-    legacy_above: LegacyRun
     managed_below: ManagedRun
     managed_above: ManagedRun
     spool_threshold: int = SPOOL_THRESHOLD
@@ -559,7 +513,6 @@ class SaturationResult:
     module_max_concurrency: int = 0
     slot_problems: list[dict[str, Any]] = field(default_factory=list)
     drain_read: OccupancyRead | None = None
-    dashboard_id: UUID | None = None
 
 
 @dataclass
@@ -578,7 +531,7 @@ class RefusalOutcome:
 
 @dataclass
 class StreamedResult:
-    """The streamed-seam refusal, the concurrent winner and the module filler."""
+    """The mid-write refusal, the concurrent winner and the module filler."""
 
     target: RefusalOutcome | None
     competitor: RefusalOutcome | None
@@ -664,31 +617,6 @@ async def _wait_for_in_use(
     )
 
 
-async def _create_plain_dashboard(state: LaneState, label: str) -> tuple[UUID, UUID]:
-    """Create an unbound dashboard and its throwaway graph through the API."""
-    created = await state.client.post(
-        "/api/v1/dashboards/",
-        headers=_auth(state),
-        json={"name": f"joint-{label}-{uuid.uuid4().hex[:10]}"},
-    )
-    assert created.status_code == 201, created.text
-    dashboard_id = UUID(created.json()["id"])
-    graph = await state.client.post(
-        f"/api/v1/dashboards/{dashboard_id}/graphs",
-        headers=_auth(state),
-        json={
-            "name": f"joint-graph-{label}",
-            "type": "table",
-            "dashboard_id": str(dashboard_id),
-            "config": {},
-            "dimensions": ["category"],
-            "metrics": ["sales"],
-        },
-    )
-    assert graph.status_code == 201, graph.text
-    return dashboard_id, UUID(graph.json()["id"])
-
-
 async def _apply_theiss(state: LaneState, label: str) -> UUID:
     """Apply the trusted ``theiss`` package and return the managed dashboard id."""
     applied = await state.client.post(
@@ -700,41 +628,59 @@ async def _apply_theiss(state: LaneState, label: str) -> UUID:
     return UUID(applied.json()["dashboard_id"])
 
 
-async def _upload_legacy(
-    state: LaneState, dashboard_id: UUID, payload: bytes, *, chunked: bool = False
+async def _create_batch(
+    state: LaneState, dashboard_id: UUID, *, count: int = 1
+) -> tuple[UUID, list[UUID]]:
+    """Create one managed batch with ``count`` declared members."""
+    created = await state.client.post(
+        f"/api/v1/dashboards/{dashboard_id}/ingestion-batches",
+        headers=_auth(state),
+        json={
+            "members": [
+                {"filename": f"member-{index}.csv", "extension": "csv"}
+                for index in range(count)
+            ]
+        },
+    )
+    assert created.status_code == 201, created.text
+    batch = created.json()
+    return UUID(batch["id"]), [UUID(member["id"]) for member in batch["members"]]
+
+
+def _member_url(dashboard_id: UUID, batch_id: UUID, member_id: UUID) -> str:
+    """Return the managed member upload path for one member."""
+    return (
+        f"/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}"
+        f"/members/{member_id}"
+    )
+
+
+async def _upload_member(
+    state: LaneState,
+    dashboard_id: UUID,
+    batch_id: UUID,
+    member_id: UUID,
+    payload: bytes,
+    *,
+    filename: str = "member.csv",
+    chunked: bool = False,
 ) -> httpx.Response:
-    """POST one legacy upload through the edge (multipart ``files`` or chunked)."""
-    url = f"/api/v1/upload/{dashboard_id}"
+    """Upload one managed member through the edge (multipart files or chunked)."""
+    url = _member_url(dashboard_id, batch_id, member_id)
     if not chunked:
-        return await state.client.post(
+        return await state.client.put(
             url,
             headers=_auth(state),
-            files={"file": ("live.csv", payload, "text/csv")},
+            files={"file": (filename, payload, "text/csv")},
         )
     boundary = f"mkobi-{uuid.uuid4().hex}"
     headers = _auth(state)
     headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
-    return await state.client.post(
+    return await state.client.put(
         url,
         headers=headers,
-        content=_chunked_body(payload, "live.csv", boundary),
+        content=_chunked_body(payload, filename, boundary),
     )
-
-
-async def _wait_legacy_terminal(state: LaneState, task_id: UUID) -> dict[str, Any]:
-    """Poll the legacy status surface until a terminal state, bounded."""
-    deadline = time.monotonic() + 180.0
-    last: dict[str, Any] = {}
-    while time.monotonic() < deadline:
-        response = await state.client.get(
-            f"/api/v1/upload/status/{task_id}", headers=_auth(state)
-        )
-        if response.status_code == 200:
-            last = response.json()
-            if last.get("status") in ("completed", "failed"):
-                return last
-        await asyncio.sleep(0.5)
-    pytest.fail(f"legacy task {task_id} did not reach a terminal state: {last}")
 
 
 async def _wait_batch_terminal(
@@ -762,44 +708,13 @@ async def _wait_batch_terminal(
     pytest.fail(f"managed batch {batch_id} did not reach a terminal state: {last}")
 
 
-async def _run_legacy(state: LaneState, label: str, payload: bytes) -> LegacyRun:
-    """Create the dashboard/graph, upload, and follow the worker to terminal."""
-    dashboard_id, graph_id = await _create_plain_dashboard(state, label)
-    response = await _upload_legacy(state, dashboard_id, payload)
-    run = LegacyRun(
-        label=label,
-        dashboard_id=dashboard_id,
-        graph_id=graph_id,
-        payload_bytes=len(payload),
-        response_status=response.status_code,
-        response_text=response.text,
-    )
-    if response.status_code != 201:
-        return run
-    run.task_id = UUID(response.json()["task_id"])
-    terminal = await _wait_legacy_terminal(state, run.task_id)
-    run.final_status = str(terminal.get("status"))
-    run.final_message = str(terminal.get("message") or "")
-    return run
-
-
 async def _run_managed(state: LaneState, label: str, payload: bytes) -> ManagedRun:
     """Apply the package, create a batch, upload the member, finalize, poll."""
     dashboard_id = await _apply_theiss(state, label)
-    created = await state.client.post(
-        f"/api/v1/dashboards/{dashboard_id}/ingestion-batches",
-        headers=_auth(state),
-        json={"members": [{"filename": "member.csv", "extension": "csv"}]},
-    )
-    assert created.status_code == 201, created.text
-    batch = created.json()
-    batch_id = UUID(batch["id"])
-    member_id = UUID(batch["members"][0]["id"])
-    uploaded = await state.client.put(
-        f"/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}"
-        f"/members/{member_id}",
-        headers=_auth(state),
-        files={"file": ("member.csv", payload, "text/csv")},
+    batch_id, members = await _create_batch(state, dashboard_id)
+    member_id = members[0]
+    uploaded = await _upload_member(
+        state, dashboard_id, batch_id, member_id, payload, filename="member.csv"
     )
     run = ManagedRun(
         label=label,
@@ -934,18 +849,12 @@ async def state() -> AsyncIterator[LaneState]:
 
 @pytest.fixture(scope="module")
 async def accepted(state: LaneState) -> AcceptedSet:
-    """Run the four accepted uploads through their real terminal lifecycles."""
-    legacy_below = await _run_legacy(state, "legacy-below", _legacy_csv(BELOW_BYTES))
-    legacy_above = await _run_legacy(state, "legacy-above", _legacy_csv(ABOVE_BYTES))
+    """Run the accepted managed uploads through their real terminal lifecycles."""
     managed_below = await _run_managed(state, "managed-below", _theiss_csv(BELOW_BYTES))
     managed_above = await _run_managed(state, "managed-above", _theiss_csv(ABOVE_BYTES))
     logger.info(
-        "accepted uploads: legacy_below=%s/%s legacy_above=%s/%s "
-        "managed_below=%s/%s managed_above=%s/%s threshold=%d below=%d above=%d",
-        legacy_below.response_status,
-        legacy_below.final_status,
-        legacy_above.response_status,
-        legacy_above.final_status,
+        "accepted uploads: managed_below=%s/%s managed_above=%s/%s "
+        "threshold=%d below=%d above=%d",
         managed_below.response_status,
         managed_below.final_status,
         managed_above.response_status,
@@ -955,8 +864,6 @@ async def accepted(state: LaneState) -> AcceptedSet:
         ABOVE_BYTES,
     )
     return AcceptedSet(
-        legacy_below=legacy_below,
-        legacy_above=legacy_above,
         managed_below=managed_below,
         managed_above=managed_above,
     )
@@ -964,7 +871,7 @@ async def accepted(state: LaneState) -> AcceptedSet:
 
 @pytest.fixture(scope="module")
 async def saturation(state: LaneState, accepted: AcceptedSet) -> SaturationResult:
-    """Saturate parser slots with real concurrent uploads, driven by the record."""
+    """Saturate parser slots with real concurrent managed uploads."""
     result = SaturationResult(
         baseline=await _read_occupancy(state), baseline_drained=False
     )
@@ -977,21 +884,30 @@ async def saturation(state: LaneState, accepted: AcceptedSet) -> SaturationResul
     slots = result.baseline.slots
     per_attempt = slots + 1
     result.requests_per_attempt = per_attempt
-    dashboard_id, _graph_id = await _create_plain_dashboard(state, "burst")
-    result.dashboard_id = dashboard_id
-    payload = _legacy_csv(BURST_BYTES)
+    dashboard_id = await _apply_theiss(state, "burst")
+    payload = _theiss_csv(BURST_BYTES)
 
     for attempt in range(1, 9):
         result.attempts = attempt
+        batch_id, members = await _create_batch(state, dashboard_id, count=per_attempt)
         tasks = [
-            asyncio.create_task(_upload_legacy(state, dashboard_id, payload))
-            for _ in range(per_attempt)
+            asyncio.create_task(
+                _upload_member(
+                    state,
+                    dashboard_id,
+                    batch_id,
+                    member_id,
+                    payload,
+                    filename=f"member-{index}.csv",
+                )
+            )
+            for index, member_id in enumerate(members)
         ]
         responses = await asyncio.gather(*tasks, return_exceptions=True)
         for response in responses:
             if isinstance(response, BaseException):
                 pytest.fail(f"a concurrent burst upload raised: {response!r}")
-            assert response.status_code in (201, 503), response.text
+            assert response.status_code in (200, 503), response.text
             if response.status_code == 503:
                 problem = response.json()
                 if "multipart parser slot" in str(problem.get("detail", "")):
@@ -1073,19 +989,21 @@ def _set_headroom(staging: Path, reserve: int, filler: Path, target: int) -> int
 
 @pytest.fixture(scope="module")
 async def streamed(state: LaneState) -> StreamedResult:
-    """Produce the streamed (mid-write) refusal on the bounded volume."""
+    """Produce the mid-write refusal on the bounded volume with two managed uploads."""
     baseline = await _read_occupancy(state)
     if baseline.in_use != 0:
         await _wait_for_in_use(state, 0, timeout=30.0)
     target_bytes = 6 * CAPACITY_BLOCK_SIZE
     delta = 2 * CAPACITY_BLOCK_SIZE
     filler = state.staging / ACCEPTANCE_DIR / "streamed-filler.bin"
-    target_id, _target_graph = await _create_plain_dashboard(state, "streamed-target")
-    competitor_id, _competitor_graph = await _create_plain_dashboard(
-        state, "streamed-competitor"
-    )
-    target_payload = _legacy_csv(target_bytes)
-    competitor_payload = _legacy_csv(target_bytes)
+    target_id = await _apply_theiss(state, "streamed-target")
+    competitor_id = await _apply_theiss(state, "streamed-competitor")
+    target_batch, target_members = await _create_batch(state, target_id)
+    competitor_batch, competitor_members = await _create_batch(state, competitor_id)
+    target_member = target_members[0]
+    competitor_member = competitor_members[0]
+    target_payload = _theiss_csv(target_bytes)
+    competitor_payload = _theiss_csv(target_bytes)
     target_outcome: RefusalOutcome | None = None
     competitor_outcome: RefusalOutcome | None = None
     success_status = 0
@@ -1104,7 +1022,7 @@ async def streamed(state: LaneState) -> StreamedResult:
             target_bytes + delta,
         )
         logger.info(
-            "streamed attempt=%d payload=%d headroom=%d reserve=%d max_block=%d",
+            "mid-write attempt=%d payload=%d headroom=%d reserve=%d max_block=%d",
             attempts,
             len(target_payload),
             headroom,
@@ -1112,39 +1030,55 @@ async def streamed(state: LaneState) -> StreamedResult:
             MAX_BLOCK_BYTES,
         )
         target_task = asyncio.create_task(
-            _upload_legacy(state, target_id, target_payload, chunked=True)
+            _upload_member(
+                state,
+                target_id,
+                target_batch,
+                target_member,
+                target_payload,
+                filename="member-0.csv",
+                chunked=True,
+            )
         )
         competitor_task = asyncio.create_task(
-            _upload_legacy(state, competitor_id, competitor_payload, chunked=True)
+            _upload_member(
+                state,
+                competitor_id,
+                competitor_batch,
+                competitor_member,
+                competitor_payload,
+                filename="member-0.csv",
+                chunked=True,
+            )
         )
         responses = await asyncio.gather(target_task, competitor_task)
         parsed: dict[str, dict[str, Any]] = {}
         successes: list[str] = []
-        for label, _dashboard_id, payload, response in (
+        for _label, _dashboard_id, payload, response in (
             ("streamed-target", target_id, target_payload, responses[0]),
             ("streamed-competitor", competitor_id, competitor_payload, responses[1]),
         ):
-            if response.status_code == 201:
-                successes.append(label)
+            if response.status_code == 200:
+                successes.append(_label)
             elif response.status_code == 503:
-                item = _parse_refusal(response, label, "_write_admitted_block")
+                item = _parse_refusal(response, _label, "_write_admitted_member_block")
                 # Only a mid-write refusal reserves one capacity block; a
                 # preflight refusal reserves the whole declared part.
                 if item["required"] is not None and item["required"] < len(payload):
-                    parsed[label] = item
+                    parsed[_label] = item
                 else:
                     logger.info(
-                        "streamed retry: %s refused up front (required=%s)",
-                        label,
+                        "mid-write retry: %s refused up front (required=%s)",
+                        _label,
                         item["required"],
                     )
             else:
-                pytest.fail(f"unexpected streamed response: {response.text}")
+                pytest.fail(f"unexpected mid-write response: {response.text}")
         if len(successes) == 1 and len(parsed) == 1:
             refused_label = next(iter(parsed))
             success_label = successes[0]
             refused_status = 503
-            success_status = 201
+            success_status = 200
             refused_payload_bytes = (
                 len(target_payload)
                 if refused_label == "streamed-target"
@@ -1159,25 +1093,22 @@ async def streamed(state: LaneState) -> StreamedResult:
 
     if target_outcome is None and competitor_outcome is None:
         pytest.fail(
-            "no mid-write (streamed) capacity refusal occurred within 4 attempts; "
+            "no mid-write capacity refusal occurred within 4 attempts; "
             f"headroom={headroom} payload={len(target_payload)} "
             f"reserve={state.reserve_bytes} max_block={MAX_BLOCK_BYTES}"
         )
 
     outcome = target_outcome or competitor_outcome
     assert outcome is not None
-    accepted_id = target_id if success_label == "streamed-target" else competitor_id
-    accepted_state = await _wait_log_terminal(state, accepted_id, timeout=180.0)
     await _wait_for_in_use(state, 0, timeout=60.0)
     logger.info(
-        "streamed refusal: label=%s required=%d seam=%s available=%s "
-        "accepted_label=%s accepted_log=%s headroom=%d attempts=%d",
+        "mid-write refusal: label=%s required=%d seam=%s available=%s "
+        "accepted_label=%s headroom=%d attempts=%d",
         refused_label,
         outcome.required_bytes or 0,
         outcome.seam,
         outcome.available_before_reserve,
         success_label,
-        accepted_state,
         headroom,
         attempts,
     )
@@ -1216,45 +1147,19 @@ def _available_from(problem: dict[str, Any]) -> int | None:
     return int(match.group(1)) if match else None
 
 
-async def _wait_log_terminal(
-    state: LaneState, dashboard_id: UUID, *, timeout: float = 180.0
-) -> str | None:
-    """Wait for a dashboard's latest legacy log to reach a terminal state."""
-    deadline = time.monotonic() + timeout
-    last: str | None = None
-    while time.monotonic() < deadline:
-        connection = await _db_connect()
-        try:
-            last = await connection.fetchval(
-                "SELECT status FROM processing_logs WHERE dashboard_id = $1 "
-                "ORDER BY started_at DESC LIMIT 1",
-                dashboard_id,
-            )
-        finally:
-            await connection.close()
-        if last in ("completed", "failed"):
-            return str(last)
-        if last is None:
-            # No processing log exists for this dashboard: the upload was
-            # refused before acceptance, so there is nothing to settle.
-            return None
-        await asyncio.sleep(0.5)
-    return last
-
-
 async def _drain_streamed(
     state: LaneState, target_id: UUID, competitor_id: UUID
 ) -> None:
     """Settle both competing uploads before a retry so headroom is stable."""
     await _wait_for_in_use(state, 0, timeout=60.0)
     for dashboard_id in (target_id, competitor_id):
-        status = await _wait_log_terminal(state, dashboard_id, timeout=120.0)
-        logs, _members, _aggregates = await _legacy_counts(dashboard_id)
+        logs, members, aggregates = await _dashboard_counts(dashboard_id)
         logger.info(
-            "streamed retry drain: dashboard=%s log_status=%s completed_logs=%d",
+            "mid-write retry drain: dashboard=%s logs=%d members=%d aggregates=%d",
             dashboard_id,
-            status,
             logs,
+            members,
+            aggregates,
         )
 
 
@@ -1264,25 +1169,15 @@ async def managed_refusal(
 ) -> ManagedRefusalResult:
     """Refuse a managed member at its known-size preflight and inspect the state."""
     dashboard_id = await _apply_theiss(state, "managed-refused")
-    created = await state.client.post(
-        f"/api/v1/dashboards/{dashboard_id}/ingestion-batches",
-        headers=_auth(state),
-        json={"members": [{"filename": "member.csv", "extension": "csv"}]},
-    )
-    assert created.status_code == 201, created.text
-    batch = created.json()
-    batch_id = UUID(batch["id"])
-    member_id = UUID(batch["members"][0]["id"])
+    batch_id, members = await _create_batch(state, dashboard_id)
+    member_id = members[0]
 
     payload = _theiss_csv(4 * CAPACITY_BLOCK_SIZE)
     filler = state.staging / ACCEPTANCE_DIR / "managed-refusal-filler.bin"
     # Leave less headroom than the member needs so the preflight refuses it.
     _set_headroom(state.staging, state.reserve_bytes, filler, 1 * CAPACITY_BLOCK_SIZE)
-    response = await state.client.put(
-        f"/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}"
-        f"/members/{member_id}",
-        headers=_auth(state),
-        files={"file": ("member.csv", payload, "text/csv")},
+    response = await _upload_member(
+        state, dashboard_id, batch_id, member_id, payload, filename="member-0.csv"
     )
     parsed = _parse_refusal(
         response, "managed-known-size", "_preflight_member_capacity"
@@ -1357,21 +1252,16 @@ async def test_the_client_reaches_only_the_tls_edge(state: LaneState) -> None:
 async def test_both_routes_accept_below_and_above_the_rollover(
     state: LaneState, accepted: AcceptedSet
 ) -> None:
-    """Criterion 2: four combinations accepted, sizes derived from the parser."""
+    """Criterion 2: managed uploads below and above the parser rollover succeed."""
     assert accepted.spool_threshold == SPOOL_THRESHOLD
     assert accepted.below_bytes < accepted.spool_threshold <= accepted.above_bytes
-    assert accepted.legacy_below.response_status == 201
-    assert accepted.legacy_above.response_status == 201
     assert accepted.managed_below.response_status == 200
     assert accepted.managed_above.response_status == 200
     logger.info(
-        "rollover: threshold=%d below=%d above=%d | legacy_below=%d "
-        "legacy_above=%d managed_below=%d managed_above=%d",
+        "rollover: threshold=%d below=%d above=%d | managed_below=%d managed_above=%d",
         accepted.spool_threshold,
         accepted.below_bytes,
         accepted.above_bytes,
-        accepted.legacy_below.response_status,
-        accepted.legacy_above.response_status,
         accepted.managed_below.response_status,
         accepted.managed_above.response_status,
     )
@@ -1382,40 +1272,6 @@ async def test_accepted_uploads_reach_terminal_state_and_persist(
     state: LaneState, accepted: AcceptedSet
 ) -> None:
     """Criterion 3: real worker lifecycle and the expected persisted results."""
-    for legacy in (accepted.legacy_below, accepted.legacy_above):
-        assert legacy.final_status == "completed", legacy
-        logs, members, aggregates = await _legacy_counts(legacy.dashboard_id)
-        assert logs == 1, f"legacy {legacy.label} must persist exactly one row: {logs}"
-        assert members == 0, f"legacy {legacy.label} must own no batch member"
-        assert aggregates >= 1, (
-            f"legacy {legacy.label} must persist the uploaded CSV's data"
-        )
-        data = await state.client.get(
-            "/api/v1/data/aggregated",
-            headers=_auth(state),
-            params={
-                "dashboard_id": str(legacy.dashboard_id),
-                "graph_id": str(legacy.graph_id),
-            },
-        )
-        assert data.status_code == 200, data.text
-        body = data.json()
-        assert body["total_rows"] >= 1, body
-        rows = body["graphs"][0]["data"]
-        assert rows, f"legacy {legacy.label} serves no dashboard rows: {body}"
-        categories = {row.get("category") for row in rows}
-        assert categories & {"A", "B", "C"}, rows
-        assert any(key.startswith("sales_") for row in rows for key in row), rows
-        logger.info(
-            "legacy %s: status=%s logs=%d members=%d aggregates=%d rows=%d",
-            legacy.label,
-            legacy.final_status,
-            logs,
-            members,
-            aggregates,
-            body["total_rows"],
-        )
-
     for managed in (accepted.managed_below, accepted.managed_above):
         if managed.final_status != "completed":
             policy = await _accepted_policy(managed.dashboard_id)
@@ -1431,7 +1287,7 @@ async def test_accepted_uploads_reach_terminal_state_and_persist(
                 f"max_intermediate_bytes={policy.get('max_intermediate_bytes')} "
                 f"member_errors={member_errors}"
             )
-        logs, members, aggregates = await _legacy_counts(managed.dashboard_id)
+        logs, members, aggregates = await _dashboard_counts(managed.dashboard_id)
         assert logs == 0, f"managed {managed.label} must not write a legacy log"
         assert members == 1, f"managed {managed.label} must own one member"
         assert aggregates >= 1, (
@@ -1527,10 +1383,13 @@ async def test_slots_and_resources_are_released(
     assert saturation.drain_read.in_use == baseline, saturation.drain_read
     assert _retained_partials(state.staging) == [], _retained_partials(state.staging)
 
-    # Client-disconnect path: cancel a request mid-body, then prove no leak.
+    # Client-disconnect path: cancel a managed member request mid-body, then
+    # prove no leak.
+    dashboard_id = await _apply_theiss(state, "release")
+    batch_id, members = await _create_batch(state, dashboard_id)
     held_observed = False
     upload_task = asyncio.create_task(
-        _hanging_legacy_upload(state, saturation.dashboard_id)
+        _hanging_managed_upload(state, _member_url(dashboard_id, batch_id, members[0]))
     )
     try:
         deadline = time.monotonic() + 5.0
@@ -1558,23 +1417,19 @@ async def test_slots_and_resources_are_released(
     )
 
 
-async def _hanging_legacy_upload(
-    state: LaneState, dashboard_id: UUID
-) -> httpx.Response:
-    """Start a chunked legacy upload that never finishes; the test cancels it."""
+async def _hanging_managed_upload(state: LaneState, url: str) -> httpx.Response:
+    """Start a chunked member upload that never finishes; the test cancels it."""
     boundary = f"mkobi-{uuid.uuid4().hex}"
     headers = _auth(state)
     headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
-    head, _tail = _multipart_body(_legacy_csv(BURST_BYTES), "hang.csv", boundary)
+    head, _tail = _multipart_body(_theiss_csv(BURST_BYTES), "member-0.csv", boundary)
 
     async def body() -> AsyncIterator[bytes]:
         yield head
-        yield b"A,1.25\n" * 4096
+        yield _theiss_row(1) * 128
         await asyncio.Event().wait()
 
-    return await state.client.post(
-        f"/api/v1/upload/{dashboard_id}", headers=headers, content=body()
-    )
+    return await state.client.put(url, headers=headers, content=body())
 
 
 @CONSTRAINED_ONLY
@@ -1612,9 +1467,8 @@ async def test_known_size_and_streamed_rejection_are_distinct(
     )
     assert managed_refusal.member_response_status == 503
     logger.info(
-        "seams: streamed=%s required=%d available=%s | known-size=%s "
-        "required=%d available=%s | legacy known-size covered live by "
-        "tests/test_constrained_volume_acceptance.py",
+        "seams: mid-write=%s required=%d available=%s | known-size=%s "
+        "required=%d available=%s",
         outcome.seam,
         outcome.required_bytes,
         outcome.available_before_reserve,
@@ -1628,13 +1482,16 @@ async def test_known_size_and_streamed_rejection_are_distinct(
 async def test_rejection_leaves_no_side_effects(
     state: LaneState, streamed: StreamedResult, managed_refusal: ManagedRefusalResult
 ) -> None:
-    """Criterion 10: no row, member, partial or leaked reserve after a refusal."""
+    """Criterion 10: no aggregate, partial or leaked reserve after a refusal."""
     outcome = streamed.target or streamed.competitor
     assert outcome is not None
     refused_dashboard = outcome.dashboard_id
-    logs, members, aggregates = await _legacy_counts(refused_dashboard)
+    logs, members, aggregates = await _dashboard_counts(refused_dashboard)
     assert logs == 0, f"a refused upload must leave no completed log: {logs}"
-    assert members == 0, f"a refused legacy upload must own no batch member: {members}"
+    assert members == 1, (
+        f"a refused member batch must keep its declared member: {members}"
+    )
+    assert await _member_states(refused_dashboard) == ["declared"]
     assert aggregates == 0, f"a refused upload must publish no aggregate: {aggregates}"
     assert _retained_partials(state.staging) == [], _retained_partials(state.staging)
     _total, available = _filesystem_bytes(state.staging)
@@ -1646,7 +1503,9 @@ async def test_rejection_leaves_no_side_effects(
         f"a refused managed member must stay declared: {managed_refusal.member_states}"
     )
     assert managed_refusal.partial_paths == [], managed_refusal.partial_paths
-    m_logs, m_members, m_aggregates = await _legacy_counts(managed_refusal.dashboard_id)
+    m_logs, m_members, m_aggregates = await _dashboard_counts(
+        managed_refusal.dashboard_id
+    )
     assert m_logs == 0
     assert m_members == 1
     assert m_aggregates == 0, (
@@ -1655,7 +1514,7 @@ async def test_rejection_leaves_no_side_effects(
     current = await _read_occupancy(state)
     assert current.in_use == 0, current
     logger.info(
-        "refusal side effects: legacy logs=%d members=%d aggregates=%d "
+        "refusal side effects: logs=%d members=%d aggregates=%d "
         "retained=%s available=%d reserve=%d | managed states=%s partials=%s "
         "aggregates=%d in_use=%d",
         logs,
@@ -1675,7 +1534,7 @@ async def test_rejection_leaves_no_side_effects(
 async def test_recovery_follows_capacity_return(
     state: LaneState, streamed: StreamedResult
 ) -> None:
-    """Criterion 11: freeing the module's own filler restores the path, no restart."""
+    """Criterion 11: freeing the module's own filler restores the managed path."""
     before = await _read_occupancy(state)
     streamed.filler.unlink(missing_ok=True)
     _total, available = _filesystem_bytes(state.staging)
@@ -1690,21 +1549,30 @@ async def test_recovery_follows_capacity_return(
         f"available={available} reserve={state.reserve_bytes} "
         f"needed={streamed.target_bytes}"
     )
-    recovery = await _run_legacy(state, "recovery", _legacy_csv(streamed.target_bytes))
-    assert recovery.response_status == 201, recovery.response_text
-    assert recovery.final_status == "completed", recovery
-    logs, members, aggregates = await _legacy_counts(recovery.dashboard_id)
-    assert logs == 1
-    assert members == 0
-    assert aggregates >= 1
+    dashboard_id = await _apply_theiss(state, "recovery")
+    batch_id, members = await _create_batch(state, dashboard_id)
+    response = await _upload_member(
+        state,
+        dashboard_id,
+        batch_id,
+        members[0],
+        _theiss_csv(streamed.target_bytes),
+        filename="member-0.csv",
+    )
+    assert response.status_code == 200, response.text
+    logs, members_count, aggregates = await _dashboard_counts(dashboard_id)
+    assert logs == 0
+    assert members_count == 1
+    assert aggregates == 0
+    assert await _member_states(dashboard_id) == ["uploaded"]
     after = await _read_occupancy(state)
     _assert_continuous([before, after])
     assert after.in_use == before.in_use
     logger.info(
-        "recovery: status=%s final=%s logs=%d aggregates=%d counters_continuous=%s",
-        recovery.response_status,
-        recovery.final_status,
+        "recovery: status=%d logs=%d members=%d aggregates=%d counters_continuous=%s",
+        response.status_code,
         logs,
+        members_count,
         aggregates,
         (before.refusals, before.peak_in_use, before.sweep_count),
     )
@@ -1740,12 +1608,20 @@ async def test_constrained_mount_is_the_admission_filesystem(
     # published free reading and this process's statvfs reading of the same
     # mount can be compared directly. A fresh dashboard keeps the refusal
     # attributable to this assertion.
-    dashboard_id, _graph = await _create_plain_dashboard(state, "filesystem-identity")
-    payload = _legacy_csv(4 * CAPACITY_BLOCK_SIZE)
+    dashboard_id = await _apply_theiss(state, "filesystem-identity")
+    batch_id, members = await _create_batch(state, dashboard_id)
+    payload = _theiss_csv(4 * CAPACITY_BLOCK_SIZE)
     filler = state.staging / ACCEPTANCE_DIR / "identity-filler.bin"
     _set_headroom(state.staging, state.reserve_bytes, filler, CAPACITY_BLOCK_SIZE)
-    response = await _upload_legacy(state, dashboard_id, payload)
-    parsed = _parse_refusal(response, "identity", "_preflight_staging_capacity")
+    response = await _upload_member(
+        state,
+        dashboard_id,
+        batch_id,
+        members[0],
+        payload,
+        filename="member-0.csv",
+    )
+    parsed = _parse_refusal(response, "identity", "_preflight_member_capacity")
     record = await _read_occupancy(state)
     _total, module_free = _filesystem_bytes(state.staging)
     observed = record.observed_free_bytes

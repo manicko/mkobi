@@ -46,8 +46,7 @@ and must be regenerated, never hand-edited.
 - **Raw path templates.** Paths are the raw FastAPI route templates exactly as
   registered, including the shared `/api/v1` prefix and the exact path-parameter
   spellings (`{dashboard_id}`, `{batch_id}`, `{member_id}`, `{user_id}`,
-  `{graph_id}`, `{layout_id}`, `{log_id}`, `{task_id}`, `{package_key}`,
-  `{request_id}`, `{filter_id}`).
+  `{package_key}`, `{request_id}`).
 - **Single authorization surface.** Humans and agents use the same JWT auth,
   RBAC, and rate limits. Agents receive no privileged access.
 - **Browserless verification.** The "verified by" column names the pytest
@@ -73,7 +72,7 @@ dependency callables in `src/mkobi/api/deps.py` is:
 |---|---|
 | `anonymous` | no auth callable in the dependency graph; rate limiting only |
 | `authenticated` | `get_current_user_dependency`, or `require_editor_role` (editor or higher) |
-| `admin` | `require_admin_role` (the `/admin`, `/users`, dashboard-create and package-catalog routes) and the layout-scoped `require_layout_admin_role` — the same admin role prerequisite, refused by the first with `INSUFFICIENT_PERMISSIONS`. They share the `admin` class, and only the layout writes use the scoped guard, which answers `403 PERMISSION_DENIED` instead (register row `DP-12-C`). |
+| `admin` | `require_admin_role` (the `/admin` and `/users` operations plus the package-catalog route). Refused with `INSUFFICIENT_PERMISSIONS`. |
 | `dashboard:view` | `require_dashboard_read_access` (VIEW) |
 | `dashboard:edit` | `require_dashboard_write_access` (EDIT) |
 | `dashboard:admin` | `require_dashboard_admin_access` (ADMIN) |
@@ -139,17 +138,24 @@ dependency callables in `src/mkobi/api/deps.py` is:
 | Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
 |---|---|---|---|---|---|
 | GET | `/api/v1/dashboards/` | admin | `list[DashboardAdmin]` | DQ | `tests/test_dashboards_api.py` |
-| POST | `/api/v1/dashboards/` | admin | `DashboardRead` | BO | `tests/test_dashboards_api.py` |
 | GET | `/api/v1/dashboards/my` | authenticated | `list[DashboardSummary]` | DQ | `tests/test_accessible_dashboard_filter.py` |
 | GET | `/api/v1/dashboards/{dashboard_id}` | authenticated | `DashboardRead` | DQ | `tests/test_dashboards_api.py` |
-| PUT | `/api/v1/dashboards/{dashboard_id}` | dashboard:edit | `DashboardRead` | BO | `tests/test_dashboards_api.py` |
+| PUT | `/api/v1/dashboards/{dashboard_id}` | dashboard:edit | `DashboardRead` | BO | `tests/test_dashboards_api.py`, `tests/dashboard_packages/test_package_provisioning_api.py` |
 | DELETE | `/api/v1/dashboards/{dashboard_id}` | dashboard:admin | — | BO | `tests/test_dashboards_api.py` |
 
+> There is no `POST /api/v1/dashboards/`; blank/generic creation is retired and
+> `POST /api/v1/dashboards/` answers `405` on the surviving collection path with
+> zero mutation. Creation is only `POST /api/v1/dashboards/packages/{package_key}/apply`
+> under [Package provisioning](#package-provisioning). Generic graph, filter,
+> filter-values, layout, processing-config, processing-log, upload and aggregate-read
+> routes are retired and answer `404`.
 > The `GET /api/v1/dashboards/{dashboard_id}` route enforces VIEW inside
 > `DashboardService.get_dashboard` rather than through a route-level `Depends`
 > gate; the service is the enforcement site (tracked debt in the access sweep).
 > `PUT` and `DELETE` resolve the shared `require_dashboard_write_access` /
-> `require_dashboard_admin_access` gates.
+> `require_dashboard_admin_access` gates. `PUT` is metadata-only (`name`,
+> `description`): it rejects `config`, `layout_id` and `template_release_id` with
+> `422` and preserves the managed binding, layout and release.
 
 ### Dashboard access control
 
@@ -159,51 +165,6 @@ dependency callables in `src/mkobi/api/deps.py` is:
 | GET | `/api/v1/dashboards/{dashboard_id}/access` | dashboard:admin | `list[dict]` | DQ | `tests/test_dashboards_access_api.py` |
 | DELETE | `/api/v1/dashboards/{dashboard_id}/access/{user_id}` | dashboard:admin | `SuccessResponse` | BO | `tests/test_dashboards_access_api.py`, `tests/test_dashboard_access.py` |
 
-### Dashboard filters (binding)
-
-| Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
-|---|---|---|---|---|---|
-| POST | `/api/v1/dashboards/{dashboard_id}/filters` | dashboard:admin | `DashboardFilterBindResponse` | BO | `tests/test_dashboards_filters_api.py` |
-| DELETE | `/api/v1/dashboards/{dashboard_id}/filters/{filter_id}` | dashboard:admin | `SuccessResponse` | BO | `tests/test_dashboards_filters_api.py`, `tests/test_filter_persistence.py` |
-| GET | `/api/v1/dashboards/{dashboard_id}/filters` | dashboard:view | `list[dict]` | DQ | `tests/test_dashboards_filters_api.py` |
-
-### Filter values
-
-| Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
-|---|---|---|---|---|---|
-| GET | `/api/v1/dashboards/{dashboard_id}/filter-values` | dashboard:view | `FilterValuesResponse` | DQ | `tests/test_filter_values_consistency.py` |
-
-### Dashboard graphs
-
-| Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
-|---|---|---|---|---|---|
-| POST | `/api/v1/dashboards/{dashboard_id}/graphs` | dashboard:admin | `GraphRead` | BO | `tests/test_graphs.py` |
-| GET | `/api/v1/dashboards/{dashboard_id}/graphs` | dashboard:view | `list[GraphRead]` | DQ | `tests/test_graphs.py` |
-
-### Graphs (global)
-
-| Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
-|---|---|---|---|---|---|
-| POST | `/api/v1/graphs/` | authenticated | `GraphRead` | BO | `tests/test_graphs.py`, `tests/test_graph_service.py` |
-| GET | `/api/v1/graphs/` | authenticated | `list[GraphRead]` | DQ | `tests/test_graphs.py` |
-| GET | `/api/v1/graphs/{graph_id}` | authenticated | `GraphRead` | DQ | `tests/test_graphs.py` |
-| PUT | `/api/v1/graphs/{graph_id}` | authenticated | `GraphRead` | BO | `tests/test_graphs.py` |
-| DELETE | `/api/v1/graphs/{graph_id}` | authenticated | — | BO | `tests/test_graphs.py` |
-
-> **MG-1** — global graphs CRUD (`/graphs/...`) is an API-driven admin surface by
-> design. It has no UI consumer; that absence is intentional and is distinct
-> from a missing capability.
-
-### Layouts
-
-| Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
-|---|---|---|---|---|---|
-| POST | `/api/v1/layouts` | admin | `LayoutRead` | BO | `tests/test_layouts.py`, `tests/test_layout_service.py` |
-| GET | `/api/v1/layouts` | authenticated | `list[LayoutRead]` | DQ | `tests/test_layouts.py` |
-| GET | `/api/v1/layouts/{layout_id}` | authenticated | `LayoutRead` | DQ | `tests/test_layouts.py` |
-| PUT | `/api/v1/layouts/{layout_id}` | admin | `LayoutRead` | BO | `tests/test_layouts.py` |
-| DELETE | `/api/v1/layouts/{layout_id}` | admin | — | BO | `tests/test_layouts.py` |
-
 ### Package provisioning
 
 | Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
@@ -212,14 +173,15 @@ dependency callables in `src/mkobi/api/deps.py` is:
 | POST | `/api/v1/dashboards/packages/{package_key}/preview` | authenticated | `DashboardPackagePreview` | DQ | `tests/dashboard_packages/test_package_provisioning_api.py`, `tests/dashboard_packages/test_package_lifecycle.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
 | POST | `/api/v1/dashboards/packages/{package_key}/apply` | authenticated | `DashboardPackageApplyResult` | BO | `tests/dashboard_packages/test_package_provisioning_api.py`, `tests/dashboard_packages/test_package_managed_guards.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
 
-> **MG-1** — package provisioning (`preview`/`apply`) is an API-only admin surface
-> by design (no UI provisioning screen; the packaged definitions are provisioned
-> by callers, not by a frontend screen). It is not a "missing" capability.
-> Managed-field mutation is blocked by `ManagedDashboardGuard`. The Python
-> package CLI (`python -m mkobi.dashboard_packages`) is **not** a provisioning
-> path: it accepts only the `validate` subcommand (`__main__.py`), which validates
-> a packaged definition without opening a database. Programmatic provisioning is a
-> `DashboardPackageService.preview` / `.apply` call or the two routes above.
+> **MG-1 — template provisioning surfaces.** The authenticated package catalog and
+> apply routes are the single dashboard-creation contract; the Admin dashboard
+> template dialog calls the catalog and apply, while `preview` remains API-only.
+> The Python package CLI (`python -m mkobi.dashboard_packages`) is **not** a
+> provisioning path: it provides `scaffold` and `validate` for package authoring
+> and validates a definition without opening a database. Programmatic provisioning
+> is a `DashboardPackageService.preview` / `.apply` call or the package routes
+> above; there is no blank-create route and no UI consumer for `preview`.
+> Managed-field mutation is blocked by `ManagedDashboardGuard`.
 > The packaged Theiss resource is version `2.0.0` and declares
 > `entity_scope_v2`; its processor is `theiss_v1` at `processor_version` `2`
 > (blank declared numeric cells become missing observations). The resource files
@@ -310,35 +272,6 @@ dependency callables in `src/mkobi/api/deps.py` is:
 > it defensively — a usable value replaces the 900 s legacy window, clamped to 60
 > minutes — and no route is added by it. See
 > [Upload UI → Observation window](../07-frontend/upload-ui.md#observation-window).
-
-### Legacy upload and processing status
-
-| Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
-|---|---|---|---|---|---|
-| POST | `/api/v1/upload/{dashboard_id}` | authenticated | `UploadResponse` | BO | `tests/test_upload_api.py`, `tests/test_mime_validation.py`, `tests/test_e2e_upload.py` |
-| GET | `/api/v1/upload/status/{task_id}` | authenticated | `ProcessingStatusResponse` | SI | `tests/test_data_worker.py`, `tests/test_upload_error_classification.py` |
-| GET | `/api/v1/upload/result/{task_id}` | authenticated | `ProcessingResult` | SI | `tests/test_upload_error_classification.py` |
-
-### Data read
-
-| Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
-|---|---|---|---|---|---|
-| GET | `/api/v1/data/aggregated` | authenticated | `AggregatedDataResponse` | DQ | `tests/test_data_endpoint.py`, `tests/test_aggregated_read_path.py`, `tests/test_filter_payload_bounds.py`, `tests/test_aggregate_row_caps.py` |
-
-### Processing config
-
-| Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
-|---|---|---|---|---|---|
-| GET | `/api/v1/processing-configs/{dashboard_id}` | dashboard:view | `ProcessingConfigRead` | DQ | `tests/test_processing_config_boundary.py` |
-| PUT | `/api/v1/processing-configs/{dashboard_id}` | dashboard:edit | `ProcessingConfigRead` | BO | `tests/test_processing_config_boundary.py` |
-| DELETE | `/api/v1/processing-configs/{dashboard_id}` | dashboard:edit | — | BO | `tests/test_processing_config_boundary.py` |
-
-### Processing logs
-
-| Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
-|---|---|---|---|---|---|
-| GET | `/api/v1/admin/logs/` | admin | `list[ProcessingLogRead]` | DQ | `tests/test_processing_logs.py` |
-| GET | `/api/v1/admin/logs/{log_id}` | admin | `ProcessingLogRead` | DQ | `tests/test_processing_logs.py` |
 
 ### Client errors
 
@@ -451,10 +384,12 @@ design as a gap (migration plan validation §C.4).
 These two annotations are recorded so future audits do not misreport existing
 design as a gap (migration plan validation §C.4).
 
-- **MG-1 — API-only admin surfaces by design.** Package provisioning
-  (`POST /api/v1/dashboards/packages/{package_key}/preview|apply`) and the global
-  graphs CRUD (`/api/v1/graphs/...`) have no UI consumer. Their absence from the
-  UI is deliberate; they are API-only admin surfaces, not missing capabilities.
+- **MG-1 — API-only surfaces by design.** Package `preview`
+  (`POST /api/v1/dashboards/packages/{package_key}/preview`) remains an API-only
+  surface; the Admin template dialog consumes the package catalog and `apply`
+  contract. Absence of a UI consumer for `preview` is deliberate, not a missing
+  capability. Generic graph, filter, layout, processing-config and upload routes
+  are retired rather than UI-only gaps.
 - **MG-2 — admin user-creation path asymmetry.** Admin user creation lives at
   `POST /api/v1/users/`, shared with the user-management flow, while the other
   admin user operations live under `/api/v1/admin/users/{user_id}/*`. This is the
@@ -466,8 +401,8 @@ Current counts (for cross-reference; corrected per the migration plan validation
 
 | Location | Count |
 |---|---|
-| `tests/test_*.py` (root) | 95 |
-| `tests/dashboard_packages/test_*.py` | 44 (plus `conftest.py`, `query_fixtures.py`, `fixtures/`, and the headless harness and operator modules listed under [Verification harnesses](#verification-harnesses-without-an-http-client)) |
+| `tests/test_*.py` (root) | 135 |
+| `tests/dashboard_packages/test_*.py` | 66 (plus `conftest.py`, `query_fixtures.py`, `fixtures/`, and the headless harness and operator modules listed under [Verification harnesses](#verification-harnesses-without-an-http-client)) |
 | `tests/api/` | 1 |
 | `tests/core/` | 1 |
 
@@ -543,7 +478,7 @@ byte-identical output.
 - [Frontend Architecture → Managed V2 surface](../07-frontend/architecture.md#managed-v2-surface)
   — the export commands, the managed batch controller and the cache fence that
   back the client-side table above.
-- [Upload UI](../07-frontend/upload-ui.md) — the legacy upload modal and the
+- [Upload UI](../07-frontend/upload-ui.md) — the Admin template picker and the
   managed batch dialog over the managed ingestion-batch routes.
 - [Access control](../08-security/access-control.md) — the authorization model
   behind the gates above.

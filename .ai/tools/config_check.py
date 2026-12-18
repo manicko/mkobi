@@ -180,11 +180,10 @@ MANAGED_BATCH_KEYS: tuple[str, ...] = (
 )
 
 # The projected dashboard description and password policy schemas (task 225).
-DASHBOARD_DESCRIPTION_SCHEMAS: tuple[str, ...] = ("DashboardCreate", "DashboardUpdate")
+DASHBOARD_DESCRIPTION_SCHEMAS: tuple[str, ...] = ("DashboardUpdate",)
 # The single published dashboard-name rule (QLT-001): the same neutral
-# annotation backs all three write DTOs, so the projection rejects divergence.
+# annotation backs both write DTOs, so the projection rejects divergence.
 DASHBOARD_NAME_FIELDS: tuple[tuple[str, str], ...] = (
-    ("DashboardCreate", "name"),
     ("DashboardUpdate", "name"),
     ("DashboardPackageApplyRequest", "name"),
 )

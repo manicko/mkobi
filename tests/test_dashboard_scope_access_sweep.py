@@ -147,24 +147,6 @@ EXEMPT_OPERATIONS: tuple[ExemptOperation, ...] = (
         ),
     ),
     ExemptOperation(
-        path=f"{API_PREFIX}/upload/{DASHBOARD_PATH_PARAM}",
-        method="POST",
-        enforcement_site=(
-            "role gate (EditorUser) plus service layer: DataService._execute_upload "
-            "-> existence-first repo.get (None -> DASHBOARD_NOT_FOUND 404) then "
-            "check_dashboard_access(..., EDIT) (False -> DashboardPermissionError "
-            "-> 403); admin bypass is role-gated "
-            "[FD-4 audited 2026-10-25: enforced via role gate + service layer; "
-            "refusing-side covered; ownership cannot bypass; no gap]"
-        ),
-        refusing_side_tests=(
-            "tests/test_upload_api.py::TestUploadCSV::test_upload_no_permission",
-            "tests/test_upload_api.py::TestUploadCSV"
-            "::test_upload_nonexistent_dashboard",
-            "tests/test_data_service.py::test_process_upload_no_permission_raises",
-        ),
-    ),
-    ExemptOperation(
         path=f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}/ingestion-batches",
         method="POST",
         enforcement_site=(
@@ -463,9 +445,9 @@ class TestTheSweepCoversEveryDashboardScopedOperation:
         )
 
         paths = {route.path for route in routes}
-        assert any("filter-values" in path for path in paths), (
-            "known member missing: GET /dashboards/{dashboard_id}/filter-values"
+        assert any("package-query" in path for path in paths), (
+            "known member missing: POST /dashboards/{dashboard_id}/package-query"
         )
-        assert any("processing-configs" in path for path in paths), (
-            "known member missing: a processing-configs dashboard-scoped operation"
+        assert any("ingestion-batches" in path for path in paths), (
+            "known member missing: a dashboard-scoped ingestion-batches operation"
         )

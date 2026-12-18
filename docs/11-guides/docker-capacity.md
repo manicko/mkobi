@@ -160,7 +160,7 @@ requires recreating the service, not restarting or rebuilding it.
 | `DATA__MAX_FILTER_DIM_VALUES` | `data.max_filter_dim_values` | 10000 | `rq-worker` | worker aggregate rebuild and managed preparation |
 | `DATA__MANAGED_QUERY_TIMEOUT_SECONDS` | `data.managed_query_timeout_seconds` | 30 | `app` | managed-query work budget and `statement_timeout` |
 | `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | `data.managed_query_teardown_grace_seconds` | 3.0 | `app` | managed-query teardown grace |
-| `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | `app` | legacy upload admission |
+| `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | `app` | managed member admission |
 | `UPLOAD__LAZY_THRESHOLD_MB` | `upload.lazy_threshold_mb` | 10.0 | `rq-worker` | CSV loader builder selection |
 | `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | `upload.data_volume_reserve_bytes` | 4294967296 | `app` | upload free-space preflight (`utils/staging_capacity.py`); a guarded tier refuses `0`, which only a non-guarded tier such as `ENV=test` may use |
 | `UPLOAD__DATA_VOLUME_BUDGET_BYTES` | `upload.data_volume_budget_bytes` | 53687091200 | `app`, `rq-worker` | aggregate artefact-and-log budget (`utils/staging_capacity.py`, `DP-10-7-v2`); `0` disables it and is allowed only outside a guarded tier, and a positive value must fit one managed batch |
@@ -530,9 +530,9 @@ budget; it is a pre-run check on the *sizing*, not the only guard.
 Admission itself is enforced. When `UPLOAD__DATA_VOLUME_RESERVE_BYTES`
 (`upload.data_volume_reserve_bytes`, default `4294967296`, i.e. 4 GiB; a deployed
 tier refuses `0`) is positive, the staging writers refuse work the volume cannot hold
-while leaving that reserve free: the legacy upload route before its partial
-exists, every managed member before its own partial, and the managed worker
-before it prepares intermediates. The same decision enforces the aggregate
+while leaving that reserve free: every managed member before its own partial and the
+managed worker before it prepares intermediates. The legacy upload route was
+retired. The same decision enforces the aggregate
 artefact-and-log budget (`UPLOAD__DATA_VOLUME_BUDGET_BYTES`, default
 `53687091200`, i.e. 50 GiB; `DP-10-7-v2`), evaluated in the same critical section
 as `counter + R * C_attempt + L + required <= B`. A refusal is the retryable `503`
@@ -614,15 +614,14 @@ DB_CPUS=2.0
   hour, and it allows
   `max(100, MANAGED_BATCH__MAX_MEMBERS, the persisted expected_members of this batch)`
   attempts. The managed counter lives in its own `managed-upload:{actor}`
-  namespace, so it never consumes the legacy route's counter. A full batch
+  namespace. A full batch
   therefore needs a **fresh window**: an actor that already spent part of its
   hour on another batch can still be refused mid-transfer with HTTP 429 and
   `Retry-After`. The floor of 100 and the 3600-second window are internal
   technical bounds owned by the code - the floor in
   `src/mkobi/models/ingestion_batch.py`, the window at the managed upload call
   site - and neither is a deployment setting. The legacy single-file upload
-  route keeps its own separate `upload:{actor}` 100-per-hour quota and shares no
-  counter with a managed batch.
+  route and its separate quota were retired.
 - **An out-of-envelope value crashes the stack at startup.** For example,
   `MANAGED_BATCH__MAX_MEMBERS=700` exceeds the **657** declaration ceiling, so
   `app` and `rq-worker` fail while `Settings()` is constructed and restart.
@@ -632,8 +631,8 @@ DB_CPUS=2.0
 - **Do not change only `UPLOAD__MAX_FILE_SIZE_MB`.** For a new admission the cap
   also becomes its version 2 per-member bound, but the managed envelope still
   binds a full import: member/batch compressed and expanded bytes, intermediate
-  bytes, the published-row ceiling and the managed deadline. Raising the legacy
-  upload size alone does not widen those bounds, and it never widens an accepted
+  bytes, the published-row ceiling and the managed deadline. Raising
+  `UPLOAD__MAX_FILE_SIZE_MB` alone does not widen those bounds, and it never widens an accepted
   batch.
 - A batch that failed and was cleaned up is **terminal**. Its member transfer
   cannot be resumed or replayed; apply the settings, then create a new batch and

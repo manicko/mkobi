@@ -7,7 +7,7 @@
 /**
  * Maximum length, in Unicode code points, of a dashboard description.
  *
- * Published by the backend `DashboardCreate` and `DashboardUpdate` DTOs. The
+ * Published by the backend `DashboardUpdate` DTO. The
  * server validator measures Unicode code points, so a client check must count
  * the same unit rather than UTF-16 code units.
  */
@@ -16,8 +16,8 @@ export const DASHBOARD_DESCRIPTION_MAX_LENGTH = 200;
 /**
  * The single published dashboard-name length rule, in Unicode code points.
  *
- * Published by `DashboardCreate`, `DashboardUpdate` and
- * `DashboardPackageApplyRequest` from one backend annotation. The server
+ * Published by `DashboardUpdate` and `DashboardPackageApplyRequest` from one
+ * backend annotation. The server
  * measures code points, so a client check must count the same unit, never
  * UTF-16 code units. Text is kept verbatim; only the length is bounded.
  */

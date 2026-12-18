@@ -22,10 +22,10 @@ related:
 
 A web application for:
 
-* Uploading CSV and CSV.gz data files into a temporary user directory
-* Processing the uploaded data
+* Uploading CSV and CSV.gz data files through managed ingestion batches into template-bound dashboards
+* Processing the ingested data
 * Storing aggregated results
-* Displaying data in dashboards
+* Displaying data in managed template dashboards
 * Managing user access control
 
 ---
@@ -79,7 +79,8 @@ A web application for:
 | ----------- | ------ | ------------------------------------ |
 | id          | UUID   | Primary key                          |
 | name        | TEXT   | Unique, not null                     |
-| config      | JSONB  | Structure and graph descriptions     |
+| config      | JSONB  | Package binding and template structure |
+| template_release_id | UUID | References trusted template release |
 
 ### Access
 
@@ -124,7 +125,11 @@ A web application for:
 | filter_name  | TEXT   | Filter/dimension name (e.g., "category")      |
 | filter_value | TEXT   | Distinct value for the filter (e.g., "Food")  |
 
-> The `dashboard_filter_values` table caches distinct filter values extracted during CSV processing. It supports dynamic filter UI population when a filter's `config.source` is set to `"data"`. Values are rebuilt on each upload. See [Processing Schema](../09-database/schema-processing.md) for the full table definition.
+> The `dashboard_filter_values` table remains shared infrastructure and retained
+> history for the worker's filter-vocabulary rebuild. The standalone
+> `filter-values` route was retired; managed option pages are served by the
+> package-query operation. See [Processing Schema](../09-database/schema-processing.md)
+> for the full table definition.
 
 ### Dashboard-Filter Binding
 
@@ -133,7 +138,10 @@ A web application for:
 | dashboard_id | UUID   | References dashboards.id        |
 | filter_id    | UUID   | References filters.id           |
 
-> See [Database Schema](../09-database/) for full table definitions and indexes.
+> Filter binding rows are retained infrastructure; the generic dashboard filter
+> binding routes were retired and managed filters are declared by the trusted
+> template package. See [Database Schema](../09-database/) for full table
+> definitions and indexes.
 
 ---
 
@@ -141,15 +149,14 @@ A web application for:
 
 ### Admin
 
-* Full CRUD on dashboards
-* Defines data schema, processing logic, and graph configurations
+* Creates dashboards from trusted template packages; edits metadata and deletes
 * Manages users
 * Grants access permissions
 
 ### Editor
 
-* Uploads CSV files
-* Triggers data recalculation
+* Uploads CSV files through managed ingestion batches
+* Reads managed dashboards through package-query
 
 ### Viewer
 
@@ -167,15 +174,16 @@ The FastAPI backend exposes the following endpoint groups:
 | ------------------- | ---------------------------------------------- | ------------- |
 | Auth                | Login, register-request, change-password, refresh (cookie-based), logout, me | Public/Any    |
 | Users               | CRUD operations                                | Admin         |
-| Dashboards          | CRUD operations, access management, filter binding | Admin+        |
-| Layouts             | CRUD operations                                | Admin         |
-| Graphs              | CRUD operations (global + dashboard-scoped)    | Admin         |
-| Filters             | CRUD operations                                | Admin         |
-| Processing Configs  | Read/Write processing settings                 | Editor+       |
-| Upload & Processing | File upload, processing triggers, status, result | Editor+       |
-| Aggregated Data     | Retrieve chart data as JSON                    | Viewer+       |
-| Admin               | User management, registration requests, logs, temp password retrieval | Admin         |
+| Dashboards          | List/detail, metadata-only update, delete, access management, package catalog/preview/apply | Admin+ |
+| Managed Query       | `POST /dashboards/{dashboard_id}/package-query` chart/option read | Any authenticated with access |
+| Managed Ingestion   | Ingestion-batch create/upload/finalize/load/cancel, capabilities and data clear | Dashboard write access |
+| Admin               | User management, registration requests, temp password retrieval | Admin |
 | Health              | Health checks                                  | Public        |
+
+The Generic layout, graph, filter, processing-config, upload-status, aggregate-read
+and admin-log routes were retired and answer `404`; `POST /api/v1/dashboards/`
+answers `405` on the surviving collection path. `/api/v1/filters` is a
+route-less placeholder module.
 
 > See [API Capability Inventory](../99-reference/api-capability-inventory.md) for the complete endpoint listing with its authorization gates.
 
@@ -188,7 +196,7 @@ The system fully supports both Cyrillic and Latin character sets across all laye
 - **Database:** PostgreSQL with UTF-8 encoding stores all text data without character set restrictions
 - **Backend:** Polars and SQLAlchemy handle Unicode strings natively; all string fields accept Cyrillic and Latin characters
 - **Frontend:** React renders Cyrillic and Latin text correctly in all UI components (graphs, tables, filters)
-- **Date format:** The standard date format for user-facing displays is `dd/mm/yyyy`. The processing config supports flexible date parsing (`date_format` setting) for various input formats.
+- **Date format:** The standard date format for user-facing displays is `dd/mm/yyyy`. The package processing configuration supports flexible date parsing (`date_format` setting) for various input formats.
 
 This enables Russian and English language content to be displayed side-by-side in dashboard data, chart labels, and filter values.
 
@@ -196,7 +204,7 @@ This enables Russian and English language content to be displayed side-by-side i
 
 ## Related Docs
 
-* [Data Flow](data-flow.md) — End-to-end upload-to-display pipeline
+* [Data Flow](data-flow.md) — End-to-end managed ingestion-to-display pipeline
 * [Authentication API](../01-auth/auth-api.md) — JWT auth and role definitions
 * [Backend Architecture](../06-backend/architecture.md) — Clean Architecture and layer design
 * [Security Overview](../08-security/security-overview.md) — Security constraints and measures

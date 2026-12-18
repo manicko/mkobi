@@ -93,11 +93,10 @@ is not locked out by one user):
 | Login | `POST /api/v1/auth/login`, `/auth/login/form` | 5 | 300s |
 | Refresh | `POST /api/v1/auth/refresh` | 10 | 300s |
 | Register request | `POST /api/v1/auth/register-request` | 3 | 3600s |
-| Upload | `POST /api/v1/upload/{dashboard_id}` | 100 (per uploader) | 3600s |
 | Client errors | `POST /api/v1/client-errors` | 100 (per peer) | 3600s |
 
-The managed ingestion-batch member `PUT` is **not** this upload row: its
-per-actor allowance and sliding window are owned by
+The legacy upload rate limit and its route were retired. The managed
+ingestion-batch member `PUT` allowance and sliding window are owned by
 [Import capacity → Limits and Recovery](../11-guides/docker-capacity.md#limits-and-recovery).
 
 **Backoff expectation.** A `429` carries the RFC 9457 `code`
@@ -204,22 +203,22 @@ unknown or already used → 404 `NOT_FOUND`.
 
 ---
 
-## Recipe 4 — Dashboard CRUD, access grants, managed/legacy discrimination
+## Recipe 4 — Dashboard metadata CRUD, access grants, managed discrimination
 
-**Purpose.** Create and edit a dashboard, grant a viewer access, and tell a
-managed (packaged) dashboard from a legacy one.
+**Purpose.** Create a dashboard from a trusted template package (Recipe 5),
+update its metadata, grant a viewer access, and confirm it is managed.
 
 **Preconditions.** An admin JWT; for the viewer probe, a second (viewer) JWT and
-a grant.
+a grant; a template-bound dashboard created through package apply.
 
 **Calls.**
 
 | # | Method and raw path | Body | Success | Response model |
 |---|---|---|---|---|
-| 1 | `POST /api/v1/dashboards/` | `{"name","description?","config?","layout_id?"}` | 201 | `DashboardRead` |
+| 1 | `POST /api/v1/dashboards/packages/{package_key}/apply` | `{"name","description?"}` | 200 | `DashboardPackageApplyResult` |
 | 2 | `GET /api/v1/dashboards/my` | `?skip&limit` | 200 | `list[DashboardSummary]` |
 | 3 | `GET /api/v1/dashboards/{dashboard_id}` | — | 200 | `DashboardRead` |
-| 4 | `PUT /api/v1/dashboards/{dashboard_id}` | `{"name"|... }` | 200 | `DashboardRead` |
+| 4 | `PUT /api/v1/dashboards/{dashboard_id}` | `{"name"|"description"}` (metadata only) | 200 | `DashboardRead` |
 | 5 | `POST /api/v1/dashboards/{dashboard_id}/access` | `{"user_id","dashboard_id","permission":"view"}` | 200 | `AccessGrantResponse` |
 | 6 | `GET /api/v1/dashboards/{dashboard_id}/access` | — | 200 | `list[dict]` |
 | 7 | `DELETE /api/v1/dashboards/{dashboard_id}/access/{user_id}` | — | 200 | `SuccessResponse` |
@@ -227,25 +226,29 @@ a grant.
 
 Notes:
 
-- `POST /dashboards/` and `GET /dashboards/` are admin-gated; the current admin
-  becomes the dashboard owner. `name` must be 3–100 chars of letters, numbers,
-  spaces, and hyphens.
+- **Generic creation is retired.** `POST /api/v1/dashboards/` answers `405` on
+  the surviving collection path; creation is template-only through package apply.
+  `name` must be 3–100 chars of letters, numbers, spaces, and hyphens where the
+  template apply boundary enforces it.
+- `PUT /dashboards/{id}` is metadata-only: any `config`, `layout_id`,
+  `template_release_id` or other undeclared key is refused `422` naming the field.
 - The grant body's `dashboard_id` must match the path `{dashboard_id}` or the
   call answers 422 `VALIDATION_ERROR`.
-- **Managed vs legacy:** a managed dashboard's `config.package_binding` is
-  populated (Recipe 5); a legacy dashboard has no binding. Discriminate on that
-  field, not on a separate endpoint.
+- **Managed discrimination:** every product dashboard carries an activated
+  `config.package_binding` (Recipe 5). A stored row with no binding is not a
+  legacy product view: `DashboardView` fails closed with
+  `DASHBOARD_UNBOUND_MESSAGE` and issues no data read.
 
 **Negative cases.** `PUT /dashboards/{id}` as a viewer without an edit grant →
 403 `PERMISSION_DENIED`; `GET`/`PUT` an unknown `dashboard_id` → 404 (the read
-path also hides a foreign dashboard as 404, the 403/404 dual-signal).
+path also hides a foreign dashboard as 404, the 403/404 dual-signal); a
+metadata payload carrying `config`/`layout_id`/`template_release_id` → 422.
 
 **Twin tests.** `tests/test_dashboards_api.py`,
 `tests/test_dashboards_access_api.py`; `tests/test_accessible_dashboard_filter.py`
 for `/dashboards/my`.
 
 ---
-
 ## Recipe 5 — Package provisioning (preview / apply) and managed-write guards
 
 **Purpose.** Provision or refresh the trusted Theiss packaged dashboard
@@ -253,12 +256,13 @@ definition, and confirm managed-field mutation is blocked.
 
 **Preconditions.** An authenticated JWT for the routes below.
 
-> **MG-1 corrected.** Package *provisioning* now has a first-class UI: the
-> **Admin → Dashboard Management → Create Dashboard → From package** mode
-> selects a catalog package and creates one new instance (one apply `POST`). The
-> API surface below remains the programmatic path with the same business logic
+> **MG-1 corrected.** Package provisioning has a first-class UI: the
+> **Admin → Dashboard Management → Create Dashboard** dialog requires a selected
+> trusted template from a bounded package catalog and creates one new instance
+> through one apply `POST`. There is no Blank mode or generic layout selector.
+> The API surface below remains the programmatic path with the same business logic
 > (Agent-First parity) and is what an agent should drive for headless checks.
-> The global graphs/filters CRUD routes (Recipe 6) stay API-only.
+> The generic graph/layout/filter routes are retired (Recipe 6).
 
 **Calls.**
 
@@ -306,8 +310,11 @@ Notes:
   `changed: false`.
 - `acknowledge_data_invalidation` must be `true` when a retained-semantics change
   would invalidate published data; otherwise the apply is refused.
-- **Managed-write guards:** direct `PUT /dashboards/{id}` of a package-owned
-  field on a managed dashboard is blocked by `ManagedDashboardGuard`.
+- **Managed-write guards:** `PUT /dashboards/{id}` accepts only `name` and
+  `description`; `config`, `layout_id` and `template_release_id` are refused with
+  a field-level `422`. The generic graph/layout/filter/processing-config edit
+  routes are retired and `ManagedDashboardGuard` refuses route-less generic
+  mutations on managed rows.
 
 **UI twin.** `frontend/src/features/admin/__tests__/DashboardManagement.test.tsx`
 drives the real form, model and picker with the transport controlled. It is a
@@ -320,90 +327,83 @@ rendered integration test, **not** the live `G-ADMIN-CREATE` acceptance.
 
 ---
 
-## Recipe 6 — Processing config, graphs, layouts, filter binding, filter values
+## Recipe 6 — Retired Generic configuration surfaces (negative verification)
 
-**Purpose.** Configure processing, create graphs and layouts, bind/unbind
-dashboard filters, and enumerate a filter's distinct values with paging.
+**Purpose.** Confirm the retired Generic configuration endpoints return the
+retirement status with zero mutation, and that no caller can configure graphs,
+layouts, filters, filter values or processing configs over HTTP.
 
-**Preconditions.** An admin/dashboard editor JWT (gates noted per call).
+**Preconditions.** An authenticated JWT (admin/editor as applicable).
 
-**Calls.**
+**Probes.**
 
-| # | Method and raw path | Body | Gate | Success | Response model |
-|---|---|---|---|---|---|
-| 1 | `GET /api/v1/processing-configs/{dashboard_id}` | — | dashboard:view | 200 | `ProcessingConfigRead` |
-| 2 | `PUT /api/v1/processing-configs/{dashboard_id}` | config body | dashboard:edit | 200 | `ProcessingConfigRead` |
-| 3 | `DELETE /api/v1/processing-configs/{dashboard_id}` | — | dashboard:edit | 204 | — |
-| 4 | `POST /api/v1/graphs/` | graph body | authenticated | 201 | `GraphRead` |
-| 5 | `GET /api/v1/graphs/` | — | authenticated | 200 | `list[GraphRead]` |
-| 6 | `POST /api/v1/dashboards/{dashboard_id}/graphs` | graph body | dashboard:admin | 201 | `GraphRead` |
-| 7 | `GET /api/v1/dashboards/{dashboard_id}/graphs` | — | dashboard:view | 200 | `list[GraphRead]` |
-| 8 | `POST /api/v1/layouts` | `{"name","definition"}` | authenticated | 201 | `LayoutRead` |
-| 9 | `GET /api/v1/layouts` | — | authenticated | 200 | `list[LayoutRead]` |
-| 10 | `POST /api/v1/dashboards/{dashboard_id}/filters` | filter binding body | dashboard:admin | 200 | `DashboardFilterBindResponse` |
-| 11 | `GET /api/v1/dashboards/{dashboard_id}/filters` | — | dashboard:view | 200 | `list[dict]` |
-| 12 | `GET /api/v1/dashboards/{dashboard_id}/filter-values` | `?filter_name&skip&limit` | dashboard:view | 200 | `FilterValuesResponse` |
-
-Notes:
-
-- **Global graphs CRUD (`/graphs/...`) is API-only by design (MG-1).**
-- `GET /processing-configs/{id}` answers 404 `PROCESSING_CONFIG_NOT_FOUND` until
-  a config is `PUT` — that is the empty state, not an error to retry.
-- `filter-values` pages with `skip`/`limit` (≤1000) and returns
-  `FilterValuesResponse{filter_name, values, total_values}`.
-
-**Twin tests.** `tests/test_processing_config_boundary.py`, `tests/test_graphs.py`,
-`tests/test_layouts.py`, `tests/test_dashboards_filters_api.py`,
-`tests/test_filter_values_consistency.py`.
-
----
-
-## Recipe 7 — Legacy upload → status → result → aggregated read
-
-**Purpose.** Upload one CSV to a legacy dashboard, poll the processing task, and
-read the served aggregates, including filter application and truncation flags.
-
-**Preconditions.** An editor/admin JWT with access to the target dashboard
-(`POST /upload/{id}` requires editor or higher). For a self-contained run, stage
-the file under a per-user residence rooted at a test-owned staging directory, as
-`tests/test_e2e_upload.py` does: redirect `get_config().upload.temp_dir` and let
-the real resolver create `<root>/users/<uuid>` for the caller.
-
-**Calls.**
-
-| # | Method and raw path | Body | Success | Response model |
-|---|---|---|---|---|
-| 1 | `POST /api/v1/upload/{dashboard_id}?mode=overwrite` | multipart `file=<csv>` | 201 | `UploadResponse` |
-| 2 | `GET /api/v1/upload/status/{task_id}` | — | 200 | `ProcessingStatusResponse` |
-| 3 | `GET /api/v1/upload/result/{task_id}` | — | 200 | `ProcessingResult` |
-| 4 | `GET /api/v1/data/aggregated?dashboard_id={id}` | — | 200 | `AggregatedDataResponse` |
-| 5 | same, with filters | `&filters={"category": ["A","B"]}` | 200 | `AggregatedDataResponse` |
+| # | Method and raw path | Expected | Side effects |
+|---|---|---|---|
+| 1 | `GET /api/v1/processing-configs/{dashboard_id}` | 404 | none |
+| 2 | `PUT /api/v1/processing-configs/{dashboard_id}` | 404 | none |
+| 3 | `DELETE /api/v1/processing-configs/{dashboard_id}` | 404 | none |
+| 4 | `POST /api/v1/graphs/`, `PUT`/`DELETE /api/v1/graphs/{id}` | 404 | none |
+| 5 | `GET /api/v1/graphs/`, `/api/v1/graphs/{id}` | 404 | none |
+| 6 | `GET`/`POST /api/v1/dashboards/{dashboard_id}/graphs` | 404 | none |
+| 7 | `POST`/`GET/PUT`/`DELETE /api/v1/layouts`, `/api/v1/layouts/{id}` | 404 | none |
+| 8 | `POST`/`GET /api/v1/dashboards/{dashboard_id}/filters` | 404 | none |
+| 9 | `DELETE /api/v1/dashboards/{dashboard_id}/filters/{filter_id}` | 404 | none |
+| 10 | `GET /api/v1/dashboards/{dashboard_id}/filter-values` | 404 | none |
+| 11 | `GET /api/v1/filters` (placeholder module) | 404 | none |
+| 12 | `GET /api/v1/data/aggregated?dashboard_id={id}` | 404 | none |
 
 Notes:
 
-- **`mode` is lowercase `overwrite` or `append`** (`UploadMode` values), matching
-  the `?mode=` query parameter. A capitalized value is refused.
-- **OVERWRITE** fully recomputes the dashboard's aggregates. **APPEND** keeps the
-  existing aggregate set instead of recomputing from the file. This legacy upload
-  path replaces by key (the finished metric value is overwritten); the **managed
-  package batch** in Recipe 8 is the path that **adds** (merges the additive
-  primitives), and a segment-graph key match there warns before publication.
-- A scalar filter value is one `->>` equality; a `list` is a membership union; an
-  empty list imposes no constraint. `metrics`/`dimensions` on each graph entry
-  are the *post-alias* keys actually present; `returned_rows`/`total_rows`/
-  `rows_truncated` report truncation.
+- The shared graph/layout/filter and processing-config services and tables remain
+  route-less guarded internals for package apply, workers and shared query
+  infrastructure; `/api/v1/filters` registers no route.
+- Processing configuration, filters and layout are owned by the trusted template
+  package and provisioned through package apply (Recipe 5). `ManagedDashboardGuard`
+  refuses generic mutations on managed rows.
+- A removed path runs no mutation: compare the dashboard's stored config/rows
+  before and after the probes.
 
-**Negative cases.** Non-CSV/gz MIME → 415 `INVALID_FILE_TYPE`; oversize →
-413 `FILE_TOO_LARGE`; more than 100 uploads/hour per uploader → 429
-`RATE_LIMIT_EXCEEDED`; unevaluable filter value (e.g. a stored `range`) → 422
-`VALIDATION_ERROR`; unknown `task_id` → 404 `NOT_FOUND`.
-
-**Twin tests.** `tests/test_upload_api.py`, `tests/test_e2e_upload.py`,
-`tests/test_data_endpoint.py` (plus `tests/test_mime_validation.py`,
-`tests/test_aggregate_row_caps.py`, `tests/test_filter_payload_bounds.py`).
+**Twin tests.** `tests/test_dashboards_api.py`,
+`tests/test_package_managed_guards.py`, `tests/test_router_declarations.py`,
+`tests/test_processing_config_boundary.py`.
 
 ---
 
+## Recipe 7 — Retired legacy upload and aggregate-read surfaces (negative verification)
+
+**Purpose.** Confirm the legacy upload/status/result and aggregate-read routes are
+gone with no durable effect; the live write/read path is Recipe 8 (managed batch
+ingestion) and Recipe 9 (managed query).
+
+**Preconditions.** An editor/admin JWT; a managed dashboard (Recipe 5).
+
+**Probes.**
+
+| # | Method and raw path | Expected | Side effects |
+|---|---|---|---|
+| 1 | `POST /api/v1/upload/{dashboard_id}?mode=overwrite` | 404 | none |
+| 2 | `GET /api/v1/upload/status/{task_id}` | 404 | none |
+| 3 | `GET /api/v1/upload/result/{task_id}` | 404 | none |
+| 4 | `GET /api/v1/data/aggregated?dashboard_id={id}` | 404 | none |
+| 5 | `POST /api/v1/upload/{dashboard_id}/process` | 404 | none |
+
+Notes:
+
+- There is no legacy upload modal/client (`UploadModal`/`uploadApi` deleted) and
+  no legacy aggregate read. The managed batch routes in Recipe 8 are the only
+  data-write HTTP surface; the managed package-query in Recipe 9 is the only data
+  read.
+- A removed path creates no batch/processing log and writes no aggregate row.
+
+**Negative cases.** Non-CSV/gz MIME on a managed member upload → 415
+`INVALID_FILE_TYPE`; oversize → 413 `FILE_TOO_LARGE`; stale Load tuple → 400
+`INVALID_TRANSITION`; missing member/batch → 404.
+
+**Twin tests.** `tests/dashboard_packages/test_batch_api.py`,
+`tests/dashboard_packages/test_package_managed_guards.py`,
+`tests/test_mime_validation.py`, `tests/test_router_declarations.py`.
+
+---
 ## Recipe 8 — Managed batch ingestion (create → members → finalize → Load/Cancel → clear)
 
 **Purpose.** Drive the managed multi-file ingestion lifecycle end-to-end,
@@ -586,12 +586,13 @@ viewer cannot edit.
 |---|---|
 | Viewer `PUT /api/v1/dashboards/{id}` (no edit grant) | 403 `PERMISSION_DENIED` |
 | Viewer `POST /api/v1/dashboards/{id}/access` | 403 `PERMISSION_DENIED` |
-| Viewer `POST /api/v1/dashboards/{id}/graphs` | 403 `PERMISSION_DENIED` |
+| Viewer `POST /api/v1/dashboards/{id}/ingestion-batches` (no edit grant) | 403 `PERMISSION_DENIED` |
 | Non-admin `GET /api/v1/admin/users` | 403 `PERMISSION_DENIED` |
 | Non-admin `POST /api/v1/users/` | 403 `PERMISSION_DENIED` |
 | `GET /api/v1/dashboards/{unknown_id}` | 404 `DASHBOARD_NOT_FOUND` |
-| Cross-dashboard `graph_id` on `/data/aggregated` | 404 `GRAPH_NOT_FOUND` |
+| Viewer `GET /api/v1/dashboards/{foreign_id}` | 404 `DASHBOARD_NOT_FOUND` |
 | Hammer login beyond 5 attempts | 429 `RATE_LIMIT_EXCEEDED` |
+| Retired `POST /api/v1/dashboards/{id}/graphs` | 404 (retired path) |
 
 **Dual signal.** A resource the caller may not read is reported as 404, never
 403, so existence is not probeable; a resource the caller may read but not
@@ -603,20 +604,18 @@ mutation (see the inventory's service-gate rows).
 
 ---
 
-## Recipe 11 — State inspection: upload status, batch status, logs, health
+## Recipe 11 — State inspection: batch status, health
 
-**Purpose.** Inspect long-running state and operational health.
+**Purpose.** Inspect long-running managed state and operational health.
 
 **Calls.**
 
 | # | Method and raw path | Gate | Success | Response model |
 |---|---|---|---|---|
-| 1 | `GET /api/v1/upload/status/{task_id}` | authenticated (editor) | 200 | `ProcessingStatusResponse` |
-| 2 | `GET /api/v1/dashboards/{id}/ingestion-batches/{batch_id}` | service:ingestion-batch(view) | 200 | `BatchStatus` |
-| 3 | `GET /api/v1/admin/logs/` | admin | 200 | `list[ProcessingLogRead]` |
-| 4 | `GET /api/v1/admin/logs/{log_id}` | admin | 200 | `ProcessingLogRead` |
-| 5 | `GET /health` | anonymous | 200 | — |
-| 6 | `GET /health/detailed` | admin | 200 | `dict[str, Any]` |
+| 1 | `GET /api/v1/dashboards/{id}/ingestion-batches/{batch_id}` | service:ingestion-batch(view) | 200 | `BatchStatus` |
+| 2 | `GET /api/v1/dashboards/{id}/ingestion-batches/capabilities` | dashboard:edit | 200 | `BatchCapabilities` |
+| 3 | `GET /health` | anonymous | 200 | — |
+| 4 | `GET /health/detailed` | admin | 200 | `dict[str, Any]` |
 
 Notes:
 
@@ -625,10 +624,12 @@ Notes:
 - `/health` is database-only and anonymous (the probe nginx and Docker gate on).
   `/health/detailed` is admin-only and reports DB, static files, Redis, and the
   stale-processing reconciler (liveness, lease state, counters).
-- `/admin/logs/` filters by `dashboard_id`, `status_filter`, `date_from`/
-  `date_to`, and pages with `skip`/`limit` (≤1000).
+- The legacy upload status route (`GET /api/v1/upload/status/{task_id}`) and the
+  admin processing-log routes (`GET /api/v1/admin/logs/`,
+  `GET /api/v1/admin/logs/{log_id}`) were retired and answer `404`.
+  `processing_logs` remains retained history for diagnostics.
 - **Batch status is the one read that opts into the session refresh.** The status
-  `GET` (call 2) is idempotent, so an expired access token may be refreshed and
+  `GET` (call 1) is idempotent, so an expired access token may be refreshed and
   the same read replayed once; the six ingestion-batch writes treat a `401` as
   terminal and are never replayed. An expired token is omitted from the request
   without revoking the mounted view, and a failed refresh, a logout or an actor
@@ -640,11 +641,12 @@ Notes:
   or ignored the same way. See
   [Upload UI → Observation window](../07-frontend/upload-ui.md#observation-window).
 
-**Negative cases.** `/health/detailed` anonymously → 401; `/admin/logs/` as
-non-admin → 403 `PERMISSION_DENIED`; unknown `task_id`/`log_id` → 404.
+**Negative cases.** `/health/detailed` anonymously → 401; unknown `batch_id` →
+404; retired `upload/status` or `admin/logs` path → 404.
 
-**Twin tests.** `tests/test_processing_logs.py`, `tests/test_health.py`
-(plus `tests/test_data_worker.py` for upload status).
+**Twin tests.** `tests/test_health.py`,
+`tests/dashboard_packages/test_batch_api.py` (plus retained
+`tests/test_processing_logs.py` for the log table).
 
 ---
 
@@ -665,8 +667,9 @@ Notes:
   are required strings. Value lengths are truncation ceilings, not rejection
   rules. A declared `Content-Length` above the ceiling is refused 413
   `FILE_TOO_LARGE`.
-- Every operation an agent performs produces processing-log lines identical in
-  shape to a user's, so `/admin/logs/` is the agent audit trail.
+- Operations produce processing-log rows identical in shape to a user's; those
+  rows remain retained history for audit/diagnostics, while the admin log read
+  HTTP routes were retired.
 
 **Twin tests.** `tests/test_client_errors.py`.
 
@@ -830,7 +833,9 @@ one.
 over a populated set of three dashboards, hand its URLs to a browser reader, and let
 that reader record the handoff as consumed. This is the only recipe that produces a
 *target* rather than a call; the routes it hands over are the ordinary API and SPA
-surfaces already inventoried, and no new backend operation is added.
+surfaces already inventoried, and no new backend operation is added. The `unmanaged`
+route is a binding-less dashboard used by the harness to exercise the fail-closed
+`DASHBOARD_UNBOUND_MESSAGE` state; there is no legacy unmanaged view.
 
 **Preconditions.** A Docker-capable **host** shell with `npm` and `uv` (the `test-app`
 image has no Docker CLI, so this cannot be driven from the test runner), a free loopback
@@ -1121,6 +1126,13 @@ Docker host and is operator-run.
 ---
 
 ## Smoke validation record
+
+> **Historical note.** This dated record was captured before the Generic dashboard
+> retirement. Its upload, aggregate-read, filter-values, processing-config and
+> admin-log rows refer to paths that now answer `404`; current live calls are the
+> recipes above (managed ingestion Recipe 8, managed query Recipe 9, package
+> apply Recipe 5, batch status/health Recipe 11).
+
 Each recipe family above was **live-validated once on 2026-10-30** against the
 test stack (`.\Makefile.ps1 test-up`), inside the `test-app` container, by a
 scratch driver that created its own disposable database

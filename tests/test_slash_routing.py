@@ -22,12 +22,10 @@ from httpx import AsyncClient
 
 from mkobi.app import API_PREFIX
 
-# The four collection paths whose declared shape is the trailing-slash form.
+# The collection paths whose declared shape is the trailing-slash form.
 COLLECTION_PATHS = [
     "/users",
     "/dashboards",
-    "/graphs",
-    "/admin/logs",
 ]
 
 
@@ -58,20 +56,6 @@ class TestNoSlashIsNotAnAnonymousRedirect:
         self, async_client: AsyncClient
     ) -> None:
         response = await async_client.get("/dashboards", follow_redirects=False)
-        assert response.status_code == status.HTTP_404_NOT_FOUND
-        assert response.status_code != status.HTTP_307_TEMPORARY_REDIRECT
-
-    async def test_graphs_collection_no_slash_is_not_a_307(
-        self, async_client: AsyncClient
-    ) -> None:
-        response = await async_client.get("/graphs", follow_redirects=False)
-        assert response.status_code == status.HTTP_404_NOT_FOUND
-        assert response.status_code != status.HTTP_307_TEMPORARY_REDIRECT
-
-    async def test_admin_logs_collection_no_slash_is_not_a_307(
-        self, async_client: AsyncClient
-    ) -> None:
-        response = await async_client.get("/admin/logs", follow_redirects=False)
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert response.status_code != status.HTTP_307_TEMPORARY_REDIRECT
 
@@ -123,26 +107,27 @@ class TestServedAndDeclaredPathsAgree:
     no-slash variants are not declared.
     """
 
-    def test_four_collection_paths_are_declared_with_the_slash(self) -> None:
+    def test_collection_paths_are_declared_with_the_slash(self) -> None:
         schema = _app().openapi()
         declared = set(schema["paths"])
 
         expected = {
             f"{API_PREFIX}/users/",
             f"{API_PREFIX}/dashboards/",
-            f"{API_PREFIX}/graphs/",
-            f"{API_PREFIX}/admin/logs/",
         }
         assert expected <= declared, (
             f"missing declared slash paths: {expected - declared}"
         )
 
-        # The no-slash variants of exactly these four paths are not declared.
+        # The no-slash variants of the surviving collection paths are not declared.
         for path in COLLECTION_PATHS:
             assert f"{API_PREFIX}{path}" not in declared, (
                 f"the no-slash variant {API_PREFIX}{path} is declared, which would "
                 "make the served shape the undeclared one"
             )
+        # The retired collection paths are gone, with and without the slash.
+        for retired in ("/graphs/", "/admin/logs/"):
+            assert f"{API_PREFIX}{retired}" not in declared
 
     def test_collection_paths_are_the_only_trailing_slash_paths(self) -> None:
         """Within the API surface, exactly these four paths end in a slash.
@@ -163,8 +148,6 @@ class TestServedAndDeclaredPathsAgree:
         expected = {
             f"{API_PREFIX}/users/",
             f"{API_PREFIX}/dashboards/",
-            f"{API_PREFIX}/graphs/",
-            f"{API_PREFIX}/admin/logs/",
         }
         assert trailing == expected
 
@@ -196,18 +179,13 @@ class TestApplicationLevelRedirectGoverns:
             admin,
             auth,
             client_errors,
+            dashboard_package_catalog,
+            dashboard_packages,
+            dashboard_queries,
             dashboards,
             dashboards_access,
             dashboards_crud,
-            dashboards_filters,
-            dashboards_graphs,
-            data,
-            filter_values,
-            graphs,
-            layouts,
-            processing_configs,
-            processing_logs,
-            upload,
+            ingestion_batches,
             users,
         )
 
@@ -215,18 +193,13 @@ class TestApplicationLevelRedirectGoverns:
             admin,
             auth,
             client_errors,
+            dashboard_package_catalog,
+            dashboard_packages,
+            dashboard_queries,
             dashboards,
             dashboards_access,
             dashboards_crud,
-            dashboards_filters,
-            dashboards_graphs,
-            data,
-            filter_values,
-            graphs,
-            layouts,
-            processing_configs,
-            processing_logs,
-            upload,
+            ingestion_batches,
             users,
         )
 

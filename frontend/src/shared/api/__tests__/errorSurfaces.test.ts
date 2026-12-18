@@ -77,7 +77,7 @@ describe('response interceptor — one error surface per context', () => {
     })
 
     await expect(
-      axiosInstance.get('/data/aggregated', { skipErrorToast: true }),
+      axiosInstance.get('/dashboards/test-dashboard', { skipErrorToast: true }),
     ).rejects.toThrow()
     expect(toastError).not.toHaveBeenCalled()
   })
@@ -211,7 +211,7 @@ describe('response interceptor — one error surface per context', () => {
     })
 
     await expect(
-      axiosInstance.post('/dashboards/d/graphs', {}, { errorScope: 'dashboards' }),
+      axiosInstance.post('/dashboards/d/package-query', {}, { errorScope: 'dashboards' }),
     ).rejects.toThrow()
 
     const sentence = sharedErrorMessages[ErrorCode.DASHBOARD_CHART_LIMIT_EXCEEDED]

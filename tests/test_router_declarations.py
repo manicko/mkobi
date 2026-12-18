@@ -35,7 +35,7 @@ from mkobi.app import API_PREFIX
 # are declared with the trailing slash, so the no-slash variant exercises the
 # slash handling that runs ahead of route resolution.
 DASHBOARDS_SLASH_PATH = f"{API_PREFIX}/dashboards/"
-NON_DASHBOARDS_SLASH_PATH = f"{API_PREFIX}/graphs/"
+NON_DASHBOARDS_SLASH_PATH = f"{API_PREFIX}/users/"
 
 
 def _app() -> FastAPI:

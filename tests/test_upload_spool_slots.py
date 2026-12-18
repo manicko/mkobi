@@ -32,24 +32,20 @@ from starlette.datastructures import FormData
 from starlette.formparsers import MultiPartParser
 
 from mkobi.api.deps import (
-    get_data_service,
     get_db_dependency,
     get_ingestion_batch_service,
-    require_editor_role,
 )
 from mkobi.api.multipart_spool_slots import (
     STATE_ATTRIBUTE,
     MultipartSpoolSlotLimiter,
     MultipartSpoolSlotRoute,
 )
-from mkobi.api.routes import ingestion_batches, upload
+from mkobi.api.routes import ingestion_batches
 from mkobi.config import get_config
-from mkobi.models.data import UploadResponse
 from mkobi.models.enums import (
     ErrorCode,
     IngestionBatchStatus,
     IngestionCleanupStatus,
-    ProcessingStatus,
     UserRole,
 )
 from mkobi.models.ingestion_batch import BatchStatus
@@ -132,31 +128,6 @@ def _staged_files(root: Path) -> set[Path]:
     }
 
 
-class _UploadService:
-    """Stand-in for ``DataService`` on the legacy admission path."""
-
-    async def process_upload(
-        self,
-        *,
-        file_path: str,
-        dashboard_id: UUID,
-        user_id: UUID,
-        filename: str,
-        content_type: str | None,
-        mode: Any,
-        db: Any,
-    ) -> UploadResponse:
-        assert Path(file_path).is_file(), "the body must be staged before the handler"
-        return UploadResponse(
-            task_id=uuid4(),
-            filename=filename,
-            dashboard_id=dashboard_id,
-            status=ProcessingStatus.UPLOADED,
-            message="admitted",
-            uploaded_at=datetime.now(UTC),
-        )
-
-
 class _MemberService:
     """Stand-in for ``IngestionBatchService`` on the managed admission path."""
 
@@ -185,16 +156,6 @@ class _MemberService:
         )
 
 
-class _AllowAllRateLimiter:
-    """Replace the Redis-backed upload rate limiter with an admitting one."""
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        pass
-
-    async def check_rate_limit(self, *args: Any, **kwargs: Any) -> tuple[bool, None]:
-        return True, None
-
-
 class Admission:
     """One multipart admission the slot bound must cover.
 
@@ -216,15 +177,6 @@ class Admission:
         return await self._send(client, dashboard_id, batch_id, member_id)
 
 
-async def _legacy_admission(
-    client: AsyncClient, dashboard_id: UUID, batch_id: UUID, member_id: UUID
-) -> Response:
-    return await client.post(
-        f"/api/v1/upload/{dashboard_id}",
-        files={"file": ("upload.csv", PAYLOAD, "text/csv")},
-    )
-
-
 async def _managed_admission(
     client: AsyncClient, dashboard_id: UUID, batch_id: UUID, member_id: UUID
 ) -> Response:
@@ -237,7 +189,6 @@ async def _managed_admission(
 
 
 ADMISSIONS = [
-    pytest.param(Admission(_legacy_admission, 201), id="legacy-upload"),
     pytest.param(Admission(_managed_admission, 200), id="managed-member"),
 ]
 
@@ -285,10 +236,7 @@ def staging_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             "upload": real_settings.upload.model_copy(update={"temp_dir": str(root)})
         }
     )
-    for target in (
-        "mkobi.config.get_config",
-        "mkobi.api.routes.upload.get_config",
-    ):
+    for target in ("mkobi.config.get_config",):
         monkeypatch.setattr(target, lambda: settings)
     return root
 
@@ -318,7 +266,6 @@ def application(
     """
     application = FastAPI()
     add_exception_handlers(application)
-    application.include_router(upload.router, prefix="/api/v1")
     application.include_router(ingestion_batches.router, prefix="/api/v1")
     setattr(application.state, STATE_ATTRIBUTE, limiter)
 
@@ -326,13 +273,10 @@ def application(
         yield object()
 
     application.dependency_overrides[get_db_dependency] = _database
-    application.dependency_overrides[require_editor_role] = lambda: editor
-    application.dependency_overrides[get_data_service] = _UploadService
-    application.dependency_overrides[get_ingestion_batch_service] = _MemberService
-
-    monkeypatch.setattr(
-        "mkobi.api.routes.upload.AsyncRateLimiter", _AllowAllRateLimiter
+    application.dependency_overrides[get_ingestion_batch_service] = lambda: (
+        _MemberService()
     )
+
     yield application
 
 
@@ -426,17 +370,20 @@ async def test_a_validation_refusal_returns_its_slot(
 ) -> None:
     """A refusal raised after the body parse still releases the held slot."""
 
-    def _denied() -> UserRead:
-        raise AppException(
-            code=ErrorCode.INSUFFICIENT_PERMISSIONS,
-            detail="Editor access required",
-        )
+    class _DeniedService:
+        async def upload_member(self, *args: Any, **kwargs: Any) -> Any:
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR,
+                detail="Invalid member upload",
+            )
 
-    application.dependency_overrides[require_editor_role] = _denied
+    application.dependency_overrides[get_ingestion_batch_service] = lambda: (
+        _DeniedService()
+    )
     async with _client(application) as client:
-        response = await _legacy_admission(client, uuid4(), uuid4(), uuid4())
+        response = await _managed_admission(client, uuid4(), uuid4(), uuid4())
 
-    assert response.status_code == 403
+    assert response.status_code == 422
     assert limiter.in_use == 0
 
 
@@ -447,26 +394,28 @@ async def test_an_unhandled_failure_inside_the_handler_returns_its_slot(
     """An exception after the parse releases the slot through the same path."""
 
     class _FailingUploadService:
-        async def process_upload(self, **kwargs: Any) -> UploadResponse:
+        async def upload_member(self, *args: Any, **kwargs: Any) -> Any:
             raise RuntimeError("processing exploded")
 
-    application.dependency_overrides[get_data_service] = _FailingUploadService
-    async with _client(application) as client:
-        response = await _legacy_admission(client, uuid4(), uuid4(), uuid4())
+    application.dependency_overrides[get_ingestion_batch_service] = lambda: (
+        _FailingUploadService()
+    )
+    transport = ASGITransport(app=application, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await _managed_admission(client, uuid4(), uuid4(), uuid4())
 
     assert response.status_code == 500
     assert limiter.in_use == 0
 
 
-def test_both_multipart_admissions_carry_the_guarded_route_class() -> None:
-    """The bound is attached where the body is parsed, on both routes only."""
+def test_the_managed_multipart_admission_carries_the_guarded_route_class() -> None:
+    """The bound is attached where the body is parsed, on the managed member route."""
     guarded = {
         (route.path, tuple(sorted(route.methods or ())))
-        for route in [*upload.router.routes, *ingestion_batches.router.routes]
+        for route in ingestion_batches.router.routes
         if isinstance(route, MultipartSpoolSlotRoute)
     }
     assert guarded == {
-        ("/upload/{dashboard_id}", ("POST",)),
         (
             "/dashboards/{dashboard_id}/ingestion-batches/{batch_id}"
             "/members/{member_id}",

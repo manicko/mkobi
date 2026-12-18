@@ -86,9 +86,9 @@ class TestRoutesHoldNoRawSql:
     def test_the_census_covers_every_route_module(self) -> None:
         """Anti-vacuity: fail if the route set ever comes back empty."""
         modules = _route_modules()
-        assert len(modules) >= 11, f"route census went empty: {modules}"
-        assert any(p.name == "data.py" for p in modules)
-        assert any(p.name == "upload.py" for p in modules)
+        assert len(modules) >= 10, f"route census went empty: {modules}"
+        assert any(p.name == "dashboards_crud.py" for p in modules)
+        assert any(p.name == "ingestion_batches.py" for p in modules)
 
 
 class TestRequestBoundaryCommitIsAllowed:

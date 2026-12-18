@@ -39,7 +39,7 @@ function installRecordingAdapter(): void {
   const adapter: AxiosAdapter = (config: InternalAxiosRequestConfig) => {
     recorded.push({ config })
     const response: AxiosResponse = {
-      data: config.url === '/layouts' ? [] : {},
+      data: {},
       status: 200,
       statusText: 'OK',
       headers: {},
@@ -83,8 +83,6 @@ const ADMIN_COMMANDS: readonly RequestCase[] = [
   { operation: 'approveRequest', method: 'post', url: '/admin/registration-requests/req-1/approve', dispatch: () => adminApi.approveRequest('req-1') },
   { operation: 'rejectRequest', method: 'post', url: '/admin/registration-requests/req-1/reject', dispatch: () => adminApi.rejectRequest('req-1') },
   { operation: 'retrieveTempPassword', method: 'post', url: '/admin/temp-passwords', dispatch: () => adminApi.retrieveTempPassword('retrieval-token') },
-  { operation: 'getLayouts', method: 'get', url: '/layouts', dispatch: () => adminApi.getLayouts() },
-  { operation: 'createDashboard', method: 'post', url: '/dashboards/', dispatch: () => adminApi.createDashboard({ name: 'Board' }) },
   { operation: 'updateDashboard', method: 'put', url: '/dashboards/dash-1', dispatch: () => adminApi.updateDashboard('dash-1', { name: 'Board' }) },
   { operation: 'deleteDashboard', method: 'delete', url: '/dashboards/dash-1', dispatch: () => adminApi.deleteDashboard('dash-1') },
   {
@@ -101,11 +99,6 @@ describe('admin commands are caller-owned', () => {
   it.each(ADMIN_COMMANDS)('$operation opts out of the interceptor toast', async ({ operation, method, url, dispatch }) => {
     const config = await dispatchOnce(dispatch)
     expect(config, operation).toMatchObject({ method, url, skipErrorToast: true, errorScope: 'admin' })
-  })
-
-  it('opts the log read out so its inline alert is the only surface', async () => {
-    const config = await dispatchOnce(() => adminApi.getLogs())
-    expect(config).toMatchObject({ method: 'get', url: '/admin/logs/', skipErrorToast: true, errorScope: 'admin' })
   })
 })
 
@@ -132,12 +125,6 @@ describe('dashboard list query is caller-owned', () => {
   it('opts the my-dashboards read out so the list alert is the only surface', async () => {
     const config = await dispatchOnce(() => dashboardApi.getMyDashboards())
     expect(config).toMatchObject({ method: 'get', url: '/dashboards/my', skipErrorToast: true, errorScope: 'dashboards' })
-  })
-
-  it('leaves the filter-values read on the interceptor', async () => {
-    const config = await dispatchOnce(() => dashboardApi.getFilterValues('dash-1', 'region'))
-    expect(config).toMatchObject({ method: 'get', url: '/dashboards/dash-1/filter-values', errorScope: 'dashboards' })
-    expect(config.skipErrorToast).toBeUndefined()
   })
 })
 

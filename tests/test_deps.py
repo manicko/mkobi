@@ -31,12 +31,9 @@ from mkobi.api.deps import (
     get_auth_service,
     get_current_user_dependency,
     get_dashboard_service,
-    get_data_service,
     get_db_dependency,
     get_filter_service,
-    get_graph_service,
     get_identity_session_factory,
-    get_layout_service,
     get_redis_client_dependency,
     get_temp_password_store,
 )
@@ -55,9 +52,7 @@ from mkobi.db.models.filters import Filter
 from mkobi.db.models.layout import Layout
 from mkobi.db.models.user import User
 from mkobi.db.repositories.access_repo import AccessRepository
-from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
-from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.registration_request_repo import (
     RegistrationRequestRepository,
 )
@@ -69,7 +64,6 @@ from mkobi.db.session import (
 )
 from mkobi.models.enums import ErrorCode, UserRole
 from mkobi.models.user import UserRead
-from mkobi.services.graph_service import GraphService
 from mkobi.utils.exceptions import AppException, add_exception_handlers
 from tests.conftest import build_test_access_token
 from tests.dashboard_packages import query_fixtures as fx
@@ -1269,20 +1263,6 @@ class TestDIFactories:
         service = get_dashboard_service()
         assert isinstance(service, DashboardService)
 
-    def test_get_graph_service_returns_graph_service(self) -> None:
-        """Test that get_graph_service returns GraphService instance."""
-        from mkobi.services.graph_service import GraphService
-
-        service = get_graph_service()
-        assert isinstance(service, GraphService)
-
-    def test_get_data_service_returns_data_service(self) -> None:
-        """Test that get_data_service returns DataService instance."""
-        from mkobi.services.data_service import DataService
-
-        service = get_data_service()
-        assert isinstance(service, DataService)
-
     def test_get_filter_service_returns_filter_service(self) -> None:
         """Test that get_filter_service returns FilterService instance."""
         from mkobi.services.filter_service import FilterService
@@ -1290,67 +1270,41 @@ class TestDIFactories:
         service = get_filter_service()
         assert isinstance(service, FilterService)
 
-    def test_get_layout_service_returns_layout_service(self) -> None:
-        """Test that get_layout_service returns LayoutService instance."""
-        from mkobi.services.layout_service import LayoutService
-
-        service = get_layout_service()
-        assert isinstance(service, LayoutService)
-
 
 class TestRepositoryProviderAnnotations:
-    """Runtime resolution of the narrowed repository provider annotations.
+    """Runtime resolution of narrowed provider annotations.
 
     ``mypy`` never evaluates a runtime annotation, but FastAPI resolves every
-    ``Depends`` parameter annotation at import time. The four route modules
-    carry no ``from __future__ import annotations``, so a ``TYPE_CHECKING``-only
-    import there is a startup ``NameError`` that no static gate reports. This
-    test performs the exact resolution FastAPI performs and builds the app.
+    ``Depends`` parameter annotation at import time. The route modules carry no
+    ``from __future__ import annotations``, so a ``TYPE_CHECKING``-only import
+    there is a startup ``NameError`` that no static gate reports. This test
+    performs the exact resolution FastAPI performs and builds the app.
     """
 
     def test_narrowed_dependency_annotations_resolve_at_runtime(self) -> None:
-        """Import the changed route modules, resolve their annotations, build the app."""
-        import importlib
+        """Import the surviving route modules, resolve annotations, build the app."""
         import typing
 
+        from mkobi.api.routes import admin, dashboards_crud
         from mkobi.app import create_app
+        from mkobi.services.dashboard_service import DashboardService
 
-        # 1. Importing each changed module must succeed. A TYPE_CHECKING-only
-        #    import in a module without the future import would raise NameError here.
-        admin = importlib.import_module("mkobi.api.routes.admin")
-        dashboards_filters = importlib.import_module(
-            "mkobi.api.routes.dashboards_filters"
-        )
-        dashboards_graphs = importlib.import_module(
-            "mkobi.api.routes.dashboards_graphs"
-        )
-        data = importlib.import_module("mkobi.api.routes.data")
-
-        # 2. Resolve one narrowed parameter per module, exactly as FastAPI does
-        #    while building the dependency graph. ``dashboards_graphs`` now takes
-        #    the graph service rather than the repository, so its entry pins the
-        #    service annotation the route carries.
         expected = {
             admin.get_registration_requests_admin_endpoint: (
                 "repo",
                 RegistrationRequestRepository,
             ),
-            dashboards_filters.get_dashboard_filters_endpoint: (
-                "dashboard_filter_repo",
-                DashboardFilterRepository,
+            dashboards_crud.get_dashboards_admin_endpoint: (
+                "dashboard_service",
+                DashboardService,
             ),
-            dashboards_graphs.get_dashboard_graphs_endpoint: (
-                "graph_service",
-                GraphService,
-            ),
-            data.get_aggregated_data_endpoint: ("graph_repo", GraphRepository),
         }
         for handler, (param, concrete) in expected.items():
             hints = typing.get_type_hints(handler)
             assert hints[param] is concrete
 
-        # 3. Build the application so the full dependency graph is constructed;
-        #    an unresolvable forward reference raises at startup here.
+        # Build the application so the full dependency graph is constructed;
+        # an unresolvable forward reference raises at startup here.
         create_app()
 
 

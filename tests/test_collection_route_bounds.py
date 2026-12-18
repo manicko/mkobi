@@ -20,26 +20,18 @@ from fastapi.routing import APIRoute
 
 from mkobi.app import API_PREFIX
 from mkobi.main import app as application
-from mkobi.models.data import FilterValuesResponse
-from tests.template_release_support import create_dashboard_fixture
 
 # Routes whose successful response is a collection but that are deliberately
 # exempt from the ``limit``/maximum rule. Each entry is (method, path) and must
 # carry a justification comment.
-_COLLECTION_ROUTE_EXEMPTIONS: set[tuple[str, str]] = {
-    # The dashboard aggregate read is already bounded by its own per-graph and
-    # dashboard-wide row caps (``DATA__MAX_ROWS_PER_GRAPH`` /
-    # ``DATA__MAX_ROWS_TOTAL``); it is not a paginated collection surface and
-    # the brief explicitly leaves it alone.
-    ("GET", f"{API_PREFIX}/data/aggregated"),
-}
+_COLLECTION_ROUTE_EXEMPTIONS: set[tuple[str, str]] = set()
 
 # Wrapper response models whose payload *is* a collection, so the route that
 # returns them is a collection surface even though the annotation is a model
 # rather than a ``list[...]``. Listed explicitly so a detail model that merely
 # happens to carry a list field (``GraphRead.dimensions``) is not mistaken for
 # a collection surface.
-_COLLECTION_WRAPPER_MODELS: tuple[type, ...] = (FilterValuesResponse,)
+_COLLECTION_WRAPPER_MODELS: tuple[type, ...] = ()
 
 # Decorator/signature markers: a route whose bounded response needs no
 # ``limit`` query parameter because its cardinality is structurally fixed.
@@ -255,80 +247,13 @@ class TestDimsValuesBound:
         assert total == len(all_values)
 
 
-class TestFilterValuesTotal:
-    """``FilterValuesResponse.total_values`` equals the real distinct count."""
-
-    async def test_filter_values_response_carries_a_true_total(
-        self, authenticated_client, async_db_session, test_user: dict
-    ) -> None:
-        """The endpoint reports the untruncated total and a bounded page."""
-        from mkobi.db.models.dashboard_filter_values import DashboardFilterValue
-        from mkobi.db.repositories.access_repo import AccessRepository
-        from mkobi.models.enums import DashboardPermission
-
-        dashboard = await create_dashboard_fixture(
-            name="filter-values-total",
-            config={"graph_types": ["bar"]},
-            owner_id=test_user["id"],
-            db=async_db_session,
-        )
-        await AccessRepository().grant_access(
-            db=async_db_session,
-            user_id=test_user["id"],
-            dashboard_id=dashboard.id,
-            permission=DashboardPermission.VIEW,
-        )
-        async_db_session.add_all([
-            DashboardFilterValue(
-                dashboard_id=dashboard.id,
-                filter_name="region",
-                filter_value=f"r{i}",
-            )
-            for i in range(5)
-        ])
-        await async_db_session.commit()
-
-        response = await authenticated_client.get(
-            f"/dashboards/{dashboard.id}/filter-values",
-            params={"filter_name": "region", "limit": 2},
-        )
-
-        assert response.status_code == 200
-        body = response.json()
-        assert body["total_values"] == 5
-        assert len(body["values"]) == 2
-        assert body["values"] == ["r0", "r1"]
-
-
-class TestProcessingLogsUnchanged:
-    """``processing_logs``' existing bounded behaviour is unchanged."""
-
-    def test_processing_logs_route_keeps_its_bound(self) -> None:
-        """The exemplar still declares ``limit`` with a ``le`` maximum of 1000."""
-        target = None
-        for route in _collection_routes(application):
-            if route.path.endswith("/logs/"):
-                target = route
-                break
-        assert target is not None, "processing logs collection route not found"
-
-        limit = _limit_parameter(target)
-        assert limit is not None
-        maxima = [
-            meta.le
-            for meta in getattr(limit.field_info, "metadata", ())
-            if type(meta).__name__ == "Le"
-        ]
-        assert maxima == [1000]
-
-
 # Two representative routes that share the centralized ``skip``/``limit``
-# contract: the admin user list and the processing-log list. Each entry is the
+# contract: the admin user list and the users collection. Each entry is the
 # path the HTTP client uses (the fixture base URL already carries the API
 # prefix) and the full route path used for live introspection.
 _REPRESENTATIVE_LIST_ROUTES: tuple[tuple[str, str], ...] = (
     ("/admin/users", f"{API_PREFIX}/admin/users"),
-    ("/admin/logs/", f"{API_PREFIX}/admin/logs/"),
+    ("/dashboards/", f"{API_PREFIX}/dashboards/"),
 )
 
 

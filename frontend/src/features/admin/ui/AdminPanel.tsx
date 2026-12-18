@@ -3,7 +3,6 @@ import { useState } from 'react'
 import { UserManagement } from './UserManagement'
 import { RegistrationRequests } from './RegistrationRequests'
 import { DashboardManagement } from './DashboardManagement'
-import { LogViewer } from './LogViewer'
 
 export function AdminPanel() {
   const [currentTab, setCurrentTab] = useState(0)
@@ -18,14 +17,12 @@ export function AdminPanel() {
         <Tab label="User Management" />
         <Tab label="Registration Requests" />
         <Tab label="Dashboard Management" />
-        <Tab label="Log Viewer" />
       </Tabs>
 
       <Box sx={{ mt: 3 }}>
         {currentTab === 0 && <UserManagement />}
         {currentTab === 1 && <RegistrationRequests />}
         {currentTab === 2 && <DashboardManagement />}
-        {currentTab === 3 && <LogViewer />}
       </Box>
     </Box>
   )
