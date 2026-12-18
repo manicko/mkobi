@@ -295,7 +295,9 @@ def _composite_repository(tmp_path: Path, *, prose: str = "") -> Path:
         ("todo", _task("007", roadmap_milestone="M1")),
         (
             "done",
-            _task("008", roadmap_milestone="M2", objective="OBJ-003", depends_on=["001"]),
+            _task(
+                "008", roadmap_milestone="M2", objective="OBJ-003", depends_on=["001"]
+            ),
         ),
         ("todo", _task("009", objective="OBJ-001", depends_on=["004"])),
         (
@@ -886,7 +888,7 @@ def test_live_check_reports_no_tree_failure(
 #: helper refuses a stale pin with ``RENDER-PIN-STALE``. The rule is stated once
 #: in the ``Closure`` clause of ``docs/00-overview/development-process.md``; this
 #: constant carries the value, not the contract.
-LIVE_REGION_SHA256 = "54ee2171a4c619e701d62172e37febad254344d15a46286207452a2e7ca93680"
+LIVE_REGION_SHA256 = "a3244992c7ef72560dcc401ce334e0638d61b9fc78c4e1205169db681998e0ca"
 
 
 def _batch_parent(**overrides: Any) -> dict[str, Any]:

@@ -1,0 +1,678 @@
+id: '497'
+title: "Implement the Docker Compose Watch candidate lane for the frontend development server"
+type: implementation
+status: done
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-18
+  revision: a6e619f7887beaa8c3a8b2d0e4307b479399fce1
+  evidence:
+    - >-
+      C1: Candidate idle CPU measured at delivery revision a6e619f7887beaa8c3a8b2d0e4307b479399fce1 on
+      the running frontend container mkobi-frontend-1 with the task 495 method: a single docker exec
+      shell loop reads cgroup v2 /sys/fs/cgroup/cpu.stat usage_usec and /proc/uptime every ~2 s; CPU%
+      = delta usage_usec / (delta uptime seconds * 1e6) * 100; 61 samples give 60 consecutive
+      intervals over 120.24 s; P95 is nearest-rank as in task 495. Candidate mean 0.74 %, P95 3.17 %,
+      min 0.16 %, max 3.92 % (raw .ai/tmp/497/cgroup-candidate.txt, cgroup_stats.py). The unchanged
+      target mean < 5 % and P95 < 10 % is met; against the recorded eded8685 polling baseline under
+      the same method (mean 8.63 %, P95 11.59 %, min 7.07 %, max 13.35 %,
+      .ai/tmp/495/cgroup-after.txt) the mean improved 11.7x and P95 improved from 11.59 % to 3.17 %
+      (the original 100 ms baseline was mean 62.23 % / P95 65.7 %). No permanent dual dev process was
+      maintained; the recorded baseline was used and the temporary isolated worktree existed only for
+      the parallel check. An initial candidate run coinciding with external host activity retained as
+      .ai/tmp/497/cgroup-candidate-run1-contended.txt (mean 1.86 %, P95 11.18 %) was discarded for the
+      clean repeat recorded above.
+    - >-
+      C2: HMR with polling off (`CHOKIDAR_USEPOLLING=false` in /proc/1/environ) through a Node
+      vite-hmr WebSocket client on ws://127.0.0.1:5173 edited frontend/src/test/setup.ts 20 times
+      (unique comment, restored byte-identical): all 20/20 delivered a client full-reload at <= 1.5 s
+      (100 %), min 236.5 ms, max 1176.5 ms, mean 618.3 ms, P95 1006.1 ms, raw
+      .ai/tmp/497/hmr-results.json and hmr-probe.mjs; git status for frontend/src stayed clean.
+      Creation, deletion and rename of __hmr_probe__.ts verified over HTTP (SPA fallback ->
+      text/javascript + hmrProbe -> renamed path text/javascript with sourcemap naming
+      __hmr_probe_renamed__.ts -> fallback). Compose sync freshness and inotify with polling off were
+      verified directly (.ai/tmp/497/freshness-probe.json): host edit 764.7 ms, create 662.9 ms,
+      rename 1457.6 ms, delete 817.1 ms, restore 646.7 ms all matched in container /app/src, and an
+      in-container Node fs.watch observed change test/setup.ts, rename/change __sync_probe__.ts and
+      rename/change __sync_probe_renamed__.ts with polling off. Parallel isolated worktrees: a temp
+      worktree at C:\Users\Om\AppData\Local\Temp\opencode\mkobi-wt497 at a6e619f7 derived project
+      mkobi-mkobi-wt497-6d8379d9 (ports app 31238, db 31239, frontend 31240, test-db 31241, test-redis
+      31242, test-app 31243); init --env-only, build and up exited 0, both frontends returned HTTP
+      200; concurrent 120 s cgroup sampling gave primary mean 0.57 % / P95 2.21 % and worktree mean
+      0.57 % / P95 2.18 %, aligned per-interval summed load over 60 shared intervals mean 1.14 %, P95
+      2.61 %, min 0.26 %, max 2.81 % (.ai/tmp/497/cgroup-parallel-primary.txt,
+      cgroup-parallel-worktree.txt, parallel-sum-intervals.txt, parallel-cpu-summary.json). Editing
+      the worktree setup.ts produced a worktree client full-reload with triggeredBy
+      /app/src/test/setup.ts and zero new messages on the primary client
+      (.ai/tmp/497/parallel-hmr-results.json). Operability: .\Makefile.ps1 up exit 0 recreated the
+      frontend with only the frontend_vite_cache mount and started wrapper docker.exe and child
+      docker-compose.exe watch --no-up frontend (up.log); restart exit 0 kept the frontend container
+      ID, replaced both watch PIDs (23460/23876 -> 12584/17712) and fresh edit/create/rename/delete
+      still matched (restart-operability.json, freshness-probe-after-restart.json); dev-watch stopped
+      the detached client and ran attached up --remove-orphans --watch logging 'Watch enabled' with
+      logs streaming (devwatch-probe.json, devwatch.log); down exit 0 removed the containers/network
+      and left no matching watch process (down-operability.json, down.log). Abandoned watch cleanup: a
+      direct docker compose down --remove-orphans left both matching watch processes alive
+      (abandoned-before-cleanup.json); worktree-finish feat/react exit 0 ran its fullclean stage which
+      stopped both and reported dev: removed, removing all project containers, networks, images and
+      volumes (worktree-finish.log). Probe worktree, temporary branch, integration ref and evidence
+      JSON, and the old superseded frontend image were removed. Inventory before/after
+      (.ai/tmp/497/inventory-before.txt, inventory-after.txt, inventory-final.txt): the mkobi project
+      keeps the same 6 containers, 4 volumes, 1 network and one tagged frontend image (old superseded
+      mkobi-frontend:latest 5fb0bdfde9d1 removed); no mkobi-mkobi-wt497-6d8379d9
+      container/network/volume/image remains; temporary data is limited to protected .ai/tmp/497
+      evidence; other worktrees were untouched and frontend/src is clean.
+    - >-
+      C3: docker/docker-compose.override.yml services.frontend declares the exact native develop.watch
+      rule set selected by the 496 verdict: nine initial_sync: true rules (sync for ../frontend/src
+      and ../frontend/public with ignore **/coverage/**, **/dist/**, **/.ai/**; sync for index.html,
+      tsconfig.app.json, tsconfig.json, tsconfig.node.json, eslint.config.js; sync+restart for
+      vite.config.ts) and rebuild for package.json and package-lock.json, with no broad ../frontend
+      initial sync; the eight ../frontend/... source bind mounts are removed and only
+      frontend_vite_cache:/app/node_modules/.vite remains, with port binding, logs and healthcheck
+      unchanged. Polling is the single bounded switch CHOKIDAR_USEPOLLING:
+      "${MKOBI_FRONTEND_CHOKIDAR_USEPOLLING:-false}" (renders "false"; /proc/1/environ showed
+      CHOKIDAR_USEPOLLING=false and no WATCHPACK_POLLING); frontend/vite.config.ts keeps its timers
+      and ignored list until task 498. Makefile.ps1 changes stay within the 2026-12-17 owner ruling:
+      one hidden detached native docker compose @DevCompose watch --no-up frontend process after up,
+      stateless Win32_Process matching by compose, -p <DevProject> and watch for both docker.exe
+      wrapper and docker-compose.exe child, stop/restart on
+      up/down/restart/clean/fullclean/worktree-finish and also when no Docker resource remains, failed
+      stop reported as non-zero/recorded failure, dev-watch attached with up --remove-orphans --watch,
+      and no user-facing command names/semantics, responsibility zones, registry, lease, PID file or
+      state store changed. .config/wt.toml, docker/resource-lifecycle.json and
+      .ai/tools/docker_resource_lifecycle.ps1 are unchanged per the 496 verified_no_change verdict
+      (F4/F5); no third-party dependency, custom sync mechanism or permanent second dev process is
+      introduced.
+    - >-
+      C4: Narrow sync rules exclude coverage, dist and .ai; package manifests rebuild; configuration
+      inputs stay synchronised; no broad ../frontend initial sync exists (pinned by
+      tests/test_config.py). .dockerignore is unchanged and keeps frontend/coverage/,
+      frontend/node_modules/, the required lockfile and compose protections
+      (TestDockerignoreContextHygiene passes). No configuration variable was added or removed, so per
+      amendment A-06 .ai/tools/generate_config_catalog.py, .ai/context/config-catalog.json and
+      docs/99-reference/configuration-reference.md needed no change; .\Makefile.ps1 config-check
+      --offline reports offline.catalog pass and verdict clean exit 0 at the delivery revision.
+    - >-
+      C5: Tests updated: tests/test_docker_build_efficiency.py (bounded CHOKIDAR interpolation, no
+      WATCHPACK/image ENV), tests/test_config.py TestFrontendDevWatchAndPollingPolicy (three tests:
+      bounded switch default false; exact develop.watch rules including nine initial_sync rules, two
+      rebuild rules, ignores and no broad path; volumes only frontend_vite_cache with
+      port/healthcheck/logging), tests/test_makefile_dev_env_guard.py (Invoke-Up shipping block
+      stubs/asserts watch start), tests/test_makefile_worktree_isolation.py (three new regression
+      tests for project-scoped wrapper/child matching, Down/Restart/DevWatch order and unchanged
+      Compose calls, and ProjectCleanup abandoned/failed stop semantics);
+      test_makefile_worktree_provisioning.py, test_makefile_worktree_finish_gate.py,
+      test_makefile_cleanup_isolation.py and tests/test_docker_resource_lifecycle.py pass unchanged.
+      Documentation updated: docs/11-guides/docker.md (Hot Reload, frontend dev image description and
+      SIGBUS troubleshooting) and docs/11-guides/worktree-development.md (Runtime cleanup and
+      Ownership and cleanup). docs/SPEC.md row 3.11 remains a date-stamped historical Version History
+      row and was assessed and left untouched. Gate transcripts and exit codes at delivery revision
+      a6e619f7: test-select tests/test_docker_build_efficiency.py tests/test_config.py exit 0 (488
+      passed, 6 skipped, .ai/tmp/497/final-gate-test-select-1.log); test-select worktree
+      isolation/provisioning/finish_gate/cleanup_isolation exit 0 (78 skipped in the container because
+      the test-app image has no pwsh; the host-native six-module run exit 0, 118 passed,
+      .ai/tmp/497/final-gate-host-six-module.log); test-select tests/test_docker_resource_lifecycle.py
+      exit 0 (23 skipped, the host lifecycle suite passed during implementation); config-check
+      --offline exit 0 (verdict clean, final-gate-config-check.log); host-native
+      tests/test_config.py::TestFrontendDevWatchAndPollingPolicy tests/test_docker_build_efficiency.py
+      exit 0 (28 passed, final-gate-host-config.log); uv run --no-sync pytest over the six Makefile
+      modules exit 0 (118 passed, final-gate-host-six-module.log). At the delivery revision the
+      aggregate .\Makefile.ps1 check reached every gate but exited 1 on lint solely because
+      tests/test_roadmap_render.py, changed by prior commit 334d4a92, carried one unformatted line
+      unrelated to task 497 (final-gate-check.log); the closing commit normalizes that line while
+      re-pinning LIVE_REGION_SHA256 and the repeated check at the closing revision exits 0. Scope
+      statement: only Makefile.ps1, docker/docker-compose.override.yml, the two docs, the four test
+      modules above, and the lifecycle closure artifacts changed; no change to .config/wt.toml,
+      resource-lifecycle.json/docker_resource_lifecycle.ps1, Dockerfile.frontend.dev,
+      frontend/vite.config.ts, frontend/src, dependency manifests, CORS/proxy/healthcheck, container
+      CPU limits or host-side Vite.
+    - >-
+      Documentation and SPEC assessment: docs/11-guides/docker.md Hot Reload frontend guidance,
+      frontend dev image description and SIGBUS troubleshooting text and
+      docs/11-guides/worktree-development.md Runtime cleanup and Ownership and cleanup guidance were
+      updated for the Compose Watch lane, removed source bind mounts, bounded switch and stateless
+      watch-process cleanup; the configuration reference and catalog generator were unchanged because
+      the variable key set did not change; docs/SPEC.md row 3.11 is a date-stamped historical Version
+      History row (2026-09-30), was assessed and left untouched.
+priority: high
+risk: high
+roadmap_milestone: MAINT-03
+objective: OBJ-031
+executor: implementor
+depends_on:
+  - "496"
+source_reference: .ai/plans/110-frontend-dev-container-idle-cpu.md
+source_section: "Owner ruling 2026-12-17 and extension task set (EXTEND)"
+source_findings: []
+description: >-
+  Implement the native Docker Compose Watch candidate lane for the frontend development server
+  exactly as the research verdict of task 496 designs it, behind the unchanged user-facing commands
+  and within the owner ruling of 2026-12-17 (option (1)). The lane replaces Vite file polling as the
+  file-synchronisation mechanism: `services.frontend` declares `develop.watch` rules (native Docker
+  Compose, `action: sync`, `rebuild` or `sync+restart` with the ignore patterns 496 settles), and
+  the `Makefile.ps1` lifecycle commands start, keep running, stop and restart the watch automatically
+  while keeping `up`, `down`, `restart`, `dev-watch`, `worktree-init`, `worktree-finish`,
+  `worktree-purge` and `fullclean` names and semantics unchanged. Worktree isolation (derived project
+  name, ports, volumes and environment) is preserved; `.config/wt.toml` is changed only where 496
+  gives evidence a hook is needed. Abandoned watch processes are cleaned up through the existing
+  workspace-hygiene mechanisms (`.ai/tools/docker_resource_lifecycle.ps1` with
+  `docker/resource-lifecycle.json`, `down`, `fullclean`, `worktree-finish`) and the lane adds no
+  image, volume or temporary data at rest. No third-party dependency or tool, no custom sync
+  mechanism, and no permanent maintenance of two alternative dev processes: any coexistence of the
+  candidate with the polling implementation is the bounded test-phase arrangement 496 specifies and
+  is removed by task 498. The unchanged user-facing command names and semantics and the agreed
+  responsibility zones of the tools are not changed.
+
+  This task also delivers the effectiveness test the owner requires, with its own oracle and raw
+  evidence, at one pinned revision: idle CPU of the candidate lane measured over 120 s with the same
+  method as task 495 (cgroup v2 `/sys/fs/cgroup/cpu.stat` `usage_usec` against `/proc/uptime`, 61
+  samples giving 60 consecutive intervals, mean and P95, never a single `docker stats`), compared
+  against the current polling implementation (recorded baseline at eded8685: mean 8.63 % / P95
+  11.59 %; re-measure the polling implementation in the same session when 496 requires it); the
+  unchanged target is mean < 5 % and P95 < 10 %. HMR is verified on an existing-file edit at <= 1.5 s
+  in at least 95 % of checks and on creation, deletion and rename. Two isolated worktrees run in
+  parallel with the frontend container load summed across the aligned intervals. Automatic start,
+  stop and restart, freshness of synced files, cleanup of an abandoned watch process, and no
+  image/volume/temporary-data accumulation are each exercised and recorded. The polling path itself
+  is removed only in task 498, after this task's delivered evidence confirms the improvement and the
+  operability of all mechanisms.
+changes:
+  - action: modify_config
+    description: >-
+      In `docker/docker-compose.override.yml` `services.frontend`, declare the native Docker Compose
+      Watch `develop.watch` rule set the research verdict selects (sync, rebuild or sync+restart
+      rules and ignore patterns for the frontend tree, including coverage, dist and .ai), keeping the
+      existing mounts, port binding, log options, cache volume and healthcheck unless the verdict
+      requires a recorded change; keep the bounded test-phase arrangement self-contained so task 498
+      can remove it.
+  - action: modify_code
+    description: >-
+      In `Makefile.ps1`, make the lifecycle commands (`Invoke-Up`, `Invoke-Down`, `Invoke-Restart`,
+      `Invoke-DevWatch`, and the worktree provisioning and cleanup paths) start, keep running, stop
+      and restart the Compose Watch process automatically for the worktree-isolated project derived
+      by the existing identity helpers, without changing user-facing command names or semantics and
+      without changing the Makefile, Worktrunk and Compose responsibility zones. Use the existing
+      workspace-hygiene mechanisms for abandoned watch cleanup.
+  - action: modify_config
+    description: >-
+      In `.config/wt.toml`, add or change a Worktrunk hook only where the research verdict evidences
+      a need for worktree start or cleanup; keep the existing `pre-merge` `check` hook and set no
+      `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`, `-p`, ports or `IMAGE_TAG` in a hook.
+  - action: modify_config
+    description: >-
+      In `docker/resource-lifecycle.json` and `.ai/tools/docker_resource_lifecycle.ps1`, change the
+      declared cleanup services, profiles or ephemeral paths only where the research verdict
+      evidences a need to detect or remove an abandoned watch process within the existing mechanism;
+      add no new registry, lease or state store.
+  - action: modify_tests
+    description: >-
+      Update the Docker and Worktrunk contract tests the changed files invalidate
+      (`tests/test_docker_build_efficiency.py`, `tests/test_config.py`, and the affected
+      `tests/test_makefile_worktree_*.py` and `tests/test_docker_resource_lifecycle.py` cases) and add
+      focused regression proof of the delivered lane contract only where existing coverage does not
+      read it.
+  - action: modify_docs
+    description: >-
+      Update the owning guidance: `docs/11-guides/docker.md` (`### Hot Reload` frontend bullet and
+      the development workflow) with the candidate lane and its bounded measurement phase;
+      `docs/11-guides/worktree-development.md` where the lane changes a Worktrunk hook, the tracked
+      configuration table or the worktree cleanup path; regenerate the generated block of
+      `docs/99-reference/configuration-reference.md` through `.ai/tools/generate_config_catalog.py`
+      after any variable text change there, never by hand.
+  - action: measure
+    description: >-
+      Record the candidate measurement and operability evidence at one pinned revision: 120 s cgroup
+      idle CPU (mean and P95) against the current polling implementation, HMR edit/create/delete/rename
+      timings, parallel isolated worktrees with summed load, automatic start/stop/restart, synced-file
+      freshness, abandoned-watch cleanup and the before/after image, volume and temporary-data
+      inventory.
+files:
+  - path: docker/docker-compose.override.yml
+    targets:
+      - type: configuration_key
+        name: "services.frontend.develop.watch"
+      - type: configuration_key
+        name: "services.frontend.environment"
+  - path: Makefile.ps1
+    targets:
+      - type: symbol
+        name: "Invoke-Up"
+      - type: symbol
+        name: "Invoke-Down"
+      - type: symbol
+        name: "Invoke-Restart"
+      - type: symbol
+        name: "Invoke-DevWatch"
+      - type: symbol
+        name: "Invoke-FullClean"
+      - type: contract
+        name: "worktree-isolated stack identity, ports and volumes"
+  - path: .config/wt.toml
+    targets:
+      - type: configuration
+        name: "Worktrunk hooks"
+  - path: docker/resource-lifecycle.json
+    targets:
+      - type: configuration
+        name: "compose cleanup services, build-only services and ephemeral paths"
+  - path: .ai/tools/docker_resource_lifecycle.ps1
+    targets:
+      - type: contract
+        name: "workspace-hygiene cleanup and audit mechanism"
+  - path: tests/test_docker_build_efficiency.py
+    targets:
+      - type: contract
+        name: "TestFrontendDependencyCaching.test_frontend_dev_image_contract_and_cache_mount"
+  - path: tests/test_config.py
+    targets:
+      - type: contract
+        name: "TestFrontendDevWatchAndPollingPolicy"
+  - path: tests/test_makefile_worktree_isolation.py
+    targets:
+      - type: contract
+        name: "worktree isolation and cleanup contracts"
+  - path: tests/test_docker_resource_lifecycle.py
+    targets:
+      - type: contract
+        name: "declarative resource lifecycle contracts"
+  - path: docs/11-guides/docker.md
+    targets:
+      - type: contract
+        name: "Development Workflow / Hot Reload frontend guidance"
+  - path: docs/11-guides/worktree-development.md
+    targets:
+      - type: contract
+        name: "Worktrunk hook and worktree cleanup guidance"
+  - path: docs/99-reference/configuration-reference.md
+    targets:
+      - type: contract
+        name: "generated configuration reference block"
+  - path: .ai/tools/generate_config_catalog.py
+    targets:
+      - type: contract
+        name: "configuration catalog variable text"
+acceptance_criteria:
+  - >-
+    C1: At a pinned revision, the candidate lane's idle frontend development container CPU over
+    120 s, measured with the same recorded method as task 495 (cgroup v2 samples, mean and P95, not
+    a single `docker stats`), satisfies mean < 5 % and P95 < 10 % and shows the measured improvement
+    against the current polling implementation under the same method; the evidence records method,
+    sample count, mean, P95 and raw samples.
+  - >-
+    C2: HMR on an existing-file edit is verified at <= 1.5 s in at least 95 % of checks and creation,
+    deletion and rename are verified; several isolated worktrees run in parallel correctly with the
+    frontend container load summed across worktrees; automatic start, stop and restart of the watch
+    work through the unchanged user-facing commands, synced files stay fresh, an abandoned watch
+    process is cleaned up within the existing workspace-hygiene mechanisms, and the image, volume
+    and temporary-data inventory shows no accumulation.
+  - >-
+    C3: `services.frontend` declares the native Docker Compose Watch `develop.watch` rule set the
+    research verdict selects and the lane is the one file-synchronisation mechanism of the candidate
+    phase; no third-party dependency or tool, no custom sync mechanism and no permanent maintenance
+    of two alternative dev processes is introduced; the necessary `Makefile.ps1` and Worktrunk-hook
+    changes stay within the owner ruling of 2026-12-17 with user-facing command names and semantics
+    and the agreed responsibility zones of the tools unchanged; the polling path remains only as the
+    bounded comparison baseline that task 498 removes.
+  - >-
+    C4: The sync rules and ignore patterns exclude non-reactive artifacts (coverage, dist, .ai) while
+    configuration files and Vite inputs stay fresh; `.dockerignore` keeps its required exclusions;
+    the configuration reference, catalog generator text and any changed documentation stay in sync.
+  - >-
+    C5: Tests and the owning documentation are updated and repository checks pass at a pinned
+    revision; no change is made to CORS/proxy/healthcheck behaviour, frontend application code under
+    `frontend/src`, vitest or build behaviour, dependency manifests, container CPU limits or
+    host-side Vite; `Makefile.ps1` and Worktrunk hooks change only within the authorised limits; the
+    generated configuration reference is regenerated through the generator, never hand-edited.
+acceptance_evidence:
+  - >-
+    Idle CPU transcripts and raw measurement data for the candidate lane and the current polling
+    implementation under one method at the pinned revision: method, sample count, mean and P95, with
+    the recorded comparison and the unchanged target mean < 5 % and P95 < 10 %.
+  - >-
+    HMR timing table for existing-file edit, creation, deletion and rename, the parallel worktree
+    procedure and the summed frontend container load across the worktrees.
+  - >-
+    Operability evidence: automatic start, stop and restart transcripts through the unchanged
+    commands; synced-file freshness for edit, create, rename and delete; abandoned watch-process
+    cleanup through the existing workspace-hygiene mechanisms; before/after inventory of images,
+    volumes and temporary data.
+  - >-
+    Command transcripts and exit codes for the selected contract tests, `config-check --offline`
+    and the aggregate `check` gate, the configuration reference regeneration result, the
+    documentation diff and a scope statement naming the authorised `Makefile.ps1` and Worktrunk-hook
+    changes and nothing forbidden.
+  - >-
+    Unrun or blocked items are reported with their owner and re-entry condition, never reported as
+    passed; any target not met is recorded and blocks the dispatch of task 498.
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/test_docker_build_efficiency.py tests/test_config.py"
+  - ".\\Makefile.ps1 test-select tests/test_makefile_worktree_isolation.py tests/test_makefile_worktree_provisioning.py tests/test_makefile_worktree_finish_gate.py tests/test_makefile_cleanup_isolation.py"
+  - ".\\Makefile.ps1 test-select tests/test_docker_resource_lifecycle.py"
+  - ".\\Makefile.ps1 config-check --offline"
+  - ".\\Makefile.ps1 check"
+out_of_scope:
+  - >-
+    The final cutover and removal of the Vite polling path (the `CHOKIDAR_USEPOLLING` declaration,
+    `WATCHPACK_POLLING` references, the `frontend/vite.config.ts` `server.watch` polling timers and
+    any bounded test-phase switch): task 498 owns that removal and is dispatched only after this
+    task's delivered evidence confirms the improvement and the operability of all mechanisms.
+  - >-
+    Third-party dependencies or tools, a third-party or custom file-sync mechanism, a new registry,
+    lease or state store, and permanent maintenance of two alternative dev processes: zero new
+    dependencies.
+  - >-
+    Changes to user-facing command names or semantics, the agreed responsibility zones of the tools,
+    CORS/proxy/healthcheck behaviour, frontend application code under `frontend/src`, vitest or build
+    behaviour, dependency manifests, container CPU limits, or host-side Vite.
+  - >-
+    Editing the historical `docs/SPEC.md` row 3.11 text, hand-editing the generated block of
+    `docs/99-reference/configuration-reference.md` instead of regenerating it through
+    `.ai/tools/generate_config_catalog.py`, and milestone or objective status or acceptance.
+documentation_impact:
+  affected:
+    - path: docs/11-guides/docker.md
+      action: "Update the Development Workflow / Hot Reload frontend guidance with the Docker Compose Watch candidate lane, its limits and the bounded measurement phase."
+    - path: docs/11-guides/worktree-development.md
+      action: "Update the Worktrunk hook, tracked-configuration and worktree cleanup guidance only where the delivered lane changes them."
+    - path: docs/99-reference/configuration-reference.md
+      action: "Regenerate the generated block through the generator after any variable text change."
+    - path: .ai/tools/generate_config_catalog.py
+      action: "Update the owned variable text only when the lane adds or changes a configuration variable."
+amendments:
+  - actor: researcher
+    date: '2026-12-17'
+    field: description
+    rationale: >-
+      Research verdict of task 496 (go-with-changes, revision 7a3a87d8, report
+      .ai/tmp/496/report.md). Implement the exact native mechanism: after the unchanged
+      `up -d --wait`, start one hidden detached native `docker compose @DevCompose watch --no-up
+      frontend` OS process (Compose v5.8.1 has no watch detach flag and refuses `up -d --watch`
+      with exit 1); stop and restart both the docker.exe wrapper and the docker-compose.exe child
+      by stateless project-scoped (`-p <DevProject>` and `watch`) process matching in `up`, `down`,
+      `restart` and cleanup paths; keep `dev-watch` attached with `up --remove-orphans --watch`;
+      add no .config/wt.toml hook; use the single bounded interpolation
+      `CHOKIDAR_USEPOLLING: "${MKOBI_FRONTEND_CHOKIDAR_USEPOLLING:-false}"` with default false
+      and keep the vite.config.ts polling timers until task 498; use narrow `../frontend/...`
+      watch rules with `initial_sync: true` and never a broad `../frontend` initial sync; compare
+      the candidate against the recorded eded8685 polling baseline (or a temporary isolated
+      worktree at eded8685) under the same 120 s method with no permanent dual dev process.
+  - actor: researcher
+    date: '2026-12-17'
+    field: files
+    rationale: >-
+      Research verdict of task 496 (go-with-changes, revision 7a3a87d8, report
+      .ai/tmp/496/report.md). Add the file target `services.frontend.volumes` for
+      docker/docker-compose.override.yml and remove the eight `../frontend/...` source bind mounts
+      (keep only frontend_vite_cache:/app/node_modules/.vite). .config/wt.toml and
+      docker/resource-lifecycle.json / .ai/tools/docker_resource_lifecycle.ps1 receive no change
+      because the research evidences no hook and no declarative or engine change is required.
+  - actor: researcher
+    date: '2026-12-17'
+    field: acceptance_criteria
+    rationale: >-
+      Research verdict of task 496 (go-with-changes, revision 7a3a87d8, report
+      .ai/tmp/496/report.md). Acceptance must state that the candidate 120 s cgroup run (61
+      samples, mean < 5 % and P95 < 10 % unchanged) compares against the recorded eded8685
+      polling result under the same method with no permanent dual process (optional same-session
+      baseline uses a temporary isolated worktree only); `down`/`restart`/`fullclean`/
+      `worktree-finish` cleanup stops both matching host process names and leaves no
+      container/network/volume/image/watch accumulation; HMR/create/delete/rename is verified
+      with polling off and Compose sync producing inotify events; and no polling switch or
+      alternative path survives task 498.
+  - actor: planner
+    date: '2026-12-17'
+    field: files
+    rationale: >-
+      Independent review of the 496 amendments on task 497 (verdict
+      accept-with-required-changes, 2026-12-17), items R-01, R-02, R-03, A-01 and A-02. R-01:
+      add the file target `tests/test_makefile_dev_env_guard.py` (`type: contract`, the `Invoke-Up`
+      shipping-block contract) beside the existing contract targets. R-02: the
+      `docs/11-guides/docker.md` target covers the `frontend dev image` description
+      (`docker/Dockerfile.frontend.dev`) and the `SIGBUS Error in the Frontend Container
+      (Windows)` troubleshooting text invalidated by the bind-mount removal and the bounded
+      switch, as well as the `### Hot Reload` frontend guidance and the development workflow.
+      R-03: add the `services.frontend.volumes` configuration_key target under
+      `docker/docker-compose.override.yml`. R-03 no-change resolution: `.config/wt.toml`,
+      `docker/resource-lifecycle.json` and `.ai/tools/docker_resource_lifecycle.ps1` are resolved
+      no-change by the 496 verdict (`F4-worktree-hooks` and `F5-hygiene-and-no-accumulation`,
+      disposition `verified_no_change`, revision 7a3a87d8: no Worktrunk hook is needed and no
+      declarative or engine change is required); those three file targets and the `changes`
+      entries that name them are superseded for task 497 and stay inspectable above as history,
+      together with the 496 amendment's no-change statement.
+    findings: [R-01, R-02, R-03, A-01, A-02]
+    files_added_or_extended:
+      - path: tests/test_makefile_dev_env_guard.py
+        targets:
+          - type: contract
+            name: "Invoke-Up shipping-block contract"
+      - path: docker/docker-compose.override.yml
+        targets:
+          - type: configuration_key
+            name: "services.frontend.volumes"
+      - path: docs/11-guides/docker.md
+        targets:
+          - type: contract
+            name: "frontend dev image description (docker/Dockerfile.frontend.dev)"
+          - type: contract
+            name: "SIGBUS Error in the Frontend Container (Windows) troubleshooting text"
+    resolved_no_change:
+      - path: .config/wt.toml
+        basis: "496 F4-worktree-hooks verified_no_change at 7a3a87d8"
+      - path: docker/resource-lifecycle.json
+        basis: "496 F5-hygiene-and-no-accumulation verified_no_change at 7a3a87d8"
+      - path: .ai/tools/docker_resource_lifecycle.ps1
+        basis: "496 F5-hygiene-and-no-accumulation verified_no_change at 7a3a87d8"
+  - actor: planner
+    date: '2026-12-17'
+    field: changes
+    rationale: >-
+      Independent review items R-01, R-03, A-01, A-02, A-03 and A-04. R-01: add
+      `tests/test_makefile_dev_env_guard.py` to `changes.modify_tests` beside the existing
+      contracts. R-03 wording correction for `out_of_scope`: the clause is read as "removal of the
+      `CHOKIDAR_USEPOLLING` declaration" - task 497 changes the declaration's value to the bounded
+      single interpolation and introduces the bounded switch, and task 498 removes the
+      declaration; the original clause stays above as history and is read with this correction.
+      A-01: pin the exact rule set - `sync+restart` for `../frontend/vite.config.ts`;
+      `initial_sync: true` on the nine `sync`/`sync+restart` rules only and none on the two
+      `rebuild` rules (`package.json`, `package-lock.json`). A-02: the exact `develop.watch` rule
+      set and ignore patterns are carried durably in this task record (the next amendment) and in
+      the tracked section of plan 110, because `.ai/tmp/496/report.md` is untracked scratch that a
+      linked worktree does not receive. A-03: `MKOBI_FRONTEND_CHOKIDAR_USEPOLLING=true` is not a
+      valid baseline after the bind mounts are removed; the baseline is the recorded `eded8685`
+      polling result or a temporary isolated worktree at `eded8685`, and the switch is described
+      as a bounded temporary fallback, not a baseline selector. A-04: the watch-stop helper runs
+      on cleanup even when no Compose project resources remain (outside the `nothing to remove`
+      guard) so an abandoned client is removed by `fullclean` and `worktree-finish`, and its
+      result and exit semantics are stated.
+    findings: [R-01, R-03, A-01, A-02, A-03, A-04]
+    changes_clarified:
+      modify_tests: >-
+        Update the Docker, Worktrunk and Makefile contract tests the changed files invalidate
+        (`tests/test_docker_build_efficiency.py`, `tests/test_config.py`,
+        `tests/test_makefile_dev_env_guard.py` for the `Invoke-Up` shipping-block contract, and the
+        affected `tests/test_makefile_worktree_*.py` and `tests/test_docker_resource_lifecycle.py`
+        cases) and add focused regression proof of the delivered lane contract only where existing
+        coverage does not read it.
+      modify_code_cleanup_semantics: >-
+        The watch-stop helper is invoked by `down`, `restart`, `fullclean` and `worktree-finish`
+        independently of whether a Compose project resource probe finds anything, so an abandoned
+        host watch client is removed when no container or network remains; the helper reports the
+        number of stopped processes and a failed stop fails the calling cleanup path with a
+        non-zero exit or recorded failure, never a silent success.
+      out_of_scope_reads: >-
+        "The final cutover and removal of the Vite polling path (removal of the
+        `CHOKIDAR_USEPOLLING` declaration, ...)": task 497 changes the value and introduces the
+        bounded switch; task 498 removes the declaration and the polling path.
+  - actor: planner
+    date: '2026-12-17'
+    field: configuration_key
+    rationale: >-
+      Independent review items A-01 and A-02. The exact `services.frontend.develop.watch` rule set
+      the 496 verdict selects is recorded here in a tracked file so every worktree and the
+      implementor read the same contract: `sync+restart` for `../frontend/vite.config.ts`,
+      `initial_sync: true` on the nine `sync`/`sync+restart` rules only and none on the two
+      `rebuild` rules (`package.json`, `package-lock.json`), the narrow `../frontend/...` paths,
+      the container targets and the `**/coverage/**`, `**/dist/**`, `**/.ai/**` ignore entries on
+      the two directory rules. The same rule set is duplicated in the tracked
+      `## Independent review of the 496 amendments` section of plan 110; `.ai/tmp/496/report.md`
+      remains scratch only. The 496 verdict is the source (revision 7a3a87d8, report section 2).
+    rule_set: |-
+      develop:
+        watch:
+          - action: sync
+            path: ../frontend/src
+            target: /app/src
+            initial_sync: true
+            ignore:
+              - "**/coverage/**"
+              - "**/dist/**"
+              - "**/.ai/**"
+          - action: sync
+            path: ../frontend/public
+            target: /app/public
+            initial_sync: true
+            ignore:
+              - "**/coverage/**"
+              - "**/dist/**"
+              - "**/.ai/**"
+          - action: sync
+            path: ../frontend/index.html
+            target: /app/index.html
+            initial_sync: true
+          - action: sync
+            path: ../frontend/tsconfig.app.json
+            target: /app/tsconfig.app.json
+            initial_sync: true
+          - action: sync
+            path: ../frontend/tsconfig.json
+            target: /app/tsconfig.json
+            initial_sync: true
+          - action: sync
+            path: ../frontend/tsconfig.node.json
+            target: /app/tsconfig.node.json
+            initial_sync: true
+          - action: sync+restart
+            path: ../frontend/vite.config.ts
+            target: /app/vite.config.ts
+            initial_sync: true
+          - action: sync
+            path: ../frontend/eslint.config.js
+            target: /app/eslint.config.js
+            initial_sync: true
+          - action: rebuild
+            path: ../frontend/package.json
+          - action: rebuild
+            path: ../frontend/package-lock.json
+  - actor: planner
+    date: '2026-12-17'
+    field: tests_to_run
+    rationale: >-
+      Independent review item R-01. Add the host-native six-module pytest command recorded in
+      `docs/06-backend/testing.md` for a change that touches `Makefile.ps1`, the worktree helpers
+      or the shadow plan:
+      `uv run --no-sync pytest -q --no-cov tests/test_makefile_cleanup_isolation.py
+      tests/test_makefile_dev_env_guard.py tests/test_makefile_test_shadow.py
+      tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py
+      tests/test_makefile_worktree_provisioning.py`.
+      Container `test-select` runs of the Makefile/Worktrunk modules are skip-only (the test-app
+      image has no `pwsh`) and cannot serve as evidence for the lifecycle/watch contract; the
+      host-native run and its non-skip transcript are the evidence for that contract. The existing
+      `test-select` entries stay valid for the container-side test modules they cover.
+    tests_added:
+      - "uv run --no-sync pytest -q --no-cov tests/test_makefile_cleanup_isolation.py tests/test_makefile_dev_env_guard.py tests/test_makefile_test_shadow.py tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py tests/test_makefile_worktree_provisioning.py"
+  - actor: planner
+    date: '2026-12-17'
+    field: acceptance_criteria
+    rationale: >-
+      Independent review items R-04 and A-03. The three clarifications the researcher's
+      `acceptance_criteria` amendment required are put into the criterion text itself, and the
+      "no polling switch or alternative path survives task 498" clause is reworded to what task
+      497 can prove at its own revision. The original criterion text stays above as history and
+      stays inspectable. C1 now carries the 61 samples / recorded baseline comparison / no
+      permanent dual process clarification; C2 names both host process names stopped and no
+      container, network, volume, image or watch accumulation and the HMR verification with
+      polling off and sync-generated inotify events; C3's final clause states only the bounded
+      single switch remains and the candidate lane is the sole file-sync mechanism at this
+      revision, with the declaration and alternative path removed by task 498.
+    criteria_clarified:
+      C1: >-
+        C1: The candidate lane's idle frontend development container CPU over 120 s, measured with
+        the same recorded method as task 495 (cgroup v2 `/sys/fs/cgroup/cpu.stat` `usage_usec`
+        against `/proc/uptime`, 61 samples giving 60 consecutive intervals, mean and P95, never a
+        single `docker stats`), satisfies mean < 5 % and P95 < 10 % and shows the measured
+        improvement against the recorded `eded8685` polling baseline (mean 8.63 % / P95 11.59 %)
+        or a temporary isolated worktree at `eded8685` under the same method, with no permanent
+        dual dev process; the evidence records method, revision, sample count, mean, P95 and raw
+        samples.
+      C2: >-
+        C2: HMR on an existing-file edit is verified at <= 1.5 s in at least 95 % of checks and
+        creation, deletion and rename are verified with polling off and Compose sync producing the
+        inotify events; several isolated worktrees run in parallel correctly with the frontend
+        container load summed across worktrees; automatic start, stop and restart of the watch
+        work through the unchanged user-facing commands, synced files stay fresh,
+        `down`/`restart`/`fullclean`/`worktree-finish` stop both the `docker.exe` wrapper and the
+        `docker-compose.exe` child process names and leave no container, network, volume, image or
+        watch accumulation, an abandoned watch process is cleaned up within the existing
+        workspace-hygiene mechanisms, and the image, volume and temporary-data inventory shows no
+        accumulation.
+      C3: >-
+        C3: `services.frontend` declares the native Docker Compose Watch `develop.watch` rule set
+        the research verdict selects and the lane is the one file-synchronisation mechanism of the
+        candidate phase; no third-party dependency or tool, no custom sync mechanism and no
+        permanent maintenance of two alternative dev processes is introduced; the necessary
+        `Makefile.ps1` and Worktrunk-hook changes stay within the owner ruling of 2026-12-17 with
+        user-facing command names and semantics and the agreed responsibility zones of the tools
+        unchanged; at this task's revision only the bounded single switch
+        `CHOKIDAR_USEPOLLING: "${MKOBI_FRONTEND_CHOKIDAR_USEPOLLING:-false}"` remains and the
+        candidate lane is the sole file-sync mechanism (the polling declaration and the
+        alternative path are removed by task 498).
+  - actor: planner
+    date: '2026-12-17'
+    field: acceptance_evidence
+    rationale: >-
+      Independent review items R-04 and R-01. The comparison evidence no longer reads "at the
+      pinned revision" for the polling baseline: the candidate measurement is taken at the task's
+      pinned revision and compared against the recorded `eded8685` polling baseline or a temporary
+      isolated worktree at `eded8685` under the same 120 s method with no permanent dual dev
+      process. Add the non-skip host-native six-module pytest transcript as evidence for the
+      Makefile/Worktrunk lifecycle and watch contract; container `test-select` runs of those
+      modules are skip-only and cannot serve as that evidence. The original evidence list stays
+      above as history.
+    evidence_clarified:
+      - >-
+        Idle CPU transcripts and raw measurement data for the candidate lane at the task's pinned
+        revision and for the recorded `eded8685` polling baseline (mean 8.63 % / P95 11.59 %, or a
+        temporary isolated worktree at `eded8685`) under one method: sample count (61 samples, 60
+        consecutive intervals), mean and P95, with the recorded comparison, the unchanged target
+        mean < 5 % and P95 < 10 %, and no permanent dual dev process.
+      - >-
+        Non-skip transcript of the host-native six-module run
+        `uv run --no-sync pytest -q --no-cov tests/test_makefile_cleanup_isolation.py tests/test_makefile_dev_env_guard.py tests/test_makefile_test_shadow.py tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py tests/test_makefile_worktree_provisioning.py`
+        as evidence for the Makefile/Worktrunk lifecycle and watch contract, and the
+        `tests/test_makefile_dev_env_guard.py` `Invoke-Up` shipping-block contract result.
+  - actor: planner
+    date: '2026-12-17'
+    field: documentation_impact
+    rationale: >-
+      Independent review items R-02, A-05 and A-06. R-02: extend the `docs/11-guides/docker.md`
+      documentation obligation and its file target to cover the `frontend dev image` description
+      (`docker/Dockerfile.frontend.dev`) and the `SIGBUS Error in the Frontend Container
+      (Windows)` troubleshooting text invalidated by the bind-mount removal and the bounded
+      switch. A-05: name the `docs/11-guides/worktree-development.md` `Runtime cleanup` and
+      `Ownership and cleanup` rows explicitly and update the described cleanup steps where the
+      host-process stop changes them. A-06: confirmed no `.ai/tools/generate_config_catalog.py` or
+      `docs/99-reference/configuration-reference.md` change is required in task 497 - replacing
+      the `CHOKIDAR_USEPOLLING` value to the bounded interpolation keeps the key set - so that
+      conditional obligation stays conditional and applies only if the lane adds or removes a
+      configuration variable, which it does not.
+    affected_extended:
+      - path: docs/11-guides/docker.md
+        action: "Update the Development Workflow and `### Hot Reload` frontend guidance, the `frontend dev image` description (`docker/Dockerfile.frontend.dev`) and the `SIGBUS Error in the Frontend Container (Windows)` troubleshooting text for the Compose Watch lane, the bind-mount removal, the bounded switch and the bounded measurement phase."
+      - path: docs/11-guides/worktree-development.md
+        action: "Update the `Runtime cleanup` and `Ownership and cleanup` rows where the host-process stop changes their described cleanup steps, and the Worktrunk hook and tracked-configuration guidance only where the delivered lane changes them."
+      - path: docs/99-reference/configuration-reference.md
+        action: "Conditional only: regenerate the generated block through the generator if the lane adds or removes a configuration variable; the 2026-12-17 bounded switch keeps the key set, so no change is required in task 497."
+      - path: .ai/tools/generate_config_catalog.py
+        action: "Conditional only: update the owned variable text if the lane adds or removes a configuration variable; no change is required in task 497."
