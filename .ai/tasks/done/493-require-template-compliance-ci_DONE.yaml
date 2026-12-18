@@ -1,0 +1,129 @@
+id: '493'
+title: "Require template compliance in the existing CI workflow"
+type: implementation
+status: done
+priority: high
+risk: medium
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: DeepSeek
+batch_parent: '486'
+depends_on:
+  - "492"
+source_reference: .ai/plans/109-managed-dashboard-template-cutover.md
+source_section: "Acceptance and evidence"
+source_findings:
+  - "TRR-R14"
+description: "Add one mandatory Template Compliance entry point in the existing PR checks and reuse focused fixtures. Cover all publishable registry releases structurally and keep the shared behavior matrix bounded."
+files:
+  - path: .github/workflows/ci.yml
+    targets:
+      - type: contract
+        name: "required existing CI check lane"
+  - path: tests/dashboard_packages
+    targets:
+      - type: contract
+        name: "common registry, dependency direction, installed wheel and fixture behavior tests"
+  - path: Makefile.ps1
+    targets:
+      - type: contract
+        name: "repeatable local compliance invocation when required"
+acceptance_criteria:
+  - "The command fails on malformed or missing installed resources, unsupported hook or capabilities, forbidden package dependencies on route/ORM/queue entry points, or unbound provisioning. Positive coverage includes Theiss and the distinct demo contract."
+  - "Run positive and deliberate negative controls locally and wire the same command into the existing PR workflow; preserve read-only permissions. Exercise core managed publication/query, scaffold, required-template enforcement and date mode without long corpus replays."
+  - "Supply failed and successful command exit codes with exact commands. Plan acceptance does not require the implementor to publish remotely or edit GitHub branch rules."
+acceptance_evidence:
+  - "Local compliance command transcript, focused negative controls, actual wheel and workflow syntax evidence."
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages"
+  - ".\\Makefile.ps1 check"
+documentation_impact:
+  affected:
+    - path: docs/90-adr/adr-009-dashboard-template-package.md
+      action: "Record the mandatory local and PR template compliance invocation."
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-18
+  revision: baed95d06f0de7e88c56ecfbe9838d398a85b3b7
+  evidence:
+    - >-
+      Implementation commit baed95d06f0de7e88c56ecfbe9838d398a85b3b7 delivers task 493
+      in Makefile.ps1, .github/workflows/ci.yml,
+      tests/dashboard_packages/test_template_compliance.py and
+      docs/90-adr/adr-009-dashboard-template-package.md. Makefile.ps1 extends
+      Invoke-TestAppPytest with optional env args, adds
+      `template-compliance [--negative-control <class>]` with one fixed bounded
+      pytest selection and --no-cov, validates usage with exit 2 before Docker
+      preflight, adds test-stack ownership and port preflight entries, dispatch and
+      help, and changes no existing target semantics. No production source,
+      frontend, migrations, pyproject, generated contracts or other docs changed.
+    - >-
+      Entry point and exits (transcripts .ai/tmp/493/positive.txt, negative-*.txt,
+      usage-error.txt): `.\Makefile.ps1 template-compliance` exit 0 with 144 passed
+      in 76.50s. Each deliberate control exits 1 with the named failing test/cause:
+      `--negative-control missing-resource` (FileNotFoundError metrics.json),
+      `--negative-control malformed-resource` (JSONDecodeError),
+      `--negative-control unsupported-capability` (ValidationError
+      unsupported_capability), `--negative-control rejected-hook` (ValueError
+      Package 'demo' validation failed: deliberate rejected hook),
+      `--negative-control forbidden-dependency` (AssertionError temp injected module
+      mkobi.api), `--negative-control unbound-provisioning` (AssertionError blank
+      creation callable reintroduced on DashboardService). Unknown usage
+      `.\Makefile.ps1 template-compliance --negative-control unknown` exits 2 with
+      the allowed classes and no Docker start. Faults are in-memory/temp through the
+      container-only MKOBI_TEMPLATE_COMPLIANCE_CONTROL seam; tracked files are never
+      mutated.
+    - >-
+      Selection coverage map: test_template_compliance.py covers every registered
+      release (Theiss and Demo) for source admission, deterministic digest and exact
+      resource set, pyproject package-data wildcard and namespace finder, synthetic
+      installed-layout admission, missing/malformed resources, capability,
+      processor, hook and APPEND-policy controls, projection identity uniqueness and
+      AST duplicate literal registration guard, transitive package import direction
+      and package_batch shared-leaf imports, DB NOT NULL/FK/repository/API/seeder
+      unbound-provisioning guards (no DashboardService.create_dashboard and no POST
+      /api/v1/dashboards/; GET retained), first-write release binding per release,
+      and Demo second-batch date_overlap warning/cancel preserving data and revision.
+      test_resource_contracts.py covers schema/reference, scaffold generation,
+      validation and overwrite refusal, resource inclusion and environment scope;
+      test_agent_parity_scenarios.py covers managed publication/query/options/
+      coverage for Theiss and Demo; test_batch_date_overlap.py and
+      test_batch_null_aggregates.py cover date-only warning/confirmation/cancel and
+      null/coverage semantics; the five selected node IDs cover late rollback, retry
+      and two-worker consistency. DIA/frontend interaction, PNG/PDF and export stay
+      in existing required fe-test and `check`; no long corpus replay.
+    - >-
+      CI and workflow syntax: .github/workflows/ci.yml adds one `Template compliance`
+      step (if: always(), run pwsh -NoProfile -File ./Makefile.ps1
+      template-compliance) in existing ci-backend-tests before test-all. The
+      workflow YAML contract command exits 0 and prints `ci.yml YAML ok:
+      permissions=contents:read, jobs preserved, Template compliance step present`;
+      the six job names, triggers, action pins, teardown and read-only permissions
+      are preserved with no new job, secret, network or branch-rule change.
+    - >-
+      Required commands: `.\Makefile.ps1 test-select tests/dashboard_packages` exit 0
+      (2106 passed, 6 skipped, 1 deselected in 1088.04s); `.\Makefile.ps1 check` exit
+      0 (lint, typecheck, fe-lint, fe-test, fe-build, migration-check); `.\Makefile.ps1
+      lint` exit 0 (406 files already formatted); workflow YAML check exit 0. Logs
+      under .ai/tmp/493. Failing-before at HEAD afc85795 recorded in
+      .ai/tmp/493/failing-before.txt: unknown target exit 1, compliance module absent,
+      CI step absent, YAML contract check StopIteration exit 1.
+    - >-
+      Documentation: docs/90-adr/adr-009-dashboard-template-package.md updates Status
+      and adds the delivered mandatory Template Compliance entry point section
+      covering local/PR invocation, selection coverage map, negative-control mode and
+      exits, read-only CI preservation and the actual-wheel boundary.
+    - >-
+      B2 actual isolated wheel remains BLOCKED and is not claimed passed:
+      MKOBI_RELEASE_WHEELHOUSE and MKOBI_RELEASE_ARTIFACT_ID are unset, default pytest
+      addopts `-m 'not release'` deselects the release check, and the existing release
+      harness is Theiss-only. Owner: operator / Tech Lead / Implementor with those
+      missing inputs. Deterministic source/synthetic installed-layout/resource and
+      synthetic wheel-member evidence for every registered release is delivered; the
+      compliance target and CI add no wheel build, wheelhouse or network access.
+    - >-
+      Residuals: none in 493 scope. Observed 492 final test-all failures
+      (test_planning_graph.py live-check docs-link) were recorded in
+      .ai/tmp/493/492-observation.txt and not fixed by 493; 492 reported them resolved
+      in its closure doc amend.
