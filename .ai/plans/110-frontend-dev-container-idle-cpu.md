@@ -377,3 +377,81 @@ Edges: `496 → 497` (`depends_on`), `497 → 498` (`depends_on`); no other task
 - Removing the polling path inside `497` is refused: the owner requires the test against the current implementation and the final cutover only after the improvement and operability are confirmed, so `498` owns the cutover and depends on `497`.
 - Adding a third-party watch tool, a custom sync mechanism or permanent support for both dev processes is refused by the owner ruling.
 - Writing the `MAINT-03` milestone row or any status, accepting the objective or the milestone, and editing `tests/test_roadmap_render.py` or any `.py` file are refused: those belong to the Tech Lead's landing, the validator/maintainer gate, and the provided digest is reported for the landing commit.
+
+## Independent review of the 496 amendments (2026-12-17 RECONCILE)
+
+The independent review of the 496 amendments written on task `497` returned verdict **`accept-with-required-changes`** on 2026-12-17. It found the amended requirements sound in direction and named four required changes and six advisories. The record here is the plan-side half of that verdict; the operative half is the appended attributed amendments on task [`497`](../../.ai/tasks/todo/497-implement-compose-watch-frontend-candidate-lane.yaml) (ten entries now; the original description, files, changes, acceptance criteria, acceptance evidence, tests, out-of-scope and documentation fields stay above them unchanged and inspectable).
+
+**Operation and why.** This repair is `plan-tasks` `RECONCILE`, not `REPLAN`: no task is renumbered, removed or re-authored and no edge changes; the review findings are evidence that the delivered record disagrees with the reviewed requirement, and the minimum repair each defect needs is an appended attributed amendment. `REPLAN` was refused because it may not edit a dispatched task's requirements and task `497` is in progress in the implementor's working tree, while `RECONCILE` explicitly owns an amend of an open record whose state disagrees with the evidence. No status, queue move or acceptance is written by this procedure.
+
+| Finding | Severity | Required change | Disposition |
+| --- | --- | --- | --- |
+| `R-01` | High | Add `tests/test_makefile_dev_env_guard.py` (`type: contract`, the `Invoke-Up` shipping-block contract) to the task's `files` targets and to `changes.modify_tests`; add the host-native six-module pytest command from `docs/06-backend/testing.md` to `tests_to_run` and require its non-skip transcript in `acceptance_evidence`; state that container `test-select` runs of the Makefile/Worktrunk modules are skip-only and cannot serve as evidence for the lifecycle/watch contract. | `reopen 497` — appended amendments `files`, `changes`, `tests_to_run`, `acceptance_evidence`. |
+| `R-02` | Medium | Extend the `docs/11-guides/docker.md` documentation obligation and file target to cover the `frontend dev image` description and the `SIGBUS Error in the Frontend Container (Windows)` troubleshooting text invalidated by the bind-mount removal and the bounded switch. | `reopen 497` — appended amendments `files`, `documentation_impact`. |
+| `R-03` | Medium | Add the `services.frontend.volumes` `configuration_key` target under `docker/docker-compose.override.yml`; mark `.config/wt.toml`, `docker/resource-lifecycle.json` and `.ai/tools/docker_resource_lifecycle.ps1` as resolved no-change (496 `F4`/`F5` `verified_no_change`); fix the `out_of_scope` wording to "removal of the `CHOKIDAR_USEPOLLING` declaration" (497 changes the value and introduces the bounded switch; 498 removes the declaration). | `reopen 497` — appended amendments `files`, `changes`. |
+| `R-04` | Medium | Amend `acceptance_evidence` to the recorded `eded8685` polling-baseline arrangement (or a temporary isolated worktree at `eded8685`; no permanent dual dev process), add the host-native six-module transcript, put the three clarifications into the criterion text (61 samples / recorded baseline comparison / no permanent dual process; both `docker.exe` and `docker-compose.exe` process names stopped and no container/network/volume/image/watch accumulation; HMR verified with polling off and sync-generated inotify events), and reword the "no polling switch or alternative path survives task 498" clause to what 497 can prove at its revision. | `reopen 497` — appended amendments `acceptance_criteria`, `acceptance_evidence`. |
+| `A-01` | Advisory | Pin the exact rule set: `sync+restart` for `../frontend/vite.config.ts`; `initial_sync: true` on the nine `sync`/`sync+restart` rules only and none on the two `rebuild` rules (`package.json`, `package-lock.json`). | Carried — appended amendments `changes`, `files`, `configuration_key`. |
+| `A-02` | Advisory | Carry the exact `develop.watch` rule set and ignore patterns in a durable tracked form (the task record or a tracked plan section), because `.ai/tmp/496/report.md` is untracked scratch and a linked worktree does not receive it. | Carried — appended amendment `configuration_key` on 497 and the table below. |
+| `A-03` | Advisory | `MKOBI_FRONTEND_CHOKIDAR_USEPOLLING=true` is not a valid baseline after the bind mounts are removed (the baseline is `eded8685` or a temporary worktree at `eded8685`); describe the switch as a bounded temporary fallback, not a baseline selector. | Carried — appended amendments `changes`, `acceptance_criteria`, `acceptance_evidence`. |
+| `A-04` | Advisory | The watch-stop helper runs on cleanup even when no Compose project resources remain (outside the `nothing to remove` guard) so an abandoned client is removed by `fullclean`/`worktree-finish`, and its result/exit semantics are stated. | Carried — appended amendment `changes` (`modify_code_cleanup_semantics`). |
+| `A-05` | Advisory | Name the `docs/11-guides/worktree-development.md` `Runtime cleanup` / `Ownership and cleanup` rows explicitly where the host-process stop changes their described cleanup steps. | Carried — appended amendments `files`, `documentation_impact`. |
+| `A-06` | Advisory | Confirm no `generate_config_catalog.py` / `docs/99-reference/configuration-reference.md` change is required in 497 (replacing the `CHOKIDAR_USEPOLLING` value keeps the key set), so the conditional entry stays conditional. | Carried — appended amendment `documentation_impact`. |
+
+### Durable `services.frontend.develop.watch` rule set (advisory `A-02`)
+
+Recorded here in a tracked file, and verbatim in the task record's `configuration_key` amendment, so a linked worktree and the implementor read the same contract without `.ai/tmp/496/report.md` (untracked scratch, source revision `7a3a87d8`, report section 2):
+
+```yaml
+develop:
+  watch:
+    - action: sync
+      path: ../frontend/src
+      target: /app/src
+      initial_sync: true
+      ignore:
+        - "**/coverage/**"
+        - "**/dist/**"
+        - "**/.ai/**"
+    - action: sync
+      path: ../frontend/public
+      target: /app/public
+      initial_sync: true
+      ignore:
+        - "**/coverage/**"
+        - "**/dist/**"
+        - "**/.ai/**"
+    - action: sync
+      path: ../frontend/index.html
+      target: /app/index.html
+      initial_sync: true
+    - action: sync
+      path: ../frontend/tsconfig.app.json
+      target: /app/tsconfig.app.json
+      initial_sync: true
+    - action: sync
+      path: ../frontend/tsconfig.json
+      target: /app/tsconfig.json
+      initial_sync: true
+    - action: sync
+      path: ../frontend/tsconfig.node.json
+      target: /app/tsconfig.node.json
+      initial_sync: true
+    - action: sync+restart
+      path: ../frontend/vite.config.ts
+      target: /app/vite.config.ts
+      initial_sync: true
+    - action: sync
+      path: ../frontend/eslint.config.js
+      target: /app/eslint.config.js
+      initial_sync: true
+    - action: rebuild
+      path: ../frontend/package.json
+    - action: rebuild
+      path: ../frontend/package-lock.json
+```
+
+### Process deviation `P-01` (acknowledged)
+
+The reviewer raised **`P-01`**: task `497` was dispatched (and the implementor's working tree carries the delivery in progress) before the independent review of its amended requirements completed. The 496 verdict `go-with-changes` requires that review before release; it was requested and returned `accept-with-required-changes` after dispatch. The **Tech Lead acknowledges the deviation** and routes the work through the required-change items `R-01`–`R-04` before acceptance: the amended record above is the requirement the delivery is judged against, the work already in progress must satisfy the amended record, and the validator accepts or returns the batch against those amendments at the pinned revision — an acceptance resting on the superseded requirement text is refused at the gate. No punitive cancellation or re-dispatch is recorded: the deliverable and its oracle are unchanged, the amended requirements are additive or clarify the same oracle, and the closed `496` record is undisturbed. The deviation is recorded so the release ordering is visible; a repeat is avoided by reviewing amended requirements before the first dispatch transition in later rounds.
+
+**Validation of this RECONCILE (2026-12-17).** `uv run --no-sync python .ai/tools/roadmap.py render` regenerated the generated `roadmap-tree` regions of `docs/ROADMAP.md` (the file moved because task `497` already carries the implementor's uncommitted `status: in-progress`, so the live diagram reads `497 · in_progress` and the `MAINT-03` readiness cell reads `497 waits on open work`; nothing was reverted and the other lane's uncommitted changes are undisturbed). `render` does not edit `tests/test_roadmap_render.py`; its `LIVE_REGION_SHA256` is untouched at `54ee2171a4c619e701d62172e37febad254344d15a46286207452a2e7ca93680` (the digest the committed `docs/ROADMAP.md` at `6827a0fd` produced) and the Tech Lead's landing commit re-pins it to the measured live value `74d80f6df18f86fadcec018c50513aa2d12dbb2ce27ba5dc7fae01fa701bd5ab` (the planner edits no `.py` file). `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail, 50 warn (exit 0)`. Against the `48 warn` baseline the two added warnings are state-driven and not introduced by this procedure: `dependency: 414 prerequisite '413' is cancelled …` from the `413` cancellation committed at `6827a0fd` in another lane, and `milestone-continuation: MAINT-03 is in-progress with 2 open task(s) and none ready …` from the in-progress `497` and the pending `498`; no warning names task `497`'s amendments, this plan or a re-pin. The planner edits no `.py` file and writes no status.
