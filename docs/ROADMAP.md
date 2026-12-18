@@ -77,7 +77,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 1 | 414 blocked - prerequisite 413 is cancelled and never satisfies a dependent |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
-| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 9 | 486 - Deliver Managed-only Dashboard Template Packages |
+| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 9 | 486 in progress; next member 487 - Pin the template cutover boundaries and disposable seed identity |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
@@ -96,7 +96,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | active 1 | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 2 / 2 / 0 | 451 - Audit APPEND overlap stages and confirmation fences |
-| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | active 1 | 9 / 1 / 0 | 486 - Deliver Managed-only Dashboard Template Packages |
+| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | active 1 | 9 / 0 / 0 | 486 in progress; next member 487 - Pin the template cutover boundaries and disposable seed identity |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 3 / 2 / 1 | 365 - Audit Managed read-path Single Pass behavior |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | active 2 | 0 / 0 / 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
@@ -315,7 +315,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    b_486["486 · batch · ready · tech-lead"]
+    b_486["486 · batch · in_progress · tech-lead"]
     m_MD_01["MD-01 · Managed-only dashboard templates · planned"]
     o_OBJ_027["OBJ-027 · active"]
     t_487["487 · pending · research"]
@@ -677,6 +677,7 @@ Colour is an entity cue; the label carries the state.
 - **continuity** · `OBJ-023` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-024` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-026` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
+- **continuity** · `OBJ-027` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.

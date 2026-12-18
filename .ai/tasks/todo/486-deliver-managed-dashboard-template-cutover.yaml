@@ -1,7 +1,7 @@
 id: '486'
 title: "Deliver Managed-only Dashboard Template Packages"
 type: batch
-status: pending
+status: in-progress
 priority: high
 risk: high
 roadmap_milestone: MD-01
