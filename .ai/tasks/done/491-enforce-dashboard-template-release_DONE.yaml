@@ -1,0 +1,106 @@
+id: '491'
+title: "Enforce a trusted template release on every dashboard row"
+type: implementation
+status: done
+priority: high
+risk: high
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: DeepSeek
+batch_parent: '486'
+depends_on:
+  - "487"
+  - "489"
+  - "490"
+source_reference: .ai/plans/109-managed-dashboard-template-cutover.md
+source_section: "Delivery order and split rationale"
+source_findings:
+  - "TRR-R14"
+description: "Add the immutable PostgreSQL release projection of the validated repository registry and enforce the required foreign key from dashboards. Change package apply to insert the trusted release on the first write. Install over an empty DB or replace the approved disposable seed with the registered demo. Make any remaining HTTP blank-create caller fail safely through the existing service boundary until 492 deletes it."
+files:
+  - path: src/mkobi/db/models/dashboard.py
+    targets:
+      - type: contract
+        name: "Dashboard template release reference"
+  - path: src/mkobi/services/dashboard_package_service.py
+    targets:
+      - type: contract
+        name: "package apply transaction and immutable release binding"
+  - path: src/mkobi/services/dashboard_service.py
+    targets:
+      - type: contract
+        name: "unbound creation path and shared metadata mutators"
+  - path: src/mkobi/db/seeders/test_media_dash.py
+    targets:
+      - type: contract
+        name: "legacy seed entry point"
+  - path: src/mkobi/db
+    targets:
+      - type: contract
+        name: "registered release projection and versioned schema migration"
+acceptance_criteria:
+  - "Upgrade an empty database or match the single approved disposable fixture by authoritative identity, even if it is already Managed. Fail before any mutation if any other retained dashboard or pending Generic job exists. No backfill or compatibility route. Run the new demo fixture through package apply and managed publication."
+  - "Direct SQL rejects missing, null and unknown release references. Removing a referenced release or editing immutable release metadata through ordinary application writes fails. Keep catalog releases immutable and admitted by the deployment/migration authority."
+  - "Successful create inserts with a release from the first write; failures roll back dashboard, access and owned resources together. Preserve authorized metadata and access edits and existing Managed reset behavior. Document deployment ordering and the one recorded disposable replacement precondition."
+  - "The pre-existing Generic HTTP route imports cleanly until 492, executes the service's typed refusal without mutating state, and has focused proof. Other authorized operations remain callable."
+acceptance_evidence:
+  - "Versioned migration with fresh and empty-current schemas, recognized disposable, unexpected Generic and Managed instances, and pending Generic jobs; rollback, constraint and seed ownership evidence on scoped PostgreSQL."
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_package_provisioning_api.py"
+  - ".\\Makefile.ps1 migration-check"
+documentation_impact:
+  affected:
+    - path: docs/90-adr/adr-009-dashboard-template-package.md
+      action: "Record deployment sequencing, release registration authority and direct-cutover preflight."
+amendments:
+  - actor: tech-lead
+    date: 2026-12-18
+    field: acceptance_criteria
+    rationale: >-
+      487 go-with-changes (report .ai/research/487-template-cutover-preflight.md sections 3.1, 3.2,
+      4 and 5 B3-SEED-IDENTITY): no authoritative disposable seed identity exists in records.
+      Criterion one is clarified without replacing its text: an empty database is permitted; a
+      non-empty target is permitted only for exactly one retained dashboard identified by an
+      operator-attested exact dashboard UUID supplied out-of-band for that target database,
+      regardless of its previous Generic or Managed mode. Name test_media_dash or seed shape alone
+      never proves identity; missing or mismatched attestation, more than one dashboard, or any
+      pending or unverifiable Generic job (non-terminal processing_logs, non-terminal
+      ingestion_batches, or legacy RQ delivery pending, running, present or unavailable) refuses
+      before any mutation and records an unresolved finding. Only the exactly attested row is
+      removed; Demo is provisioned through package apply and managed publication, never by
+      inference or backfill.
+  - actor: tech-lead
+    date: 2026-12-18
+    field: files
+    rationale: >-
+      487 preflight verified the disposable seed replacement and verification surfaces; add
+      src/mkobi/db/dev_seeders.py, tests/test_dev_seeders.py and
+      tests/dashboard_packages/test_package_provisioning_api.py to the reviewable scope. Existing
+      targets including src/mkobi/db and src/mkobi/db/seeders/test_media_dash.py stay intact.
+  - actor: tech-lead
+    date: 2026-12-18
+    field: tests_to_run
+    rationale: >-
+      487 preflight requires aligned seed behavior evidence; add
+      ".\\Makefile.ps1 test-select tests/test_dev_seeders.py" alongside the existing provisioning
+      API selection and migration-check command.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-18
+  revision: 953fe150e62e84ce2e82265813b7734afc561c90
+  evidence:
+    - >-
+      Implementation commit 953fe150e62e84ce2e82265813b7734afc561c90 delivers the trusted template release enforcement across alembic revision 000000000014, dashboard_template_releases model/read repository/projection helper, dashboards.template_release_id required FK with ON DELETE RESTRICT and index, migration-owned trigger admission/immutability guard, fail-closed cutover preflight, package-apply first-write binding, dedicated release lifecycle write, typed DashboardService.create_dashboard refusal, managed Demo seeder, compose migrate Redis propagation, generated config catalog/docs, normative ADR-009 updates, schema/deployment docs, and the release-backed test-fixture migration.
+    - >-
+      Migration, fail-closed preflight, immutability and direct-SQL proof (tests/dashboard_packages/test_template_release_migration.py, 46 passed): fresh base->000000000014 and empty 000000000013->000000000014 upgrades install the exact registered Theiss/Demo rows (including append_policy in definition) with zero dashboards; one Generic-shaped or Managed-shaped dashboard upgrades only with the matching Alembic -x attested_dashboard_id UUID and deletes only that id while global Filter/Layout rows survive; missing/malformed/foreign/mismatched attestation, >1 dashboards, non-terminal processing_logs/ingestion_batches, incomplete cleanup, and pending/running/present/unavailable queue delivery refuse before any DDL/DML with schema/row fingerprints and alembic_version unchanged; offline upgrade/downgrade renders only; downgrade drops the empty schema and refuses with IncompatibleDowngradeRefused while any dashboard exists; direct SQL rejects omitted/NULL/unknown template_release_id, rejects release UPDATE/DELETE/TRUNCATE with 42501, rejects ungated INSERT, admits only transaction-local migration authority, and a referenced release cannot be deleted.
+    - >-
+      First-write package apply, release resolution, rollback and typed Generic refusal proof (tests/dashboard_packages/test_package_provisioning_api.py 30 passed, test_package_lifecycle/managed_guards/concurrency and root API/service suites): package apply verifies the installed admitted release before writes and creates the dashboard in one INSERT carrying final config/binding/data state and template_release_id, then grants access/reconciles/sets layout within the same transaction; failures roll back dashboard, access and owned resources together; existing lifecycle preserves noop metadata/ACL/publication/reset behavior and writes the release reference only through update_template_release; generic update refuses template_release_id; a missing or mismatched installed release refuses typed before writes; DashboardService.create_dashboard and POST /dashboards/ return RFC 9457 422 VALIDATION_ERROR with details.reason template_release_required and zero Dashboard/Access/Layout/Graph/Filter/ProcessingConfig change while dashboards_crud stays importable until 492; list/detail/update/delete/access and package preview/apply remain callable; no request/response/OpenAPI artifact changed.
+    - >-
+      Managed Demo seeding and legacy entry-point proof (tests/test_dev_seeders.py 10 passed): ensure_demo_dashboard provisions the Demo package through package apply with the authoritative demo release FK and binding, queues the deterministic gzipped Demo fixture through IngestionBatchService, and the trusted worker publishes six source/eligible rows with published_revision 1 and expected Demo query census; reruns preserve the same dashboard/release/data without duplicate batches; an occupied non-Demo name and a missing/inactive admin refuse cleanly with no overwrite; test_media_dash delegates without raw SQL Dashboard upserts and run_dev_seeders returns the demo result; development-only starter invocation remains unchanged and production/staging Demo scope refuses selection so the cutover leaves zero dashboards.
+    - >-
+      Documentation and configuration evidence: docs/90-adr/adr-009-dashboard-template-package.md records the release projection/authority/immutability, first-write apply, typed refusal, fail-closed preflight and operator attestation precondition, deployment sequencing, downgrade semantics, production empty path and queue-fence broker dependency; docs/09-database/schema-core.md, indexes.md, migration-index-policy.md, docs/10-deployment/deployment.md and docs/11-guides/docker.md reflect the new table/column/FKs/indexes/census and migrate Redis/attestation/rollback operations; .ai/context/config-catalog.json, docs/06-backend/configuration.md and docs/99-reference/configuration-reference.md were regenerated only through .ai/tools/generate_config_catalog.py and .\Makefile.ps1 config-check --offline reported clean.
+    - >-
+      Commands at implementation revision 953fe150e62e84ce2e82265813b7734afc561c90: .\Makefile.ps1 test-select tests/dashboard_packages -> 2097 passed, 6 skipped (1 deselected) in 18:01; .\Makefile.ps1 test-select tests/dashboard_packages/test_package_provisioning_api.py tests/dashboard_packages/test_template_release_migration.py tests/test_dev_seeders.py -> 86 passed; impacted root selection (dashboards/access/repositories/services/graphs/data/aggregates/storage/processing/config/migration/app-role-grants, 18 modules) -> 1089 passed, 7 skipped; .\Makefile.ps1 migration-check -> No new upgrade operations detected.; .\Makefile.ps1 config-check --offline -> clean; .\Makefile.ps1 lint -> All checks passed! and 426 files already formatted; .\Makefile.ps1 typecheck -> Success: no issues found in 175 source files. Failing-before evidence is recorded at .ai/tmp/491/failing-before.txt against the pre-491 HEAD.
+    - >-
+      Residual/blocked note: B2 real isolated-wheel evidence remains blocked on operator inputs MKOBI_RELEASE_WHEELHOUSE and MKOBI_RELEASE_ARTIFACT_ID and is not claimed passed; no wheel/harness change was made. The queue fence is candidate-scoped over database-bearing rows, so an orphan RQ job with no corresponding processing_logs/ingestion_batches row remains uninspected and is recorded in ADR-009.
