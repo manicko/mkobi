@@ -239,7 +239,7 @@ There is **no backfill, data-migration revision or republish** for this path: th
 single source of truth, and a re-import reproduces exactly what a fresh load would. The import needs
 its aggregate-row ceiling widened (`MANAGED_BATCH__MAX_AGGREGATE_ROWS`; the default stays
 `250000`, and each operator records the value actually used). Do not confuse Reset + re-import with
-the Level 3 confirmation: here it is the recovery from an incompatible data definition — Reset data,
+the overlap confirmation warning: here it is the recovery from an incompatible data definition — Reset data,
 then a fresh import — not a step of the upload contract. Appending never replaces; it adds.
 `Reset data` remains its own operation.
 

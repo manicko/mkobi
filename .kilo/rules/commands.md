@@ -175,6 +175,18 @@ output. `backup` writes the dump inside the container and copies it out with
 | All of the above | `.\Makefile.ps1 check` |
 | Roadmap registry, task milestone references and Now-block check (host Python) | `.\Makefile.ps1 roadmap-check` |
 | Migration drift check (test stack) | `.\Makefile.ps1 migration-check` |
+| Mandatory template package compliance gate (test stack) | `.\Makefile.ps1 template-compliance` |
+
+`template-compliance` runs the fixed bounded package compliance selection in the
+`test-app` container with `--no-cov`. The same command is the `Template compliance`
+step of the `ci-backend-tests` CI job, before `Backend test suite (test-all)`.
+`--negative-control <class>` injects a deliberate in-memory/temporary fault for
+`missing-resource`, `malformed-resource`, `unsupported-capability`,
+`rejected-hook`, `forbidden-dependency` or `unbound-provisioning`; a control run
+exits `1`, an invalid option prints the allowed classes and exits `2` before any
+Docker preflight, and no arguments is the gate (exit `0` when compliant). It builds
+and fetches no wheel and needs no network; real isolated-wheel evidence remains
+blocked on the operator wheelhouse inputs (`B2`, see [Testing](../../docs/06-backend/testing.md)).
 
 `fe-lint` and `fe-test` are host-native and require `.\Makefile.ps1 fe-install`
 to have been run once.

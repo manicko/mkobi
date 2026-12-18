@@ -169,20 +169,32 @@ There is no legacy `POST /api/v1/upload/{dashboard_id}`, status, result, or
   components into existing keys, inserting new keys. The template's declared overlap
   policy decides whether publication needs confirmation.
 
-What the operator sees on an overlapping managed load:
+What the operator sees on an overlapping managed load, under the template's declared
+`append_policy` (this release admits `date_only`; Theiss and Demo declare it):
 
-- **Level 1 — dates do not overlap.** Nothing is shown; the batch publishes normally.
-- **Level 2 — dates overlap, no matching key.** An informational notice says the
-  incoming values are added to the existing dates rather than replacing them. The batch
-  proceeds without a decision.
-- **Level 3 — at least one key matches the template's overlap grain.** A warning names
-  the possible double count and offers **Append anyway** or **Cancel**. The warning
-  appears whatever the metric values are; equal values do not make the upload a
-  duplicate.
+- **No shared represented date (`level=none`).** Nothing is shown; the batch publishes
+  normally. Disjoint bounds exit after one bounds query; intersecting bounds compare
+  exact represented dates only inside the intersection, so no key, segment or hash
+  probe runs in date mode.
+- **A shared represented date (`level=date_overlap`, `confirmation_required=true`).**
+  A date warning states that some dates already exist and appending may double-count
+  data for those dates. **Append anyway** submits the observed `{generation,
+  warning_revision, report_digest}`, which adds the whole batch; **Cancel upload**
+  calls the batch cancel, which writes no aggregate row and leaves published data,
+  `published_revision` and `reset_epoch` unchanged.
+- **Informational notice (`level=date_overlap`, `confirmation_required=false`).**
+  The non-date/legacy form only; no current template declares it. The notice says
+  the values are added to the existing dates rather than replacing them, and the
+  batch proceeds without a decision.
+- **Key warning (`level=key_overlap`, `confirmation_required=true`).** Reserved for
+  the future full-key contract (`full_key` is refused at manifest validation). It
+  warns of a possible double count and offers the same **Append anyway** and
+  **Cancel upload** actions; metric values are diagnostics only and never decide the
+  level.
 
-The level is decided by keys at the dashboard's authoritative overlap grain, never by
-metric values. There is no correction or rewrite route; **Reset data** is the separate
-reset operation. See
+The policy is resolved from the frozen package binding, fails closed when missing or
+unsupported, and there is no correction or rewrite route; **Reset data** is the
+separate reset operation.
 [Upload UI → Overlap warning and Load](../07-frontend/upload-ui.md#overlap-warning-and-load-three-levels)
 and [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard).
 
@@ -355,8 +367,9 @@ structure.
 
 Use the dashboard's **Upload data** action for another managed batch, or **Reset data**
 to clear published data without deleting the template-owned dashboard configuration.
-An append always adds or merges as the template's overlap policy describes; when keys
-match the overlap grain, the possible-duplication warning appears before publication.
+An append always adds or merges as the template's `append_policy` describes; under
+the admitted `date_only` policy a shared represented date shows the
+possible-duplication warning before publication.
 
 **Changing the template structure:**
 
@@ -383,24 +396,26 @@ the record).
 
 Start with full replacement. Ask the template owner whether the template also needs
 APPEND. If it does, the template declares its overlap policy in the package manifest;
-the shared validator refuses an undeclared policy. Theiss and Demo declare date-only
-checking. [Decision register](../00-overview/decision-register.md#ingestion-and-publication)
+registry admission requires a declared policy, and this release admits `date_only`
+only (`full_key` is reserved and refused at manifest validation). Theiss and Demo
+declare `date_only`. [Decision register](../00-overview/decision-register.md#ingestion-and-publication)
 
-- [ ] **Check mode and fields.** Inspect a real input sample and the planned charts.
-  Use the canonical date for date mode. For full-key mode, classify the agreed input
-  fields and include every non-measure field, including the period, in the key. The core
-  sorts the canonical field names and normalizes the values before hashing.
-- [ ] **Storage and warning.** Explain that full-key mode adds roughly 50 MB of payload
-  per million distinct keys before PostgreSQL overhead. Date mode needs no per-row
-  registry. A match under either check warns that the upload may double-count data and
-  lets the user cancel or continue.
+- [ ] **Check policy and fields.** Inspect a real input sample and the planned charts.
+  Date mode compares the canonical date: stored bounds first, then exact represented
+  dates inside an intersecting range. Full-key mode is reserved; when admitted it must
+  classify the agreed input fields and include every non-measure field, including the
+  period, in the key.
+- [ ] **Storage and warning.** Date mode needs no per-row key registry. A shared
+  represented date warns that the upload may double-count data and lets the operator
+  cancel or append anyway. A reserved full-key policy would add roughly 50 MB of
+  payload per million distinct keys before PostgreSQL overhead.
 - [ ] **Merge arithmetic.** Document the stored components each calculation needs to
   combine contributions correctly. Reuse the existing managed components where
   sufficient. Review any additional storage separately.
   [ADR-007 proposal](../90-adr/adr-007-mergeable-generic-aggregate-states.md)
 
-The current Theiss probe uses the six G05-G10 segment projections. Its operational
-behavior is documented in
+The currently registered Theiss package uses the date-only policy (bounds then exact
+represented dates). Its operational behavior is documented in
 [Processing API](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard).
 
 ### Plan the processing path

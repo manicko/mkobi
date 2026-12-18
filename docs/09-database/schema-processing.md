@@ -160,7 +160,7 @@ aggregate row. Two nullable columns carry it:
 
 | Column | Type | Meaning |
 | --- | --- | --- |
-| `overlap_report` | nullable `JSONB` | The persisted typed overlap report — the three-level classification, per-graph counts, `excluded_chart_ids` and the digest. Written after preparation and before publication on both the `AWAITING_CONFIRMATION` pause and the proceed path, so a status reload can show the Level 2 notice or the Level 3 warning again after completion. |
+| `overlap_report` | nullable `JSONB` | The persisted typed overlap report — the level, confirmation requirement, dates, per-graph counts (empty with all-zero totals in date mode), `excluded_chart_ids` and the digest. Written after preparation and before publication on both the `AWAITING_CONFIRMATION` pause and the proceed path, so a status reload can show the informational notice or the warning again after completion. |
 | `confirmed_report_digest` | nullable string | The digest of the report the operator confirmed, echoed by `BatchLoadRequest.report_digest`. `confirm_load` compare-and-sets `(status, generation, warning_revision, digest)` and verifies the digest against the **persisted** report, so a stale tuple is refused with `400 INVALID_TRANSITION` and `details.current_report`. The digest covers the decision-relevant report content only — level, dates, excluded charts, confirmation requirement and the aggregate `incoming`/`matching` totals — and excludes the `identical` diagnostic, so a re-preparation cannot invalidate a confirmation. |
 
 Both columns are derived from the batch's own prepared and published state and are

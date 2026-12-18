@@ -229,7 +229,7 @@ class UploadMode(StrEnum):
 | Value       | Description                                  |
 | ----------- | -------------------------------------------- |
 | `overwrite` | Replace all existing data for the dashboard  |
-| `append`    | Add to existing data: the managed path merges the incoming **additive components** into an existing key and inserts a new key. The legacy replace-by-key APPEND route was retired. An aggregated-key match at the dashboard's overlap grain raises the possible-double-counting warning; a date-only overlap publishes with an informational notice. See [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard). |
+| `append`    | Add to existing data: the managed path merges the incoming **additive components** into an existing key and inserts a new key. The legacy replace-by-key APPEND route was retired. The template's declared `append_policy` decides overlap: under the admitted `date_only` policy a shared represented date raises `date_overlap` with `confirmation_required=true` (the possible-duplication warning with **Append anyway** or **Cancel upload**); `confirmation_required=false` is the informational notice path and `key_overlap` is reserved for the future full-key policy. See [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard). |
 
 **Not a PostgreSQL ENUM** — retained API vocabulary; the generic upload query parameter that used `UploadMode` was retired.
 
@@ -592,12 +592,15 @@ the package processor contract.
 
 ### 24. `OverlapLevel`
 
-Classifies how an APPEND batch's incoming aggregate keys relate to data already
+Classifies how an APPEND batch's incoming dates or keys relate to data already
 published for the dashboard. A managed batch reports it as
-`BatchStatus.overlap.level`, and the interface uses it to publish silently, publish
-with an informational notice, or stop for a decision. The level is decided by keys at
-the dashboard's most detailed appropriate aggregate grain, never by metric values; the
-current Theiss package uses the segment graphs G05–G10.
+`BatchStatus.overlap.level`, and the interface uses `confirmation_required` with it
+to publish silently, show an informational notice, or stop for a decision. The
+template's declared `append_policy` decides: the admitted `date_only` policy (Theiss
+and Demo) compares stored bounds first, then exact represented dates only inside an
+intersecting range, and reports `date_overlap` with `confirmation_required=true` on
+a shared represented date; no key, segment or hash probe runs in date mode. Metric
+values never decide the level.
 
 ```python
 class OverlapLevel(StrEnum):
@@ -608,9 +611,9 @@ class OverlapLevel(StrEnum):
 
 | Value | Description |
 | ----- | ----------- |
-| `none` | No incoming key touches a published date. The batch publishes with no notice. |
-| `date_overlap` | The batch shares at least one stored date but no matching aggregate key at the dashboard's overlap grain. It publishes with an informational notice and needs no confirmation. |
-| `key_overlap` | At least one aggregated key matches at that grain — for the current package the segment graphs G05–G10, whose key includes the segment dimension. It stops in `AWAITING_CONFIRMATION` with exactly two actions: **Append anyway** adds the whole batch, **Cancel** leaves published data unchanged. The level is never a permanent block; the confirmation binding and its freshness rule are stated in [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard). |
+| `none` | No represented date (or key) matches published data; with disjoint or non-intersecting bounds the exact-date stage does not run. The batch publishes with no notice. |
+| `date_overlap` | A represented date is shared (date-only policy), or the legacy/non-date overlap form. With `confirmation_required=true` it is the date-only possible-duplication warning: the batch stops in `AWAITING_CONFIRMATION` with exactly two actions, **Append anyway** (adds the whole batch) and **Cancel upload** (leaves published data unchanged). With `confirmation_required=false` it is an informational notice that needs no confirmation and no current template declares it. |
+| `key_overlap` | Reserved for the future full-key contract (`full_key` is refused at manifest validation): at least one aggregate key matches and the batch stops in `AWAITING_CONFIRMATION` with **Append anyway** and **Cancel upload**. The level is never a permanent block; the confirmation binding and its freshness rule are stated in [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard). |
 
 **Not a PostgreSQL ENUM** — declared in `src/mkobi/models/enums.py` and returned
 on the managed batch status. Server-only: the frontend consumes it only as a

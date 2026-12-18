@@ -41,8 +41,10 @@ dialog uses `BatchFileDropzone.tsx`.
 2. The user selects files in `BatchFileDropzone` (`.csv` and `.csv.gz`).
 3. The controller admits one managed ingestion batch, uploads each member,
    finalizes preparation and either loads the batch or handles the server's
-   overlap report (Level 1 silent, Level 2 informational notice, Level 3
-   `AWAITING_CONFIRMATION` resolved by **Append anyway** or **Cancel** — see
+   overlap report (silent `none`; a `date_overlap` with `confirmation_required=true`
+   is the date warning with Append anyway / Cancel upload, while
+   `confirmation_required=false` is the informational notice; `key_overlap` is the
+   reserved key-checking warning) — see
    [Overlap warning and Load](#overlap-warning-and-load-three-levels)).
 4. Progress and outcomes render the authoritative `BatchStatus` (summary,
    stage timeline, semantic files table and allowlist diagnostics) through the

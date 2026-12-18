@@ -234,9 +234,9 @@ The following indexes are also defined in the schema:
 | `idx_processing_logs_status_finished_at`  | `processing_logs`    | B-tree    | `status`, `finished_at` | Status-based filtering for completed-log cleanup |
 | `idx_processing_logs_status_started_at`   | `processing_logs`    | B-tree    | `status`, `started_at` | Status-based filtering for stale-log cleanup |
 | `idx_processing_logs_started_at`          | `processing_logs`    | B-tree    | `started_at`           | Satisfy the repository's unconditional `ORDER BY started_at DESC` |
-| `uq_aggregated_data_dashboard_graph_dims` | `aggregated_data`    | `UNIQUE`  | `dashboard_id`, `graph_id`, `((dims)::text)` | UPSERT conflict detection and the APPEND overlap key join (expression index) |
+| `uq_aggregated_data_dashboard_graph_dims` | `aggregated_data`    | `UNIQUE`  | `dashboard_id`, `graph_id`, `((dims)::text)` | UPSERT conflict detection and additive merge target (expression index) |
 | `idx_aggregated_data_dashboard_graph_audience` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'audience'))` | Managed audience predicate access path (expression index) |
-| `idx_aggregated_data_dashboard_graph_date` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'date'))` | Managed period predicate access path; serves the date step that separates Level 1 from Level 2 in overlap detection (expression index) |
+| `idx_aggregated_data_dashboard_graph_date` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'date'))` | Managed period predicate access path; serves the exact represented-date stage of date-only APPEND overlap detection (expression index) |
 | `idx_aggregated_data_dashboard_graph_audience_date` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'audience'))`, `((dims ->> 'date'))` | Managed audience-and-date scope in one index condition; stops the planner falling back to a dashboard-wide scan at the shipped `random_page_cost` (expression index) |
 | `uq_dashboard_filter_values`              | `dashboard_filter_values` | `UNIQUE` | `dashboard_id`, `filter_name`, `filter_value` | Idempotent filter value writes |
 | `idx_dashboard_filter_values_lookup`      | `dashboard_filter_values` | B-tree | `dashboard_id`, `filter_name` | Fast lookup of filter values by dashboard + name |
@@ -254,16 +254,17 @@ The following indexes are also defined in the schema:
 > `uq_ingestion_member_original`) except `ix_ingestion_paging`, added by revision
 > `000000000007` as the ordered access path for the two reconciler keyset sweeps.
 
-> **APPEND overlap detection needs no new aggregate index.** The date step
-> (`represented_dates_for_graph`), which separates Level 1 from Level 2, uses
-> `idx_aggregated_data_dashboard_graph_date` on `((dims ->> 'date'))`; the Level 3
-> key join probes `uq_aggregated_data_dashboard_graph_dims` on
-> `(dashboard_id, graph_id, ((dims)::text))` at the segment-graph level, the most
-> detailed suitable aggregation level (the base graph and G11 keys serve the date step
-> only). The measured plan (task 328) nested-loops
-> into the unique index with all three key columns bound and index-scans the date
-> expression, so no additional aggregate index shipped. The `ix_ingestion_*` indexes
-> below serve batch recovery and cleanup, not the aggregate read.
+> **Date-only APPEND overlap detection needs no new aggregate index.** The
+> represented-dates probe (`represented_dates_in_range`), run only inside intersecting
+> stored/incoming bounds, uses `idx_aggregated_data_dashboard_graph_date` on
+> `((dims ->> 'date'))`; the stored bounds aggregate uses the published period
+> access path. A reserved future full-key policy would probe
+> `uq_aggregated_data_dashboard_graph_dims` on `(dashboard_id, graph_id,
+> ((dims)::text))` at its declared aggregate grain. The measured plan (task 328)
+> nested-loops into that unique index with all three key columns bound and
+> index-scans the date expression, so no additional aggregate index shipped. The
+> `ix_ingestion_*` indexes below serve batch recovery and cleanup, not the aggregate
+> read.
 
 > The join table `dashboard_filters` carries exactly one index,
 > `dashboard_filters_pkey`, over `(dashboard_id, filter_id)`; its composite

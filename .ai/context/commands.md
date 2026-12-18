@@ -205,6 +205,7 @@ output. `backup` writes the dump inside the container and copies it out itself.
 | Verify configuration and contract drift offline (no Docker) | `.\Makefile.ps1 config-check --offline` |
 | Verify OpenAPI-to-TypeScript drift (pinned test-app + host Node) | `.\Makefile.ps1 config-check --contracts` |
 | Resolve guarded-tier settings and the app factory (needs libmagic) | `.\Makefile.ps1 config-check --guarded` |
+| Mandatory template package compliance gate (test stack) | `.\Makefile.ps1 template-compliance` |
 
 The frontend commands are host-native and require `.\Makefile.ps1 fe-install` once.
 `fe-test-fast` defaults to the shared enum tests and fails when no file matches the
@@ -224,6 +225,20 @@ verdict. `.\Makefile.ps1 check` includes `migration-check` as one lane of its
 aggregate; the aggregate does not name the target itself.
 
 Browser evidence (rendered checks, not a gate) — see `docs/99-reference/browser-evidence-guide.md`.
+
+`template-compliance` runs the bounded package compliance selection in the
+`test-app` container (`--no-cov`): every release the trusted registry admits, the
+shared resource/declaration contracts, the managed publication, query, options and
+date-mode overlap paths, and the unbound-provisioning guards. The same command is
+the `Template compliance` step of `ci-backend-tests` before
+`Backend test suite (test-all)`. `--negative-control <class>` injects a deliberate
+in-memory or temporary fault for `missing-resource`, `malformed-resource`,
+`unsupported-capability`, `rejected-hook`, `forbidden-dependency` or
+`unbound-provisioning`; a control run exits `1`, an invalid option prints the
+allowed classes and exits `2` before any Docker preflight, and no arguments is the
+gate (exit `0` when compliant). It builds and fetches no wheel and needs no network;
+real isolated-wheel evidence remains blocked on the operator wheelhouse inputs
+(`B2`, see [Testing](../../docs/06-backend/testing.md)).
 
 `api-inventory` runs `.ai/tools/generate_api_inventory.py` inside the `test-app`
 image and writes `.ai/context/api-inventory.json`; `-Check` compares the generated

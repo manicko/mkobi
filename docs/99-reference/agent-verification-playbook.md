@@ -433,36 +433,39 @@ Notes:
   declaration ceiling 657, 500-file transfer qualification pending), read from
   `GET .../ingestion-batches/capabilities` and never mirrored by the client.
 - **Load/Cancel fork:** after `finalize`, poll
-  `GET .../{batch_id}`. The status carries a typed `overlap` report at the dashboard's
-  most detailed appropriate aggregate grain (the current Theiss package uses the segment
-  graphs G05–G10; the base graph and G11 serve the date step): Level 1 (`none`) publishes
-  silently; Level 2 (`date_overlap`, dates overlap but no matching key) publishes with an
-  informational notice and no decision; Level 3 (`key_overlap`, at least one aggregated
-  key matches) stops in `awaiting_confirmation`. Only an observed
-  `awaiting_confirmation` state enables Load: submit that status's exact `generation`,
-  `warning_revision` and `overlap.digest` — the digest is an echo of the report the
-  operator saw, not a decision input — and do not assert a Level 2 confirmation: the
-  level is decided by keys, never by metric values. Acceptance answers 202/`queued` and
-  advances generation; poll again. A later publication can move the published revision
-  and require another confirmation — an expected re-warning, not an error. Do not send
-  Load for an ordinary queued batch or hardcode the tuple. A missing or stale tuple
-  answers 400 problem+json `INVALID_TRANSITION` with `details.current_report`; other
-  stale or invalid transitions answer 400 `INVALID_TRANSITION`; missing required body
-  fields answer 422. A repeated Load with an already-consumed tuple is refused the same
-  way, so a retried batch never adds its values twice.
+  `GET .../{batch_id}`. The status carries a typed `overlap` report decided by the
+  template's declared `append_policy` — currently `date_only` (Theiss and Demo):
+  `none` publishes silently (disjoint bounds exit before the exact-date stage, and
+  intersecting bounds with no shared represented date also yield `none`); a shared
+  represented date yields `date_overlap` with `confirmation_required=true` and stops
+  in `awaiting_confirmation`. Only an observed `awaiting_confirmation` state enables
+  Load: submit that status's exact `generation`, `warning_revision` and
+  `overlap.digest` — the digest is an echo of the report the operator saw, not a
+  decision input. Do not assert a confirmation for `date_overlap` with
+  `confirmation_required=false` (legacy informational notice, not used by current
+  templates), and note `key_overlap` is reserved for the future full-key policy.
+  Acceptance answers 202/`queued` and advances generation; poll again. A later
+  publication can move the published revision and require another confirmation — an
+  expected re-warning, not an error. Do not send Load for an ordinary queued batch or
+  hardcode the tuple. A missing or stale tuple answers 400 problem+json
+  `INVALID_TRANSITION` with `details.current_report`; other stale or invalid
+  transitions answer 400 `INVALID_TRANSITION`; missing required body fields answer
+  422. A repeated Load with an already-consumed tuple is refused the same way, so a
+  retried batch never adds its values twice. Date-only mode runs no segment-key,
+  full-key or hash probe.
   For example, a status with generation 4, warning revision 2 and
   `overlap.digest="abc"` requires
   `{"generation":4,"warning_revision":2,"report_digest":"abc"}`.
-  The canonical contract, including the grain and identity rule and the confirmation
+  The canonical contract, including the policy, identity rule and confirmation
   binding, is
   [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard).
 - Cancel is available for live `admitting`, `queued`, `preparing` and
   `awaiting_confirmation` batches. Publishing, terminal or expired batches refuse
   cancellation with 400 `INVALID_TRANSITION`. Successful cancellation returns
   200/`cancelled` and leaves every aggregate row, `published_revision` and `reset_epoch`
-  untouched; the managed dialog's Level 3 Cancel sends this same request. Status remains
-  the authority for per-member states, `counts`, `progress`, `published_revision` and
-  `cleanup_status`.
+  untouched; the managed dialog's warning **Cancel upload** sends this same request.
+  Status remains the authority for per-member states, `counts`, `progress`,
+  `published_revision` and `cleanup_status`.
 - **Clear (`DELETE .../data`)** resets the dashboard's data only and bumps
   `data_state.reset_epoch`; stale jobs are fenced by the epoch.
 

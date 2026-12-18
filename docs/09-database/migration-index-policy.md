@@ -711,7 +711,7 @@ backfills and neither rewrites an aggregate row:
   `JSONB`** column, with no server default and no backfill. The report is computed
   after preparation and before publication and persisted on both the pause
   (`AWAITING_CONFIRMATION`) path and the proceed path, so a status reload can show
-  the Level 2 notice again after completion.
+  the persisted notice or warning again after completion.
 - **`000000000011`** adds `ingestion_batches.confirmed_report_digest` as a
   **nullable** column, with no server default and no backfill. It records the
   digest of the report the user confirmed; `load` compare-and-sets

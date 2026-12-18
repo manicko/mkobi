@@ -124,6 +124,9 @@ documented.
 # Forward arguments to pytest verbatim (run `.\Makefile.ps1 test-up` first)
 .\Makefile.ps1 test-select tests/test_dashboards_api.py -v
 
+# Mandatory template package compliance gate (test stack; same command as CI)
+.\Makefile.ps1 template-compliance
+
 # Code style check (Invoke-Lint: ruff check, then ruff format --check)
 .\Makefile.ps1 lint
 
