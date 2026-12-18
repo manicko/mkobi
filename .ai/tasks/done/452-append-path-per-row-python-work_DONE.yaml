@@ -1,0 +1,249 @@
+id: '452'
+
+title: Audit APPEND probe and merge batching
+
+
+roadmap_milestone: TRR-01
+objective: OBJ-006
+
+executor: DeepSeek
+status: done
+type: audit
+risk: low
+
+priority: medium
+
+depends_on: []
+
+source_reference: .ai/research/po-append-and-managed-read-audits.md
+
+source_section: 452 APPEND probe and merge
+source_findings: [TRR-R15, P5]
+
+# historical_description: >-
+#   Deliberately not milestone work. The append arm's `store_ms` excess over the fresh arm is
+#   +247 s, and it is decomposed: the stored-row probe is 132.2 us/row (36.2 % of the excess),
+#   the merge is 248.4 us/row (68.0 %), and the in-place update premium is ~3.5 us/row (0.95 %).
+
+# historical_acceptance_criteria:
+#   - >-
+#     The probe and merge shares are either reduced by a mechanism whose before/after is measured
+#     against `449`'s reference profile on both arms, or recorded as accepted with those shares
+#     and the reason.
+#   - >-
+#     The additive merge's arithmetic and the per-row value-and-count validation keep their
+#     meaning; no test, contract or coverage is touched to move the share.
+
+out_of_scope:
+  - >-
+    Implementing anything: this entry records the measured decomposition and the decision it
+    needs.
+
+description: >-
+  Map how current publication probes stored rows, validates, transforms and merges aggregates,
+  for APPEND and the Fresh control. Identify actual batch sizes, SQL round trips, row-local work,
+  copies, repeated transformations and the conditions that skip work.
+acceptance_criteria:
+  - >-
+    Trace each stage from the worker into its processor and repository, with query shapes and
+    observed cardinality of calls. Name any N+1, conversions or repeated validation that has a
+    falsifiable witness and identify necessary invariant checks separately.
+  - >-
+    Use a small local isolated test or reproducible script with stubs or spies that distinguishes
+    per-part, per-graph and per-row operations and verifies outcome stability for existing and new
+    keys, including additive value/count validation. Do not start Docker, PostgreSQL or the app.
+  - >-
+    Cite the historical approximately 247 s Fresh–APPEND difference in 449 and the profiling
+    report. Account for the overlap in the reported 36.2%, 68.0% and 0.95% shares. Do not infer
+    current query plans, latency or independent causal shares from call counts.
+  - >-
+    Compare keeping the existing path with the simplest viable batching changes, using existing
+    SQL or Polars seams where appropriate. Return a concise verdict and one disposition per
+    material finding. Suggest implementation only for proven issues and retain fences and semantics.
+acceptance_evidence:
+  - .ai/research/452-append-probe-and-merge-audit.md with the call evidence, runnable local check, trade-offs and residual dispositions.
+tests_to_run: []
+documentation_impact:
+  affected:
+    - path: .ai/research/452-append-probe-and-merge-audit.md
+      action: Record current architecture and scoped evidence with the historical P5 reference.
+amendments:
+  - actor: planner
+    date: '2026-12-17'
+    field: scope_and_acceptance
+    rationale: >-
+      PO ruling recorded in .ai/research/po-append-and-managed-read-audits.md,
+      section 452 APPEND probe and merge. Supersedes the original reduce-or-accept criteria
+      at 3bd0457c. Implementation, live services and timing campaigns are outside this audit.
+research_verdict: go
+residual_items:
+  - id: TRR-R15
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision request: confirm disposition of the two-stage APPEND comparison rule after
+      task 451 (date-only Theiss route owned by task 490; probing work inside an
+      intersection) and decide whether the storage probe/merge path needs any change.
+      Evidence: this audit confirms the stored-row probe and merge are separate from the
+      overlap stage and already set-based; historical probe/merge shares are background, not
+      a rule. What it unblocks: an optional follow-up implementation proposal or acceptance
+      of the current rule/implementation; no code is changed in this read-only audit.
+  - id: P5
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision request: decide whether to keep the existing probe/merge path without
+      optimization or allocate a follow-up change (simplest viable: Python-level dedup of
+      repeated coverage parsing/validation and dimension canonicalization/serialization)
+      and later DB-backed measurement. Evidence: historical 449/390 store_ms excess
+      +247,413.7 ms with probe 36.2%, merge 68.0%, update premium 0.95% and negative shares,
+      overlapping/not additive; witness Appendix A proves repeated per-row operations but
+      measures no current latency. What it unblocks: a follow-up implementation/timing
+      proposal or keep; no implementation or timing campaign here.
+  - id: A-452-PROBE-BATCHED
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Existing probe is set-based: _existing_metrics_by_key groups by graph and executes one
+      SQL statement per graph per chunk over a JSONB array with a lateral CAST(dims AS TEXT)
+      equality join; store_prepared flushes one graph per call. Witness Append 4 rows: 1
+      graph select + 1 probe (requested 4, returned 2) + 1 upsert; Fresh 3 rows: 1 graph
+      select + 0 probe + 1 upsert; mixed direct: 2 graph probes + 1 upsert. No per-row SQL
+      N+1 proven at revision 261bc96ea7cdf00af284fda6baecf4363645b5b0 (source-identical
+      c6e8a64b).
+  - id: A-452-REPEATED-VALIDATION
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Witness proves repeated work on a 4-row populated APPEND chunk with 2 matches: 18
+      _canonicalize_dims calls vs 6 Fresh (3 rows); 4 pre-loop validations + 4 inner merge
+      validations; 12 coverage_of calls (4 pre-loop, 4 inside merge's validate calls, 4
+      direct merge parses); 4 new outer row dicts plus 4 document dicts. Decision request:
+      authorize a scoped follow-up implementing single coverage parsing in
+      merge_additive_metrics, avoiding duplicate incoming validation via a private merge
+      path, and reusing canonical dims/new-key row references while preserving public
+      validation/refusals; what it unblocks: an implementation proposal and later
+      measurement; no code change here.
+  - id: A-452-INVARIANT-CHECKS
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Necessary checks verified: _validate_aggregates shape/dims byte budget; per-row
+      validate_additive_metrics before the probe skip and empty-map guard; malformed Fresh
+      row refused with ValueError (zero observations) with only the graph SELECT executed
+      and zero stores; AggregateCoverage population/pair invariants; equal measure-key sets;
+      canonical dims at the write surface; legacy coverage omission and observed-zero vs
+      null outcomes. Must remain; evidence Appendix A at revision
+      261bc96ea7cdf00af284fda6baecf4363645b5b0.
+  - id: A-452-BATCH-SEAMS
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Existing SQL/Polars batching seams are sufficient and correct: Polars _group and
+      merge_parts per graph over member parts; store_prepared coalesces to 8000 per
+      graph-contiguous flush (witness actual ceiling 8 flushes/24 rows; scaled 2 gives 16
+      saves [2,1]); _write_set_based chunks at 16383 and sends one typed JSONB
+      document/upsert per chunk; ROWS_PER_STATEMENT and PUBLICATION_ROWS_PER_WRITE ceilings
+      unchanged. Pushdown rework not justified at revision
+      261bc96ea7cdf00af284fda6baecf4363645b5b0.
+  - id: A-452-SEMANTICS-STABILITY
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Witness outcome stability asserted: existing A sums to 12.0/5.0, observed 3/3,
+      eligible 3, pair joint 3/sums 12.0/5.0, equal to direct merge_additive_metrics; B
+      preserves explicit observed 0.0 with observed 1 and null with observed 0; new D/E
+      stored verbatim; row count 3->5 (2 updated, 2 inserted); legacy merge omits coverage
+      and sums 12.0/5.0; key-set mismatch refused. Tests to preserve listed in report
+      section 4 at revision 261bc96ea7cdf00af284fda6baecf4363645b5b0.
+  - id: A-452-FENCES
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Task-451 confirmation, revision, report digest, advisory lock, lease renewal and
+      budget fences remain intact: publish_prepared takes managed_target(lock=True)
+      (455-457), computes graphs_empty_at_start once under lock (549-551), store_prepared
+      renews per chunk/flush (1187-1240), single commit (597); 452 does not alter ordering
+      or add/remove a fence. Evidence task 451 plus code sections 1.3-1.5 at revision
+      261bc96ea7cdf00af284fda6baecf4363645b5b0.
+  - id: A-452-HISTORICAL-ACCOUNT
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Historical 449/390 numbers accounted separately: store_ms 243,569.8 -> 490,983.5
+      (+247,413.7 ms); probe 36.2%, merge 68.0%, update premium 0.95%, negative
+      build/additive/staging shares, 1,619.9 ms unattributed; shares overlap and sum >100%
+      because they are ratios to one delta, not independent additive causes; update execute
+      upper bound; historical source 081309ed vs current target files diff-identical; no
+      current plans/latency inferred from call counts; unmeasured stages named in report
+      section 3; no timing campaign. Verified at revision
+      261bc96ea7cdf00af284fda6baecf4363645b5b0.
+  - id: A-452-WITNESS-GUARD
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Two standalone host witness scripts under .ai/tmp/452 exercised the real preparation,
+      streaming, graphs_empty_at_start, store_prepared, save_aggregates,
+      _merge_additive_chunk, _existing_metrics_by_key, merge_additive_metrics and validation
+      paths with fake session/in-memory spies; exact scripts/outputs embedded in Appendices
+      A-B; no Docker/PostgreSQL/Redis/app/browser/network/timing started; transient
+      in-memory magic stub only; DB-backed tests read not executed; no production/test files
+      edited at revision 261bc96ea7cdf00af284fda6baecf4363645b5b0.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-18
+  revision: 261bc96ea7cdf00af284fda6baecf4363645b5b0
+  evidence:
+    - >-
+      Read-only audit report .ai/research/452-append-probe-and-merge-audit.md created at
+      261bc96ea7cdf00af284fda6baecf4363645b5b0 (source code-identical to audit baseline
+      c6e8a64b87b318da44f37f9047d150625e93123a), SHA-256
+      f38458c2bcd045ef38e75a80e34cb92e3f0f697966abffd1e9efa64b6cfc7d00, with stage trace
+      from worker through package_batch to StorageManager, compiled query shapes, observed
+      call cardinalities, per-part/per-graph/per-row map, historical accounting, keep/batch
+      comparison, verdict and residual dispositions.
+    - >-
+      Probe/merge witness .ai/tmp/452/witness_probe_merge.py (SHA-256
+      62d2a157a9b87c1ffe6f01b23daf1f6d104fc025b528f8d4b16c0d0e7c979a11) run with
+      .venv\Scripts\python.exe .ai\tmp\452\witness_probe_merge.py: PROBE_MERGE_WITNESS_OK,
+      exit 0; log .ai/tmp/452/probe-merge.log SHA-256
+      bff8c68a061b44f00317887ab99c1233dc0f7f6ae966ecf98ff62fe3c4bb6853. Witness proved
+      Fresh skip (1 graph SELECT + 1 upsert, no probe/merge/copy), populated APPEND (1 graph
+      SELECT + 1 probe requested 4/returned 2 + 1 upsert 2 updated/2 inserted; canonicalize
+      18; coverage_of 12; pre-loop validation 4 + inner merge validation 4; aggregate_key 4;
+      merge 2), probed-empty all-new keys (probe returned 0, uncopied), mixed-graph direct
+      (2 probe SQL/1 upsert), malformed Fresh refusal before probe/doc/upsert, legacy merge
+      omission and exact additive outcomes for existing/new keys.
+    - >-
+      Preparation/store witness .ai/tmp/452/witness_preparation_store.py (SHA-256
+      de0aa332e91cfc4e66811ca18f2729df2c550ef585ca216db9788590c3ca5dc6) run with
+      .venv\Scripts\python.exe .ai\tmp\452\witness_preparation_store.py:
+      PREPARATION_STORE_WITNESS_OK, exit 0; log .ai/tmp/452/preparation-store.log SHA-256
+      424fa68ba94968ff5505605e00cbbc4a81f58c414927ba922e37e955efa3c0c2. Witness: 2
+      members/8 graph templates; 16 member + 8 merged _write_parts calls; 24 aggregate rows;
+      16 streamed chunks/24 records with exactly 24 aggregate_record and 24
+      _stored_coverage calls; graphs_empty_at_start 1 SQL over 8 graph IDs returned 7
+      empty-at-start; store_prepared actual ceiling 8000 gave 8 single-graph saves/24 rows
+      and scaled ceiling 2 gave 16 saves [2,1] with 49 renewals, merge additive and clear_old
+      false propagated.
+    - >-
+      Historical accounting separated from current evidence: history 449/profile 390 at
+      source revision 081309ed reports Fresh store_ms 243,569.8 ms vs APPEND 490,983.5 ms
+      (+247,413.7 ms); probe 89,549.8 ms (36.2%), merge 168,269.0 ms (68.0%), update premium
+      +2,351.3 ms (0.95%), negative build/additive/staging shares and 1,619.9 ms unattributed;
+      overlaps are not additive causes and the update execute is an upper bound; target
+      probe/merge/preparation files are diff-identical between 081309ed and c6e8a64b, but no
+      current plan/latency is claimed and unmeasured stages are named in report section 3.
+    - >-
+      Recommendation recorded: keep existing path now; simplest viable later optimization
+      is scoped Python dedup of coverage parsing/validation and dimension
+      canonicalization/copies; no SQL/Polars pushdown; all validation, additive/legacy
+      semantics, confirmation/revision/digest/lock/lease fences and budgets retained;
+      source findings TRR-R15 and P5 are each disposed in residual_items; no task created,
+      no other task record or criteria edited, no implementation.
+    - >-
+      Environment honesty: no Docker, PostgreSQL, Redis, application server, browser,
+      network or timing campaign was started; tests_to_run remains empty; DB-backed tests
+      were read only; Windows libmagic import gap handled only by a transient in-memory
+      magic module stub in scratch scripts; no repository file edited for it.
