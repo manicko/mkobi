@@ -132,24 +132,15 @@ services:
       # loopback fallback, and the loopback bind limits dev exposure to the
       # local machine.
       - "127.0.0.1:${FRONTEND_HOST_PORT:-5173}:5173"
-    environment:
-      # Bounded candidate-lane switch: the dev image declares no polling ENV
-      # and this is the single polling declaration. Unset (the default) renders
-      # "false", so Chokidar watches the container filesystem by inotify while
-      # the Compose Watch rules below synchronise changed files. The switch is
-      # a temporary fallback for the candidate phase, not a baseline selector:
-      # the polling baseline is the recorded eded8685 measurement (or a
-      # temporary isolated worktree at that revision) under the same method.
-      # Task 498 removes this switch with the polling path.
-      CHOKIDAR_USEPOLLING: "${MKOBI_FRONTEND_CHOKIDAR_USEPOLLING:-false}"
     # Native Docker Compose Watch is the single file-synchronisation source:
     # the eight host source bind mounts were removed so synced files land on
     # the container filesystem (the copied image tree at /app), where Linux
-    # inotify delivers events without polling. Paths resolve from docker/ (the
-    # directory of the first compose file). Narrow rules avoid a broad
-    # initial_sync that would copy ignored or host-only trees such as
-    # node_modules; configuration inputs stay synchronised, and package
-    # manifests rebuild the image.
+    # inotify delivers events without polling. No polling variable is declared
+    # (the dev image declares none either), so Vite watches by inotify only.
+    # Paths resolve from docker/ (the directory of the first compose file).
+    # Narrow rules avoid a broad initial_sync that would copy ignored or
+    # host-only trees such as node_modules; configuration inputs stay
+    # synchronised, and package manifests rebuild the image.
     develop:
       watch:
         - action: sync

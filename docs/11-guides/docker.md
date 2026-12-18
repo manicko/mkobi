@@ -1014,23 +1014,18 @@ teardown and is never modified. The additive lifecycle/audit commands are in
   declared. The eight host source bind mounts are removed so synced files land
   on the container filesystem (the copied image tree), where kernel inotify
   works; only the `frontend_vite_cache` volume remains, and `node_modules` stays
-  built into the image. `docker/Dockerfile.frontend.dev` declares no polling
-  `ENV`. During the bounded candidate phase `CHOKIDAR_USEPOLLING` is the single
-  polling declaration, written as
-  `${MKOBI_FRONTEND_CHOKIDAR_USEPOLLING:-false}` so it renders `false` by
-  default; the switch is a bounded temporary fallback for the candidate phase,
-  not a baseline selector (the polling baseline is the recorded `eded8685`
-  result or a temporary isolated worktree at `eded8685` under the same 120 s
-  method, because the removed bind mounts mean toggling the candidate does not
-  reproduce it). `frontend/vite.config.ts` keeps its
-  1000 ms `server.watch.interval`/`binaryInterval` timers (inert while polling
-  is off) and its `server.watch.ignored` exclusions (`**/coverage/**`,
-  `**/dist/**`, `**/.ai/**`); the timers and polling switch are removed at the
-  final cutover. `Makefile.ps1` starts the hidden detached native
-  `docker compose watch --no-up frontend` client after a healthy `up`, keeps
-  `restart` re-creating it, stops both the `docker.exe` wrapper and
-  `docker-compose.exe` child on `down`/`clean`/`fullclean`/`worktree-finish`,
-  and runs `dev-watch` attached with `up --remove-orphans --watch`.
+  built into the image. Polling is removed: the dev Compose environment declares
+  neither `CHOKIDAR_USEPOLLING` nor `WATCHPACK_POLLING` (and no bounded switch),
+  `docker/Dockerfile.frontend.dev` declares no polling `ENV`, and
+  `frontend/vite.config.ts` `server.watch` declares no polling timers; it keeps
+  only the `server.watch.ignored` exclusions (`**/coverage/**`, `**/dist/**`,
+  `**/.ai/**`) so non-reactive artifacts stay out of the watched surface while
+  configuration files and Vite inputs stay watched. `Makefile.ps1` starts the
+  hidden detached native `docker compose watch --no-up frontend` client after a
+  healthy `up`, keeps `restart` re-creating it, stops both the `docker.exe`
+  wrapper and `docker-compose.exe` child on
+  `down`/`clean`/`fullclean`/`worktree-finish`, and runs `dev-watch` attached
+  with `up --remove-orphans --watch`.
 
 ### Frontend Development
 
@@ -1457,12 +1452,10 @@ that fixed `edge` address. The template is the shipped production config; a
 - A single unnamed stage from the pinned `node:24-alpine` digest, not a named
   Dockerfile stage; copies package files, runs `npm ci` with a native
   `/root/.npm` cache mount, then copies `frontend/` and starts Vite. It declares
-  no polling `ENV`: the dev Compose service environment is the single bounded
-  polling declaration (`CHOKIDAR_USEPOLLING` interpolated from
-  `MKOBI_FRONTEND_CHOKIDAR_USEPOLLING`, default `false`), while the Compose
-  Watch rules live in `docker/docker-compose.override.yml` and the 1000 ms watch
-  interval and ignored non-reactive artifacts are configured in
-  `frontend/vite.config.ts` `server.watch` until the cutover.
+  no polling `ENV`, and the dev Compose service declares no polling variable
+  either: the Compose Watch rules live in `docker/docker-compose.override.yml`
+  and `frontend/vite.config.ts` `server.watch` keeps only the ignored
+  non-reactive artifact exclusions with no polling timers.
 
 > **Layer cache contract.** The build-efficiency regression
 > (`tests/test_docker_build_efficiency.py`) pins the stage contracts, pinned
@@ -1593,9 +1586,10 @@ when Node.js/Vite accesses files.
 **Fix already in place:** the `frontend` service builds from a dedicated image,
 `docker/Dockerfile.frontend.dev`, which installs `node_modules` inside the image
 at build time. The host source bind mounts are removed: Compose Watch syncs
-changed files into the container filesystem (where inotify delivers events)
-instead of mounting Windows source paths, and a `node_modules` volume is not
-used.
+changed files into the container filesystem (where kernel inotify delivers
+events) instead of mounting Windows source paths, and a `node_modules` volume is
+not used. Vite file polling is removed as well, so neither the container nor the
+watcher polls the host filesystem.
 
 If the symptom persists, clear the Vite cache volume:
 

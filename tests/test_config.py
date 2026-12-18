@@ -6549,30 +6549,36 @@ class TestUploadBudgetAndRotationSettings(TestSettingsBase):
 
 
 class TestFrontendDevWatchAndPollingPolicy:
-    """The frontend dev server's watch lane, polling switch and bounds are pinned.
+    """The frontend dev file-synchronisation lane is pinned after the cutover.
 
-    Native Docker Compose Watch (`develop.watch`) is the candidate lane's single
+    Native Docker Compose Watch (``develop.watch``) is the single
     file-synchronisation source: the source bind mounts are removed and narrow
     sync/rebuild rules carry the frontend tree into the container filesystem.
-    During the bounded candidate phase the polling switch has one declaration
-    (the dev Compose service environment) defaulting to off; the Vite watch
-    bounds and ignored non-reactive artifacts stay in ``frontend/vite.config.ts``
-    ``server.watch`` until the cutover removes the polling path.
+    The Vite polling path is removed: no polling declaration exists in the dev
+    Compose environment or the dev image, ``frontend/vite.config.ts``
+    ``server.watch`` declares no polling timers, and no dependency, custom sync
+    mechanism or second development process is introduced.
     """
 
-    def test_polling_environment_has_one_source(self) -> None:
-        environment = _service("override", "frontend").get("environment", {})
-        assert environment.get("CHOKIDAR_USEPOLLING") == (
-            "${MKOBI_FRONTEND_CHOKIDAR_USEPOLLING:-false}"
-        )
-        assert _interpolation_default(environment["CHOKIDAR_USEPOLLING"]) == "false"
+    def test_polling_path_is_removed(self) -> None:
+        frontend = _service("override", "frontend")
+        environment = frontend.get("environment") or {}
+        assert "CHOKIDAR_USEPOLLING" not in environment
         assert "WATCHPACK_POLLING" not in environment
 
         dockerfile = (_DOCKER_DIR / "Dockerfile.frontend.dev").read_text(
             encoding="utf-8"
         )
-        assert "CHOKIDAR_USEPOLLING" not in dockerfile
-        assert "WATCHPACK_POLLING" not in dockerfile
+        override_text = (_DOCKER_DIR / "docker-compose.override.yml").read_text(
+            encoding="utf-8"
+        )
+        for polling_token in (
+            "CHOKIDAR_USEPOLLING",
+            "WATCHPACK_POLLING",
+            "MKOBI_FRONTEND_CHOKIDAR_USEPOLLING",
+        ):
+            assert polling_token not in dockerfile
+            assert polling_token not in override_text
 
     def test_compose_watch_rules_sync_narrow_paths_and_exclusions(self) -> None:
         frontend = _service("override", "frontend")
@@ -6646,6 +6652,7 @@ class TestFrontendDevWatchAndPollingPolicy:
 
     def test_frontend_volumes_drop_source_mounts_and_keep_cache(self) -> None:
         frontend = _service("override", "frontend")
+        assert not frontend.get("environment")
         volumes = frontend.get("volumes") or []
         assert volumes == ["frontend_vite_cache:/app/node_modules/.vite"]
         assert frontend["ports"] == ["127.0.0.1:${FRONTEND_HOST_PORT:-5173}:5173"]
@@ -6660,7 +6667,7 @@ class TestFrontendDevWatchAndPollingPolicy:
         assert frontend["logging"]["options"]["max-size"] == "10m"
         assert frontend["logging"]["options"]["max-file"] == "3"
 
-    def test_vite_watch_bounds_and_ignored_artifacts(self) -> None:
+    def test_vite_watch_removes_polling_timers_and_keeps_exclusions(self) -> None:
         vite_config = _REPO_ROOT / "frontend" / "vite.config.ts"
         if not vite_config.is_file():
             pytest.skip(
@@ -6671,12 +6678,15 @@ class TestFrontendDevWatchAndPollingPolicy:
         watch = re.search(r"\bwatch\s*:\s*\{(?P<body>.*?)\}", text, re.DOTALL)
         assert watch is not None, "server.watch must be declared in vite.config.ts"
         body = watch.group("body")
-        assert re.search(r"\binterval\s*:\s*1000\b", body), body
-        assert re.search(r"\bbinaryInterval\s*:\s*1000\b", body), body
+        assert not re.search(r"\binterval\s*:", body), body
+        assert not re.search(r"\bbinaryInterval\s*:", body), body
+        assert not re.search(r"\busePolling\s*:", body), body
         ignored = re.search(r"\bignored\s*:\s*\[(?P<entries>.*?)\]", body, re.DOTALL)
         assert ignored is not None, "server.watch.ignored must be declared"
         entries = ignored.group("entries")
-        assert "'**/coverage/**'" in entries or '"**/coverage/**"' in entries
+        for artifact in ("coverage", "dist", ".ai"):
+            pattern = f"**/{artifact}/**"
+            assert f"'{pattern}'" in entries or f'"{pattern}"' in entries, entries
         for required_fragment in (
             "index.html",
             "src",
@@ -6690,3 +6700,50 @@ class TestFrontendDevWatchAndPollingPolicy:
             assert required_fragment not in entries, (
                 f"server.watch.ignored must not exclude {required_fragment}"
             )
+        # The rest of the dev server and build/test configuration is unchanged.
+        assert "host: '0.0.0.0'" in text
+        assert "port: 5173" in text
+        assert "target: 'http://app:8000'" in text
+        assert "optimizeDeps:" in text
+        assert re.search(r"\bbuild\s*:\s*\{", text) is not None
+        assert re.search(r"\btest\s*:\s*\{", text) is not None
+
+    def test_no_dependency_custom_sync_or_second_dev_process(self) -> None:
+        makefile_path = _REPO_ROOT / "Makefile.ps1"
+        package_path = _REPO_ROOT / "frontend" / "package.json"
+        if not makefile_path.is_file() or not package_path.is_file():
+            pytest.skip(
+                "the test-app image carries neither Makefile.ps1 nor frontend/; "
+                "the no-dependency/no-second-process contract is asserted on the host"
+            )
+        package = json.loads(package_path.read_text(encoding="utf-8"))
+        declared = set(package.get("dependencies", {})) | set(
+            package.get("devDependencies", {})
+        )
+        assert not declared & {
+            "chokidar",
+            "watchpack",
+            "watchman",
+            "nodemon",
+            "concurrently",
+        }
+        assert package["scripts"]["dev"] == "vite"
+        scripts_dir = _REPO_ROOT / "frontend" / "scripts"
+        if scripts_dir.is_dir():
+            for script in scripts_dir.iterdir():
+                assert "sync" not in script.name.lower(), script.name
+        makefile = makefile_path.read_text(encoding="utf-8")
+        assert makefile.count("'watch', '--no-up', 'frontend'") == 1
+        assert "up --remove-orphans --watch" in makefile
+        lowered = makefile.lower()
+        for custom_sync in ("robocopy", "rsync", "watchman", "nodemon"):
+            assert custom_sync not in lowered
+        wt_config = _REPO_ROOT / ".config" / "wt.toml"
+        if wt_config.is_file():
+            wt_text = wt_config.read_text(encoding="utf-8")
+            tables = [
+                line.strip()
+                for line in wt_text.splitlines()
+                if line.strip().startswith("[")
+            ]
+            assert tables == ["[pre-merge]"], wt_text

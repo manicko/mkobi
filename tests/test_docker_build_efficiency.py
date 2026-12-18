@@ -171,7 +171,7 @@ def _override_frontend_environment() -> dict[str, object]:
     document = yaml.load(
         _COMPOSE_OVERRIDE.read_text(encoding="utf-8"), Loader=_ComposeLoader
     )
-    return document["services"]["frontend"]["environment"]
+    return document["services"]["frontend"].get("environment") or {}
 
 
 def _frontend_dev_stage() -> _Stage:
@@ -377,15 +377,13 @@ class TestFrontendDependencyCaching:
         assert _NPM_CACHE_MOUNT in stage.instructions[npm_ci]
         joined = "\n".join(stage.instructions)
         assert "EXPOSE 5173" in joined
-        # Polling is a development runtime policy with one bounded declaration,
-        # in the dev Compose service environment, never baked into the image;
-        # the unused WATCHPACK_POLLING variable is gone from both files.
+        # Polling is removed from the cutover: neither the dev image nor the
+        # dev Compose service declares a polling variable; Compose Watch is the
+        # single file-synchronisation source.
         assert "CHOKIDAR_USEPOLLING" not in joined
         assert "WATCHPACK_POLLING" not in joined
         environment = _override_frontend_environment()
-        assert environment.get("CHOKIDAR_USEPOLLING") == (
-            "${MKOBI_FRONTEND_CHOKIDAR_USEPOLLING:-false}"
-        )
+        assert "CHOKIDAR_USEPOLLING" not in environment
         assert "WATCHPACK_POLLING" not in environment
         assert 'CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]' in joined
 

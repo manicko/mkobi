@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-17T17:35:47Z",
+  "generated_at": "2026-12-18T06:41:38Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -3777,7 +3777,7 @@
       "reason": "Container limits are deployment definitions, documented in docs/11-guides/docker-capacity.md; Settings never reads them."
     },
     {
-      "concept": "Container-only variables (POSTGRES_*, MKOBI_APP_PASSWORD, NGINX_CLIENT_MAX_BODY_SIZE, UV_CACHE_DIR, MYPY_CACHE_DIR, RUFF_CACHE_DIR, WATCHFILES_*, CHOKIDAR_USEPOLLING, TMPDIR, FORWARDED_ALLOW_IPS)",
+      "concept": "Container-only variables (POSTGRES_*, MKOBI_APP_PASSWORD, NGINX_CLIENT_MAX_BODY_SIZE, UV_CACHE_DIR, MYPY_CACHE_DIR, RUFF_CACHE_DIR, WATCHFILES_*, TMPDIR, FORWARDED_ALLOW_IPS)",
       "classification": "infrastructure",
       "owner": "docker/docker-compose.yml",
       "source": "docker/docker-compose.yml",

@@ -1,7 +1,7 @@
 id: '498'
 title: "Cut over the frontend development server to Docker Compose Watch and remove the Vite polling path"
 type: implementation
-status: pending
+status: in-progress
 priority: high
 risk: high
 roadmap_milestone: MAINT-03

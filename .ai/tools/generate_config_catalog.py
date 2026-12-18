@@ -287,8 +287,7 @@ _EXCLUSIONS: tuple[dict[str, str], ...] = (
         "concept": (
             "Container-only variables (POSTGRES_*, MKOBI_APP_PASSWORD, "
             "NGINX_CLIENT_MAX_BODY_SIZE, UV_CACHE_DIR, MYPY_CACHE_DIR, "
-            "RUFF_CACHE_DIR, WATCHFILES_*, CHOKIDAR_USEPOLLING, "
-            "TMPDIR, FORWARDED_ALLOW_IPS)"
+            "RUFF_CACHE_DIR, WATCHFILES_*, TMPDIR, FORWARDED_ALLOW_IPS)"
         ),
         "classification": "infrastructure",
         "owner": "docker/docker-compose.yml",
