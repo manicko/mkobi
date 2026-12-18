@@ -39,6 +39,7 @@ from mkobi.models.enums import (
 )
 from mkobi.services.user_service import UserService, _enforce_last_active_admin
 from mkobi.utils.exceptions import AppException
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 def _make_user(**overrides: object) -> MagicMock:
@@ -370,7 +371,11 @@ async def _create_related_user(
             role=role,
         )
         assert user is not None
-        dashboard = Dashboard(name=f"related-dashboard-{tag}", created_by=user.id)
+        dashboard = Dashboard(
+            name=f"related-dashboard-{tag}",
+            created_by=user.id,
+            template_release_id=THEISS_RELEASE_ID,
+        )
         session.add(dashboard)
         await session.flush()
         session.add(

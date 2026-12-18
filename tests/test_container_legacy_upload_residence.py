@@ -36,6 +36,7 @@ from mkobi.utils.file_utils import (
     get_user_temp_dir,
     resolve_user_temp_dir,
 )
+from tests.template_release_support import THEISS_RELEASE_ID
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,7 @@ async def upload_dashboard(async_db_session, test_user) -> Dashboard:
         db=async_db_session,
         name=f"residence_{uuid4().hex[:8]}",
         description="Dashboard for the container upload residence tests",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await async_db_session.commit()
     await AccessRepository().grant_access(

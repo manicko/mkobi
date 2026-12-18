@@ -73,6 +73,7 @@ from mkobi.services.graph_service import GraphService
 from mkobi.utils.exceptions import AppException, add_exception_handlers
 from tests.conftest import build_test_access_token
 from tests.dashboard_packages import query_fixtures as fx
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 class TestGetDbDependency:
@@ -320,6 +321,7 @@ class TestGetCurrentUserDependency:
             db=async_db_session,
             name="Gate Write Commit Test Dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 
@@ -976,6 +978,7 @@ class TestDashboardAccessDependencies:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name="Read Access Test Dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 
@@ -1019,6 +1022,7 @@ class TestDashboardAccessDependencies:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name="No Access Test Dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 
@@ -1056,6 +1060,7 @@ class TestDashboardAccessDependencies:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name="Write Access Test Dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 
@@ -1099,6 +1104,7 @@ class TestDashboardAccessDependencies:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name="View Only Write Test Dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 
@@ -1146,6 +1152,7 @@ class TestDashboardAccessDependencies:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name="Admin Access Test Dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 
@@ -1190,6 +1197,7 @@ class TestDashboardAccessDependencies:
             db=async_db_session,
             name="Admin Role Delete Test Dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 
@@ -1209,6 +1217,7 @@ class TestDashboardAccessDependencies:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name="Edit Only Admin Test Dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 

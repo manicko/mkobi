@@ -246,7 +246,10 @@ async def test_identities_are_recorded_before_any_apply(
     # target is the frozen V1 resource itself -- not a copy of it.
     assert rehearsal.upgrade.dashboard_id == rehearsal.downgrade.dashboard_id
     assert rehearsal.upgrade.after.fingerprint == rollback.PACKAGED_FINGERPRINT[0]
-    assert rehearsal.downgrade.after.fingerprint == rollback.FROZEN_V1_FINGERPRINT[0]
+    assert (
+        rehearsal.downgrade.after.fingerprint
+        == rollback.FROZEN_V1_RUNTIME_FINGERPRINT[0]
+    )
     assert rehearsal.upgrade.after.definition_revision == 2
     # The publication is between them and is not part of either transition.
     assert (
@@ -427,11 +430,11 @@ async def test_v2_to_v1_rollback_is_data_invalidating_and_restores_the_presentat
     assert (
         downgrade.preview["fingerprint"],
         downgrade.preview["data_contract_fingerprint"],
-    ) == rollback.FROZEN_V1_FINGERPRINT
-    assert after.fingerprint == rollback.FROZEN_V1_FINGERPRINT[0]
+    ) == rollback.FROZEN_V1_RUNTIME_FINGERPRINT
+    assert after.fingerprint == rollback.FROZEN_V1_RUNTIME_FINGERPRINT[0]
     assert after.fingerprint == rehearsal.before.fingerprint
     # The reverse moves the data contract back to V1 and invalidates one more epoch.
-    assert after.data_contract_fingerprint == rollback.FROZEN_V1_FINGERPRINT[1]
+    assert after.data_contract_fingerprint == rollback.FROZEN_V1_RUNTIME_FINGERPRINT[1]
     assert after.data_contract_fingerprint != before.data_contract_fingerprint
     assert after.reset_epoch == before.reset_epoch + 1
     assert downgrade.data_state["status"] == "reupload_required"
@@ -708,7 +711,9 @@ async def test_the_evidence_is_sanitized_and_names_the_owned_project(
     )
     assert document["fences"]["prepared_publication_after_upgrade"] == "failed"
     assert document["fences"]["prepared_publication_after_rollback"] == "failed"
-    assert document["identities"]["frozen_v1"] == list(rollback.FROZEN_V1_FINGERPRINT)
+    assert document["identities"]["frozen_v1"] == list(
+        rollback.FROZEN_V1_RUNTIME_FINGERPRINT
+    )
     assert document["teardown_command"].endswith("down -v --remove-orphans")
     # The reverse needs two resource builds on a live origin; that is stated, not
     # inferred, so the artifact cannot read as a live reverse it did not perform.

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-18T06:41:38Z",
+  "generated_at": "2026-12-18T14:05:47Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -2999,11 +2999,14 @@
       ],
       "compose": {
         "services": [
+          "migrate",
           "queue-metrics",
-          "rq-worker"
+          "rq-worker",
+          "test-migrate"
         ],
         "files": [
           "docker/docker-compose.override.yml",
+          "docker/docker-compose.test.yml",
           "docker/docker-compose.yml"
         ]
       }
@@ -3037,6 +3040,7 @@
       "compose": {
         "services": [
           "app",
+          "migrate",
           "queue-metrics",
           "rq-worker",
           "test-app",
@@ -3110,6 +3114,7 @@
       "compose": {
         "services": [
           "app",
+          "migrate",
           "queue-metrics",
           "rq-worker",
           "test-app",

@@ -30,6 +30,7 @@ from mkobi.db.repositories.access_repo import (
 )
 from mkobi.interfaces.repository_interfaces import IAccessRepository
 from mkobi.models.enums import DashboardPermission, UserRole
+from tests.template_release_support import THEISS_RELEASE_ID
 
 # The inverse of the grant endpoint's success status, kept explicit here so the
 # discrimination between a re-grant and a conflict is visible in the test itself.
@@ -42,6 +43,7 @@ async def _make_dashboard_and_user(session, owner_id: UUID) -> tuple[Dashboard, 
     dashboard = Dashboard(
         name=f"grant-conflict-dashboard-{uuid4().hex[:8]}",
         created_by=owner_id,
+        template_release_id=THEISS_RELEASE_ID,
     )
     user = User(
         email=f"grant_conflict_{uuid4().hex[:8]}@example.com",

@@ -26,6 +26,7 @@ from httpx import AsyncClient
 from mkobi.models.enums import DashboardPermission, ProcessingStatus, UserRole
 from mkobi.models.types import ProcessingSettingsModel
 from mkobi.utils.exceptions import AppException, ErrorCode
+from tests.template_release_support import THEISS_RELEASE_ID, create_dashboard_fixture
 
 # The nineteen keys the worker reads. Listed explicitly so the OpenAPI property
 # assertion fails loudly if the model gains or loses a detail.
@@ -103,11 +104,8 @@ async def _make_dashboard_with_edit_access(client: AsyncClient, db, user: dict) 
     from uuid import uuid4
 
     from mkobi.db.repositories.access_repo import AccessRepository
-    from mkobi.db.repositories.dashboard_repo import DashboardRepository
-    from mkobi.services.dashboard_service import DashboardService
 
-    service = DashboardService(DashboardRepository(), AccessRepository())
-    dashboard = await service.create_dashboard(
+    dashboard = await create_dashboard_fixture(
         name=f"boundary-test-{uuid4().hex[:8]}",
         config={"graph_types": ["bar"]},
         owner_id=user["id"],
@@ -145,6 +143,7 @@ class TestWorkerMutationOrder:
             db=db,
             name=f"mutation-order-{uuid4().hex[:8]}",
             description="mutation order dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=db,
@@ -605,15 +604,18 @@ class TestSeederSettingsCompatibility:
     """T8: the seeder's stored settings still validate against the model."""
 
     def test_t8_seeder_settings_validate(self) -> None:
-        """T8: the seeder's eight keys validate as a ``ProcessingSettingsModel``.
+        """T8: the Demo package processing projection validates strictly.
 
-        Green-on-arrival guard: the strict boundary must not invalidate the only
-        non-API writer's stored payload.
+        The managed Demo provisioner writes the package's projected processing
+        settings through package apply; the strict boundary must accept them.
         """
-        from mkobi.db.seeders.test_media_dash import _SEEDED_PROCESSING_SETTINGS
+        from mkobi.dashboard_packages.registry import load_dashboard_package
+        from mkobi.services.dashboard_package_service import _processing_projection
 
-        model = ProcessingSettingsModel.model_validate(_SEEDED_PROCESSING_SETTINGS)
-        assert model.date_column == "date"
+        projection = _processing_projection(load_dashboard_package("demo"))
+        model = ProcessingSettingsModel.model_validate(projection)
+        assert model.separator == ","
+        assert model.renames["Date"] == "date"
 
 
 # ==================== TEST-101: access-control refusal + matrix ====================

@@ -550,7 +550,7 @@ Services are started in a fixed order, and every edge names a *condition*
 rather than a mere "container started":
 
 ```
-db (healthy)
+db (healthy), redis (healthy)
   └─> migrate (service_completed_successfully)
         └─> app (with redis healthy)
               └─> nginx (service_healthy, production profile only)
@@ -558,10 +558,15 @@ db (healthy)
 
 | Order | Service | Waits for | Condition |
 | --- | --- | --- | --- |
-| 1 | `db` | — | `pg_isready` healthcheck |
-| 2 | `migrate` | `db` | `service_healthy` |
+| 1 | `db`, `redis` | - | `pg_isready` and authenticated Redis `PONG` healthchecks |
+| 2 | `migrate` | `db`, `redis` | `service_healthy`, `service_healthy` |
 | 3 | `app` | `migrate`, `db`, `redis` | `service_completed_successfully`, `service_healthy`, `service_healthy` |
 | 4 | `nginx` | `app` | `service_healthy` |
+
+The test stack mirrors this: `test-migrate` waits for healthy `test-db` and
+`test-redis`. `migrate` carries the existing `REDIS__*` settings and password
+secret because the revision `000000000014` template-cutover queue fence observes
+the broker when job-bearing rows exist; an empty database does not contact Redis.
 
 Two of these edges are load-bearing and should not be relaxed:
 
@@ -797,6 +802,53 @@ docker compose -p mkobi --env-file .env -f docker/docker-compose.yml exec app /a
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml exec app /app/.venv/bin/alembic current
 ```
 
+### Dashboard Template Release Cutover (`000000000014`)
+
+Revision `000000000014` installs the immutable `dashboard_template_releases`
+projection, adds the required `dashboards.template_release_id` FK, and runs a
+fail-closed preflight before any DDL or DML. The normative rules are in
+[ADR-009](../90-adr/adr-009-dashboard-template-package.md#delivered-release-projection-and-first-write-enforcement-task-491).
+Operator sequence for one coordinated deployment:
+
+1. **Quiesce writers and drain/cancel jobs** (maintenance window): pending legacy
+   uploads, non-terminal managed batches, unfinished batch cleanup and
+   queued/running RQ deliveries all block the migration.
+2. **Record the disposable replacement precondition**: if the target database has
+   exactly one dashboard, obtain the operator's out-of-band attestation of that
+   exact UUID for that database. Zero dashboards need no attestation; more than
+   one dashboard refuses with no bypass. Name, seed shape and previous Generic or
+   Managed mode are never identity.
+3. **Run the migration online once** (offline `--sql` renders only and performs no
+   preflight or broker check):
+   ```bash
+   # Empty database (no attestation needed):
+   docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production \
+     run --rm migrate alembic upgrade head
+
+   # Exactly one retained disposable dashboard, operator-attested out of band:
+   docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production \
+     run --rm migrate alembic -x attested_dashboard_id=<exact-uuid> upgrade head
+   ```
+   The migration deletes only the attested dashboard id; global Filter/Layout and
+   other global rows survive, and no backfill or Generic compatibility route
+   exists. Every allowed path leaves zero dashboards after the cutover.
+4. **Deploy API and worker from the same revision** with no mixed-version window.
+   Package apply binds the trusted release from the first dashboard INSERT;
+   `POST /dashboards/` remains importable but returns the typed RFC 9457 `422`
+   `VALIDATION_ERROR` (`details.reason = "template_release_required"`) with no
+   mutation until task 492 removes it.
+5. **Provision and smoke**: in development/test the `Demo` dashboard is provisioned
+   by `ensure_demo_dashboard` through package apply and managed publication
+   (re-runs are idempotent and preserve data); the legacy `test_media_dash` entry
+   point only delegates to it. In production/staging Demo's registered scope
+   refuses it, so the cutover leaves zero dashboards; smoke the empty release
+   reference check, the typed refusal, and `.\Makefile.ps1 migration-check`.
+
+If the database carries any legacy upload or managed batch row, Redis must be
+reachable from the migrate service during step 3; otherwise the queue delivery
+fence refuses. The residual is that an orphan RQ job with no corresponding
+database row is not inspected.
+
 ### Database Role (Least-Privilege)
 
 The application uses a dedicated database role (`mkobi_app`) with limited privileges instead of the superuser `postgres` role:
@@ -995,7 +1047,7 @@ snapshots and volumes are outside the switch's scope.
 
 **Provision the credential before `up`.** Redis authentication is wired through
 the local stack: the server reads `requirepass` from the generated config and the
-app, worker and test migration job read the same secret through
+app, worker, migration jobs and test migration job read the same secret through
 `REDIS__PASSWORD_FILE`, as do the backup/restore helpers. The generated files (`docker/secrets/redis_password`,
 `docker/secrets/redis.conf`, and the `test_` variants) must exist **before** a
 raw `docker compose ... up`; `.\Makefile.ps1` generates them on start, and a
@@ -1646,6 +1698,8 @@ consequence are owned by
 Use Alembic to revert schema changes. **Warning:** Downgrading may cause data loss if the migration included column drops or data removal.
 
 **The chain's rollback floor is `000000000001` while any `graphs.type = 'scatter'` row exists.** PostgreSQL cannot remove the enum label in place, so a downgrade that crosses `000000000001` exits non-zero with `IncompatibleDowngradeRefused` and changes nothing. A single-step `alembic downgrade -1` from the current head remains valid because it does not cross `000000000001`; resetting below that revision requires deleting or retyping the scatter graphs first, which is a deliberate data decision taken outside the migration.
+
+**Revision `000000000014` also refuses downgrade while any dashboard exists.** The template-release reference is the authoritative integrity constraint, so `alembic downgrade -1` from `000000000014` exits non-zero with `IncompatibleDowngradeRefused` and changes nothing while `dashboards` holds a row; an empty-schema downgrade drops the release projection and reference cleanly. A cutover that deleted the one operator-attested disposable row cannot be undone by downgrade: restore that row from the verified backup recovery set if needed.
 
 ```bash
 # Revert the last migration

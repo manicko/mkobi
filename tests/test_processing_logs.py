@@ -29,6 +29,7 @@ from mkobi.workers.data_worker import (
     cleanup_stale_processing_logs,
     mark_orphaned_uploaded_logs_failed,
 )
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 class TestProcessingLogModelShape:
@@ -651,7 +652,10 @@ class TestDurableProcessingTransitions:
         dashboard_repo = DashboardRepository()
         graph_repo = GraphRepository()
         dashboard = await dashboard_repo.create(
-            db=async_db_session, name=f"durable_{uuid4().hex[:8]}", description="d"
+            db=async_db_session,
+            name=f"durable_{uuid4().hex[:8]}",
+            description="d",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await graph_repo.create(
             db=async_db_session,
@@ -744,7 +748,10 @@ class TestDurableProcessingTransitions:
         dashboard_repo = DashboardRepository()
         graph_repo = GraphRepository()
         dashboard = await dashboard_repo.create(
-            db=async_db_session, name=f"durable_{uuid4().hex[:8]}", description="d"
+            db=async_db_session,
+            name=f"durable_{uuid4().hex[:8]}",
+            description="d",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await graph_repo.create(
             db=async_db_session,
@@ -1029,6 +1036,7 @@ class TestProcessingLogListTotalOrder:
             db=async_db_session,
             name=f"log-order-{uuid4().hex[:8]}",
             description="processing-log ordering",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 

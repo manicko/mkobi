@@ -1,7 +1,8 @@
 """Development seeders runner.
 
 This module provides utilities to run database seeders during application startup
-in development environment. Seeders create test data for local development.
+in development environment. The Demo package provisions the managed dashboard
+and queues its deterministic fixture through the shared package lifecycle.
 
 Usage in DatabaseStarter.startup():
     if self._config.env == EnvironmentEnum.DEVELOPMENT:
@@ -11,7 +12,7 @@ Usage in DatabaseStarter.startup():
 import logging
 from typing import Any
 
-from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
+from mkobi.db.seeders.demo_dashboard import ensure_demo_dashboard
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +21,7 @@ async def run_dev_seeders() -> dict[str, Any]:
     """Run all development seeders.
 
     This function should be called during application startup in development
-    environment to ensure test data exists in the database.
+    environment to ensure the managed Demo instance exists in the database.
 
     Returns:
         dict with results from all seeders.
@@ -30,7 +31,7 @@ async def run_dev_seeders() -> dict[str, Any]:
     results: dict[str, Any] = {}
 
     try:
-        results["test_media_dash"] = await ensure_test_media_dash()
+        results["demo"] = await ensure_demo_dashboard()
         logger.info("Development seeders completed successfully")
     except Exception as e:
         logger.error("Development seeders failed: %s", e, exc_info=True)

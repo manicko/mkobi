@@ -52,6 +52,7 @@ from mkobi.workers.ingestion_batch_worker import run_ingestion_batch
 from tests.dashboard_packages import test_package_lifecycle as lifecycle
 from tests.dashboard_packages.test_batch_preparation import batch_input, input_bytes
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
+from tests.template_release_support import THEISS_RELEASE_ID
 
 package_env = lifecycle.package_env
 
@@ -591,7 +592,14 @@ async def owned_graph(maker, owner, created) -> AsyncIterator[tuple[Any, Any, An
     dashboard_id, graph_id = uuid4(), uuid4()
     created.append((dashboard_id, graph_id))
     async with maker() as db:
-        db.add(Dashboard(id=dashboard_id, name=f"cov-{dashboard_id}", created_by=owner))
+        db.add(
+            Dashboard(
+                id=dashboard_id,
+                name=f"cov-{dashboard_id}",
+                created_by=owner,
+                template_release_id=THEISS_RELEASE_ID,
+            )
+        )
         db.add(
             Graph(
                 id=graph_id,

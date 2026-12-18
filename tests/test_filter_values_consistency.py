@@ -36,6 +36,7 @@ from mkobi.services.effective_filters import (
     filter_readiness,
     resolve_effective_filters,
 )
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 @pytest.fixture(autouse=True)
@@ -105,6 +106,7 @@ async def dashboard_with_filters(async_db_session, owner_user):
         db=async_db_session,
         name=f"filter_test_dashboard_{unique_suffix}",
         description="Dashboard for filter values tests",
+        template_release_id=THEISS_RELEASE_ID,
     )
 
     # Create graph with NO dimensions (filters will provide dimensions)
@@ -759,6 +761,7 @@ class TestCanonicalFieldRoundTrip:
             db=async_db_session,
             name=f"canonical_round_trip_{suffix}",
             description="canonical field round trip",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await GraphRepository().create(
             db=async_db_session,
@@ -884,6 +887,7 @@ async def _readiness_subject(
             "graph_types": ["bar"],
             "filters": [{"field": field, "type": "select"}],
         },
+        template_release_id=THEISS_RELEASE_ID,
     )
     assert dashboard is not None
     graph = await GraphRepository().create(
@@ -1291,6 +1295,7 @@ class TestFilterReadinessEnforcement:
                 "filters": [{"field": "region", "type": "select"}],
                 "package_binding": binding.model_dump(mode="json"),
             },
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await AccessRepository().grant_access(

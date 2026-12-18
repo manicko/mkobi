@@ -313,10 +313,14 @@ surface as drift. The one index not declared by a model is
 `alembic_version_pkc`, which belongs to Alembic's own version table, not to the
 application schema.
 
-The measured census at revision `000000000013` — 15 base tables, 14 application
-tables, 16 foreign-key constraints, 9 PostgreSQL ENUM types, 49 indexes (every index
-in the `public` schema, primary keys included) — is recorded in
-[Database Indexes](./indexes.md#modelchain-index-census).
+The measured census at revision `000000000014` - 16 base tables, 15 application
+tables, 17 foreign-key constraints, 9 PostgreSQL ENUM types, 53 indexes (every index
+in the `public` schema, primary keys included) - is recorded in
+[Database Indexes](./indexes.md#modelchain-index-census). Revision
+`000000000014` adds the `dashboard_template_releases` projection and
+`idx_dashboards_template_release_id`; unlike the expression-index revisions it is
+in-transaction and has no populated-table operator build path because its cutover
+preflight permits only an empty `dashboards` table.
 
 The drift assertion is still mandatory before every landing, not because it is
 expected to fail but because a schema-only revision that forgets its matching

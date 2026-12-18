@@ -21,6 +21,7 @@ from mkobi.interfaces.repository_interfaces import (
 from mkobi.models.enums import RegistrationStatus, UserRole
 from mkobi.models.user import UserRead
 from mkobi.services.auth_service import AuthService
+from tests.template_release_support import create_dashboard_fixture
 
 
 def _claimed(email: str) -> RegistrationTransition:
@@ -1383,15 +1384,12 @@ class TestIdentityLookupsStayOutOfAggregates:
         """A dashboard owned by ``owner_id`` holding real aggregate rows."""
         from mkobi.data.storage.manager import StorageManager
         from mkobi.db.repositories.access_repo import AccessRepository
-        from mkobi.db.repositories.dashboard_repo import DashboardRepository
         from mkobi.db.repositories.graph_repo import GraphRepository
         from mkobi.models.enums import DashboardPermission
         from mkobi.models.graph import GraphCreate
-        from mkobi.services.dashboard_service import DashboardService
         from mkobi.services.graph_service import GraphService
 
-        service = DashboardService(DashboardRepository(), AccessRepository())
-        dashboard = await service.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name=f"identity-bound-{uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
             owner_id=owner_id,

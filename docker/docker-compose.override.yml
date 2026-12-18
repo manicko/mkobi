@@ -95,8 +95,15 @@ services:
       # alembic still needs a writable absolute path: HOME is unset in the dev
       # image, which makes the platformdirs default diverge from what the app
       # uses, and the inherited value is what keeps them equal.
+      # Existing broker settings for the template-cutover queue fence.
+      REDIS__HOST: redis
+      REDIS__PORT: "6379"
+      REDIS__DB: "0"
+      REDIS__PASSWORD_FILE: /run/secrets/redis_password
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     restart: "no"
     volumes:
@@ -109,6 +116,7 @@ services:
       # ``processing_logs.detail`` UndefinedColumnError on /dashboards/my).
       - ../alembic:/app/alembic
       - ../src:/app/src
+      - ./secrets/redis_password:/run/secrets/redis_password:ro
 
   # Frontend development server with Vite hot reload
   # Uses dedicated build to avoid SIGBUS errors from Windows volume mounts

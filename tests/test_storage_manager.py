@@ -38,6 +38,7 @@ from mkobi.utils.dimension_identity import (
     INTEGER_EXACT_LIMIT,
     render_dimension_scalar,
 )
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 @pytest.fixture
@@ -284,6 +285,7 @@ async def test_clear_graph_data_with_data(
         db=async_db_session,
         name="test_dashboard",
         description="Test dashboard",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await async_db_session.commit()
 
@@ -347,6 +349,7 @@ async def test_clear_dashboard_data_with_data(
         db=async_db_session,
         name="test_dashboard_clear",
         description="Test dashboard for clear",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await async_db_session.commit()
 
@@ -406,6 +409,7 @@ async def test_save_aggregates_empty_with_clear_old_still_clears(
         db=async_db_session,
         name="test_dashboard_empty_clear",
         description="Dashboard for empty clear_old test",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await async_db_session.commit()
 
@@ -462,6 +466,7 @@ async def test_save_aggregates_empty_without_clear_old_keeps_rows(
         db=async_db_session,
         name="test_dashboard_empty_append",
         description="Dashboard for empty append test",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await async_db_session.commit()
 
@@ -510,6 +515,7 @@ async def test_overwrite_inserts_and_never_merges_a_same_key_row(
         db=async_db_session,
         name=f"overwrite_{uuid4().hex[:12]}",
         description="OVERWRITE replacement",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await async_db_session.commit()
     graph = await GraphRepository().create(
@@ -594,6 +600,7 @@ async def test_managed_publication_adds_while_legacy_upload_replaces(
         db=async_db_session,
         name=f"merge_contract_{uuid4().hex[:12]}",
         description="Managed additive versus legacy replace",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await async_db_session.commit()
     managed_graph = await GraphRepository().create(
@@ -686,6 +693,7 @@ async def test_additive_write_skips_the_probe_only_for_an_empty_at_start_graph(
         db=async_db_session,
         name=f"probe_skip_{uuid4().hex[:12]}",
         description="gate skips only an empty-at-start graph",
+        template_release_id=THEISS_RELEASE_ID,
     )
     graph = await GraphRepository().create(
         db=async_db_session,
@@ -798,6 +806,7 @@ async def test_additive_write_skips_the_key_render_when_no_stored_rows_were_read
         db=async_db_session,
         name=f"key_guard_{uuid4().hex[:12]}",
         description="no stored rows means no identity render",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await async_db_session.commit()
     skipped_graph = await GraphRepository().create(
@@ -893,6 +902,7 @@ async def test_additive_write_renders_the_key_and_merges_on_a_populated_graph(
         db=async_db_session,
         name=f"key_guard_control_{uuid4().hex[:12]}",
         description="populated graph renders and merges",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await async_db_session.commit()
     graph = await GraphRepository().create(
@@ -1073,6 +1083,7 @@ async def test_additive_validation_refuses_malformed_rows_before_the_guard(
         db=async_db_session,
         name=f"key_guard_refusal_{uuid4().hex[:12]}",
         description="value/count arms before the guard",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await async_db_session.commit()
     graph = await GraphRepository().create(
@@ -1192,6 +1203,7 @@ async def _create_dim_graph(
         db=async_db_session,
         name=name,
         description="dims canonicalisation",
+        template_release_id=THEISS_RELEASE_ID,
     )
     graph = await GraphRepository().create(
         db=async_db_session,
@@ -2550,6 +2562,7 @@ class TestDistinctDimValues:
             db=async_db_session,
             name=name,
             description="distinct dim values",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,
@@ -2577,6 +2590,7 @@ class TestDistinctDimValues:
             db=async_db_session,
             name="distinct_dim_values",
             description="bounded distinct read",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,
@@ -2649,6 +2663,7 @@ class TestDistinctDimValues:
             db=async_db_session,
             name="append_rebuild_preserved",
             description="bounded read equivalence",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,
@@ -2738,6 +2753,7 @@ class TestDimensionWidthBudget:
             db=async_db_session,
             name=name,
             description="dims width budget",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,
@@ -3002,6 +3018,7 @@ class TestFindMeasureKeyMismatches:
             db=async_db_session,
             name=name,
             description="measure key probe",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,
@@ -3179,6 +3196,7 @@ class TestFindMeasureKeyMismatches:
             db=async_db_session,
             name="probe_two_graphs",
             description="measure key probe",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graphs = [
             await GraphRepository().create(

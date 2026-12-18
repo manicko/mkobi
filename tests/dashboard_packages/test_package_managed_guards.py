@@ -25,6 +25,7 @@ from mkobi.services.layout_service import LayoutService
 from mkobi.services.processing_config_service import ProcessingConfigService
 from mkobi.utils.exceptions import AppException
 from tests.dashboard_packages import test_package_lifecycle as lifecycle
+from tests.template_release_support import THEISS_RELEASE_ID
 
 activate = lifecycle.activate
 package_env = lifecycle.package_env
@@ -111,6 +112,7 @@ async def test_mutation_returns_a_scalar_only_dashboard(package_env):
             name=f"populated-{populated_id}",
             created_by=actor,
             config={},
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = Graph(
             id=uuid4(),
@@ -161,6 +163,7 @@ async def test_shared_reference_guard_checks_all_dashboards(package_env, layout)
             name="Ordinary",
             created_by=actor,
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         db.add(ordinary)
         obj = (
@@ -244,6 +247,7 @@ async def test_deletion_preserves_shared_and_unrelated_globals(package_env):
             created_by=actor,
             config={"graph_types": ["bar"]},
             layout_id=layout_id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         unrelated_filter = Filter(
             name=f"unrelated_{uuid4().hex}", type="select", config={}

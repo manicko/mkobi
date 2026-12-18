@@ -2,6 +2,7 @@ from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.dashboard_filter_values import DashboardFilterValue
+from mkobi.db.models.dashboard_template_release import DashboardTemplateRelease
 from mkobi.db.models.filters import Filter
 from mkobi.db.models.graphs import Graph
 from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
@@ -16,6 +17,7 @@ __all__ = [
     "AggregatedData",
     "Dashboard",
     "DashboardFilterValue",
+    "DashboardTemplateRelease",
     "Filter",
     "Graph",
     "IngestionBatch",

@@ -19,21 +19,26 @@ related:
 
 ## Overview
 
-This document lists all indexes defined across the 15 database tables (14
+This document lists all indexes defined across the 16 database tables (15
 application tables plus Alembic's own `alembic_version`). Most indexes are created
 in the single baseline migration (`alembic/versions/000000000000_initial_schema.py`);
-revisions `000000000002`, `000000000003`, `000000000007`, `000000000009` and
-`000000000013` add the remainder (see the [Model/chain index census](#modelchain-index-census)).
+revisions `000000000002`, `000000000003`, `000000000007`, `000000000009`,
+`000000000013` and `000000000014` add the remainder (see the [Model/chain index
+census](#modelchain-index-census)).
 Every index is declared in the ORM models under `src/mkobi/db/models/` so
 `alembic check` stays clean.
 
-**Total indexes:** 49 (measured on the migrated schema at revision
-`000000000013`; see [Model/chain index census](#modelchain-index-census)). The
+**Total indexes:** 53 (measured on the migrated schema at revision
+`000000000014`; see [Model/chain index census](#modelchain-index-census)). The
 managed audience expression index added by revision `000000000003` is among them, as
 are the ingestion paging B-tree (`ix_ingestion_paging`) added by revision
 `000000000007`, the managed ISO-date expression index added by revision
-`000000000009`, and the managed audience-and-period expression index added by
-revision `000000000013`.
+`000000000009`, the managed audience-and-period expression index added by
+revision `000000000013`, and the trusted template-release projection and dashboard
+reference indexes added by revision `000000000014`
+(`dashboard_template_releases_pkey`, `uq_dashboard_template_releases_digest`,
+`uq_dashboard_template_releases_package_version` and
+`idx_dashboards_template_release_id`).
 
 ---
 
@@ -215,7 +220,11 @@ The following indexes are also defined in the schema:
 | `idx_layouts_name`                        | `layouts`            | `UNIQUE`  | `name`                 | Enforce unique layout names      |
 | `idx_dashboards_name`                     | `dashboards`         | `UNIQUE`  | `name`                 | Enforce unique dashboard names   |
 | `idx_dashboards_layout_id`                | `dashboards`         | B-tree    | `layout_id`            | Resolve dashboards by layout     |
+| `idx_dashboards_template_release_id`      | `dashboards`         | B-tree    | `template_release_id`  | Resolve dashboards by trusted template release (added by revision `000000000014`) |
 | `idx_dashboards_created_by`               | `dashboards`         | B-tree    | `created_by`           | Resolve dashboards by creator    |
+| `dashboard_template_releases_pkey`        | `dashboard_template_releases` | `UNIQUE` | `id` | Primary key index over the deterministic release id |
+| `uq_dashboard_template_releases_digest`   | `dashboard_template_releases` | `UNIQUE` | `release_digest` | Content-addressed release uniqueness (revision `000000000014`) |
+| `uq_dashboard_template_releases_package_version` | `dashboard_template_releases` | `UNIQUE` | `package_key`, `version` | One immutable release digest per package version (revision `000000000014`) |
 | `idx_graphs_dashboard_name`               | `graphs`             | `UNIQUE`  | `dashboard_id`, `name` | Enforce unique graph names per dashboard |
 | `idx_filters_name`                        | `filters`            | `UNIQUE`  | `name`                 | Enforce unique filter names      |
 | `dashboard_filters_pkey`                  | `dashboard_filters`  | `UNIQUE`  | `dashboard_id`, `filter_id` | Primary key index over the join table |
@@ -404,9 +413,9 @@ never changes which index is chosen, only how many returned rows are rechecked.
 | Pattern                    | Index Type | Tables Affected                          |
 | -------------------------- | ---------- | ---------------------------------------- |
 | Primary key lookups        | Hash (implicit) | All tables                          |
-| Foreign key lookups        | B-tree     | `aggregated_data`, `dashboard_access`, `graphs`, `processing_logs` |
-| JSONB containment queries  | GIN        | `aggregated_data` (dims) — declared but **not used by the application**; see [`idx_aggregated_data_dims_gin`](#4-idx_aggregated_data_dims_gin) |
-| Unique constraints         | `UNIQUE`   | `users`, `layouts`, `dashboards`, `graphs`, `filters`, `aggregated_data` |
+| Foreign key lookups        | B-tree     | `aggregated_data`, `dashboard_access`, `dashboards` (`template_release_id`), `graphs`, `processing_logs` |
+| JSONB containment queries  | GIN        | `aggregated_data` (dims) - declared but **not used by the application**; see [`idx_aggregated_data_dims_gin`](#4-idx_aggregated_data_dims_gin) |
+| Unique constraints         | `UNIQUE`   | `users`, `layouts`, `dashboards`, `graphs`, `filters`, `aggregated_data`, `dashboard_template_releases` |
 | Composite filters          | B-tree     | `aggregated_data`, `dashboard_access`, `dashboard_filters` |
 
 ---
@@ -418,22 +427,26 @@ stack (`.\Makefile.ps1 test-up`). The figures are the live ones, not the plan's.
 
 | Quantity                        | Measured |
 | ------------------------------- | -------- |
-| Base tables (incl. `alembic_version`) | 15 |
-| Application tables              | 14 |
-| Foreign-key constraints         | 16 |
+| Base tables (incl. `alembic_version`) | 16 |
+| Application tables              | 15 |
+| Foreign-key constraints         | 17 |
 | PostgreSQL ENUM types           | 9 |
-| Indexes (all, incl. primary keys) | 49 |
+| Indexes (all, incl. primary keys) | 53 |
 
 The table count includes the two `ingestion_batches` tables added by revision
-`000000000002` (14 application tables plus `alembic_version` is 15). The index
-total includes the managed audience expression index added by revision
-`000000000003` (`idx_aggregated_data_dashboard_graph_audience`), the managed
-ISO-date expression index added by revision `000000000009`
+`000000000002` (14 application tables plus `alembic_version` is 15 before revision
+`000000000014`), and revision `000000000014` adds `dashboard_template_releases`
+(15 application tables plus `alembic_version` is 16). The index total includes the
+managed audience expression index added by revision `000000000003`
+(`idx_aggregated_data_dashboard_graph_audience`), the managed ISO-date expression
+index added by revision `000000000009`
 (`idx_aggregated_data_dashboard_graph_date`) and the managed audience-and-date
 expression index added by revision `000000000013`
 (`idx_aggregated_data_dashboard_graph_audience_date`), which raise
-`aggregated_data` to nine indexes, and the ingestion paging B-tree added by
-revision `000000000007`. The `ingestion_batches` table now carries four B-trees
+`aggregated_data` to nine indexes, the ingestion paging B-tree added by revision
+`000000000007`, and revision `000000000014`'s three
+`dashboard_template_releases` indexes plus `idx_dashboards_template_release_id`.
+The `ingestion_batches` table now carries four B-trees
 (`ix_ingestion_recovery`, `ix_ingestion_dashboard`, `ix_ingestion_cleanup`,
 `ix_ingestion_paging`) plus its primary key and its unique `job_id` key.
 

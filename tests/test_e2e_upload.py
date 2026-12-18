@@ -24,6 +24,7 @@ from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission, GraphType, ProcessingStatus
 from mkobi.services.data_service import DataService
 from mkobi.workers.data_worker import process_csv_background
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 @pytest.fixture
@@ -101,6 +102,7 @@ async def e2e_dashboard(async_db_session) -> dict:
         db=async_db_session,
         name=f"e2e_test_dashboard_{unique_suffix}",
         description="Dashboard for E2E upload tests",
+        template_release_id=THEISS_RELEASE_ID,
     )
 
     # Create graph with only category dimension (simpler aggregation)

@@ -17,6 +17,7 @@ from mkobi.models.data import (
     MAX_FILTER_PAYLOAD_BYTES,
     MAX_FILTER_VALUE_LENGTH,
 )
+from tests.template_release_support import create_dashboard_fixture
 from tests.test_aggregate_row_caps import _setup_dashboard_with_aggregates
 
 
@@ -376,15 +377,12 @@ async def _dashboard_declaring_filters(
 
     from mkobi.data.storage.manager import StorageManager
     from mkobi.db.repositories.access_repo import AccessRepository
-    from mkobi.db.repositories.dashboard_repo import DashboardRepository
     from mkobi.db.repositories.graph_repo import GraphRepository
     from mkobi.models.enums import DashboardPermission
     from mkobi.models.graph import GraphCreate
-    from mkobi.services.dashboard_service import DashboardService
     from mkobi.services.graph_service import GraphService
 
-    ds = DashboardService(DashboardRepository(), AccessRepository())
-    dashboard = await ds.create_dashboard(
+    dashboard = await create_dashboard_fixture(
         name=f"filter-backstop-{uuid4().hex[:8]}",
         config={"graph_types": ["bar"], "filters": filters},
         owner_id=owner_id,

@@ -54,6 +54,7 @@ from mkobi.db.models import (  # noqa: F401, E402
     Dashboard,
     DashboardAccess,
     DashboardFilterValue,
+    DashboardTemplateRelease,
     Filter,
     Graph,
     Layout,

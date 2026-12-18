@@ -608,19 +608,32 @@ async def create_dashboard(
     timeout: float = 30.0,
     client: httpx.AsyncClient | None = None,
 ) -> UUID:
-    """Create one empty dashboard the stage then owns, returning its UUID."""
-    async with _transport(base_url, timeout, client) as connection:
-        response = await connection.post(
-            "/dashboards/",
-            json={"name": name},
-            headers=_bearer(token),
+    """Create one release-backed, unmanaged dashboard the stage then owns.
+
+    The Generic blank-create HTTP route refuses after task 491, so the test
+    stage seeds the row directly in the target database through the
+    authoritative release reference and grants its caller ownership.
+    """
+    from mkobi.core.security import decode_token
+    from mkobi.db.session import get_async_sessionlocal
+    from tests.template_release_support import create_dashboard_row
+
+    payload = decode_token(token) or {}
+    actor_value = payload.get("user_id")
+    if not actor_value:
+        raise TargetRefused("the staged token carries no user identity")
+    actor_id = UUID(str(actor_value))
+    maker = await get_async_sessionlocal()
+    async with maker() as db:
+        dashboard = await create_dashboard_row(
+            db,
+            name=name,
+            config={"graph_types": ["bar"]},
+            created_by=actor_id,
+            grant_user_id=actor_id,
         )
-    body = _require(
-        response, 201 if response.status_code == 201 else 200, "dashboard creation"
-    )
-    if not body.get("id"):
-        raise TargetRefused("dashboard creation returned no identifier")
-    return UUID(str(body["id"]))
+        await db.commit()
+        return dashboard.id
 
 
 async def require_owned_then(

@@ -38,9 +38,179 @@ from tests.dashboard_packages.test_resource_contracts import (
     V1_THEISS_FINGERPRINTS,
     load_theiss_design_v2,
 )
+from tests.template_release_support import THEISS_RELEASE_ID
 
 activate = lifecycle.activate
 package_env = lifecycle.package_env
+
+
+async def _owned_table_counts(maker) -> dict[str, int]:
+    tables = (Dashboard, Layout, Graph, Filter, DashboardAccess, ProcessingConfig)
+    async with maker() as observer:
+        return {
+            table.__name__: int(
+                await observer.scalar(select(func.count()).select_from(table)) or 0
+            )
+            for table in tables
+        }
+
+
+async def test_apply_inserts_release_and_complete_config_on_first_write(
+    package_env,
+):
+    """One INSERT carries the trusted release and final binding from the start."""
+    maker, actor, service = package_env
+    created_kwargs: list[dict] = []
+    updates: list[dict] = []
+    real_create = service.dashboard_repo.create
+    real_update = service.dashboard_repo.update
+
+    async def spy_create(db, **kwargs):
+        created_kwargs.append(dict(kwargs))
+        return await real_create(db, **kwargs)
+
+    async def spy_update(id, db, **kwargs):
+        updates.append(dict(kwargs))
+        return await real_update(id, db, **kwargs)
+
+    service.dashboard_repo.create = spy_create  # type: ignore[method-assign]
+    service.dashboard_repo.update = spy_update  # type: ignore[method-assign]
+    async with maker() as db:
+        result = await service.apply(
+            "theiss",
+            DashboardPackageApplyRequest(name="First write release"),
+            db,
+        )
+        await db.commit()
+    assert len(created_kwargs) == 1
+    insert = created_kwargs[0]
+    assert insert["template_release_id"] == THEISS_RELEASE_ID
+    config = insert["config"]
+    assert config["package_binding"]["package_key"] == "theiss"
+    assert config["package_binding"]["fingerprint"] == result.binding.fingerprint
+    assert config["package_data_state"]["status"] == "empty"
+    assert set(config["graph_types"]) == {"bar", "scatter"}
+    assert config["title"] == "Theiss"
+    # The new-instance path writes no second binding/config through generic update.
+    assert all("config" not in call for call in updates)
+    assert [set(call) for call in updates] == [{"layout_id"}]
+    async with maker() as observer:
+        row = await observer.get(Dashboard, result.dashboard_id)
+        assert row is not None
+        assert row.template_release_id == THEISS_RELEASE_ID
+        assert row.layout_id == result.binding.runtime_ids.layouts["layout"]
+        assert row.config["package_binding"] == result.binding.model_dump(mode="json")
+        assert (
+            len(
+                list(
+                    await observer.scalars(
+                        select(Graph).where(Graph.dashboard_id == row.id)
+                    )
+                )
+            )
+            == 8
+        )
+        assert len(
+            list(
+                await observer.scalars(
+                    select(Filter).where(Filter.name.startswith(f"pkg.{row.id}."))
+                )
+            )
+        ) == len(result.binding.runtime_ids.filters)
+        assert (
+            await observer.scalar(
+                select(func.count())
+                .select_from(DashboardAccess)
+                .where(
+                    DashboardAccess.dashboard_id == row.id,
+                    DashboardAccess.user_id == actor,
+                )
+            )
+            == 1
+        )
+        assert (
+            await observer.scalar(
+                select(func.count())
+                .select_from(ProcessingConfig)
+                .where(ProcessingConfig.dashboard_id == row.id)
+            )
+            == 1
+        )
+
+
+async def test_apply_and_preview_refuse_missing_installed_release_without_writes(
+    package_env, monkeypatch
+):
+    maker, actor, service = package_env
+    before = await _owned_table_counts(maker)
+
+    async def missing(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(service.release_repo, "get", missing)
+    async with maker() as db:
+        for call in (
+            lambda: service.preview("theiss", DashboardPackagePreviewRequest(), db),
+            lambda: service.apply("theiss", DashboardPackageApplyRequest(), db),
+        ):
+            with pytest.raises(AppException) as refusal:
+                await call()
+            assert refusal.value.code == ErrorCode.VALIDATION_ERROR
+            assert "not installed" in refusal.value.detail
+            await db.rollback()
+    assert await _owned_table_counts(maker) == before
+
+
+async def test_generic_create_service_and_http_route_refuse_without_mutation(
+    package_env,
+):
+    maker, actor, service = package_env
+    before = await _owned_table_counts(maker)
+    from mkobi.db.repositories.access_repo import AccessRepository
+    from mkobi.db.repositories.dashboard_repo import DashboardRepository
+    from mkobi.services.dashboard_service import DashboardService
+
+    direct = DashboardService(DashboardRepository(), AccessRepository())
+    async with maker() as db:
+        with pytest.raises(AppException) as refusal:
+            await direct.create_dashboard(
+                name="Blank refused",
+                config={"graph_types": ["bar"]},
+                owner_id=actor,
+                db=db,
+            )
+        assert refusal.value.code == ErrorCode.VALIDATION_ERROR
+        assert refusal.value.details == {"reason": "template_release_required"}
+        assert "trusted template release" in refusal.value.detail
+    async with maker() as db:
+        current_user = UserRead.model_validate(await db.get(User, actor))
+    app = FastAPI()
+    add_exception_handlers(app)
+    app.include_router(dashboard_router)
+
+    async def session():
+        async with maker() as db:
+            yield db
+
+    app.dependency_overrides[deps.get_db_dependency] = session
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    app.dependency_overrides[deps.get_managed_dashboard_guard] = lambda: service.guard
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/dashboards/", json={"name": "Blank refused over HTTP"}
+        )
+        assert response.status_code == 422, response.text
+        assert response.headers["content-type"].startswith("application/problem+json")
+        problem = response.json()
+        assert problem["code"] == ErrorCode.VALIDATION_ERROR
+        assert problem["details"] == {"reason": "template_release_required"}
+        # Shared authorized operations remain callable on the same router.
+        assert (await client.get("/dashboards/my")).status_code == 200
+        preview = await client.post("/dashboards/packages/theiss/preview", json={})
+        assert preview.status_code == 200, preview.text
+    assert await _owned_table_counts(maker) == before
 
 
 async def test_autobegun_route_owns_commit_and_rollback(package_env, monkeypatch):
@@ -125,7 +295,10 @@ async def test_unmanaged_adoption_and_cross_package_rejected(package_env):
     result = await activate(package_env)
     async with maker() as db:
         ordinary = Dashboard(
-            name="Ordinary", created_by=actor, config={"graph_types": ["bar"]}
+            name="Ordinary",
+            created_by=actor,
+            config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         db.add(ordinary)
         await db.commit()
@@ -209,9 +382,15 @@ async def test_http_managed_mutation_paths_reject_system_admin(package_env, oper
     assert response.json()["code"] == "PERMISSION_DENIED"
 
 
-@pytest.mark.parametrize("operation", ["reserved_layout", "dashboard_package_state"])
+@pytest.mark.parametrize(
+    ("operation", "expected_status", "expected_code"),
+    [
+        ("reserved_layout", 403, "PERMISSION_DENIED"),
+        ("dashboard_package_state", 422, "VALIDATION_ERROR"),
+    ],
+)
 async def test_http_create_guards_preserve_problem_details_without_writes(
-    package_env, operation
+    package_env, operation, expected_status, expected_code
 ):
     maker, actor, service = package_env
     tables = (Dashboard, Layout, Graph, Filter, DashboardAccess, ProcessingConfig)
@@ -250,12 +429,14 @@ async def test_http_create_guards_preserve_problem_details_without_writes(
                     },
                 },
             )
-    assert response.status_code == 403, response.text
+    assert response.status_code == expected_status, response.text
     assert response.headers["content-type"].startswith("application/problem+json")
     problem = response.json()
-    assert problem["code"] == ErrorCode.PERMISSION_DENIED
-    assert problem["status"] == 403
+    assert problem["code"] == expected_code
+    assert problem["status"] == expected_status
     assert {"type", "title", "detail"}.issubset(problem)
+    if operation == "dashboard_package_state":
+        assert problem["details"] == {"reason": "template_release_required"}
     async with maker() as observer:
         after = [
             await observer.scalar(select(func.count()).select_from(table))

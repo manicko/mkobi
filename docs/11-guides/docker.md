@@ -227,13 +227,14 @@ strict order. Each edge names a *condition*, not merely a start:
 
 | Order | Service | Waits for | Condition |
 |-------|---------|-----------|-----------|
-| 1 | `db` | — | its own `pg_isready` healthcheck turns it green |
-| 2 | `migrate` | `db` | `service_healthy`; it is one-shot and exits `0` |
+| 1 | `db`, `redis` | - | `pg_isready` / authenticated Redis `PONG` healthchecks turn them green |
+| 2 | `migrate` | `db`, `redis` | `service_healthy`, `service_healthy`; it is one-shot and exits `0` |
 | 3 | `app` | `migrate`, `db`, `redis` | `service_completed_successfully`, `service_healthy`, `service_healthy` |
 | 4 | `nginx` | `app` | `service_healthy` |
 
-Two edges deserve their reason stated, because both are easy to undo by
-accident:
+`test-migrate` mirrors the database/Redis dependency on `test-db` and
+`test-redis`. Three edges deserve their reason stated, because they are easy to
+undo by accident:
 
 - **`nginx` waits on the application's health, not its start.** `nginx`
   previously declared only `depends_on: [app]`, which meant "the application
@@ -250,6 +251,12 @@ accident:
   reconciler lease fails open, so the application boots and sweeps even with
   Redis unreachable. Waiting for a healthy `redis` merely avoids starting in the
   fail-open state for the first seconds of a slow Redis boot.
+- **`migrate` waits on `redis` for the template-cutover queue fence.** Revision
+  `000000000014` inspects pending legacy/batch RQ deliveries before mutating
+  anything; the migrate services carry the existing `REDIS__*` settings and
+  password secret so those deliveries are observable when job-bearing rows exist.
+  An empty database does not contact Redis, so a fresh install does not depend on
+  broker state.
 
 **The development tier has a readiness signal.** `docker-compose.override.yml`
 used to disable the `app` healthcheck, leaving `up --wait` with nothing to wait
@@ -1142,8 +1149,10 @@ The switch is a lock and image change only, so the queue must be empty first.
    ```
 
    The `rq-worker` healthcheck must report a registered worker with a fresh
-   heartbeat before the queue is used again. `migrate` is unaffected: it runs
-   `alembic upgrade head` and does not import the RQ seam.
+   heartbeat before the queue is used again. `migrate` runs `alembic upgrade
+   head`; its template-cutover queue fence imports the sealed RQ classification
+   seam only when job-bearing rows exist, so an empty database remains unaffected
+   by queue state.
 
 3. **Rollback to rq 2.9.1** is the same procedure with the previous lock:
    restore the `uv.lock` revision that pins `rq 2.9.1`, rebuild `app` and

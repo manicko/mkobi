@@ -17,6 +17,7 @@ from mkobi.models.enums import (
     ProcessingStatus,
     UserRole,
 )
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 def get_str_enum_values(enum_class: type[Enum]) -> set[str]:
@@ -162,6 +163,7 @@ class TestDashboardPermissionEnumConsistency:
                 db=async_db_session,
                 name=f"permission_test_{permission.value}_{uuid4().hex[:8]}",
                 created_by=test_user["id"],
+                template_release_id=THEISS_RELEASE_ID,
             )
 
             access = DashboardAccess(

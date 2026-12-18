@@ -24,6 +24,7 @@ from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.dashboard import EffectiveFilterDefinition
 from mkobi.models.enums import DashboardPermission, FilterType, GraphType
 from mkobi.services.effective_filters import resolve_effective_filters
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 @pytest.fixture(autouse=True)
@@ -93,6 +94,7 @@ async def dashboard_with_filters_setup(async_db_session, owner_user):
         db=async_db_session,
         name=f"filter_persist_dashboard_{unique_suffix}",
         description="Dashboard for filter persistence tests",
+        template_release_id=THEISS_RELEASE_ID,
     )
 
     # Create graph
@@ -270,10 +272,12 @@ class TestFilterStatePersistence:
         dashboard_a = await dashboard_repo.create(
             db=async_db_session,
             name=f"dashboard_a_{uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         dashboard_b = await dashboard_repo.create(
             db=async_db_session,
             name=f"dashboard_b_{uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
 
         # Grant access to both
@@ -513,9 +517,16 @@ class TestEffectiveFilterOptionNormalization:
             "config": {"graph_types": ["bar"], "filters": stored_filters},
         }
 
-        created = await authenticated_client.post("/dashboards/", json=payload)
-        assert created.status_code == status.HTTP_201_CREATED
-        dashboard_id = created.json()["id"]
+        from tests.template_release_support import create_dashboard_row
+
+        dashboard = await create_dashboard_row(
+            async_db_session,
+            name=payload["name"],
+            config=payload["config"],
+            created_by=test_user["id"],
+            grant_user_id=test_user["id"],
+        )
+        dashboard_id = str(dashboard.id)
 
         first = await authenticated_client.get(f"/dashboards/{dashboard_id}")
         assert first.status_code == status.HTTP_200_OK

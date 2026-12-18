@@ -7,7 +7,7 @@ All methods use contextual session management and handle errors.
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload, selectinload
@@ -16,6 +16,8 @@ from mkobi.core.logging_config import get_logger
 from mkobi.db.models import access as access_model, dashboard as dashboard_model
 from mkobi.db.models.processing_logs import ProcessingLog
 from mkobi.interfaces.repository_interfaces import IDashboardRepository
+from mkobi.models.enums import ErrorCode
+from mkobi.utils.exceptions import AppException
 
 logger = get_logger(__name__)
 
@@ -182,19 +184,35 @@ class DashboardRepository(IDashboardRepository):
             raise
 
     async def create(
-        self, db: AsyncSession, **kwargs: Any
+        self,
+        db: AsyncSession,
+        *,
+        template_release_id: UUID | None = None,
+        **kwargs: Any,
     ) -> dashboard_model.Dashboard | None:
-        """Create new dashboard.
+        """Create new dashboard with a required trusted template release.
+
+        Every dashboard row carries the authoritative release reference from its
+        first INSERT. The caller (package apply) resolves the admitted release;
+        this repository never chooses or defaults one.
 
         Args:
             db: Async database session.
+            template_release_id: Installed release row the dashboard binds to.
             **kwargs: Dashboard parameters (name, config).
 
         Returns:
             Created dashboard model with ID or None on error.
         """
+        if template_release_id is None:
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR,
+                detail="Dashboard creation requires a trusted template release",
+            )
         try:
-            dashboard_obj = dashboard_model.Dashboard(**kwargs)
+            dashboard_obj = dashboard_model.Dashboard(
+                template_release_id=template_release_id, **kwargs
+            )
             db.add(dashboard_obj)
             await db.flush()
             await db.refresh(dashboard_obj)
@@ -250,6 +268,11 @@ class DashboardRepository(IDashboardRepository):
         Returns:
             Updated dashboard model or None if not found.
         """
+        if "template_release_id" in kwargs:
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR,
+                detail="Dashboard template release can only be changed by package apply",
+            )
         try:
             result = await db.execute(
                 select(dashboard_model.Dashboard)
@@ -280,6 +303,39 @@ class DashboardRepository(IDashboardRepository):
         except SQLAlchemyError as e:
             logger.error(
                 "Error updating dashboard",
+                extra={"id": str(id), "error": str(e)},
+            )
+            raise
+
+    async def update_template_release(
+        self, id: UUID, template_release_id: UUID, db: AsyncSession
+    ) -> bool:
+        """Write the trusted release reference from the package apply lifecycle.
+
+        Generic metadata updates refuse this column; only package apply may move
+        an existing instance to the currently admitted release after its
+        compatibility and acknowledgement fences pass.
+        """
+        try:
+            result = await db.execute(
+                update(dashboard_model.Dashboard)
+                .where(dashboard_model.Dashboard.id == id)
+                .values(template_release_id=template_release_id)
+            )
+            await db.flush()
+            if result.rowcount != 1:
+                return False
+            logger.info(
+                "Dashboard template release updated",
+                extra={
+                    "id": str(id),
+                    "template_release_id": str(template_release_id),
+                },
+            )
+            return True
+        except SQLAlchemyError as e:
+            logger.error(
+                "Error updating dashboard template release",
                 extra={"id": str(id), "error": str(e)},
             )
             raise

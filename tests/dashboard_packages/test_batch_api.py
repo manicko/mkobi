@@ -51,6 +51,7 @@ from tests import test_task_queue as legacy_queue
 from tests.dashboard_packages import test_batch_publication as publication
 from tests.dashboard_packages.test_batch_preparation import input_bytes
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
+from tests.template_release_support import THEISS_RELEASE_ID
 
 managed_case = publication.managed_case
 package_env = publication.package_env
@@ -1897,6 +1898,7 @@ async def test_capabilities_refuses_a_non_managed_dashboard(api_case):
                 name=f"plain-{dashboard_id}",
                 config={},
                 created_by=actor,
+                template_release_id=THEISS_RELEASE_ID,
             )
         )
         await db.commit()

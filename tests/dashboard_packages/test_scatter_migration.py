@@ -17,6 +17,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import importlib.util
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -37,7 +38,6 @@ from sqlalchemy.ext.asyncio import (
 
 from alembic import command
 from mkobi.config import get_config
-from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.graphs import Graph
 from mkobi.db.starter import DatabaseStarter, DatabaseStarterConfig
 from mkobi.models.enums import EnvironmentEnum, GraphType
@@ -49,6 +49,10 @@ _VERSION_FILE = (
     / ("000000000001_add_scatter_graph_type.py")
 )
 _BASELINE = "000000000000"
+# Revision 000000000014 adds the required template-release reference and the
+# fail-closed cutover preflight; these retrieval/downgrade tests pin the last
+# pre-cutover revision so their existing dashboard fixture stays representable.
+_PRE_TEMPLATE_RELEASE_HEAD = "000000000013"
 
 _VERSION_QUERY = text("SELECT version_num FROM alembic_version ORDER BY 1")
 _GRAPHS_ROWS = text("SELECT to_jsonb(g)::text FROM graphs g ORDER BY 1")
@@ -169,12 +173,16 @@ async def _insert_dashboard_and_graph(
     """Insert one dashboard and one graph of ``graph_type``; return their ids."""
     dashboard_id, graph_id = uuid4(), uuid4()
     async with maker() as db:
-        db.add(
-            Dashboard(
-                id=dashboard_id,
-                name=f"{name} dashboard",
-                config={"graph_types": [graph_type.value]},
-            )
+        await db.execute(
+            text(
+                "INSERT INTO dashboards (id, name, config) "
+                "VALUES (:id, :name, CAST(:config AS jsonb))"
+            ),
+            {
+                "id": dashboard_id,
+                "name": f"{name} dashboard",
+                "config": json.dumps({"graph_types": [graph_type.value]}),
+            },
         )
         await db.flush()
         db.add(
@@ -215,9 +223,13 @@ async def test_existing_baseline_upgrade_retains_rows_and_allows_later_scatter()
         dashboard_id, graph_id = await _insert_dashboard_and_graph(
             scratch.maker, name="Existing bar", graph_type=GraphType.BAR
         )
-        await _upgrade(scratch.migration, "head")
+        await _upgrade(scratch.migration, _PRE_TEMPLATE_RELEASE_HEAD)
         async with scratch.maker() as db:
-            existing = await db.get(Graph, graph_id)
+            existing = (
+                await db.execute(
+                    select(Graph.name, Graph.type).where(Graph.id == graph_id)
+                )
+            ).one()
             assert existing.name == "Existing bar" and existing.type == GraphType.BAR
             db.add(
                 Graph(
@@ -246,7 +258,7 @@ async def test_downgrade_refuses_while_a_scatter_graph_exists() -> None:
     also proves that the stamp does not move and that the paging-index drop and
     every earlier reverse were rolled back.
     """
-    async with _managed_database("head") as scratch:
+    async with _managed_database(_PRE_TEMPLATE_RELEASE_HEAD) as scratch:
         await _insert_dashboard_and_graph(
             scratch.maker, name="Scatter graph", graph_type=GraphType.SCATTER
         )
@@ -271,7 +283,7 @@ async def test_downgrade_refuses_while_a_scatter_graph_exists() -> None:
 
 async def test_downgrade_to_base_succeeds_without_scatter_graphs() -> None:
     """With no scatter row the probe is clean and ``downgrade base`` resets the schema."""
-    async with _managed_database("head") as scratch:
+    async with _managed_database(_PRE_TEMPLATE_RELEASE_HEAD) as scratch:
         await _insert_dashboard_and_graph(
             scratch.maker, name="Bar graph", graph_type=GraphType.BAR
         )

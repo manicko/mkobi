@@ -12,6 +12,7 @@ from mkobi.db.models import layout as layout_model
 from mkobi.db.repositories.layout_repo import LayoutRepository
 from mkobi.models.enums import ErrorCode, UserRole
 from mkobi.models.layout import LayoutRead
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 @pytest.mark.asyncio
@@ -284,6 +285,7 @@ class TestLayoutsAPI:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name="Protected Dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         dashboard.layout_id = layout.id  # Associate layout with dashboard
         await async_db_session.flush()
@@ -374,6 +376,7 @@ class TestLayoutsAPI:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name="Accessible Dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         dashboard.layout_id = layout.id
         await async_db_session.flush()
@@ -470,6 +473,7 @@ class TestLayoutsAPI:
                 name=f"multi-ref-dashboard-{position}-{uuid.uuid4().hex[:8]}",
                 created_by=viewer.id,
                 layout_id=layout.id,
+                template_release_id=THEISS_RELEASE_ID,
             )
             referencing.append(dashboard)
         await async_db_session.flush()

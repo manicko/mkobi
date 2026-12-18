@@ -11,6 +11,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from uuid import UUID, uuid5
 
 import polars as pl
 
@@ -21,6 +22,11 @@ from mkobi.dashboard_packages.models import (
 from mkobi.models.enums import PackageSemanticTag
 
 RELEASE_DIGEST_SCHEMA = "mkobi.dashboard_package.release/v1"
+
+#: Fixed namespace for the deterministic PostgreSQL identity of one release.
+#: Computed from the release key, schema version, manifest version and digest,
+#: so every projection of the same reviewed release resolves the same row id.
+RELEASE_ID_NAMESPACE = UUID("8f0d9c52-3a16-5d67-9e14-7a2c4b6f8d10")
 
 Preprocessor = Callable[[pl.LazyFrame], pl.LazyFrame]
 
@@ -39,6 +45,23 @@ class ValidatedDashboardPackage:
     preprocessor_name: str
     validation_hook_name: str | None
     digest: str
+
+
+def release_identifier(
+    key: str, schema_version: int, version: str, digest: str
+) -> UUID:
+    """Return the deterministic UUIDv5 identity of one validated release row."""
+    return uuid5(RELEASE_ID_NAMESPACE, f"{key}:{schema_version}:{version}:{digest}")
+
+
+def validated_release_identifier(release: ValidatedDashboardPackage) -> UUID:
+    """Return the deterministic identity of one admitted package release."""
+    return release_identifier(
+        release.manifest.key,
+        release.manifest.schema_version,
+        release.manifest.version,
+        release.digest,
+    )
 
 
 def callable_identity(function: Callable[..., object] | None) -> str | None:

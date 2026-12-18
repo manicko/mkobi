@@ -23,6 +23,7 @@ from mkobi.models.enums import (
     YoyModeEnum,
 )
 from mkobi.models.types import GraphConfigDict, GraphConfigModel
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 async def _delete_committed_graph(
@@ -194,19 +195,19 @@ class TestGraphsAPI:
             json={"email": admin.email, "password": "AdminPass123!"},
         )
         assert admin_login.status_code == status.HTTP_200_OK
-        admin_token = admin_login.json()["access_token"]
 
-        dashboard_response = await async_client.post(
-            "/dashboards/",
-            json={
-                "name": f"test-dashboard-{uuid.uuid4().hex[:8]}",
-                "description": "Test",
-                "config": {"graph_types": ["bar"]},
-            },
-            headers={"Authorization": f"Bearer {admin_token}"},
+        from tests.template_release_support import create_dashboard_row
+
+        dashboard = await create_dashboard_row(
+            async_db_session,
+            name=f"test-dashboard-{uuid.uuid4().hex[:8]}",
+            config={"graph_types": ["bar"]},
+            description="Test",
+            created_by=admin.id,
+            grant_user_id=admin.id,
         )
-        assert dashboard_response.status_code == status.HTTP_201_CREATED
-        dashboard_id = dashboard_response.json()["id"]
+        await async_db_session.commit()
+        dashboard_id = str(dashboard.id)
 
         # Login as viewer and attempt to create a graph
         viewer_login = await async_client.post(
@@ -245,18 +246,19 @@ class TestGraphsAPI:
         assert login_response.status_code == status.HTTP_200_OK
         admin_token = login_response.json()["access_token"]
 
-        # Create dashboard via API
-        dashboard_response = await async_client.post(
-            "/dashboards/",
-            json={
-                "name": f"test-dashboard-{uuid.uuid4().hex[:8]}",
-                "description": "Test",
-                "config": {"graph_types": ["bar", "line"]},
-            },
-            headers={"Authorization": f"Bearer {admin_token}"},
+        # Create a release-backed dashboard for the graph fixtures
+        from tests.template_release_support import create_dashboard_row
+
+        dashboard = await create_dashboard_row(
+            async_db_session,
+            name=f"test-dashboard-{uuid.uuid4().hex[:8]}",
+            config={"graph_types": ["bar", "line"]},
+            description="Test",
+            created_by=admin.id,
+            grant_user_id=admin.id,
         )
-        assert dashboard_response.status_code == status.HTTP_201_CREATED
-        dashboard_id = dashboard_response.json()["id"]
+        await async_db_session.commit()
+        dashboard_id = str(dashboard.id)
 
         # Create graphs via API
         graph1_response = await async_client.post(
@@ -311,6 +313,7 @@ class TestGraphsAPI:
             db=async_db_session,
             name="test-dashboard-for-graph",
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -346,19 +349,19 @@ class TestGraphsAPI:
             json={"email": admin.email, "password": "AdminPass123!"},
         )
         assert admin_login.status_code == status.HTTP_200_OK
-        admin_token = admin_login.json()["access_token"]
 
-        dashboard_response = await async_client.post(
-            "/dashboards/",
-            json={
-                "name": f"test-dashboard-{uuid.uuid4().hex[:8]}",
-                "description": "Test",
-                "config": {"graph_types": ["bar"]},
-            },
-            headers={"Authorization": f"Bearer {admin_token}"},
+        from tests.template_release_support import create_dashboard_row
+
+        dashboard = await create_dashboard_row(
+            async_db_session,
+            name=f"test-dashboard-{uuid.uuid4().hex[:8]}",
+            config={"graph_types": ["bar"]},
+            description="Test",
+            created_by=admin.id,
+            grant_user_id=admin.id,
         )
-        assert dashboard_response.status_code == status.HTTP_201_CREATED
-        dashboard_id = dashboard_response.json()["id"]
+        await async_db_session.commit()
+        dashboard_id = str(dashboard.id)
 
         # Login as editor and attempt to create a graph
         editor_login = await async_client.post(
@@ -397,6 +400,7 @@ class TestGraphsAPI:
             db=async_db_session,
             name="test-dashboard-for-read",
             config={"graph_types": ["line"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -432,11 +436,13 @@ class TestGraphsAPI:
             db=async_db_session,
             name="dashboard-a-for-cross-access-test",
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         dashboard_b = await dashboard_repo.create(
             db=async_db_session,
             name="dashboard-b-for-cross-access-test",
             config={"graph_types": ["line"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -539,6 +545,7 @@ class TestGraphsAPI:
             db=async_db_session,
             name="test-dashboard-for-update",
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -579,6 +586,7 @@ class TestGraphsAPI:
             db=async_db_session,
             name="test-dashboard-for-update-success",
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -625,6 +633,7 @@ class TestGraphsAPI:
             db=async_db_session,
             name="test-dashboard-for-delete",
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -662,6 +671,7 @@ class TestGraphsAPI:
             db=async_db_session,
             name="test-dashboard-for-delete-success",
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -694,6 +704,7 @@ class TestGraphsAPI:
             db=async_db_session,
             name=f"dup-graph-dashboard-{uuid.uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
         # Capture the id now: the request commits, which expires the ORM
@@ -753,6 +764,7 @@ class TestGraphsAPI:
             db=async_db_session,
             name=f"dup-scoped-dashboard-{uuid.uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
         dashboard_id = dashboard.id
@@ -807,6 +819,7 @@ class TestGraphsAPI:
             db=async_db_session,
             name=f"conflict-dashboard-{uuid.uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
         dashboard_id = dashboard.id
@@ -871,6 +884,7 @@ class TestGraphConfigRoundTrip:
             db=async_db_session,
             name=f"roundtrip-dashboard-{uuid.uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
         # Capture the id now: the create request commits, which expires the ORM
@@ -964,6 +978,7 @@ class TestGraphNameBoundaryRoutes:
             db=async_db_session,
             name=f"name-boundary-dashboard-{uuid.uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
         return dashboard.id
@@ -1043,6 +1058,7 @@ class TestGraphCreateThroughServicePath:
             db=async_db_session,
             name=f"service-path-dashboard-{uuid.uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
         return dashboard.id
@@ -1134,6 +1150,7 @@ class TestDashboardGraphCreateAudience:
             name=f"az6-granted-dashboard-{uuid.uuid4().hex[:8]}",
             created_by=owner.id,
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await access_repo.grant_access(
@@ -1200,12 +1217,14 @@ class TestDashboardGraphCreateAudience:
             name=f"az6b-a-{uuid.uuid4().hex[:8]}",
             created_by=owner.id,
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         dashboard_b = await dashboard_repo.create(
             db=async_db_session,
             name=f"az6b-b-{uuid.uuid4().hex[:8]}",
             created_by=owner.id,
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard_a is not None and dashboard_b is not None
         # Caller administers A only.
@@ -1262,6 +1281,7 @@ class TestDashboardGraphCreateAudience:
             name=f"az6-admin-dashboard-{uuid.uuid4().hex[:8]}",
             created_by=test_user["id"],
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()

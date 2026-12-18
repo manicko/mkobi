@@ -38,6 +38,7 @@ from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.models.enums import AggregateMergePolicy, GraphType
 from mkobi.models.ingestion_batch import COVERAGE_KEY
+from tests.template_release_support import THEISS_RELEASE_ID
 from tests.test_storage_manager import _managed_metrics
 
 # The derived per-statement row capacity:
@@ -73,6 +74,7 @@ async def graph_pair(async_db_session: AsyncSession) -> tuple[object, object]:
         db=async_db_session,
         name=f"set_based_dashboard_{suffix}",
         description="PRF-10 set-based write",
+        template_release_id=THEISS_RELEASE_ID,
     )
     graph = await GraphRepository().create(
         db=async_db_session,
@@ -939,6 +941,7 @@ async def _new_graph_pair(session: AsyncSession) -> tuple[object, object]:
         db=session,
         name=f"set_based_tail_dashboard_{suffix}",
         description="PRF-10 managed tail seam",
+        template_release_id=THEISS_RELEASE_ID,
     )
     graph = await GraphRepository().create(
         db=session,

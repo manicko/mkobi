@@ -42,6 +42,7 @@ from mkobi.models.graph import GraphCreate, GraphRead, GraphUpdate
 from mkobi.services.dashboard_service import DashboardService
 from mkobi.services.graph_service import GraphService
 from mkobi.utils.exceptions import AppException
+from tests.template_release_support import THEISS_RELEASE_ID, create_dashboard_fixture
 
 
 async def _setup_dashboard_with_aggregates(
@@ -60,8 +61,7 @@ async def _setup_dashboard_with_aggregates(
     ``metric_keys`` names the metric keys stored on every row and declared on
     the graph. The default reproduces the previous single-metric output exactly.
     """
-    ds = DashboardService(DashboardRepository(), AccessRepository())
-    dashboard = await ds.create_dashboard(
+    dashboard = await create_dashboard_fixture(
         name=f"agg-read-path-{uuid4().hex[:8]}",
         config={"graph_types": ["bar"]},
         owner_id=owner_id,
@@ -122,8 +122,7 @@ async def _setup_dashboard_with_declared_filter(
     dimension-absent state) or carry it with a concrete value. Stored rows are
     written through the canonical store, exactly like the worker's write.
     """
-    ds = DashboardService(DashboardRepository(), AccessRepository())
-    dashboard = await ds.create_dashboard(
+    dashboard = await create_dashboard_fixture(
         name=f"readiness-budget-{uuid4().hex[:8]}",
         config={"graph_types": ["bar"], "filters": filters},
         owner_id=owner_id,
@@ -181,8 +180,7 @@ async def _setup_dashboard_with_two_layout_graphs(
 
     Returns ``(dashboard_id, graph_a_id, graph_b_id)``.
     """
-    ds = DashboardService(DashboardRepository(), AccessRepository())
-    dashboard = await ds.create_dashboard(
+    dashboard = await create_dashboard_fixture(
         name=f"served-layout-{uuid4().hex[:8]}",
         config={"graph_types": ["bar"]},
         owner_id=owner_id,
@@ -269,8 +267,7 @@ async def _setup_dashboard_with_layout_precedence_graphs(
 
     Returns ``(dashboard_id, graph_ids)`` keyed by case name.
     """
-    ds = DashboardService(DashboardRepository(), AccessRepository())
-    dashboard = await ds.create_dashboard(
+    dashboard = await create_dashboard_fixture(
         name=f"layout-precedence-{uuid4().hex[:8]}",
         config={"graph_types": ["bar"]},
         owner_id=owner_id,
@@ -974,6 +971,7 @@ class TestSharedConfigProjection:
                 name=f"null-config-{null_config_id.hex[:8]}",
                 config=None,
                 created_by=test_user["id"],
+                template_release_id=THEISS_RELEASE_ID,
             )
         )
         await async_db_session.flush()
@@ -1811,7 +1809,6 @@ class TestDashboardMetadataReads:
         from mkobi.db.models.layout import Layout
         from mkobi.db.repositories.access_repo import AccessRepository
         from mkobi.db.repositories.dashboard_repo import DashboardRepository
-        from mkobi.services.dashboard_service import DashboardService
 
         dashboard_id, _graph_id = await _setup_dashboard_with_aggregates(
             async_db_session, owner_id, rows=5

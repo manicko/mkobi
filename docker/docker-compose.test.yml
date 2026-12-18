@@ -123,6 +123,7 @@ services:
       DATABASE__ADMIN_PASSWORD: test_password
       REDIS__HOST: test-redis
       REDIS__PORT: 6379
+      REDIS__DB: "0"
       REDIS__PASSWORD_FILE: /run/secrets/redis_password
       JWT__SECRET_KEY: test_jwt_secret_key_for_integration_tests_32_chars
       JWT__ALGORITHM: HS256
@@ -133,8 +134,9 @@ services:
       # Without this mount a new migration would stay invisible to the image's
       # baked copy, exactly like the test-app defect. Mirrors the dev override.
       - ../alembic:/app/alembic
-      # The isolated test-stack Redis credential; the migrator constructs
-      # Settings but never connects to Redis.
+      # The isolated test-stack Redis credential. The migrator constructs
+      # Settings without connecting on an empty database; the template-cutover
+      # queue fence observes the broker only when job-bearing rows exist.
       - ./secrets/test_redis_password:/run/secrets/redis_password:ro
       # ``alembic check`` compares the migrated schema against the ORM metadata
       # from src/. Without this mount the drift assertion grades the image's baked
@@ -148,6 +150,8 @@ services:
       - ../docs:/app/docs
     depends_on:
       test-db:
+        condition: service_healthy
+      test-redis:
         condition: service_healthy
     restart: "no"
     deploy:

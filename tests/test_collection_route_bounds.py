@@ -21,6 +21,7 @@ from fastapi.routing import APIRoute
 from mkobi.app import API_PREFIX
 from mkobi.main import app as application
 from mkobi.models.data import FilterValuesResponse
+from tests.template_release_support import create_dashboard_fixture
 
 # Routes whose successful response is a collection but that are deliberately
 # exempt from the ``limit``/maximum rule. Each entry is (method, path) and must
@@ -263,12 +264,9 @@ class TestFilterValuesTotal:
         """The endpoint reports the untruncated total and a bounded page."""
         from mkobi.db.models.dashboard_filter_values import DashboardFilterValue
         from mkobi.db.repositories.access_repo import AccessRepository
-        from mkobi.db.repositories.dashboard_repo import DashboardRepository
         from mkobi.models.enums import DashboardPermission
-        from mkobi.services.dashboard_service import DashboardService
 
-        ds = DashboardService(DashboardRepository(), AccessRepository())
-        dashboard = await ds.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name="filter-values-total",
             config={"graph_types": ["bar"]},
             owner_id=test_user["id"],

@@ -27,6 +27,7 @@ from mkobi.services.dashboard_service import DashboardService
 from mkobi.services.data_service import DataService
 from mkobi.services.graph_service import GraphService
 from mkobi.utils.exceptions import AppException
+from tests.template_release_support import create_dashboard_fixture
 
 # ========== Integration Tests for DataService ==========
 
@@ -108,7 +109,7 @@ class TestDataServiceIntegration:
         self, async_db_session, owner_user, dashboard_service_for_test
     ):
         """Create a test dashboard."""
-        dashboard = await dashboard_service_for_test.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name=f"Test Dashboard {uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
             owner_id=owner_user.id,
@@ -455,9 +456,7 @@ class TestDataServiceIntegration:
     ):
         """Test available metrics returns empty when no graphs exist."""
         # Create a separate dashboard with no graphs
-        empty_dashboard = await DashboardService(
-            DashboardRepository(), AccessRepository()
-        ).create_dashboard(
+        empty_dashboard = await create_dashboard_fixture(
             name=f"Empty Dashboard {uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
             owner_id=owner_user.id,
@@ -520,7 +519,7 @@ class TestProcessingStatusLifecycleIntegration:
         )
         await async_db_session.commit()
 
-        dashboard = await dashboard_service_for_test.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name=f"Test Dashboard {uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
             owner_id=owner.id,
@@ -977,7 +976,7 @@ class TestJsonbKeyNormalization:
         self, async_db_session, owner_user, dashboard_service_for_test
     ):
         """Create a test dashboard."""
-        dashboard = await dashboard_service_for_test.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name=f"Test Dashboard {uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
             owner_id=owner_user.id,
@@ -1159,7 +1158,7 @@ class TestConcurrentAppendUploads:
         self, async_db_session, owner_user, dashboard_service_for_test
     ):
         """Create a test dashboard."""
-        dashboard = await dashboard_service_for_test.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name=f"Test Dashboard {uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
             owner_id=owner_user.id,

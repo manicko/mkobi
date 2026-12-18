@@ -20,6 +20,7 @@ from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission, GraphType, UserRole
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 class TestRegistrationFlow:
@@ -162,6 +163,7 @@ class TestRegistrationFlow:
             db=async_db_session,
             name=f"test_dashboard_{uuid.uuid4().hex[:8]}",
             created_by=admin_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 

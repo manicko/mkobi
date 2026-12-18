@@ -39,6 +39,7 @@ from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.services.processing_config_service import ProcessingConfigService
 from mkobi.services.processing_log_service import ProcessingLogService
 from mkobi.utils.exceptions import AppException, PermissionDeniedException
+from tests.template_release_support import THEISS_RELEASE_ID, create_dashboard_fixture
 
 # ========== AuthService Integration Tests ==========
 
@@ -189,7 +190,7 @@ class TestDashboardServiceIntegration:
     async def dashboard(self, dashboard_service, async_db_session, owner_id):
         """Create and return a dashboard for testing."""
         unique_name = f"Test Dashboard {uuid4().hex[:8]}"
-        result = await dashboard_service.create_dashboard(
+        result = await create_dashboard_fixture(
             name=unique_name,
             config={"graph_types": ["bar", "line"]},
             owner_id=owner_id,
@@ -201,7 +202,7 @@ class TestDashboardServiceIntegration:
         self, dashboard_service, async_db_session, owner_id
     ):
         """Test dashboard creation with real database."""
-        result = await dashboard_service.create_dashboard(
+        result = await create_dashboard_fixture(
             name="New Dashboard",
             config={"graph_types": ["bar"]},
             owner_id=owner_id,
@@ -232,13 +233,13 @@ class TestDashboardServiceIntegration:
     ):
         """Test listing dashboards."""
         # Create multiple dashboards
-        await dashboard_service.create_dashboard(
+        await create_dashboard_fixture(
             name="Dashboard 1",
             config={"graph_types": ["bar"]},
             owner_id=owner_id,
             db=async_db_session,
         )
-        await dashboard_service.create_dashboard(
+        await create_dashboard_fixture(
             name="Dashboard 2",
             config={"graph_types": ["line"]},
             owner_id=owner_id,
@@ -364,7 +365,7 @@ class TestDashboardServiceIntegration:
         self, dashboard_service, async_db_session, owner_id
     ):
         """Test deleting dashboard."""
-        dashboard = await dashboard_service.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name="To Delete",
             config={"graph_types": ["bar"]},
             owner_id=owner_id,
@@ -411,6 +412,7 @@ class TestDashboardLayoutReferenceRace:
                 db=seed,
                 name=f"race-dashboard-{uuid4().hex[:8]}",
                 created_by=admin.id,
+                template_release_id=THEISS_RELEASE_ID,
             )
             await seed.commit()
             return admin.id, layout.id, dashboard.id
@@ -674,10 +676,7 @@ class TestGraphServiceIntegration:
             password_hash=hash_password("TestPass123!"),
             role="admin",
         )
-        dashboard_repo = DashboardRepository()
-        access_repo = AccessRepository()
-        dashboard_service = DashboardService(dashboard_repo, access_repo)
-        dashboard = await dashboard_service.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name=f"Test Dashboard {uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
             owner_id=user.id,
@@ -1017,10 +1016,7 @@ class TestProcessingConfigServiceIntegration:
             password_hash=hash_password("TestPass123!"),
             role="admin",
         )
-        dashboard_repo = DashboardRepository()
-        access_repo = AccessRepository()
-        dashboard_service = DashboardService(dashboard_repo, access_repo)
-        dashboard = await dashboard_service.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name=f"Config Test Dashboard {uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
             owner_id=user.id,
@@ -1393,7 +1389,7 @@ class TestProcessingLogServiceIntegration:
     async def dashboard_id(self, dashboard_service, async_db_session, owner_id):
         """Create and return a valid dashboard ID."""
         unique_name = f"Test Dashboard {uuid4().hex[:8]}"
-        dashboard = await dashboard_service.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name=unique_name,
             config={"graph_types": ["bar"]},
             owner_id=owner_id,

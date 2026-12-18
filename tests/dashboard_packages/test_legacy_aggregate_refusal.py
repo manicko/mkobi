@@ -47,6 +47,7 @@ from mkobi.db.models.user import User
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import ErrorCode, GraphType, UserRole
 from tests.dashboard_packages import query_fixtures as fx
+from tests.template_release_support import THEISS_RELEASE_ID
 from tests.test_aggregated_read_path import (
     _assert_compatibility_projection,
     _normalize,
@@ -387,6 +388,7 @@ class TestPrecedence:
                 id=foreign_dashboard,
                 name=f"legacy-foreign-{uuid4().hex[:8]}",
                 config={"graph_types": ["bar"]},
+                template_release_id=THEISS_RELEASE_ID,
             )
         )
         async_db_session.add(
@@ -477,6 +479,7 @@ class TestUnmanagedBodiesAreUnchanged:
                 id=PINNED_DASHBOARD,
                 name=f"byte-pin-{uuid4().hex[:8]}",
                 config={"graph_types": ["bar"]},
+                template_release_id=THEISS_RELEASE_ID,
             )
         )
         db.add(

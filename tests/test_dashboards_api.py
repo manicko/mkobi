@@ -5,16 +5,22 @@ from datetime import UTC, datetime
 
 from fastapi import status
 from httpx import AsyncClient
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.db.models import dashboard as dashboard_model
+from mkobi.db.models.access import DashboardAccess
+from mkobi.db.models.filters import Filter
+from mkobi.db.models.graphs import Graph
+from mkobi.db.models.layout import Layout
+from mkobi.db.models.processing_configs import ProcessingConfig
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.models.enums import DashboardPermission, ErrorCode, FilterType, UserRole
 from mkobi.models.list_pagination import MAX_LIST_LIMIT
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 class TestGetMyDashboards:
@@ -30,6 +36,7 @@ class TestGetMyDashboards:
             db=async_db_session,
             name="test-my-dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -79,6 +86,7 @@ class TestGetMyDashboards:
             db=async_db_session,
             name="test-permission-dashboard",
             created_by=editor_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -121,6 +129,7 @@ class TestGetDashboardDetail:
             db=async_db_session,
             name="test-detail-dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -170,6 +179,7 @@ class TestGetDashboardDetail:
             db=async_db_session,
             name="test-no-access-dashboard",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -216,28 +226,53 @@ class TestGetDashboardDetail:
 
 
 class TestCreateDashboard:
-    """Tests for POST /api/v1/dashboards endpoint."""
+    """The Generic blank-create route imports cleanly and refuses through the service."""
 
-    async def test_create_dashboard_admin(
-        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    async def _table_counts(self, async_db_session: AsyncSession) -> dict[str, int]:
+        models = (
+            dashboard_model.Dashboard,
+            Layout,
+            Graph,
+            Filter,
+            DashboardAccess,
+            ProcessingConfig,
+        )
+        return {
+            model.__name__: int(
+                await async_db_session.scalar(select(func.count()).select_from(model))
+                or 0
+            )
+            for model in models
+        }
+
+    async def test_create_dashboard_admin_returns_typed_refusal_without_mutation(
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session: AsyncSession,
+        test_user: dict,
     ) -> None:
-        """Test creating dashboard as admin (success)."""
+        """Blank creation is refused before any read or write with a typed 422."""
+        before = await self._table_counts(async_db_session)
         response = await authenticated_client.post(
             "/dashboards/",
             json={
-                "name": "new-dashboard",
+                "name": f"new-dashboard-{uuid.uuid4().hex[:8]}",
                 "description": "Test desc",
             },
         )
-        assert response.status_code == status.HTTP_201_CREATED
-        data = response.json()
-        assert data["name"] == "new-dashboard"
-        assert data["description"] == "Test desc"
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response.headers["content-type"].startswith("application/problem+json")
+        problem = response.json()
+        assert problem["code"] == ErrorCode.VALIDATION_ERROR
+        assert problem["status"] == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert problem["details"] == {"reason": "template_release_required"}
+        assert "trusted template release" in problem["detail"]
+        assert await self._table_counts(async_db_session) == before
 
-    async def test_create_dashboard_unknown_layout_returns_typed_404(
+    async def test_create_dashboard_unknown_layout_is_refused_before_lookup(
         self, authenticated_client: AsyncClient, test_user: dict
     ) -> None:
-        """An unknown layout reference is a typed 404, not a 409 or 500."""
+        """The service refuses blank creation before any layout reference lookup."""
         response = await authenticated_client.post(
             "/dashboards/",
             json={
@@ -245,8 +280,9 @@ class TestCreateDashboard:
                 "layout_id": str(uuid.uuid4()),
             },
         )
-        assert response.status_code == status.HTTP_404_NOT_FOUND
-        assert response.json()["code"] == ErrorCode.LAYOUT_NOT_FOUND
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response.json()["code"] == ErrorCode.VALIDATION_ERROR
+        assert response.json()["details"] == {"reason": "template_release_required"}
 
     async def test_create_dashboard_forbidden(
         self, async_client: AsyncClient, async_db_session
@@ -276,38 +312,40 @@ class TestCreateDashboard:
         )
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
-    async def test_create_dashboard_duplicate_name_returns_409(
+    async def test_create_dashboard_duplicate_name_is_refused_without_second_row(
         self,
         async_db_session: AsyncSession,
-        async_session_maker,
         authenticated_client: AsyncClient,
         test_user: dict,
     ) -> None:
-        """A duplicate dashboard name answers 409, not 500 or 422."""
+        """A duplicate name is refused by the typed cutover guard, not created."""
         name = f"dup-dashboard-{uuid.uuid4().hex[:8]}"
-        body = {"name": name, "description": "duplicate probe"}
-        try:
-            first = await authenticated_client.post("/dashboards/", json=body)
-            assert first.status_code == status.HTTP_201_CREATED
-
-            second = await authenticated_client.post("/dashboards/", json=body)
-            assert second.status_code == status.HTTP_409_CONFLICT
-            assert second.status_code != status.HTTP_500_INTERNAL_SERVER_ERROR
-            assert second.status_code != status.HTTP_422_UNPROCESSABLE_CONTENT
-            conflict = second.json()
-            for member in ("type", "title", "status", "detail", "code"):
-                assert member in conflict
-            assert conflict["code"] == ErrorCode.DUPLICATE_RESOURCE
-        finally:
-            # A production commit is durable and the fixture teardown cannot
-            # undo it; delete through a fresh session.
-            async with async_session_maker() as cleanup:
-                await cleanup.execute(
-                    delete(dashboard_model.Dashboard).where(
-                        dashboard_model.Dashboard.name == name
-                    )
-                )
-                await cleanup.commit()
+        existing = await DashboardRepository().create(
+            db=async_db_session,
+            name=name,
+            created_by=test_user["id"],
+            description="existing",
+            template_release_id=THEISS_RELEASE_ID,
+        )
+        assert existing is not None
+        await async_db_session.flush()
+        before = await async_db_session.scalar(
+            select(func.count())
+            .select_from(dashboard_model.Dashboard)
+            .where(dashboard_model.Dashboard.name == name)
+        )
+        response = await authenticated_client.post(
+            "/dashboards/",
+            json={"name": name, "description": "duplicate probe"},
+        )
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response.json()["details"] == {"reason": "template_release_required"}
+        after = await async_db_session.scalar(
+            select(func.count())
+            .select_from(dashboard_model.Dashboard)
+            .where(dashboard_model.Dashboard.name == name)
+        )
+        assert after == before == 1
 
 
 class TestUpdateDashboard:
@@ -323,6 +361,7 @@ class TestUpdateDashboard:
             db=async_db_session,
             name="update-test-dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -362,12 +401,14 @@ class TestUpdateDashboard:
             db=async_db_session,
             name=f"bind-destination-{uuid.uuid4().hex[:8]}",
             created_by=editor.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         source = await dashboard_repo.create(
             db=async_db_session,
             name=f"bind-source-{uuid.uuid4().hex[:8]}",
             created_by=editor.id,
             layout_id=layout.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
         token = create_access_token({"user_id": str(editor.id), "email": editor.email})
@@ -498,6 +539,7 @@ class TestUpdateDashboard:
             db=async_db_session,
             name=f"unknown-layout-dashboard-{uuid.uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -567,6 +609,7 @@ class TestUpdateDashboard:
             db=async_db_session,
             name=f"draft-bind-dashboard-{uuid.uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -594,6 +637,7 @@ class TestUpdateDashboard:
             db=async_db_session,
             name=f"reserved-layout-dashboard-{uuid.uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -624,6 +668,7 @@ class TestUpdateDashboard:
             db=async_db_session,
             name="update-forbidden-dashboard",
             created_by=user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -668,6 +713,7 @@ class TestUpdateDashboard:
             db=async_db_session,
             name="editor-update-test-dashboard",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -716,6 +762,7 @@ class TestUpdateDashboard:
             db=async_db_session,
             name="editor-update-test-dashboard2",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -761,6 +808,7 @@ class TestDeleteDashboard:
             db=async_db_session,
             name="delete-test-dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -788,6 +836,7 @@ class TestDeleteDashboard:
             db=async_db_session,
             name="delete-forbidden-dashboard",
             created_by=user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -829,6 +878,7 @@ class TestDeleteDashboard:
             db=async_db_session,
             name="editor-delete-test-dashboard",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -884,6 +934,7 @@ class TestDeleteDashboard:
             db=async_db_session,
             name="editor-delete-test-dashboard2",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -944,6 +995,7 @@ class TestAccessControl:
             db=async_db_session,
             name="access-test-dashboard",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -967,6 +1019,7 @@ class TestAccessControl:
             db=async_db_session,
             name="access-test-dashboard2",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -996,6 +1049,7 @@ class TestGetDashboardsAdmin:
             db=async_db_session,
             name="test-admin-dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -1061,6 +1115,7 @@ class TestAdminBypass:
             db=async_db_session,
             name="other-user-dashboard",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -1096,6 +1151,7 @@ class TestAdminBypass:
             db=async_db_session,
             name="dashboard_for_admin_bypass",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -1145,18 +1201,26 @@ class TestDashboardFilterTypeBoundary:
         self, authenticated_client: AsyncClient, async_db_session, test_user: dict
     ) -> None:
         """A ``multiselect`` filter is accepted, so the vocabulary is not over-tight."""
-        response = await authenticated_client.post(
-            "/dashboards/",
+        from tests.template_release_support import create_dashboard_row
+
+        dashboard = await create_dashboard_row(
+            async_db_session,
+            name=f"multiselect-accepted-{uuid.uuid4().hex[:8]}",
+            config={"graph_types": ["bar"]},
+            created_by=test_user["id"],
+            grant_user_id=test_user["id"],
+        )
+        await async_db_session.flush()
+        response = await authenticated_client.put(
+            f"/dashboards/{dashboard.id}",
             json={
-                "name": "multiselect-accepted-dashboard",
                 "config": {
                     "graph_types": ["bar"],
                     "filters": [{"field": "category", "type": "multiselect"}],
-                },
+                }
             },
         )
-
-        assert response.status_code == status.HTTP_201_CREATED
+        assert response.status_code == status.HTTP_200_OK
 
     async def test_a_stored_range_filter_still_reads_back(
         self, authenticated_client: AsyncClient, async_db_session, test_user: dict
@@ -1176,6 +1240,7 @@ class TestDashboardFilterTypeBoundary:
                 "graph_types": ["bar"],
                 "filters": [{"field": "price", "type": "range", "min": 0, "max": 100}],
             },
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -1204,27 +1269,28 @@ class TestDashboardFilterTypeBoundary:
         Tripwire against a typed storage element under ``extra="ignore"``, which
         would silently delete ``options`` / ``min`` on the save round trip.
         """
-        response = await authenticated_client.post(
-            "/dashboards/",
-            json={
-                "name": "extra-keys-dashboard",
-                "config": {
-                    "graph_types": ["bar"],
-                    "filters": [
-                        {
-                            "field": "category",
-                            "type": "multiselect",
-                            "options": ["a", "b"],
-                            "min": 0,
-                        }
-                    ],
-                },
-            },
-        )
-        assert response.status_code == status.HTTP_201_CREATED
-        dashboard_id = response.json()["id"]
+        from tests.template_release_support import create_dashboard_row
 
-        detail = await authenticated_client.get(f"/dashboards/{dashboard_id}")
+        dashboard = await create_dashboard_row(
+            async_db_session,
+            name=f"extra-keys-{uuid.uuid4().hex[:8]}",
+            config={
+                "graph_types": ["bar"],
+                "filters": [
+                    {
+                        "field": "category",
+                        "type": "multiselect",
+                        "options": ["a", "b"],
+                        "min": 0,
+                    }
+                ],
+            },
+            created_by=test_user["id"],
+            grant_user_id=test_user["id"],
+        )
+        await async_db_session.flush()
+
+        detail = await authenticated_client.get(f"/dashboards/{dashboard.id}")
         assert detail.status_code == status.HTTP_200_OK
         served = detail.json()["config"]["filters"][0]
         assert served["options"] == ["a", "b"]
@@ -1247,6 +1313,7 @@ class TestDashboardFilterTypeBoundary:
                 "graph_types": ["bar"],
                 "filters": [{"field": "price", "type": "range", "min": 0, "max": 100}],
             },
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
         await AccessRepository().grant_access(
@@ -1310,6 +1377,7 @@ async def _seed_dashboard(
         name=f"{name_prefix}-{uuid.uuid4().hex[:8]}",
         created_by=owner_id,
         config=config,
+        template_release_id=THEISS_RELEASE_ID,
     )
     assert dashboard is not None
     await session.flush()
@@ -1471,25 +1539,26 @@ class TestDashboardEffectiveFilters:
         self, authenticated_client: AsyncClient, async_db_session, test_user: dict
     ) -> None:
         """Every detail-shaped response carries one identical projection."""
-        created = await authenticated_client.post(
-            "/dashboards/",
-            json={
-                "name": f"projection-create-{uuid.uuid4().hex[:8]}",
-                "config": {
-                    "graph_types": ["bar"],
-                    "filters": [{"field": "region", "type": "select"}],
-                },
+        from tests.template_release_support import create_dashboard_fixture
+
+        created = await create_dashboard_fixture(
+            name=f"projection-create-{uuid.uuid4().hex[:8]}",
+            config={
+                "graph_types": ["bar"],
+                "filters": [{"field": "region", "type": "select"}],
             },
+            owner_id=test_user["id"],
+            db=async_db_session,
         )
-        assert created.status_code == status.HTTP_201_CREATED
-        dashboard_id = created.json()["id"]
+        await async_db_session.flush()
+        dashboard_id = str(created.id)
 
         detail_after_create = await authenticated_client.get(
             f"/dashboards/{dashboard_id}"
         )
         assert detail_after_create.status_code == status.HTTP_200_OK
         assert (
-            created.json()["effective_filters"]
+            created.effective_filters.model_dump(mode="json")
             == detail_after_create.json()["effective_filters"]
         )
 
@@ -1529,6 +1598,7 @@ class TestEffectiveDashboardPermission:
             db=async_db_session,
             name=f"admin-override-list-{uuid.uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -1549,6 +1619,7 @@ class TestEffectiveDashboardPermission:
             db=async_db_session,
             name=f"admin-override-update-{uuid.uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -1567,6 +1638,7 @@ class TestEffectiveDashboardPermission:
             db=async_db_session,
             name=f"no-permission-field-{uuid.uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -1631,6 +1703,7 @@ class TestEffectiveDashboardPermission:
             db=async_db_session,
             name=f"dash-admin-delete-{uuid.uuid4().hex[:8]}",
             created_by=dash_admin.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -1713,6 +1786,7 @@ class TestDashboardListTotalOrder:
                 name=f"paging-order-{uuid.uuid4().hex[:8]}-{index}",
                 created_by=paging_user.id,
                 created_at=group,
+                template_release_id=THEISS_RELEASE_ID,
             )
             created[group].append(dashboard.id)
             await access_repo.grant_access(
@@ -1755,6 +1829,7 @@ class TestDashboardListTotalOrder:
                 name=f"all-order-{uuid.uuid4().hex[:8]}-{index}",
                 created_by=test_user["id"],
                 created_at=shared_created_at,
+                template_release_id=THEISS_RELEASE_ID,
             )
             planted.append(dashboard.id)
         await async_db_session.flush()
@@ -1817,6 +1892,7 @@ class TestDashboardNameBoundary:
             db=async_db_session,
             name="null-update-dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -1842,6 +1918,7 @@ class TestDashboardNameBoundary:
             name="ab",
             created_by=test_user["id"],
             description="legacy description",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 

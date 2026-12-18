@@ -225,9 +225,9 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `QUEUE__WAITING_BUDGET_SECONDS` | `queue.waiting_budget_seconds` | `3600` | seconds | service | app, queue-metrics, rq-worker |
 | `RATE_LIMITER_FAIL_CLOSED` | `rate_limiter_fail_closed` | `true` | boolean | service | app, rq-worker |
 | `RECREATE_TEST_DB` | `recreate_test_db` | `false` | boolean | process | test-app |
-| `REDIS__DB` | `redis.db` | `0` | index | service | queue-metrics, rq-worker |
-| `REDIS__HOST` | `redis.host` | `localhost` | host | service | app, queue-metrics, rq-worker, test-app, test-migrate |
-| `REDIS__PORT` | `redis.port` | `6379` | port | service | app, queue-metrics, rq-worker, test-app, test-migrate |
+| `REDIS__DB` | `redis.db` | `0` | index | service | migrate, queue-metrics, rq-worker, test-migrate |
+| `REDIS__HOST` | `redis.host` | `localhost` | host | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
+| `REDIS__PORT` | `redis.port` | `6379` | port | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `UPLOAD__ALLOWED_EXTENSIONS` | `upload.allowed_extensions` | `["csv.gz", "csv"]` | extension | service | app |
 | `UPLOAD__DATA_VOLUME_BUDGET_BYTES` | `upload.data_volume_budget_bytes` | `53687091200` | bytes | service | app, rq-worker |
 | `UPLOAD__DATA_VOLUME_RESERVE_BYTES` | `upload.data_volume_reserve_bytes` | `4294967296` | bytes | service | app |

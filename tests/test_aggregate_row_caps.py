@@ -29,13 +29,12 @@ from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.graphs import Graph
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
-from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.models.enums import DashboardPermission, ErrorCode
 from mkobi.models.graph import GraphCreate, GraphUpdate
-from mkobi.services.dashboard_service import DashboardService
 from mkobi.services.graph_service import GraphService
 from mkobi.utils.exceptions import AppException
+from tests.template_release_support import create_dashboard_fixture
 
 
 async def _setup_dashboard_with_aggregates(
@@ -46,8 +45,7 @@ async def _setup_dashboard_with_aggregates(
     ``rows_per_graph`` maps a graph name to its row count; returns the dashboard
     id and a name -> graph id mapping.
     """
-    ds = DashboardService(DashboardRepository(), AccessRepository())
-    dashboard = await ds.create_dashboard(
+    dashboard = await create_dashboard_fixture(
         name=f"agg-caps-{uuid4().hex[:8]}",
         config={"graph_types": ["bar"]},
         owner_id=owner_id,
@@ -378,8 +376,7 @@ def _ordered_ids(graph_ids: dict[str, UUID]) -> list[UUID]:
 
 async def _create_dashboard(async_db_session, owner_id: UUID) -> UUID:
     """Create one dashboard owned by ``owner_id`` and grant view access."""
-    ds = DashboardService(DashboardRepository(), AccessRepository())
-    dashboard = await ds.create_dashboard(
+    dashboard = await create_dashboard_fixture(
         name=f"chart-limits-{uuid4().hex[:8]}",
         config={"graph_types": ["bar"]},
         owner_id=owner_id,

@@ -14,7 +14,7 @@ including a wrong one. The audience tests impersonate an explicit caller per tes
 so ``require_dashboard_admin_access`` is genuinely exercised end to end.
 """
 
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
@@ -26,6 +26,7 @@ from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission, UserRole
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 async def _impersonate(async_client: AsyncClient, user: User) -> None:
@@ -91,6 +92,7 @@ class TestGrantDashboardAccessEndpoint:
             db=async_db_session,
             name=f"api-grant-dashboard-{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -156,6 +158,7 @@ class TestGrantDashboardAccessEndpoint:
             db=async_db_session,
             name=f"api-grant-status-dashboard-{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -197,6 +200,7 @@ class TestGrantDashboardAccessEndpoint:
             db=async_db_session,
             name=f"api-grant-mismatch-dashboard-{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -294,6 +298,7 @@ class TestGrantAccessAudience:
             db=async_db_session,
             name=f"aud-admin-dashboard-{uuid4().hex[:8]}",
             created_by=owner.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -357,6 +362,7 @@ class TestGrantAccessAudience:
             db=async_db_session,
             name=f"aud-owner-dashboard-{uuid4().hex[:8]}",
             created_by=other.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await access_repo.grant_access(
@@ -423,6 +429,7 @@ class TestGrantAccessAudience:
             db=async_db_session,
             name=f"aud-view-dashboard-{uuid4().hex[:8]}",
             created_by=owner.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await access_repo.grant_access(
@@ -485,6 +492,7 @@ class TestGrantAccessAudience:
             db=async_db_session,
             name=f"aud-none-dashboard-{uuid4().hex[:8]}",
             created_by=owner.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -544,6 +552,7 @@ class TestGrantPermissionVocabularyAtTheBoundary:
             db=async_db_session,
             name=f"vocab-read-dashboard-{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -587,6 +596,7 @@ class TestGrantPermissionVocabularyAtTheBoundary:
             db=async_db_session,
             name=f"vocab-write-dashboard-{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -631,6 +641,7 @@ class TestGrantPermissionVocabularyAtTheBoundary:
             db=async_db_session,
             name=f"vocab-existing-dashboard-{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await access_repo.grant_access(
@@ -669,29 +680,37 @@ class TestGrantPermissionVocabularyAtTheBoundary:
             await _cleanup(async_db_session, dashboard.id, target_user.id)
 
     @pytest.mark.asyncio
-    async def test_create_path_still_writes_the_owner_grant(
+    async def test_blank_create_returns_typed_refusal_without_owner_grant(
         self,
         authenticated_client: AsyncClient,
         async_db_session,
         async_session_maker,
         test_user: dict,
     ) -> None:
-        """The create path's owner-grant is a valid write and still lands."""
-        body = {
-            "name": f"vocab-owner-grant-{uuid4().hex[:8]}",
-            "config": {"graph_types": ["bar"]},
-        }
+        """The retired blank-create route refuses before writing any grant."""
+        from mkobi.db.models import Dashboard as DashboardModel
 
+        name = f"vocab-owner-grant-{uuid4().hex[:8]}"
+        body = {"name": name, "config": {"graph_types": ["bar"]}}
         response = await authenticated_client.post("/dashboards/", json=body)
-        assert response.status_code == 201
-        dashboard_id = response.json()["id"]
-
+        assert response.status_code == 422
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.json()["code"] == "VALIDATION_ERROR"
+        assert response.json()["details"] == {"reason": "template_release_required"}
+        verify = async_session_maker()
         try:
-            assert await _dashboard_access_row_exists(
-                async_session_maker, test_user["id"], UUID(dashboard_id)
+            created = await verify.execute(
+                select(DashboardModel).where(DashboardModel.name == name)
             )
+            assert created.scalars().first() is None
         finally:
-            await _cleanup(async_db_session, UUID(dashboard_id), test_user["id"])
+            await verify.close()
+        assert (
+            await async_db_session.scalar(
+                select(DashboardModel).where(DashboardModel.name == name)
+            )
+            is None
+        )
 
 
 class TestListAccessAudience:
@@ -722,6 +741,7 @@ class TestListAccessAudience:
             db=async_db_session,
             name=f"list-admin-dashboard-{uuid4().hex[:8]}",
             created_by=owner.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await access_repo.grant_access(
@@ -768,6 +788,7 @@ class TestListAccessAudience:
             db=async_db_session,
             name=f"list-none-dashboard-{uuid4().hex[:8]}",
             created_by=owner.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -816,6 +837,7 @@ class TestListAccessAudience:
             db=async_db_session,
             name=f"empty-list-dashboard-{uuid4().hex[:8]}",
             created_by=owner.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -866,6 +888,7 @@ class TestRevokeAccessAudience:
             db=async_db_session,
             name=f"rev-admin-dashboard-{uuid4().hex[:8]}",
             created_by=owner.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await access_repo.grant_access(
@@ -927,6 +950,7 @@ class TestRevokeAccessAudience:
             db=async_db_session,
             name=f"rev-none-dashboard-{uuid4().hex[:8]}",
             created_by=owner.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await access_repo.grant_access(

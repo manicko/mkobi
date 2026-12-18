@@ -27,6 +27,7 @@ from mkobi.workers.data_worker import (
     PROCESSING_LOG_MESSAGE_MAX_LENGTH,
     _compose_completion_message,
 )
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 async def _seed_dashboard(db, *, metric: str = "revenue") -> tuple[Any, Any, str]:
@@ -42,6 +43,7 @@ async def _seed_dashboard(db, *, metric: str = "revenue") -> tuple[Any, Any, str
         db=db,
         name=f"validation-warning-{uuid4().hex[:8]}",
         description="validation warning logging",
+        template_release_id=THEISS_RELEASE_ID,
     )
     graph = await GraphRepository().create(
         db=db,

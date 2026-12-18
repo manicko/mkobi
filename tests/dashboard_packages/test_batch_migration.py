@@ -401,13 +401,17 @@ async def test_upgrade_and_downgrade_preserve_existing_dashboard_graph_and_acces
                 )
             )
             await db.flush()
-            db.add(
-                Dashboard(
-                    id=dashboard_id,
-                    name="Existing managed migration",
-                    created_by=actor,
-                    config={"graph_types": ["bar"]},
-                )
+            await db.execute(
+                text(
+                    "INSERT INTO dashboards (id, name, created_by, config) "
+                    "VALUES (:id, :name, :created_by, CAST(:config AS jsonb))"
+                ),
+                {
+                    "id": dashboard_id,
+                    "name": "Existing managed migration",
+                    "created_by": actor,
+                    "config": json.dumps({"graph_types": ["bar"]}),
+                },
             )
             await db.flush()
             db.add(
@@ -445,8 +449,16 @@ async def test_upgrade_and_downgrade_preserve_existing_dashboard_graph_and_acces
                 "failed",
             ]
         async with maker() as db:
-            assert (await db.get(Graph, graph_id)).name == "Existing graph"
-            assert (await db.get(Dashboard, dashboard_id)).created_by == actor
+            graph_row = (
+                await db.execute(select(Graph.name).where(Graph.id == graph_id))
+            ).scalar_one()
+            assert graph_row == "Existing graph"
+            assert (
+                await db.scalar(
+                    select(Dashboard.created_by).where(Dashboard.id == dashboard_id)
+                )
+                == actor
+            )
             assert (
                 await db.scalar(
                     select(DashboardAccess.permission).where(
@@ -465,7 +477,10 @@ async def test_upgrade_and_downgrade_preserve_existing_dashboard_graph_and_acces
             enums = await connection.run_sync(lambda c: inspect(c).get_enums())
             assert not any(e["name"].startswith("ingestion_") for e in enums)
         async with maker() as db:
-            assert await db.get(Graph, graph_id) is not None
+            assert (
+                await db.scalar(select(Graph.id).where(Graph.id == graph_id))
+                is not None
+            )
         await asyncio.to_thread(command.upgrade, migration, _SUBJECT_REVISION)
     finally:
         await engine.dispose()

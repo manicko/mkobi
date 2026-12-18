@@ -8,8 +8,8 @@ from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.models.enums import DashboardPermission
 from mkobi.models.graph import GraphCreate
-from mkobi.services.dashboard_service import DashboardService
 from mkobi.services.graph_service import GraphService
+from tests.template_release_support import THEISS_RELEASE_ID, create_dashboard_fixture
 
 
 class TestAggregatedDataEndpointContract:
@@ -20,8 +20,7 @@ class TestAggregatedDataEndpointContract:
     ) -> None:
         """Test GET /data/aggregated?dashboard_id=<id> returns 200 with graphs array (no 422)."""
         # Create a dashboard and grant access
-        ds = DashboardService(DashboardRepository(), AccessRepository())
-        dashboard = await ds.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name="test-aggregated-contract",
             config={"graph_types": ["bar"]},
             owner_id=test_user["id"],
@@ -54,8 +53,7 @@ class TestAggregatedDataEndpointContract:
     ) -> None:
         """Test GET /data/aggregated?dashboard_id=<id>&graph_id=<gid> returns single graph data."""
         # Create dashboard with graphs
-        ds = DashboardService(DashboardRepository(), AccessRepository())
-        dashboard = await ds.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name="test-aggregated-single-graph",
             config={"graph_types": ["bar"]},
             owner_id=test_user["id"],
@@ -104,8 +102,7 @@ class TestAggregatedDataEndpointContract:
     ) -> None:
         """Test that response includes graph metadata (type, name, data)."""
         # Create dashboard with graph
-        ds = DashboardService(DashboardRepository(), AccessRepository())
-        dashboard = await ds.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name="test-aggregated-metadata",
             config={"graph_types": ["bar", "line"]},
             owner_id=test_user["id"],
@@ -178,6 +175,7 @@ class TestAggregatedDataEndpointContract:
             db=async_db_session,
             name="restricted-dashboard",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 

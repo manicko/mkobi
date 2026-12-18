@@ -29,6 +29,7 @@ from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission, FilterType, UserRole
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 async def _impersonate(async_client: AsyncClient, user: User) -> None:
@@ -88,6 +89,7 @@ async def _seed_dashboard_and_filter(async_db_session, owner_id):
         db=async_db_session,
         name=f"filters-aud-{uuid4().hex[:8]}",
         created_by=owner_id,
+        template_release_id=THEISS_RELEASE_ID,
     )
     filter_obj = await filter_repo.create(
         db=async_db_session,
@@ -241,6 +243,7 @@ class TestBindFilterAudience:
             db=async_db_session,
             name=f"bind_nofilter_{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -385,6 +388,7 @@ class TestUnbindFilterAudience:
             db=async_db_session,
             name=f"unbind_nofilter_{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -416,6 +420,7 @@ class TestListDashboardFiltersContract:
             db=async_db_session,
             name=f"id-only-{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         filter_obj = await FilterRepository().create(
@@ -444,6 +449,7 @@ class TestListDashboardFiltersContract:
             db=async_db_session,
             name=f"id-only-rich-{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         suffix = uuid4().hex[:8]

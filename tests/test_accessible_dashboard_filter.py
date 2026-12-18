@@ -37,6 +37,7 @@ from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.dashboard import DashboardSummary
 from mkobi.models.enums import DashboardPermission, GraphType, UserRole
 from mkobi.models.user import UserRead
+from tests.template_release_support import THEISS_RELEASE_ID
 
 #: The collection is read page by page; this bounds a traversal so a route that
 #: stops shortening its pages fails instead of looping forever.
@@ -221,10 +222,14 @@ class TestGraphsListAccessScope:
         dashboard_repo = DashboardRepository()
         graph_repo = GraphRepository()
         dashboard_a = await dashboard_repo.create(
-            db=async_db_session, name=f"graphs-admin-a-{uuid4().hex[:8]}"
+            db=async_db_session,
+            name=f"graphs-admin-a-{uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         dashboard_b = await dashboard_repo.create(
-            db=async_db_session, name=f"graphs-admin-b-{uuid4().hex[:8]}"
+            db=async_db_session,
+            name=f"graphs-admin-b-{uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -279,7 +284,9 @@ class TestGraphsListAccessScope:
         dashboard_repo = DashboardRepository()
         graph_repo = GraphRepository()
         dashboard = await dashboard_repo.create(
-            db=async_db_session, name=f"graphs-paged-{uuid4().hex[:8]}"
+            db=async_db_session,
+            name=f"graphs-paged-{uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -332,7 +339,9 @@ class TestGraphsListAccessScope:
         dashboard_repo = DashboardRepository()
         graph_repo = GraphRepository()
         dashboard = await dashboard_repo.create(
-            db=async_db_session, name=f"graphs-noaccess-{uuid4().hex[:8]}"
+            db=async_db_session,
+            name=f"graphs-noaccess-{uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
         graph = await graph_repo.create(
@@ -365,10 +374,14 @@ class TestGraphsListAccessScope:
         dashboard_repo = DashboardRepository()
         graph_repo = GraphRepository()
         dashboard_a = await dashboard_repo.create(
-            db=async_db_session, name=f"graphs-granted-a-{uuid4().hex[:8]}"
+            db=async_db_session,
+            name=f"graphs-granted-a-{uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         dashboard_b = await dashboard_repo.create(
-            db=async_db_session, name=f"graphs-granted-b-{uuid4().hex[:8]}"
+            db=async_db_session,
+            name=f"graphs-granted-b-{uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -416,10 +429,14 @@ class TestGraphsListAccessScope:
         dashboard_repo = DashboardRepository()
         graph_repo = GraphRepository()
         dashboard_a = await dashboard_repo.create(
-            db=async_db_session, name=f"graphs-empty-a-{uuid4().hex[:8]}"
+            db=async_db_session,
+            name=f"graphs-empty-a-{uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         dashboard_b = await dashboard_repo.create(
-            db=async_db_session, name=f"graphs-empty-b-{uuid4().hex[:8]}"
+            db=async_db_session,
+            name=f"graphs-empty-b-{uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -486,6 +503,7 @@ class TestLayoutsListAccessScope:
             name=f"layouts-admin-dash-{uuid4().hex[:8]}",
             created_by=owner.id,
             layout_id=layout_l2.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -527,12 +545,14 @@ class TestLayoutsListAccessScope:
             name=f"layouts-granted-a-{uuid4().hex[:8]}",
             created_by=editor.id,
             layout_id=layout_l1.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await dashboard_repo.create(
             db=async_db_session,
             name=f"layouts-granted-b-{uuid4().hex[:8]}",
             created_by=editor.id,
             layout_id=layout_l2.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -582,12 +602,14 @@ class TestLayoutsListAccessScope:
             name=f"layouts-empty-a-{uuid4().hex[:8]}",
             created_by=editor.id,
             layout_id=layout_l1.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await dashboard_repo.create(
             db=async_db_session,
             name=f"layouts-empty-b-{uuid4().hex[:8]}",
             created_by=editor.id,
             layout_id=layout_l2.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -641,12 +663,14 @@ class TestLayoutsListAccessScope:
             name=f"agree-granted-dash-{uuid4().hex[:8]}",
             created_by=editor.id,
             layout_id=granted_layout.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await dashboard_repo.create(
             db=async_db_session,
             name=f"agree-ungranted-dash-{uuid4().hex[:8]}",
             created_by=editor.id,
             layout_id=ungranted_layout.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
         await AccessRepository().grant_access(

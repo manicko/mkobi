@@ -12,6 +12,7 @@ from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission, UserRole
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 class TestResourceAccessControlUpdate:
@@ -45,6 +46,7 @@ class TestResourceAccessControlUpdate:
             db=async_db_session,
             name="dashboard_no_update_access",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -90,6 +92,7 @@ class TestResourceAccessControlUpdate:
             db=async_db_session,
             name="dashboard_admin_update_bypass",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -137,6 +140,7 @@ class TestResourceAccessControlUpdate:
             db=async_db_session,
             name="dashboard_with_edit_access",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -198,6 +202,7 @@ class TestResourceAccessControlDelete:
             db=async_db_session,
             name="dashboard_no_delete_access",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -250,6 +255,7 @@ class TestResourceAccessControlDelete:
             db=async_db_session,
             name="dashboard_admin_delete_bypass",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -292,6 +298,7 @@ class TestResourceAccessControlDelete:
             db=async_db_session,
             name="dashboard_with_admin_access",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -340,6 +347,7 @@ class TestDashboardOwnerAccess:
             db=async_db_session,
             name="owner_update_dashboard",
             created_by=owner_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -387,6 +395,7 @@ class TestDashboardOwnerAccess:
             db=async_db_session,
             name="owner_delete_dashboard",
             created_by=owner_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -443,6 +452,7 @@ class TestAccessControlListChecked:
             db=async_db_session,
             name="dashboard_role_test",
             created_by=other_user.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 

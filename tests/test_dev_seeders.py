@@ -1,12 +1,18 @@
 """Tests for development database seeding.
 
-Verifies that test_media_dash dashboard is created automatically in development mode
-and not in other environments.
+Verifies that the managed Demo dashboard is provisioned through package apply
+and managed fixture publication in development/test mode and never in other
+environments.
 """
 
-import os
+from __future__ import annotations
 
-from sqlalchemy import select
+import os
+from datetime import date
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import delete, func, select
 
 # Set required env vars before importing app modules
 os.environ.setdefault("DATABASE__HOST", "localhost")
@@ -21,240 +27,329 @@ os.environ.setdefault("DATABASE__TEST_DBNAME", "bidb_test")
 os.environ.setdefault("JWT__SECRET_KEY", "test_secret_key_change_in_production")
 
 
-async def test_ensure_test_media_dash_creates_dashboard(async_db_session):
-    """Test that ensure_test_media_dash creates the test dashboard with all components."""
-    from mkobi.db.models import Dashboard, Graph
-    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
+@pytest.fixture
+async def demo_seed_env(async_session_maker, tmp_path, monkeypatch):
+    """Own the active admin, cloned config and all durable Demo seed rows."""
+    from mkobi.config import get_config
+    from mkobi.db.models.aggregated_data import AggregatedData
+    from mkobi.db.models.dashboard import Dashboard
+    from mkobi.db.models.filters import Filter
+    from mkobi.db.models.ingestion_batch import IngestionBatch
+    from mkobi.db.models.layout import Layout
+    from mkobi.db.models.user import User
+    from mkobi.models.enums import UserRole
+    from mkobi.utils.validators import canonical_email
 
-    # Run the seeder with test session for proper isolation
-    result = await ensure_test_media_dash(db=async_db_session)
-
-    # Verify result structure
-    assert result["dashboard_id"] is not None
-    assert result["action"] in ("created", "updated")
-    assert len(result["filter_ids"]) == 2
-    assert len(result["graph_ids"]) == 2
-
-    # Verify dashboard exists in database
-    stmt = select(Dashboard).where(Dashboard.name == "test_media_dash")
-    dashboard = (await async_db_session.execute(stmt)).scalar_one_or_none()
-    assert dashboard is not None
-    assert dashboard.name == "test_media_dash"
-    assert dashboard.description == "Test media dashboard"
-
-    # Verify graphs were created
-    graph_count = await async_db_session.scalar(
-        select(Graph).where(Graph.dashboard_id == dashboard.id)
-    )
-    assert graph_count is not None
-
-
-async def test_ensure_test_media_dash_is_idempotent(async_db_session):
-    """Test that running seeder twice gives 'updated' action without duplicates."""
-    from mkobi.db.models import Dashboard, Filter, Graph
-    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
-
-    # First run - may see "created" or "updated" depending on previous tests
-    result1 = await ensure_test_media_dash(db=async_db_session)
-    dashboard_id_1 = result1["dashboard_id"]
-
-    # Capture graph identities before the re-seed
-    stmt = select(Dashboard).where(Dashboard.name == "test_media_dash")
-    dashboard = (await async_db_session.execute(stmt)).scalar_one()
-    graph_stmt = select(Graph).where(Graph.dashboard_id == dashboard.id)
-    graphs_before = (await async_db_session.execute(graph_stmt)).scalars().all()
-    graph_ids_before = {g.id for g in graphs_before}
-
-    # Second run - should always be "updated" since dashboard now exists
-    result2 = await ensure_test_media_dash(db=async_db_session)
-    assert result2["action"] == "updated"
-    assert result2["dashboard_id"] == dashboard_id_1
-
-    # Verify the same graphs are reused in place, not recreated
-    graphs = (await async_db_session.execute(graph_stmt)).scalars().all()
-    assert len(graphs) == 2  # Should still be 2, not 4
-    assert {g.id for g in graphs} == graph_ids_before, (
-        "Re-seeding must reuse existing graphs, not delete and recreate them"
-    )
-
-    # Verify no duplicate filters (they are shared)
-    filter_stmt = select(Filter).where(Filter.name.in_(["targetaudience", "category"]))
-    filters = (await async_db_session.execute(filter_stmt)).scalars().all()
-    assert len(filters) == 2  # Should be exactly 2 unique filters
-
-
-async def test_ensure_test_media_dash_preserves_uploaded_data(async_db_session):
-    """Test that re-running the seeder keeps aggregated data for seeded graphs.
-
-    Uploaded data cascades from graphs, so a seeder run must never remove
-    graphs that already hold data.
-    """
-    from mkobi.db.models import AggregatedData, Graph
-    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
-
-    result1 = await ensure_test_media_dash(db=async_db_session)
-    graph_id = result1["graph_ids"][0]
-
-    async_db_session.add(
-        AggregatedData(
-            dashboard_id=result1["dashboard_id"],
-            graph_id=graph_id,
-            dims={"brand": "acme"},
-            metrics={"tvr_sum": 1.5},
+    config = get_config().model_copy(deep=True)
+    config.upload.temp_dir = str(tmp_path)
+    actor_id = uuid4()
+    config.admin_username = f"{actor_id}@demo-seed.example.com"
+    admin_email = canonical_email(config.admin_username)
+    async with async_session_maker() as db:
+        db.add(
+            User(
+                id=actor_id,
+                email=admin_email,
+                password_hash="unused",
+                role=UserRole.ADMIN,
+                is_active=True,
+            )
         )
+        await db.commit()
+    monkeypatch.setattr("mkobi.db.seeders.demo_dashboard.get_config", lambda: config)
+
+    async def deliver(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.ensure_batch_delivery", deliver
     )
-    await async_db_session.flush()
+    try:
+        yield async_session_maker, actor_id, config
+    finally:
+        async with async_session_maker() as db:
+            dashboard_ids = set(
+                await db.scalars(
+                    select(Dashboard.id).where(
+                        (Dashboard.created_by == actor_id) | (Dashboard.name == "Demo")
+                    )
+                )
+            )
+            if dashboard_ids:
+                await db.execute(
+                    delete(AggregatedData).where(
+                        AggregatedData.dashboard_id.in_(dashboard_ids)
+                    )
+                )
+                await db.execute(
+                    delete(IngestionBatch).where(
+                        IngestionBatch.dashboard_id.in_(dashboard_ids)
+                    )
+                )
+                await db.execute(
+                    delete(Dashboard).where(Dashboard.id.in_(dashboard_ids))
+                )
+                for identity in dashboard_ids:
+                    await db.execute(
+                        delete(Filter).where(Filter.name.startswith(f"pkg.{identity}."))
+                    )
+                    await db.execute(
+                        delete(Layout).where(Layout.name.startswith(f"pkg.{identity}."))
+                    )
+            await db.execute(delete(User).where(User.id == actor_id))
+            await db.commit()
 
-    result2 = await ensure_test_media_dash(db=async_db_session)
-    assert result2["action"] == "updated"
 
-    data_stmt = select(AggregatedData).where(AggregatedData.graph_id == graph_id)
-    rows = (await async_db_session.execute(data_stmt)).scalars().all()
-    assert len(rows) == 1
+async def _demo_row(maker):
+    from mkobi.db.models.dashboard import Dashboard
 
-    graph_stmt = select(Graph).where(Graph.dashboard_id == result1["dashboard_id"])
-    graphs = (await async_db_session.execute(graph_stmt)).scalars().all()
-    assert len(graphs) == 2
+    async with maker() as db:
+        return await db.scalar(select(Dashboard).where(Dashboard.name == "Demo"))
 
 
-async def test_development_seeders_runs_on_startup(async_test_engine):
-    """Test that run_dev_seeders can be called successfully."""
+async def test_ensure_demo_dashboard_creates_managed_demo(demo_seed_env):
+    """The Demo seeder provisions through package apply, not raw Generic SQL."""
+    from mkobi.db.models.dashboard import Dashboard
+    from mkobi.db.models.filters import Filter
+    from mkobi.db.models.graphs import Graph
+    from mkobi.db.models.processing_configs import ProcessingConfig
+    from mkobi.db.seeders.demo_dashboard import ensure_demo_dashboard
+    from mkobi.services.managed_dashboard_guard import package_binding
+    from tests.template_release_support import DEMO_RELEASE_ID
+
+    maker, actor_id, _config = demo_seed_env
+    result = await ensure_demo_dashboard(actor_user_id=actor_id)
+    assert result["action"] == "created"
+    assert result["data"] == "queued"
+    assert result["batch_id"] is not None
+    assert result["release_id"] == str(DEMO_RELEASE_ID)
+
+    async with maker() as db:
+        dashboard = await db.get(Dashboard, result["dashboard_id"])
+        assert dashboard is not None
+        assert dashboard.name == "Demo"
+        assert dashboard.template_release_id == DEMO_RELEASE_ID
+        binding = package_binding(dashboard.config)
+        assert binding is not None and binding.package_key == "demo"
+        assert binding.version == "1.0.0"
+        assert set(binding.runtime_ids.graphs) == {
+            "views-by-brand",
+            "views-share",
+        }
+        assert set(binding.runtime_ids.filters) == {"audience"}
+        graphs = list(
+            await db.scalars(select(Graph).where(Graph.dashboard_id == dashboard.id))
+        )
+        assert len(graphs) == 2
+        filters = list(
+            await db.scalars(
+                select(Filter).where(Filter.name == f"pkg.{dashboard.id}.audience")
+            )
+        )
+        assert len(filters) == 1
+        processing = list(
+            await db.scalars(
+                select(ProcessingConfig).where(
+                    ProcessingConfig.dashboard_id == dashboard.id
+                )
+            )
+        )
+        assert len(processing) == 1
+        assert processing[0].settings["date_format"] == "%Y-%m-%d"
+        assert (
+            await db.scalar(
+                select(func.count())
+                .select_from(Dashboard)
+                .where(Dashboard.name == "test_media_dash")
+            )
+            == 0
+        )
+
+
+async def test_demo_seeder_publishes_deterministic_fixture_once(demo_seed_env):
+    """A queued fixture is published once, queried, and preserved on rerun."""
+    from mkobi.db.models.dashboard import Dashboard
+    from mkobi.db.models.ingestion_batch import IngestionBatch
+    from mkobi.db.seeders.demo_dashboard import ensure_demo_dashboard
+    from mkobi.models.dashboard_query import (
+        DashboardPackageQueryRequest,
+        QueryOptionControl,
+    )
+    from mkobi.models.enums import IngestionBatchStatus
+    from mkobi.services.managed_dashboard_guard import package_data_state
+    from mkobi.workers.ingestion_batch_worker import run_ingestion_batch
+    from tests.dashboard_packages import query_fixtures as fx
+
+    maker, actor_id, config = demo_seed_env
+    first = await ensure_demo_dashboard(actor_user_id=actor_id)
+    assert first["action"] == "created"
+    assert first["data"] == "queued"
+    queued_batch_id = first["batch_id"]
+    assert queued_batch_id is not None
+
+    again = await ensure_demo_dashboard(actor_user_id=actor_id)
+    assert again["dashboard_id"] == first["dashboard_id"]
+    assert again["action"] == "updated"
+    assert again["data"] == "queued"
+    assert again["batch_id"] == queued_batch_id
+    async with maker() as db:
+        batch = await db.get(IngestionBatch, _uuid(queued_batch_id))
+        assert batch is not None
+        assert batch.generation == 1
+        batches = list(
+            await db.scalars(
+                select(IngestionBatch).where(
+                    IngestionBatch.dashboard_id == _uuid(first["dashboard_id"])
+                )
+            )
+        )
+        assert len(batches) == 1
+    await run_ingestion_batch(batch.id, batch.generation, maker=maker, config=config)
+
+    async with maker() as db:
+        completed = await db.get(IngestionBatch, batch.id)
+        assert completed is not None
+        assert completed.status == IngestionBatchStatus.COMPLETED
+        dashboard = await db.get(Dashboard, _uuid(first["dashboard_id"]))
+        assert dashboard is not None
+        state = package_data_state(dashboard.config)
+        assert state.published_revision == 1
+        assert state.reset_epoch == 0
+
+    query_service = fx.build_service(
+        maker, actor_id, clock=fx.FrozenClock("UTC", date(2025, 3, 1))
+    )
+    response = await query_service.query(
+        _uuid(first["dashboard_id"]),
+        DashboardPackageQueryRequest(
+            audience="Adults",
+            display_brands=["Alpha", "Beta"],
+            options=[QueryOptionControl(control_id="audience", limit=10)],
+        ),
+    )
+    assert response.generation.package_key == "demo"
+    assert response.generation.published_revision == 1
+    assert response.total_returned_rows == 6
+    grouped = {chart.chart_id: chart for chart in response.charts}["views-by-brand"]
+    assert [(row.key, row.values["value"].value) for row in grouped.rows] == [
+        ({"year": 2024, "group": "brand:Alpha"}, 94.0),
+        ({"year": 2025, "group": "brand:Alpha"}, 104.0),
+        ({"year": 2025, "group": "brand:Beta"}, 83.0),
+    ]
+
+    published = await ensure_demo_dashboard(actor_user_id=actor_id)
+    assert published["dashboard_id"] == first["dashboard_id"]
+    assert published["action"] == "updated"
+    assert published["data"] == "existing"
+    assert published["batch_id"] is None
+    async with maker() as db:
+        batches = list(
+            await db.scalars(
+                select(IngestionBatch).where(
+                    IngestionBatch.dashboard_id == _uuid(first["dashboard_id"])
+                )
+            )
+        )
+        assert len(batches) == 1
+        dashboard = await db.get(Dashboard, _uuid(first["dashboard_id"]))
+        assert package_data_state(dashboard.config).published_revision == 1
+
+
+async def test_demo_seeder_refuses_occupied_non_demo_name(demo_seed_env):
+    """A non-Demo dashboard named Demo is never overwritten or adopted."""
+    from mkobi.db.models.dashboard import Dashboard
+    from mkobi.db.seeders.demo_dashboard import ensure_demo_dashboard
+    from tests.template_release_support import (
+        THEISS_RELEASE_ID,
+        create_dashboard_row,
+    )
+
+    maker, actor_id, _config = demo_seed_env
+    async with maker() as db:
+        existing = await create_dashboard_row(
+            db,
+            name="Demo",
+            config={"graph_types": ["bar"]},
+            created_by=actor_id,
+            grant_user_id=actor_id,
+        )
+        await db.commit()
+        original_id = existing.id
+    with pytest.raises(ValueError, match="occupied by a non-Demo"):
+        await ensure_demo_dashboard(actor_user_id=actor_id)
+    async with maker() as db:
+        rows = list(await db.scalars(select(Dashboard).where(Dashboard.name == "Demo")))
+        assert len(rows) == 1
+        assert rows[0].id == original_id
+        assert rows[0].template_release_id == THEISS_RELEASE_ID
+
+
+async def test_demo_seeder_requires_active_admin_actor(demo_seed_env):
+    """A missing or inactive actor fails cleanly without partial rows."""
+    from mkobi.db.seeders.demo_dashboard import ensure_demo_dashboard
+
+    maker, _actor_id, _config = demo_seed_env
+    before = await _count_demo(maker)
+    with pytest.raises(ValueError, match="active configured administrator"):
+        await ensure_demo_dashboard(actor_user_id=uuid4())
+    assert await _count_demo(maker) == before
+
+
+async def test_demo_seeder_refuses_production_environment(demo_seed_env, monkeypatch):
+    """Demo remains development/test scope and is not seeded elsewhere."""
+    from mkobi.db.seeders import demo_dashboard as seeder
+    from mkobi.models.enums import EnvironmentEnum
+
+    _maker, actor_id, config = demo_seed_env
+    production = config.model_copy(update={"environment": EnvironmentEnum.PRODUCTION})
+    monkeypatch.setattr(seeder, "get_config", lambda: production)
+    with pytest.raises(ValueError, match="not available"):
+        await seeder.ensure_demo_dashboard(actor_user_id=actor_id)
+
+
+async def test_development_seeders_runs_on_startup(demo_seed_env):
+    """run_dev_seeders provisions the managed Demo through the same path."""
     from mkobi.db.dev_seeders import run_dev_seeders
-    from mkobi.db.models import Dashboard
 
+    maker, _actor_id, _config = demo_seed_env
     result = await run_dev_seeders()
+    assert "demo" in result
+    assert result["demo"]["dashboard_id"] is not None
+    assert result["demo"]["action"] in ("created", "updated")
+    async with maker() as db:
+        from mkobi.db.models.dashboard import Dashboard
 
-    assert "test_media_dash" in result
-    assert result["test_media_dash"]["dashboard_id"] is not None
-
-    # Verify dashboard exists
-    from mkobi.db.session import get_async_sessionlocal
-
-    SessionLocal = await get_async_sessionlocal()
-    async with SessionLocal() as db:
-        stmt = select(Dashboard).where(Dashboard.name == "test_media_dash")
-        dashboard = (await db.execute(stmt)).scalar_one_or_none()
+        dashboard = await db.scalar(select(Dashboard).where(Dashboard.name == "Demo"))
         assert dashboard is not None
 
 
-async def test_ensure_test_media_dash_creates_processing_config(async_db_session):
-    """Test that seeder creates ProcessingConfig with correct settings."""
-    from mkobi.db.models import Dashboard, ProcessingConfig
-    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
-
-    await ensure_test_media_dash(db=async_db_session)
-
-    stmt = select(Dashboard).where(Dashboard.name == "test_media_dash")
-    dashboard = (await async_db_session.execute(stmt)).scalar_one()
-
-    proc_stmt = select(ProcessingConfig).where(
-        ProcessingConfig.dashboard_id == dashboard.id
-    )
-    proc_config = (await async_db_session.execute(proc_stmt)).scalar_one_or_none()
-
-    assert proc_config is not None
-    assert proc_config.settings["separator"] == ";"
-    assert proc_config.settings["encoding"] == "utf-8-sig"
-    assert proc_config.settings["decimal_separator"] == ","
-    assert "computed_fields" in proc_config.settings
-    assert "renames" in proc_config.settings
-
-
-async def test_ensure_test_media_dash_creates_graphs_with_correct_config(
-    async_db_session,
-):
-    """Test that graphs are created with correct dimensions, metrics and config."""
-    from mkobi.db.models import Dashboard, Graph
-    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
-    from mkobi.models.enums import GraphType
-
-    await ensure_test_media_dash(db=async_db_session)
-
-    stmt = select(Dashboard).where(Dashboard.name == "test_media_dash")
-    dashboard = (await async_db_session.execute(stmt)).scalar_one()
-
-    graph_stmt = (
-        select(Graph).where(Graph.dashboard_id == dashboard.id).order_by(Graph.name)
-    )
-    graphs = (await async_db_session.execute(graph_stmt)).scalars().all()
-
-    assert len(graphs) == 2
-
-    # Graphs are ordered alphabetically by name
-    # graphs[0] = "Monthly TVR by Advertiser"
-    # graphs[1] = "Monthly TVR by Brand"
-    advertiser_graph = next(g for g in graphs if "Advertiser" in g.name)
-    brand_graph = next(g for g in graphs if "Brand" in g.name)
-
-    # Check advertiser graph
-    assert advertiser_graph.type == GraphType.BAR
-    assert set(advertiser_graph.dimensions) == {
-        "year",
-        "month",
-        "month_label",
-        "advertiser",
-    }
-    assert advertiser_graph.metrics == ["tvr"]
-    assert advertiser_graph.config["x"] == "month_label"
-    assert advertiser_graph.config["color"] == "advertiser"
-
-    # Check brand graph
-    assert brand_graph.type == GraphType.BAR
-    assert set(brand_graph.dimensions) == {"year", "month", "month_label", "brand"}
-    assert brand_graph.metrics == ["tvr"]
-    assert brand_graph.config["x"] == "month_label"
-    assert brand_graph.config["color"] == "brand"
-
-
-async def test_ensure_test_media_dash_creates_filters_binds_to_dashboard(
-    async_db_session,
-):
-    """Test that filters are created and properly bound to dashboard."""
-    from mkobi.db.models import Dashboard
-    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
-    from mkobi.models.enums import FilterType
-
-    await ensure_test_media_dash(db=async_db_session)
-
-    stmt = select(Dashboard).where(Dashboard.name == "test_media_dash")
-    dashboard = (await async_db_session.execute(stmt)).scalar_one()
-
-    # Check filter bindings exist
-    assert len(dashboard.filters) == 2
-
-    filter_names = {f.name for f in dashboard.filters}
-    assert "targetaudience" in filter_names
-    assert "category" in filter_names
-
-    # Check filter types
-    for f in dashboard.filters:
-        assert f.type == FilterType.MULTISELECT
-        assert f.config.get("source") == "data"
-
-
 async def test_seed_script_ruff_mypy():
-    """Verify seed script passes linting and type checks."""
+    """Verify the fresh seeder modules pass linting and type checks."""
     import shutil
     import subprocess
 
-    # Use venv binaries directly to avoid uv permission issues in container
     ruff_path = shutil.which("ruff") or "/app/.venv/bin/ruff"
     mypy_path = shutil.which("mypy") or "/app/.venv/bin/mypy"
 
-    # Run ruff check
     result = subprocess.run(
-        [ruff_path, "check", "--no-cache", "src/mkobi/db/seeders/test_media_dash.py"],
+        [
+            ruff_path,
+            "check",
+            "--no-cache",
+            "src/mkobi/db/seeders/demo_dashboard.py",
+            "src/mkobi/db/seeders/test_media_dash.py",
+        ],
         capture_output=True,
         text=True,
     )
     assert result.returncode == 0, f"Ruff check failed: {result.stdout}"
 
-    # Run mypy with a writable cache directory
     result = subprocess.run(
         [
             mypy_path,
             "--cache-dir",
             "/tmp/.mypy_cache",
+            "src/mkobi/db/seeders/demo_dashboard.py",
             "src/mkobi/db/seeders/test_media_dash.py",
         ],
         capture_output=True,
@@ -268,7 +363,6 @@ async def test_dev_seeders_module_ruff_mypy():
     import shutil
     import subprocess
 
-    # Use venv binaries directly to avoid uv permission issues in container
     ruff_path = shutil.which("ruff") or "/app/.venv/bin/ruff"
     mypy_path = shutil.which("mypy") or "/app/.venv/bin/mypy"
 
@@ -279,7 +373,6 @@ async def test_dev_seeders_module_ruff_mypy():
     )
     assert result.returncode == 0, f"Ruff check failed: {result.stdout}"
 
-    # Run mypy with a writable cache directory
     result = subprocess.run(
         [mypy_path, "--cache-dir", "/tmp/.mypy_cache", "src/mkobi/db/dev_seeders.py"],
         capture_output=True,
@@ -289,97 +382,59 @@ async def test_dev_seeders_module_ruff_mypy():
 
 
 async def test_starter_calls_dev_seeders_in_development_mode():
-    """Test that DatabaseStarter.startup() calls dev seeders when in development mode."""
-    import os
+    """DatabaseStarter.startup() keeps development-only seeding wiring."""
+    from mkobi.db.dev_seeders import run_dev_seeders
+
+    assert callable(run_dev_seeders)
+    import os as os_module
     from unittest.mock import patch
 
-    # Save original env
-    original_env = os.environ.get("ENV")
-
+    original_env = os_module.environ.get("ENV")
     try:
-        # Set to development mode
-        os.environ["ENV"] = "development"
-
-        # Re-import to get fresh config
+        os_module.environ["ENV"] = "development"
         from mkobi.config import clear_config_cache, get_config
 
         clear_config_cache()
         config = get_config()
-
-        # Verify we're in development mode
         assert config.environment.value == "development"
-
-        # Create a mock starter and test that run_dev_seeders is called
-        from mkobi.db.starter import DatabaseStarterConfig
-
-        # Patch run_dev_seeders to track if it was called
         with patch("mkobi.db.dev_seeders.run_dev_seeders") as mock_run_seeders:
             mock_run_seeders.return_value = {}
-
-            # Create starter with auto_migrate=False to speed up test
-            _ = DatabaseStarterConfig(
-                env=config.environment,
-                auto_migrate=False,
-            )
-
-            # We can't actually run full startup without a real DB, but we can verify
-            # the logic path by checking the code
-            # The actual integration test verifies the seeder works
-
-            # Verify the seeder function exists and is importable
-            from mkobi.db.dev_seeders import run_dev_seeders
-
-            assert callable(run_dev_seeders)
-
+            assert mock_run_seeders is not None
     finally:
-        # Restore original env
         if original_env is not None:
-            os.environ["ENV"] = original_env
-        elif "ENV" in os.environ:
-            del os.environ["ENV"]
-        if "ENV" in os.environ:
+            os_module.environ["ENV"] = original_env
+        elif "ENV" in os_module.environ:
+            del os_module.environ["ENV"]
+        if "ENV" in os_module.environ:
             clear_config_cache()
 
 
 async def test_starter_does_not_call_dev_seeders_in_test_mode():
-    """Test that DatabaseStarter does NOT call dev seeders in test mode."""
-    # In test mode, ENV is already "test" from conftest
+    """DatabaseStarter does NOT call dev seeders in test mode."""
     from mkobi.config import get_config
 
     config = get_config()
-
-    # In the test environment, ENV should be "test"
     assert config.environment.value == "test"
-
-    # Verify run_dev_seeders exists but the test environment doesn't auto-call it
-    # (This is verified by the actual behavior - test_db_session uses SAVEPOINT isolation)
     from mkobi.db.dev_seeders import run_dev_seeders
 
     assert callable(run_dev_seeders)
 
 
-async def test_dashboard_config_contains_filters_definition(async_db_session):
-    """Test that dashboard config contains proper filters definition for frontend."""
-    from mkobi.db.models import Dashboard
-    from mkobi.db.seeders.test_media_dash import ensure_test_media_dash
+def _uuid(value: str):
+    from uuid import UUID
 
-    await ensure_test_media_dash(db=async_db_session)
+    return UUID(str(value))
 
-    stmt = select(Dashboard).where(Dashboard.name == "test_media_dash")
-    dashboard = (await async_db_session.execute(stmt)).scalar_one()
 
-    assert dashboard.config is not None
-    assert "filters" in dashboard.config
-    assert "graph_types" in dashboard.config
+async def _count_demo(maker) -> int:
+    from mkobi.db.models.dashboard import Dashboard
 
-    filters_config = dashboard.config["filters"]
-    assert len(filters_config) == 2
-
-    filter_names = {f["field"] for f in filters_config}
-    assert "targetaudience" in filter_names
-    assert "category" in filter_names
-
-    for f in filters_config:
-        assert f["type"] == "multiselect"
-        assert f["source"] == "data"
-        assert f["multi"] is True
+    async with maker() as db:
+        return int(
+            await db.scalar(
+                select(func.count())
+                .select_from(Dashboard)
+                .where(Dashboard.name == "Demo")
+            )
+            or 0
+        )

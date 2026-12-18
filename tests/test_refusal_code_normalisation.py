@@ -30,6 +30,7 @@ from mkobi.db.models import Dashboard, DashboardAccess, User
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import UserRole
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 async def _impersonate(async_client: AsyncClient, user: User) -> None:
@@ -78,6 +79,7 @@ class TestDashboardsCrudRefusalCode:
             name=f"norm-get-{uuid4().hex[:8]}",
             created_by=owner.id,
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -120,6 +122,7 @@ class TestDashboardsCrudRefusalCode:
             name=f"norm-del-{uuid4().hex[:8]}",
             created_by=owner.id,
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -166,6 +169,7 @@ class TestDataRefusalCode:
             name=f"norm-data-{uuid4().hex[:8]}",
             created_by=owner.id,
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()
@@ -220,6 +224,7 @@ class TestRevokeMissClassification:
             name=f"norm-rev-{uuid4().hex[:8]}",
             created_by=owner.id,
             config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         assert dashboard is not None
         await async_db_session.flush()

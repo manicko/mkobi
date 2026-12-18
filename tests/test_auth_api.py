@@ -32,6 +32,7 @@ from mkobi.core.security import (
 )
 from mkobi.db.repositories.user_repo import UserRepository
 from tests.conftest import build_test_refresh_token
+from tests.template_release_support import create_dashboard_fixture
 
 
 def _extract_refresh_token(response) -> str:
@@ -1178,15 +1179,12 @@ class TestIdentityPathStaysBounded:
 
         from mkobi.data.storage.manager import StorageManager
         from mkobi.db.repositories.access_repo import AccessRepository
-        from mkobi.db.repositories.dashboard_repo import DashboardRepository
         from mkobi.db.repositories.graph_repo import GraphRepository
         from mkobi.models.enums import DashboardPermission
         from mkobi.models.graph import GraphCreate
-        from mkobi.services.dashboard_service import DashboardService
         from mkobi.services.graph_service import GraphService
 
-        service = DashboardService(DashboardRepository(), AccessRepository())
-        dashboard = await service.create_dashboard(
+        dashboard = await create_dashboard_fixture(
             name=f"auth-bounded-{uuid4().hex[:8]}",
             config={"graph_types": ["bar"]},
             owner_id=owner_id,

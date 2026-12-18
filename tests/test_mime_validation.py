@@ -38,6 +38,7 @@ from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 class TestMimeTypeValidation:
@@ -56,6 +57,7 @@ class TestMimeTypeValidation:
             db=async_db_session,
             name=f"test_mime_dashboard_{uuid.uuid4().hex[:8]}",
             description="Dashboard for MIME validation tests",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
         return dashboard

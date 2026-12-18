@@ -26,6 +26,7 @@ from mkobi.models.enums import (
 )
 from mkobi.utils.exceptions import AppException, get_error_title
 from mkobi.workers.data_worker import _map_processing_error_to_code
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 @pytest.fixture(autouse=True)
@@ -78,6 +79,7 @@ class TestUploadCSV:
             db=async_db_session,
             name=f"test_upload_dashboard_{uuid.uuid4().hex[:8]}",
             description="Dashboard for upload tests",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
         return dashboard
@@ -891,6 +893,7 @@ class TestAcceptingPathCommitOrder:
             db=async_db_session,
             name=f"accepting_path_{uuid.uuid4().hex[:8]}",
             description="Dashboard for the accepting-path order tests",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
         return dashboard
@@ -1099,6 +1102,7 @@ class TestTempFileCleanup:
             db=async_db_session,
             name=f"cleanup_test_dashboard_{uuid.uuid4().hex[:8]}",
             description="Dashboard for temp file cleanup tests",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
         return dashboard
@@ -1470,6 +1474,7 @@ class TestStagingNameIsArtefactIdentity:
             db=async_db_session,
             name=f"staging_name_{uuid.uuid4().hex[:8]}",
             description="Dashboard for staging-name tests",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
         return dashboard

@@ -16,6 +16,7 @@ from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
 from mkobi.models.user import UserRead
 from mkobi.utils.exceptions import AppException
+from tests.template_release_support import THEISS_RELEASE_ID
 
 _ACCESS_CHECK_UNAVAILABLE_DETAIL = "Access check is temporarily unavailable"
 
@@ -44,6 +45,7 @@ class TestDashboardAccessCascadeDelete:
             db=async_db_session,
             name=f"cascade-test-dashboard-{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -96,6 +98,7 @@ class TestAccessGrantReferenceClassification:
             db=async_db_session,
             name=f"unknown-user-grant-{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -127,6 +130,7 @@ class TestAccessGrantReferenceClassification:
             db=async_db_session,
             name=f"outsider-grant-{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -176,6 +180,7 @@ class TestDashboardVerdictFromTheSubject:
             db=async_db_session,
             name=f"verdict-dashboard-{uuid4().hex[:8]}",
             created_by=viewer.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
         await AccessRepository().grant_access(
@@ -322,6 +327,7 @@ class TestDashboardAccessFaultClassification:
             db=async_db_session,
             name=f"fault-dashboard-{uuid4().hex[:8]}",
             created_by=viewer.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 

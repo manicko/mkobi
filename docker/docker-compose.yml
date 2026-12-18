@@ -154,9 +154,19 @@ services:
       MKOBI_MIGRATE_STRUCTURED_LOGGING: "true"
       LOGGING__LEVEL: ${LOGGING__LEVEL:-INFO}
       LOGGING__JSON_LOGGING: ${LOGGING__JSON_LOGGING:-true}
+      # Existing broker settings so the template-cutover queue fence can
+      # observe pending legacy/batch deliveries when job-bearing rows exist.
+      REDIS__HOST: redis
+      REDIS__PORT: "6379"
+      REDIS__DB: "0"
+      REDIS__PASSWORD_FILE: /run/secrets/redis_password
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./secrets/redis_password:/run/secrets/redis_password:ro
     # Run migrations once and exit - no restart needed
     restart: "no"
     # Security: prevent privilege escalation via setuid/setgid binaries. The

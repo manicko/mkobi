@@ -22,6 +22,7 @@ from mkobi.models.enums import (
     UserRole,
 )
 from mkobi.utils.exceptions import AppException
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 async def _delete_committed_rows(session, dashboard_id) -> None:
@@ -132,6 +133,7 @@ class TestDashboardRepository:
             name="repo_test_dashboard",
             description="Test dashboard for repo tests",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -146,6 +148,7 @@ class TestDashboardRepository:
             db=async_db_session,
             name="repo_get_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -160,6 +163,7 @@ class TestDashboardRepository:
             db=async_db_session,
             name="repo_user_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -192,6 +196,7 @@ class TestGraphRepository:
             db=async_db_session,
             name="graph_test_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -219,6 +224,7 @@ class TestGraphRepository:
             db=async_db_session,
             name="graph_get_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -246,6 +252,7 @@ class TestGraphRepository:
             db=async_db_session,
             name="graph_update_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -276,6 +283,7 @@ class TestGraphRepository:
             db=async_db_session,
             name="graph_delete_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -305,6 +313,7 @@ class TestGraphRepository:
             db=async_db_session,
             name="graph_by_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -349,6 +358,7 @@ class TestGraphRepository:
             db=async_db_session,
             name="graph_order_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -382,6 +392,7 @@ class TestGraphRepository:
             db=async_db_session,
             name="graph_order_limited_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -416,6 +427,7 @@ class TestGraphRepository:
             db=async_db_session,
             name="graph_by_name_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -626,6 +638,7 @@ class TestAccessRepository:
             db=async_db_session,
             name="access_test_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -652,6 +665,7 @@ class TestAccessRepository:
             db=async_db_session,
             name="check_access_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -678,6 +692,7 @@ class TestAccessRepository:
             db=async_db_session,
             name="no_access_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -704,6 +719,7 @@ class TestAccessRepository:
             db=async_db_session,
             name="revoke_access_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -745,6 +761,7 @@ class TestAccessRepository:
             db=async_db_session,
             name="revoke_not_found_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -762,6 +779,7 @@ class TestAccessRepository:
             db=async_db_session,
             name="get_by_dashboard",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
 
@@ -795,6 +813,7 @@ class TestAccessRepository:
             db=async_db_session,
             name=f"regrant_dashboard_{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         # Commit so the dashboard is durable and visible to the separate
         # sessions the cross-session re-grant needs.
@@ -852,6 +871,7 @@ class TestAccessRepository:
             db=async_db_session,
             name=f"regrant_label_dashboard_{uuid4().hex[:8]}",
             created_by=test_user["id"],
+            template_release_id=THEISS_RELEASE_ID,
         )
         # Commit so the dashboard is durable and visible to the separate
         # sessions the cross-session re-grant needs.
@@ -918,6 +938,7 @@ class TestAggregatedDataReadOrder:
             db=async_db_session,
             name=f"read_order_{uuid4().hex[:8]}",
             description="aggregated-data read order",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,
@@ -1152,6 +1173,7 @@ class TestAggregatedDataFilterNullArms:
             db=async_db_session,
             name=f"null_arms_{uuid4().hex[:8]}",
             description="DP-103 null arms",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,
@@ -1316,6 +1338,7 @@ class TestAggregatedDataRepositoryWriteSurface:
             db=async_db_session,
             name=f"write_surface_{uuid4().hex[:8]}",
             description="DP-110 write surface",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,

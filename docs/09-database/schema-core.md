@@ -22,7 +22,7 @@ related:
 
 ## Overview
 
-The core schema contains the foundational tables for the BI Dashboard system: users, layouts, dashboards, graphs, and filters. These tables define the structural backbone of the application.
+The core schema contains the foundational tables for the BI Dashboard system: users, layouts, trusted dashboard template releases, dashboards, graphs, and filters. These tables define the structural backbone of the application.
 
 **Schema file:** `src/mkobi/db/models/`
 
@@ -36,6 +36,7 @@ The core schema contains the foundational tables for the BI Dashboard system: us
 - **UTF-8 encoding** for full Cyrillic and Latin character support across all text columns
 - **`ON DELETE CASCADE`** for dependent child records (graphs, aggregated data)
 - **`ON DELETE SET NULL`** for optional references (layout_id, created_by)
+- **`ON DELETE RESTRICT`** for required immutable references (`dashboards.template_release_id` -> `dashboard_template_releases.id`)
 - **`TIMESTAMPTZ`** for all timestamp columns to preserve timezone information
 - **`gen_random_uuid()`** as the default for UUID primary keys (PostgreSQL native)
 
@@ -129,7 +130,7 @@ CREATE TABLE layouts (
 
 ### `dashboards` — Dashboards
 
-Stores dashboard definitions. Each dashboard references a layout and is created by a user.
+Stores dashboard definitions. Each dashboard references a layout, a trusted template release and is created by a user.
 
 ```sql
 CREATE TABLE dashboards (
@@ -138,29 +139,82 @@ CREATE TABLE dashboards (
     description     TEXT,
     config          JSONB,
     layout_id       UUID REFERENCES layouts(id) ON DELETE SET NULL,
+    template_release_id UUID NOT NULL REFERENCES dashboard_template_releases(id) ON DELETE RESTRICT,
     created_by      UUID REFERENCES users(id) ON DELETE SET NULL,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT fk_dashboards_template_release_id
+        FOREIGN KEY (template_release_id)
+        REFERENCES dashboard_template_releases(id) ON DELETE RESTRICT
 );
 ```
 
-| Column        | Type         | Constraints                              | Description                    |
-| ------------- | ------------ | ---------------------------------------- | ------------------------------ |
-| `id`          | `UUID`       | `PRIMARY KEY`, `DEFAULT gen_random_uuid()` | Unique identifier              |
-| `name`        | `VARCHAR(255)` | `UNIQUE`, `NOT NULL`                    | Dashboard name                 |
-| `description` | `TEXT`       | Nullable                                 | Dashboard description          |
-| `config`      | `JSONB`      | Nullable                                 | Dashboard-level configuration  |
-| `layout_id`   | `UUID`       | `REFERENCES layouts(id) ON DELETE SET NULL` | Associated layout (optional)   |
-| `created_by`  | `UUID`       | `REFERENCES users(id) ON DELETE SET NULL` | Creator user (optional)        |
-| `created_at`  | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()`             | Creation timestamp             |
-| `updated_at`  | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()`             | Last update timestamp          |
+| Column               | Type         | Constraints                              | Description                    |
+| -------------------- | ------------ | ---------------------------------------- | ------------------------------ |
+| `id`                 | `UUID`       | `PRIMARY KEY`, `DEFAULT gen_random_uuid()` | Unique identifier              |
+| `name`               | `VARCHAR(255)` | `UNIQUE`, `NOT NULL`                    | Dashboard name                 |
+| `description`        | `TEXT`       | Nullable                                 | Dashboard description          |
+| `config`             | `JSONB`      | Nullable                                 | Dashboard-level configuration, including the typed `package_binding` and `package_data_state` runtime projection |
+| `layout_id`          | `UUID`       | `REFERENCES layouts(id) ON DELETE SET NULL` | Associated layout (optional)   |
+| `template_release_id` | `UUID`      | `NOT NULL`, `REFERENCES dashboard_template_releases(id) ON DELETE RESTRICT` | Authoritative trusted template release, set from the first write and changed only by package apply |
+| `created_by`         | `UUID`       | `REFERENCES users(id) ON DELETE SET NULL` | Creator user (optional)        |
+| `created_at`         | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()`             | Creation timestamp             |
+| `updated_at`         | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()`             | Last update timestamp          |
 
 **Indexes:**
-- `idx_dashboards_name` — `UNIQUE` index on `name`
-- `idx_dashboards_layout_id` — B-tree index on `layout_id`
-- `idx_dashboards_created_by` — B-tree index on `created_by`
+- `idx_dashboards_name` - `UNIQUE` index on `name`
+- `idx_dashboards_layout_id` - B-tree index on `layout_id`
+- `idx_dashboards_template_release_id` - B-tree index on `template_release_id`
+- `idx_dashboards_created_by` - B-tree index on `created_by`
 
-**Cascading behavior:** Deleting a dashboard removes all associated graphs, aggregated data, access entries, filter links, and processing configs via `ON DELETE CASCADE`.
+**Cascading behavior:** Deleting a dashboard removes all associated graphs, aggregated data, access entries, filter links, and processing configs via `ON DELETE CASCADE`. The referenced `dashboard_template_releases` row is never deleted (`ON DELETE RESTRICT` by the FK and immutability trigger).
+
+---
+
+### `dashboard_template_releases` - Trusted Template Releases
+
+Immutable read-only projection of the validated repository package registry. The deployment/migration authority is its only writer; the table is environment-independent and carries no user-authored configuration.
+
+```sql
+CREATE TABLE dashboard_template_releases (
+    id                 UUID PRIMARY KEY,
+    package_key        VARCHAR(255) NOT NULL,
+    schema_version     INTEGER NOT NULL,
+    version            VARCHAR(64) NOT NULL,
+    processor_key      VARCHAR(255) NOT NULL,
+    processor_version  INTEGER NOT NULL,
+    release_digest     VARCHAR(64) NOT NULL,
+    definition         JSONB NOT NULL,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uq_dashboard_template_releases_digest UNIQUE (release_digest),
+    CONSTRAINT uq_dashboard_template_releases_package_version UNIQUE (package_key, version)
+);
+```
+
+| Column              | Type           | Constraints                     | Description |
+| ------------------- | -------------- | ------------------------------- | ----------- |
+| `id`                | `UUID`         | `PRIMARY KEY`                   | Deterministic UUIDv5 from `(package_key, schema_version, version, release_digest)` |
+| `package_key`       | `VARCHAR(255)` | `NOT NULL`                      | Reviewed registry key (`theiss`, `demo`, ...) |
+| `schema_version`    | `INTEGER`      | `NOT NULL`                      | Package contract schema version |
+| `version`           | `VARCHAR(64)`  | `NOT NULL`                      | Immutable release manifest version |
+| `processor_key`     | `VARCHAR(255)` | `NOT NULL`                      | Reviewed processor key |
+| `processor_version` | `INTEGER`      | `NOT NULL`                      | Reviewed processor version |
+| `release_digest`    | `VARCHAR(64)`  | `UNIQUE`, `NOT NULL`            | Canonical complete release SHA-256 digest |
+| `definition`        | `JSONB`        | `NOT NULL`                      | Validated `DashboardPackageDefinition` snapshot (manifest + resources, including APPEND policy) |
+| `created_at`        | `TIMESTAMPTZ`  | `NOT NULL`, `DEFAULT now()`     | Projection row creation timestamp |
+
+**Constraints and immutability:**
+
+- `uq_dashboard_template_releases_digest` makes a content-addressed release row single.
+- `uq_dashboard_template_releases_package_version` prevents silently changing the digest under one immutable `(package_key, version)`.
+- `trg_dashboard_template_release_guard` (on `INSERT OR UPDATE OR DELETE`) admits `INSERT` only while the transaction-local `mkobi.template_release_authority` setting is `'migration'`, and refuses every `UPDATE`/`DELETE` with SQLSTATE `42501`.
+- `trg_dashboard_template_release_no_truncate` refuses `TRUNCATE` with SQLSTATE `42501`.
+- The trigger pair is the chosen guard because shared database grants give `mkobi_app` DML on all tables and role DDL is cluster-global and outside Alembic.
+
+**Indexes:**
+- `dashboard_template_releases_pkey` - `PRIMARY KEY` index on `id`
+- `uq_dashboard_template_releases_digest` - `UNIQUE` index on `release_digest`
+- `uq_dashboard_template_releases_package_version` - `UNIQUE` index on `(package_key, version)`
 
 ---
 
@@ -264,11 +318,11 @@ CREATE TABLE filters (
 ## Entity Relationship Diagram (Core)
 
 ```
-users                  layouts
-  │ 1                    │ 1
-  │                      │
-  │ *                    │ *
-dashboards ─────────── layouts (layout_id)
+users                  layouts                dashboard_template_releases
+  │ 1                    │ 1                         │ 1
+  │                      │                           │
+  │ *                    │ *                         │ *
+dashboards ─────────── layouts (layout_id)    dashboards (template_release_id, ON DELETE RESTRICT)
   │ 1
   │
   │ *

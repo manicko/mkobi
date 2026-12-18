@@ -31,6 +31,7 @@ from mkobi.data.processing.transformations import (
 )
 from mkobi.models.enums import ErrorCode
 from mkobi.utils.exceptions import AppException
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 class TestIsNumericLiteral:
@@ -1388,6 +1389,7 @@ class TestWorkerStoresAllThreeFields:
             db=async_db_session,
             name=f"tripwire_{uuid.uuid4().hex[:8]}",
             description="DP-009 tripwire",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
         return {"dashboard": dashboard}
@@ -1654,6 +1656,7 @@ class TestLimitAfterAggregationStoredValue:
             db=async_db_session,
             name=f"limit_after_agg_{uuid.uuid4().hex[:8]}",
             description="DP-008 stored-value detector",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,

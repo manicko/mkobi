@@ -35,6 +35,7 @@ class Dashboard(Base):
         Index("idx_dashboards_name", "name", unique=True),
         Index("idx_dashboards_layout_id", "layout_id"),
         Index("idx_dashboards_created_by", "created_by"),
+        Index("idx_dashboards_template_release_id", "template_release_id"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -57,6 +58,16 @@ class Dashboard(Base):
     config: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB,
         nullable=True,
+    )
+
+    template_release_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey(
+            "dashboard_template_releases.id",
+            ondelete="RESTRICT",
+            name="fk_dashboards_template_release_id",
+        ),
+        nullable=False,
     )
 
     layout_id: Mapped[UUID | None] = mapped_column(

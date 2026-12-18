@@ -296,7 +296,7 @@ class DatabaseStarter:
         # schema init, and a seed planted before it would be destroyed by it.
         await self.ensure_admin_user()
 
-        # Run development seeders (creates test_media_dash dashboard in dev)
+        # Run development seeders (provisions the managed Demo dashboard in dev)
         if self._config.env == EnvironmentEnum.DEVELOPMENT:
             from mkobi.db.dev_seeders import run_dev_seeders
 

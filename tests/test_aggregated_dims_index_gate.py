@@ -140,6 +140,7 @@ from mkobi.services.data_service import DataService
 from mkobi.services.effective_filters import filter_fields_readiness
 from mkobi.services.managed_dashboard_guard import package_binding
 from mkobi.utils.exceptions import AppException
+from tests.template_release_support import THEISS_RELEASE_ID
 
 logger = logging.getLogger(__name__)
 
@@ -426,6 +427,7 @@ async def _dashboard_with_graph(
             "graph_types": ["bar"],
             "filters": [{"field": field, "type": "select"} for field in fields],
         },
+        template_release_id=THEISS_RELEASE_ID,
     )
     assert dashboard is not None
     graph = await GraphRepository().create(

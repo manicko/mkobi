@@ -36,6 +36,7 @@ from mkobi.services.file_processing import (
 )
 from mkobi.utils.exceptions import AppException
 from mkobi.workers.data_worker import process_csv_background
+from tests.template_release_support import THEISS_RELEASE_ID
 
 CSV_CONTENT = (
     b"category,region,sales,profit,date,qty\n"
@@ -93,6 +94,7 @@ async def legacy_dashboard(async_db_session):
         db=async_db_session,
         name=f"legacy_delivery_{uuid4().hex[:8]}",
         description="Dashboard for legacy delivery acceptance tests",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await async_db_session.commit()
     return dashboard

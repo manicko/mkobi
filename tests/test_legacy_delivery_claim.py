@@ -43,6 +43,7 @@ from mkobi.workers.data_worker import (
     _update_processing_log_status,
     process_csv_background,
 )
+from tests.template_release_support import THEISS_RELEASE_ID
 
 CSV_CONTENT = b"category,sales\nAlpha,10\nBeta,20\n"
 
@@ -54,6 +55,7 @@ async def claim_dashboard(async_db_session) -> AsyncIterator[UUID]:
         db=async_db_session,
         name=f"claim_{uuid4().hex[:8]}",
         description="Conditional claim acceptance",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await GraphRepository().create(
         db=async_db_session,

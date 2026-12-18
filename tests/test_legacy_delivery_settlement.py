@@ -50,6 +50,7 @@ from mkobi.workers.data_worker import (
     _update_processing_log_status,
     settle_abandoned_legacy_deliveries,
 )
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 @pytest.fixture
@@ -59,6 +60,7 @@ async def settlement_dashboard(async_db_session) -> AsyncIterator[UUID]:
         db=async_db_session,
         name=f"settlement_{uuid4().hex[:8]}",
         description="Legacy delivery settlement",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await async_db_session.commit()
     try:

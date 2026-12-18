@@ -47,6 +47,7 @@ from tests.dashboard_packages import (
     test_batch_publication as publication,
     test_package_lifecycle as lifecycle,
 )
+from tests.template_release_support import THEISS_RELEASE_ID
 
 package_env = lifecycle.package_env
 managed_case = publication.managed_case
@@ -189,8 +190,10 @@ async def small_package_env(package_env, monkeypatch):
     definition = _small_definition()
     monkeypatch.setattr(service, "_load_definition", lambda _key: definition)
     async with maker() as db:
+        # The derived definition exercises a smaller runtime shape through the
+        # test seam; the trusted relational release is the registered Theiss one.
         applied = await service.apply(
-            definition.manifest.key,
+            "theiss",
             DashboardPackageApplyRequest(name=f"Theiss small {uuid4().hex[:8]}"),
             db,
         )
@@ -288,6 +291,7 @@ async def _foreign_dashboard(db: Any, actor: UUID) -> UUID:
             name=f"foreign {identity}",
             config={},
             created_by=actor,
+            template_release_id=THEISS_RELEASE_ID,
         )
     )
     await db.flush()

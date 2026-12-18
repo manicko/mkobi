@@ -42,6 +42,7 @@ from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.models.enums import DashboardPermission, ErrorCode, ProcessingStatus
 from mkobi.utils import staging_capacity
 from mkobi.utils.exceptions import AppException
+from tests.template_release_support import THEISS_RELEASE_ID
 
 MIB = 1024 * 1024
 
@@ -108,6 +109,7 @@ async def dashboard(async_db_session) -> Dashboard:
         db=async_db_session,
         name=f"upload_capacity_{uuid4().hex[:8]}",
         description="Dashboard for upload capacity tests",
+        template_release_id=THEISS_RELEASE_ID,
     )
     await async_db_session.commit()
     return dashboard

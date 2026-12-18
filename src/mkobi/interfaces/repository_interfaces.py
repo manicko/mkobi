@@ -292,6 +292,13 @@ class IDashboardRepository(IRepository["Dashboard"]):
         """Get dashboard by name."""
         pass
 
+    @abc.abstractmethod
+    async def update_template_release(
+        self, id: UUID, template_release_id: UUID, db: AsyncSession
+    ) -> bool:
+        """Write the trusted release reference from the package apply lifecycle."""
+        pass
+
 
 class IAccessRepository(abc.ABC):
     """Access repository interface."""

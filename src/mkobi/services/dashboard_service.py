@@ -252,82 +252,14 @@ class DashboardService(IDashboardService):
             ValueError: If configuration is incorrect.
             SQLAlchemyError: On database error.
         """
-        self.guard.reject_metadata(config)
-        await self.guard.authorize(db, required=False)
-        await self.guard.attachment(layout_id, db, layout=True)
-        config_obj = DashboardConfig(**config)
-        self._validate_config(config_obj)
-
-        try:
-            # Create dashboard through repository
-            dashboard_obj = await self.dashboard_repo.create(
-                db=db,
-                name=name,
-                config=config_obj.model_dump(),
-                created_by=owner_id,
-                description=description,
-                layout_id=layout_id,
-            )
-
-            if dashboard_obj is None:
-                raise ValueError("Failed to create dashboard")
-
-            logger.info(
-                "Dashboard created: id=%s, name=%s",
-                dashboard_obj.id,
-                dashboard_obj.name,
-            )
-
-            # Grant admin permission to owner if access_repo is available
-            if self.access_repo is not None:
-                await self.access_repo.grant_access(
-                    db=db,
-                    user_id=owner_id,
-                    dashboard_id=dashboard_obj.id,
-                    permission=DashboardPermission.ADMIN,
-                )
-
-            logger.info(
-                "Admin access granted: user_id=%s, dashboard_id=%s",
-                owner_id,
-                dashboard_obj.id,
-            )
-
-            # Convert to Pydantic model with layout data
-            return await self._dashboard_to_read(
-                dashboard_obj, db, DashboardPermission.ADMIN
-            )
-
-        except ValueError:
-            # Validation errors don't require rollback (transaction not started)
-            raise
-        except IntegrityError as exc:
-            await db.rollback()
-            if layout_id is not None and _is_named_foreign_key_violation(
-                exc,
-                constraint=_LAYOUT_REFERENCE_CONSTRAINT,
-                table=_LAYOUT_REFERENCE_TABLE,
-                column=_LAYOUT_REFERENCE_COLUMN,
-            ):
-                logger.warning(
-                    "Referenced layout vanished while binding: layout_id=%s",
-                    layout_id,
-                )
-                raise AppException(
-                    code=ErrorCode.LAYOUT_NOT_FOUND,
-                    detail="Layout not found",
-                    details={"layout_id": str(layout_id)},
-                ) from exc
-            raise
-        except Exception as e:
-            await db.rollback()
-            logger.error(
-                "Error creating dashboard name=%s, owner_id=%s: %s",
-                name,
-                owner_id,
-                e,
-            )
-            raise
+        raise AppException(
+            code=ErrorCode.VALIDATION_ERROR,
+            detail=(
+                "Dashboard creation requires a trusted template release; "
+                "use the package apply operation"
+            ),
+            details={"reason": "template_release_required"},
+        )
 
     async def get_dashboard(
         self,

@@ -48,6 +48,7 @@ from mkobi.workers.data_worker import (
     process_csv_background,
     start_stale_processing_cleanup_task,
 )
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 def test_the_harness_volume_budget_is_still_zero_after_earlier_modules() -> None:
@@ -3514,6 +3515,7 @@ class TestConcurrentAppendUploadsIntegration:
             db=async_db_session,
             name=f"integration_test_dashboard_{uuid4().hex[:8]}",
             description="Dashboard for concurrent upload integration tests",
+            template_release_id=THEISS_RELEASE_ID,
         )
 
         # Grant edit access to test user
@@ -3680,6 +3682,7 @@ class TestStoreAggregatesDtypeMatrix:
             db=async_db_session,
             name=f"dtype_matrix_{uuid4().hex[:8]}",
             description="dtype matrix dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,
@@ -3843,6 +3846,7 @@ class TestFilterVocabularyRebuild:
             db=async_db_session,
             name=f"vocabulary_{suffix}",
             description="filter vocabulary rebuild",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,
@@ -4118,6 +4122,7 @@ class TestAppendMeasureContract:
             db=async_db_session,
             name=f"measure_contract_{uuid4().hex[:8]}",
             description="append measure contract",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graphs = [
             await GraphRepository().create(
@@ -4641,6 +4646,7 @@ class TestEmptySelectionGuard:
             db=async_db_session,
             name=f"empty_selection_{uuid4().hex[:8]}",
             description="empty selection dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,
@@ -4791,6 +4797,7 @@ class TestEmptySelectionGuard:
             db=async_db_session,
             name=f"empty_selection_client_{uuid4().hex[:8]}",
             description="empty selection client dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await GraphRepository().create(
             db=async_db_session,
@@ -4874,6 +4881,7 @@ class TestEmptySelectionGuard:
             db=async_db_session,
             name=f"graphless_{uuid4().hex[:8]}",
             description="graph-less dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         log = await ProcessingLogRepository().create_log(
             dashboard_id=dashboard.id,
@@ -4964,6 +4972,7 @@ class TestGraphPreflightBeforePersistence:
             db=async_db_session,
             name=f"preflight_dim_{uuid4().hex[:8]}",
             description="declared dimension preflight",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,
@@ -5085,6 +5094,7 @@ class TestGraphPreflightBeforePersistence:
             db=async_db_session,
             name=f"preflight_metric_{uuid4().hex[:8]}",
             description="declared metric preflight",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await GraphRepository().create(
             db=async_db_session,
@@ -5169,6 +5179,7 @@ class TestGraphPreflightBeforePersistence:
             db=async_db_session,
             name=f"dimensionless_{uuid4().hex[:8]}",
             description="dimensionless without grouping",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await GraphRepository().create(
             db=async_db_session,
@@ -5268,6 +5279,7 @@ class TestCeilingComesFromConfiguration:
             db=async_db_session,
             name=f"ceiling_{uuid4().hex[:8]}",
             description="ceiling dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await GraphRepository().create(
             db=async_db_session,
@@ -5363,6 +5375,7 @@ class TestInvalidStoredMetricAggFailsDurably:
             db=async_db_session,
             name=f"invalid_metric_agg_{uuid4().hex[:8]}",
             description="invalid metric_agg dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         # The graph's declared columns exist in the CSV, so the failure is the
         # aggregation-name resolution and not the empty-selection guard.
@@ -5495,6 +5508,7 @@ class TestNullableProcessingSettingsAreCoerced:
             db=async_db_session,
             name=f"nullable-settings-{uuid4().hex[:8]}",
             description="nullable settings dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         # The graph's dimension/metric columns must exist in the CSV so the run
         # reaches a successful store.
@@ -5668,6 +5682,7 @@ class TestAuthoritativeStoredRowsFigure:
             db=async_db_session,
             name=f"rows-figure-{uuid4().hex[:8]}",
             description="rows figure dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         graph = await GraphRepository().create(
             db=async_db_session,
@@ -5745,6 +5760,7 @@ class TestAuthoritativeStoredRowsFigure:
             db=async_db_session,
             name=f"rows-figure-flow-{uuid4().hex[:8]}",
             description="rows figure flow dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await GraphRepository().create(
             db=async_db_session,

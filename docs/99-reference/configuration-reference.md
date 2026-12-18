@@ -159,10 +159,10 @@ from this document.
 | `queue.waiting_budget_seconds` | `QUEUE__WAITING_BUDGET_SECONDS` | operational | integer | seconds | `3600` | >= 1 | operator | service | app, queue-metrics, rq-worker |
 | `rate_limiter_fail_closed` | `RATE_LIMITER_FAIL_CLOSED` | operational | boolean | boolean | `true` | — | operator | service | app, rq-worker |
 | `recreate_test_db` | `RECREATE_TEST_DB` | internal | boolean | boolean | `false` | — | internal | process | test-app |
-| `redis.db` | `REDIS__DB` | infrastructure | integer | index | `0` | — | operator | service | queue-metrics, rq-worker |
-| `redis.host` | `REDIS__HOST` | infrastructure | string | host | `localhost` | — | operator | service | app, queue-metrics, rq-worker, test-app, test-migrate |
+| `redis.db` | `REDIS__DB` | infrastructure | integer | index | `0` | — | operator | service | migrate, queue-metrics, rq-worker, test-migrate |
+| `redis.host` | `REDIS__HOST` | infrastructure | string | host | `localhost` | — | operator | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `redis.password` | `REDIS__PASSWORD` | secret | string (optional) | secret | [redacted] | — | secret | process | — |
-| `redis.port` | `REDIS__PORT` | infrastructure | integer | port | `6379` | — | operator | service | app, queue-metrics, rq-worker, test-app, test-migrate |
+| `redis.port` | `REDIS__PORT` | infrastructure | integer | port | `6379` | — | operator | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `redis.socket_connect_timeout_seconds` | `REDIS__SOCKET_CONNECT_TIMEOUT_SECONDS` | infrastructure | number | seconds | `1.0` | > 0, <= 60 | operator | process | — |
 | `redis.socket_timeout_seconds` | `REDIS__SOCKET_TIMEOUT_SECONDS` | infrastructure | number | seconds | `1.0` | > 0, <= 60 | operator | process | — |
 | `stale_file_threshold_hours` | `STALE_FILE_THRESHOLD_HOURS` | operational | integer | hours | `24` | — | operator | process | — |

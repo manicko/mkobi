@@ -26,6 +26,7 @@ from tests.dashboard_packages import (
     test_batch_publication as publication,
     test_package_lifecycle as lifecycle,
 )
+from tests.template_release_support import THEISS_RELEASE_ID
 
 activate = lifecycle.activate
 package_env = lifecycle.package_env
@@ -139,7 +140,10 @@ async def test_unmanaged_editor_permission_is_preserved(package_env):
         user = await db.get(User, actor)
         user.role = UserRole.EDITOR
         dashboard = Dashboard(
-            name="Editor dashboard", created_by=actor, config={"graph_types": ["bar"]}
+            name="Editor dashboard",
+            created_by=actor,
+            config={"graph_types": ["bar"]},
+            template_release_id=THEISS_RELEASE_ID,
         )
         db.add(dashboard)
         await db.flush()

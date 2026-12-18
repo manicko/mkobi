@@ -83,6 +83,7 @@ from mkobi.db.models.dashboard import Dashboard
 from mkobi.models.dashboard_package import (
     definition_fingerprints,
 )
+from mkobi.models.enums import PackageAppendPolicy
 from mkobi.services.managed_dashboard_guard import package_binding, package_data_state
 from tests.dashboard_packages import query_fixtures as _fixtures
 
@@ -109,6 +110,16 @@ PACKAGED_FINGERPRINT = definition_fingerprints(load_dashboard_package(PACKAGE_KE
 #: The frozen V1 resource committed at ``95a1152d``, recorded literal identities.
 FROZEN_V1_FINGERPRINT = (
     "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57",
+    "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
+)
+
+#: The frozen V1 resource as a publishable runtime binding. The committed bytes
+#: carry no ``append_policy`` (their recorded fingerprint above stays unchanged),
+#: while a binding that publishes must declare the admitted date-only policy.
+#: Adding it moves only the full-definition component; the retained-data
+#: contract stays the recorded V1 digest.
+FROZEN_V1_RUNTIME_FINGERPRINT = (
+    "dad08d359cb1eecd4495da507092b4285d91da9f7628cd01b4e913fe464ed175",
     "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
 )
 
@@ -219,6 +230,29 @@ def frozen_v1_definition(root: Path) -> DashboardPackageDefinition:
             f"{root} is not the frozen V1 resource: its fingerprints are {fingerprints}"
         )
     return definition
+
+
+def runtime_v1_definition(root: Path) -> DashboardPackageDefinition:
+    """The frozen V1 resource as a binding the current policy contract can publish.
+
+    The committed fixture bytes are validated first and remain the recorded V1
+    resource. A publishable runtime binding under task 490 must declare an APPEND
+    policy, so the runtime definition carries the admitted date-only policy; the
+    retained-data fingerprint is unchanged while the full-definition identity is
+    :data:`FROZEN_V1_RUNTIME_FINGERPRINT`.
+    """
+    definition = frozen_v1_definition(root)
+    manifest = definition.manifest.model_copy(
+        update={"append_policy": PackageAppendPolicy.DATE_ONLY}
+    )
+    completed = definition.model_copy(update={"manifest": manifest})
+    fingerprints = definition_fingerprints(completed)
+    if fingerprints != FROZEN_V1_RUNTIME_FINGERPRINT:
+        raise RehearsalRefused(
+            f"{root} is not the frozen V1 runtime resource: its fingerprints are "
+            f"{fingerprints}"
+        )
+    return completed
 
 
 def layout_headings(definition: DashboardPackageDefinition) -> tuple[str, ...]:
@@ -719,7 +753,7 @@ class Rehearsal:
             "v1_source": self.v1_source,
             "identities": {
                 "packaged": list(PACKAGED_FINGERPRINT),
-                "frozen_v1": list(FROZEN_V1_FINGERPRINT),
+                "frozen_v1": list(FROZEN_V1_RUNTIME_FINGERPRINT),
                 "before": _jsonable(self.before),
                 "after_upgrade": _jsonable(self.upgrade.after),
                 "after_rollback": _jsonable(self.downgrade.after),
@@ -1402,7 +1436,7 @@ async def rehearse(
     budgets = budgets or Budgets()
     notify = progress or (lambda _phase, _detail: None)
     api = PackageApi(client)
-    v1 = frozen_v1_definition(v1_resource)
+    v1 = runtime_v1_definition(v1_resource)
     token = await api.login(username, password)
     # The creating apply is the route's own provisioning: it makes the dashboard
     # managed and grants its owner access. Running it with the frozen V1 resource
@@ -1412,7 +1446,10 @@ async def rehearse(
         token, FORWARD_DASHBOARD_NAME, definition=v1
     )
     before = await identity(maker, dashboard_id)
-    if (before.fingerprint, before.data_contract_fingerprint) != FROZEN_V1_FINGERPRINT:
+    if (
+        before.fingerprint,
+        before.data_contract_fingerprint,
+    ) != FROZEN_V1_RUNTIME_FINGERPRINT:
         raise RehearsalRefused(
             "the sandbox does not carry the frozen V1 binding: "
             f"{before.fingerprint} / {before.data_contract_fingerprint}"
@@ -1790,8 +1827,8 @@ async def rehearse(
     _require_definition_switch("reverse", downgrade)
     _require_applied("reverse", downgrade_apply, pre_reverse, downgrade_after)
     if (downgrade_after.fingerprint, downgrade_after.data_contract_fingerprint) != (
-        FROZEN_V1_FINGERPRINT[0],
-        FROZEN_V1_FINGERPRINT[1],
+        FROZEN_V1_RUNTIME_FINGERPRINT[0],
+        FROZEN_V1_RUNTIME_FINGERPRINT[1],
     ):
         raise RehearsalRefused("the reverse did not apply the frozen V1 definition")
     if downgrade_after.layout_headings != ():
@@ -2008,7 +2045,7 @@ def evidence_document(
         "dashboard_id": str(rehearsal.dashboard_id),
         "identities": {
             "packaged": list(PACKAGED_FINGERPRINT),
-            "frozen_v1": list(FROZEN_V1_FINGERPRINT),
+            "frozen_v1": list(FROZEN_V1_RUNTIME_FINGERPRINT),
         },
         "forward": rehearsal.upgrade.summary(),
         "reverse": rehearsal.downgrade.summary(),

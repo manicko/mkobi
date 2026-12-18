@@ -51,7 +51,6 @@ from mkobi.db.models.processing_configs import ProcessingConfig
 from mkobi.db.models.processing_logs import ProcessingLog
 from mkobi.db.models.user import User
 from mkobi.db.repositories.access_repo import AccessRepository
-from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
@@ -71,11 +70,11 @@ from mkobi.models.enums import (
 from mkobi.models.graph import GraphCreate
 from mkobi.models.ingestion_batch import BatchFailure
 from mkobi.services.dashboard_package_service import DashboardPackageService
-from mkobi.services.dashboard_service import DashboardService
 from mkobi.services.graph_service import GraphService
 from mkobi.services.ingestion_batch_service import IngestionBatchService, observation
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import AppException
+from tests.template_release_support import THEISS_RELEASE_ID, create_dashboard_fixture
 
 #: The package ``theiss`` owns four filters and one layout. The fixture keeps
 #: three graphs (150 aggregate rows) and drops the rest of the package's graphs.
@@ -419,11 +418,7 @@ async def _populate(db, *, tag: str) -> dict:
         ).all()
     )
 
-    sibling = await DashboardService(
-        DashboardRepository(),
-        AccessRepository(),
-        guard=ManagedDashboardGuard(actor_user_id=actor.id),
-    ).create_dashboard(
+    sibling = await create_dashboard_fixture(
         name=f"{tag}-sibling-{uuid4().hex[:6]}",
         config={"graph_types": ["bar"]},
         owner_id=actor.id,
@@ -953,6 +948,7 @@ async def _seed_delete_target(db, *, tag: str) -> dict:
         created_by=owner.id,
         config={"graph_types": ["bar"]},
         layout_id=layout.id,
+        template_release_id=THEISS_RELEASE_ID,
     )
     db.add(dashboard)
     await db.flush()
@@ -1212,6 +1208,7 @@ async def test_unmanaged_delete_retains_plain_globals(
             created_by=owner.id,
             config={"graph_types": ["bar"]},
             layout_id=layout.id,
+            template_release_id=THEISS_RELEASE_ID,
         )
         db.add(dashboard)
         await db.flush()

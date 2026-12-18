@@ -15,6 +15,11 @@ from mkobi.dashboard_packages.models import (
 from mkobi.dashboard_packages.registry import (
     ensure_package_available,
     load_dashboard_package,
+    load_package_release,
+)
+from mkobi.dashboard_packages.release import (
+    ValidatedDashboardPackage,
+    validated_release_identifier,
 )
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
@@ -22,6 +27,9 @@ from mkobi.db.models.graphs import Graph
 from mkobi.db.models.layout import Layout
 from mkobi.db.models.processing_configs import ProcessingConfig
 from mkobi.db.repositories.access_repo import AccessRepository
+from mkobi.db.repositories.dashboard_template_release_repo import (
+    DashboardTemplateReleaseRepository,
+)
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.processing_config_repo import ProcessingConfigRepository
 from mkobi.interfaces.service_interfaces import IDashboardPackageService
@@ -198,6 +206,7 @@ class DashboardPackageService(IDashboardPackageService):
         self.processing_repo = ProcessingConfigRepository()
         self.bind_repo = guard.dashboard_filter_repo
         self.access_repo = AccessRepository()
+        self.release_repo = DashboardTemplateReleaseRepository()
 
     def _load_definition(self, package_key: str) -> DashboardPackageDefinition:
         """Resolve eligible trusted registry keys only; never caller paths."""
@@ -208,6 +217,34 @@ class DashboardPackageService(IDashboardPackageService):
             raise AppException(
                 code=ErrorCode.VALIDATION_ERROR, detail=str(exc)
             ) from exc
+
+    async def _resolve_installed_release(
+        self, package_key: str, db: AsyncSession
+    ) -> tuple[ValidatedDashboardPackage, UUID]:
+        """Resolve the admitted registry release and verify its installed row.
+
+        The row must already exist in the migration-owned projection with the
+        same key and complete digest; no write happens before this check.
+        """
+        try:
+            release = load_package_release(package_key)
+        except ValueError as exc:
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR, detail=str(exc)
+            ) from exc
+        release_id = validated_release_identifier(release)
+        installed = await self.release_repo.get(release_id, db)
+        if (
+            installed is None
+            or installed.package_key != release.key
+            or installed.release_digest != release.digest
+        ):
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR,
+                detail="Dashboard package release is not installed",
+                details={"package_key": package_key},
+            )
+        return release, release_id
 
     async def _target(
         self,
@@ -433,6 +470,7 @@ class DashboardPackageService(IDashboardPackageService):
     ) -> DashboardPackagePreview:
         """Preview is read-only, including target authorization and runtime validation."""
         definition = self._load_definition(package_key)
+        await self._resolve_installed_release(package_key, db)
         dashboard = await self._target(package_key, request.dashboard_id, db)
         preview, _ = await self._preview(
             definition, dashboard, request.dashboard_id or uuid4(), db
@@ -513,13 +551,19 @@ class DashboardPackageService(IDashboardPackageService):
                         "ceiling": ceiling,
                     },
                 )
+        _release, release_id = await self._resolve_installed_release(package_key, db)
         old = package_binding(dashboard.config) if dashboard else None
         state = (
             package_data_state(dashboard.config)
             if dashboard
             else DashboardPackageDataState()
         )
-        if old and not preview.changes:
+        if (
+            old
+            and not preview.changes
+            and dashboard is not None
+            and dashboard.template_release_id == release_id
+        ):
             return DashboardPackageApplyResult(
                 dashboard_id=dashboard_id,
                 changed=False,
@@ -534,28 +578,6 @@ class DashboardPackageService(IDashboardPackageService):
                     "status": PackageDataStatus.REUPLOAD_REQUIRED,
                 }
             )
-        if dashboard is None:
-            created = await self.dashboard_repo.create(
-                db,
-                id=dashboard_id,
-                name=request.name or definition.manifest.title,
-                description=request.description,
-                config={"graph_types": [GraphType.BAR]},
-                created_by=self.guard.actor_user_id,
-            )
-            if created is None:
-                raise AppException(
-                    code=ErrorCode.INTERNAL_ERROR, detail="Dashboard creation failed"
-                )
-            dashboard = created
-            # _target already ran authorize(), which refuses a missing actor with
-            # PERMISSION_DENIED, so the owner identity is present here.
-            actor_user_id = self.guard.actor_user_id
-            assert actor_user_id is not None
-            await self.access_repo.grant_access(
-                db, actor_user_id, dashboard_id, DashboardPermission.ADMIN
-            )
-        await self._reconcile(definition, dashboard_id, ids, preview.changes, db)
         binding = DashboardPackageBinding(
             package_key=package_key,
             schema_version=definition.manifest.schema_version,
@@ -579,12 +601,46 @@ class DashboardPackageService(IDashboardPackageService):
             filters=[],
             title=definition.manifest.title,
         )
-        await self.dashboard_repo.update(
-            dashboard_id,
-            db,
-            config=config.model_dump(mode="json"),
-            layout_id=ids.layouts["layout"],
-        )
+        if dashboard is None:
+            created = await self.dashboard_repo.create(
+                db,
+                id=dashboard_id,
+                template_release_id=release_id,
+                name=request.name or definition.manifest.title,
+                description=request.description,
+                config=config.model_dump(mode="json"),
+                created_by=self.guard.actor_user_id,
+            )
+            if created is None:
+                raise AppException(
+                    code=ErrorCode.INTERNAL_ERROR, detail="Dashboard creation failed"
+                )
+            dashboard = created
+            # _target already ran authorize(), which refuses a missing actor with
+            # PERMISSION_DENIED, so the owner identity is present here.
+            actor_user_id = self.guard.actor_user_id
+            assert actor_user_id is not None
+            await self.access_repo.grant_access(
+                db, actor_user_id, dashboard_id, DashboardPermission.ADMIN
+            )
+            await self._reconcile(definition, dashboard_id, ids, preview.changes, db)
+            await self.dashboard_repo.update(
+                dashboard_id,
+                db,
+                layout_id=ids.layouts["layout"],
+            )
+        else:
+            await self._reconcile(definition, dashboard_id, ids, preview.changes, db)
+            await self.dashboard_repo.update(
+                dashboard_id,
+                db,
+                config=config.model_dump(mode="json"),
+                layout_id=ids.layouts["layout"],
+            )
+            if dashboard.template_release_id != release_id:
+                await self.dashboard_repo.update_template_release(
+                    dashboard_id, release_id, db
+                )
         return DashboardPackageApplyResult(
             dashboard_id=dashboard_id,
             changed=True,

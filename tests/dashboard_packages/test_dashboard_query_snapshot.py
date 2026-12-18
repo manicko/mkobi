@@ -38,6 +38,7 @@ from mkobi.services.dashboard_query_service import DashboardQueryService
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import AppException
 from tests.dashboard_packages import query_fixtures as fx
+from tests.template_release_support import THEISS_RELEASE_ID
 
 pytestmark = pytest.mark.usefixtures("setup_test_database")
 
@@ -412,7 +413,13 @@ async def test_unmanaged_dashboard_is_refused(snapshot_env):
     """A dashboard with no activated package cannot use the managed route."""
     maker, actor, _ = snapshot_env
     async with maker() as db:
-        plain = Dashboard(id=uuid4(), name="Unmanaged", created_by=actor, config={})
+        plain = Dashboard(
+            id=uuid4(),
+            name="Unmanaged",
+            created_by=actor,
+            config={},
+            template_release_id=THEISS_RELEASE_ID,
+        )
         db.add(plain)
         await db.commit()
     try:
@@ -580,7 +587,10 @@ async def test_all_mapped_graphs_are_verified_in_snapshot(
             foreign_dashboard_id = uuid4()
             writer.add(
                 Dashboard(
-                    id=foreign_dashboard_id, name="Foreign graph owner", config={}
+                    id=foreign_dashboard_id,
+                    name="Foreign graph owner",
+                    config={},
+                    template_release_id=THEISS_RELEASE_ID,
                 )
             )
             await writer.flush()

@@ -15,6 +15,7 @@ from mkobi.core.permissions import (
 )
 from mkobi.db.session import get_db
 from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
+from tests.template_release_support import THEISS_RELEASE_ID
 
 
 class TestResolveEffectivePermission:
@@ -110,6 +111,7 @@ class TestRoleBoundaryNormalisation:
         dashboard = await DashboardRepository().create(
             db=async_db_session,
             name=f"case-varied-role-{uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
         service = DashboardService(DashboardRepository(), AccessRepository())
@@ -133,6 +135,7 @@ class TestRoleBoundaryNormalisation:
         dashboard = await DashboardRepository().create(
             db=async_db_session,
             name=f"unknown-role-{uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.flush()
         service = DashboardService(DashboardRepository(), AccessRepository())
@@ -203,6 +206,7 @@ class TestCheckDashboardAccess:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name="Admin Bypass Test Dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 
@@ -238,6 +242,7 @@ class TestCheckDashboardAccess:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name="Viewer Access Test Dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 
@@ -282,6 +287,7 @@ class TestCheckDashboardAccess:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name=f"No Access Test Dashboard {uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 
@@ -317,6 +323,7 @@ class TestCheckDashboardAccess:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name="Editor Edit Test Dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 
@@ -362,6 +369,7 @@ class TestCheckDashboardAccess:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name="Viewer Cannot Edit Test Dashboard",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 
@@ -442,6 +450,7 @@ class TestCheckDashboardAccessPermissionVocabulary:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name=f"Member Perm Dashboard {uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 
@@ -483,6 +492,7 @@ class TestCheckDashboardAccessPermissionVocabulary:
         dashboard = await dashboard_repo.create(
             db=async_db_session,
             name=f"Ladder Perm Dashboard {uuid4().hex[:8]}",
+            template_release_id=THEISS_RELEASE_ID,
         )
         await async_db_session.commit()
 

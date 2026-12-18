@@ -290,6 +290,45 @@ async def inspect_batch_delivery(
         ) from exc
 
 
+def batch_delivery_status_sync(
+    batch_id: UUID, generation: int, job_id: str
+) -> LegacyDeliveryProgress:
+    """Synchronous classification for migration-time queue fences.
+
+    Reuses the sealed managed-batch observation without blocking the event
+    loop. Every unverifiable outcome -- identity mismatch, unreadable state or
+    an unreachable broker -- is ``unavailable``, never absence.
+    """
+    if job_id != batch_job_id(batch_id, generation):
+        return "unavailable"
+    try:
+        observation = _inspect_batch_delivery(batch_id, generation, job_id)
+    except AppException:
+        logger.warning(
+            "Managed batch delivery identity mismatch: batch_id=%s job_id=%s",
+            batch_id,
+            job_id,
+        )
+        return "unavailable"
+    except Exception:
+        logger.warning(
+            "Managed batch delivery inspection failed: batch_id=%s job_id=%s",
+            batch_id,
+            job_id,
+            exc_info=True,
+        )
+        return "unavailable"
+    if observation.status == IngestionDeliveryStatus.MISSING:
+        return "absent"
+    if observation.status == IngestionDeliveryStatus.PENDING:
+        return "pending"
+    if observation.status == IngestionDeliveryStatus.RUNNING:
+        return "running"
+    if observation.status == IngestionDeliveryStatus.TERMINAL:
+        return "terminal"
+    return "unavailable"
+
+
 async def ensure_batch_delivery(
     batch_id: UUID, generation: int, job_id: str, timeout_seconds: int
 ) -> DeliveryObservation:
@@ -724,6 +763,20 @@ def _legacy_delivery_status(
     except AppException:
         logger.warning("Legacy delivery identity mismatch: job_id=%s", job_id)
         return "unavailable"
+
+
+def legacy_delivery_status_sync(
+    job_id: str,
+    *,
+    task_id: str,
+    dashboard_id: str,
+) -> LegacyDeliveryProgress:
+    """Synchronous legacy-delivery classification for migration-time fences.
+
+    Delegates to the same sealed classifier as :func:`legacy_delivery_status`,
+    folding an identity mismatch into ``unavailable`` exactly like the sweep.
+    """
+    return _legacy_delivery_status(job_id, task_id, dashboard_id)
 
 
 async def inspect_legacy_delivery(
