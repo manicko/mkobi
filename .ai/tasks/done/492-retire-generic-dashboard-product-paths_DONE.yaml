@@ -1,0 +1,167 @@
+id: '492'
+title: "Require a template in Admin and retire Generic dashboard paths"
+type: implementation
+status: done
+priority: high
+risk: high
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: DeepSeek
+batch_parent: '486'
+depends_on:
+  - "487"
+  - "491"
+source_reference: .ai/plans/109-managed-dashboard-template-cutover.md
+source_section: "Delivery order and split rationale"
+source_findings:
+  - "TRR-R10"
+  - "TRR-R14"
+description: "Expose package selection as the only creation path and retire the Generic dashboard product routes, fallback view and mutations. Keep universal access, navigation, graph primitives and tooling used by Managed templates. Implement the necessary route and contract synchronization with the existing generation/check mechanism."
+files:
+  - path: src/mkobi/api/routes/dashboards_crud.py
+    targets:
+      - type: contract
+        name: "blank-create and generic mutation paths"
+  - path: src/mkobi/api/routes/dashboard_package_catalog.py
+    targets:
+      - type: contract
+        name: "eligible template choices"
+  - path: src/mkobi/api/routes/dashboard_packages.py
+    targets:
+      - type: contract
+        name: "authorized package apply"
+  - path: frontend/src/features/admin/model/dashboardCreation.ts
+    targets:
+      - type: contract
+        name: "template-only submission model"
+  - path: frontend/src/features/admin/ui/CreateDashboardDialog.tsx
+    targets:
+      - type: contract
+        name: "required template picker"
+  - path: frontend/src/features/dashboards
+    targets:
+      - type: contract
+        name: "Managed rendering entry and legacy fallback references"
+acceptance_criteria:
+  - "Admin displays a required trusted template selection, including unavailable/empty choices, error/retry and successful navigation. Missing, unknown, retired and unauthorized template create requests refuse without mutation."
+  - "Remove Generic-only routes, edit forms, fallback rendering and writable clients. Preserve shared access, list/delete and editable metadata where applicable. OpenAPI, generated client, API route inventory and read-only callers match the effective routes and failure contracts."
+  - "Prove no route or callable creates an unbound dashboard and obsolete entry points cannot edit its template structure. Managed view, query, filters and chart PNG/PDF reach the shared entry points."
+acceptance_evidence:
+  - "Focused Admin tests, API refusal matrix, generated contract drift check and managed rendering smoke."
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_package_provisioning_api.py"
+  - ".\\Makefile.ps1 fe-test"
+  - ".\\Makefile.ps1 check"
+documentation_impact:
+  affected:
+    - path: docs/11-guides/create-dashboard.md
+      action: "Replace blank-create and generic editing instructions with the required template flow."
+    - path: docs/90-adr/adr-009-dashboard-template-package.md
+      action: "Align the API and frontend enforcement table with the delivered routes."
+amendments:
+  - actor: tech-lead
+    date: 2026-12-18
+    field: acceptance_criteria
+    rationale: >-
+      487 go-with-changes (report .ai/research/487-template-cutover-preflight.md sections 2 and 5
+      F487-GENERIC-SURFACE): preflight verified the Generic surface wider than the recorded file
+      list. The original three criteria remain intact; this clarifies that retirement includes the
+      dashboards_graphs, dashboards_filters, layouts, graphs, processing_configs, processing_logs,
+      upload and data route surfaces plus Admin blank mode, UnmanagedDashboardView fallback and
+      writable legacy clients, while shared access, list, delete, metadata, managed view, query,
+      filter and chart PNG/PDF paths and package catalog/apply stay. Generated contracts must be
+      regenerated and verified only through the documented generation and drift lanes, never
+      hand-edited.
+  - actor: tech-lead
+    date: 2026-12-18
+    field: files
+    rationale: >-
+      487 preflight inventory; add the verified Generic route, frontend and contract files to the
+      reviewable scope: src/mkobi/api/routes/dashboards_graphs.py, dashboards_filters.py,
+      dashboards.py, layouts.py, graphs.py, processing_configs.py, processing_logs.py, upload.py,
+      data.py, frontend/src/features/admin/api/adminApi.ts,
+      frontend/src/features/admin/api/dashboardPackageApi.ts, .ai/context/openapi.json,
+      .ai/context/api-inventory.json, frontend/src/shared/api/generated/api.ts and
+      frontend/src/shared/api/generated/constraints.ts. Existing targets stay intact.
+  - actor: tech-lead
+    date: 2026-12-18
+    field: tests_to_run
+    rationale: >-
+      487 preflight found the contract drift lanes absent from the recorded commands while the
+      acceptance evidence demands drift-free results; add ".\\Makefile.ps1 config-check --contracts"
+      and ".\\Makefile.ps1 api-inventory -Check" alongside the existing provisioning API, frontend
+      test and aggregate check commands.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-18
+  revision: 0b286592e96978897e94da977089df5d5c7568be
+  evidence:
+    - >-
+      Implementation commit 0b286592e96978897e94da977089df5d5c7568be retires the
+      Generic dashboard product paths and requires a trusted template in Admin. It removes
+      POST /dashboards/, removes the dashboards_graphs, dashboards_filters, filter_values,
+      graphs, layouts, processing_configs, processing_logs, upload and data route modules and
+      mounts, removes DashboardService.create_dashboard, DashboardCreate, DashboardWriteConfig
+      and route-only DI providers, and narrows PUT /dashboards/{id} to metadata-only
+      name/description via DashboardUpdate extra=forbid and a guard lock/authorize update that
+      preserves package binding, config, layout and template_release_id. Shared list, detail,
+      metadata, delete, access, package catalog/preview/apply, package-query and ingestion-batch
+      routes remain; kept shared services are route-less guarded internals.
+    - >-
+      API refusal and zero-mutation proof (tests/dashboard_packages/test_package_provisioning_api.py
+      36 passed): removed paths answer 404 and POST /dashboards/ answers 405 with no Dashboard,
+      Layout, Graph, Filter, DashboardAccess or ProcessingConfig change; metadata PUT accepts
+      name/description on package-bound rows preserving binding/config/layout/release and refuses
+      config/layout_id/template_release_id with 422; missing, unknown, retired, out-of-scope and
+      unauthorized template creates refuse typed with no mutation; successful preview/apply and
+      shared operations remain callable. Direct service allowlist and repository/release
+      invariants are covered by test_package_managed_guards, test_package_data_boundaries and
+      related focused tests.
+    - >-
+      Frontend proof: Admin creation is template-only with required picker states
+      (loading/empty/unavailable+retry/selection), one apply POST, bounded VALIDATION_ERROR
+      detail, no resend of an uncertain attempt, stale-session suppression, success navigation
+      and list invalidation; DashboardView is Managed-only and fails closed with
+      DASHBOARD_UNBOUND_MESSAGE for a binding-less row. Legacy UnmanagedDashboardView,
+      DashboardFilters, filterStaging, ChartRenderer/LineChart/TableChart/chartConversion/
+      chartStates/SkeletonChart, UploadModal/uploadApi/error map and Admin LogViewer were removed;
+      managed view/query/filter/layout/chart PNG/PDF and access/delete/metadata paths remain.
+      .\Makefile.ps1 fe-test: 100 test files, 2251 tests passed; coverage 91.62% statements /
+      94.3% lines; .\Makefile.ps1 check passed lint, typecheck, fe-lint, fe-test, fe-build and
+      migration-check.
+    - >-
+      Contract regeneration and drift proof: source allow-lists in .ai/tools/config_check.py and
+      frontend/scripts/generate-api-types.mjs were narrowed to DashboardUpdate; OpenAPI was
+      exported in the pinned test-app container, .ai/context/api-inventory.json regenerated via
+      Makefile api-inventory, and frontend TypeScript regenerated via npm --prefix frontend run
+      generate (no hand-edited generated artifacts). Result: openapi paths 41, API inventory 47
+      operations with no POST /dashboards/, append_policy published; api-inventory -Check,
+      config-check --contracts, config-check --offline and npm --prefix frontend run check all
+      exit 0; .\Makefile.ps1 test-select tests/dashboard_packages/test_package_provisioning_api.py
+      (36 passed) and .\Makefile.ps1 fe-test exit 0.
+    - >-
+      Documentation: docs/11-guides/create-dashboard.md rewritten to the template-first workflow
+      with picker states, managed upload/query/filter interaction, processing-settings reference
+      and kept routes; docs/90-adr/adr-009-dashboard-template-package.md records delivered 492
+      routes, metadata update, removals and 493 CI boundary; docs/99-reference/
+      api-capability-inventory.md and 33 active contract/guide/reference docs updated for
+      coherence; deleted historical test links were replaced in decision-register and ADR-007.
+      roadmap.py check reports 0 fail; documentation planning checks pass.
+    - >-
+      Advisory full test-all run before final fixes: 5461 passed, 211 skipped, 1 deselected,
+      coverage 88.76% (>=65%), with 8 failures. All were resolved: template processing examples
+      and compatibility reference restored in create-dashboard/processing-api; identity migration
+      tests at revision 000000000008 now assert pre-revision-14 dashboards via SQL (or advance the
+      disposable DB to head) instead of ORM entities that include the later template_release_id
+      column; planning graph test derivation now includes cancelled/superseded prerequisite
+      findings; docs-link dead links repaired. Focused reruns passed:
+      test_identity_migration.py 13 passed; test_documented_processing_examples.py +
+      test_planning_graph.py 73 passed; test_live_joint_upload_acceptance.py and
+      test_constrained_volume_acceptance.py collect and drop the retired upload/data/graph calls.
+    - >-
+      Residuals: task 493 owns the mandatory Template Compliance CI entry point and CI wiring;
+      task 492 did not edit .github/workflows/ci.yml. The B2 isolated-wheel acceptance remains an
+      operator-input blocker recorded under task 491 and is not claimed here. Live production
+      acceptance scenarios were updated to managed-only calls but were not run in the ordinary
+      test lane; the full suite skips them by its existing acceptance-lane marker.
