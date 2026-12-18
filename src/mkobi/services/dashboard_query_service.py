@@ -26,6 +26,7 @@ from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -2138,7 +2139,10 @@ class DashboardQueryService:
         rows = self._sort_profile_rows(rows, chart.segment_field)
         annotations: list[ChartAnnotation] = []
         if chart.show_duration_average and segments:
-            scale = definition.metrics.duration_scale_seconds
+            # Duration-average annotations require a declared scale; the
+            # reviewed package contract enforces it (an absent scale already
+            # fails at the average calculation, never silently as a value).
+            scale = cast(float, definition.metrics.duration_scale_seconds)
             for index, ((kind, value), ratio) in enumerate(
                 sorted(
                     families.items(),

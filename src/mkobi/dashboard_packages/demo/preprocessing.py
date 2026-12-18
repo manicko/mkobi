@@ -11,9 +11,12 @@ from mkobi.dashboard_packages.models import PackageProcessingDefinition
 def processing_definition() -> PackageProcessingDefinition:
     """Load this package's declared processing contract."""
     document = files("mkobi.dashboard_packages.demo").joinpath("processing.json")
-    return PackageProcessingDefinition.model_validate_json(
-        document.read_text(encoding="utf-8")
+    definition: PackageProcessingDefinition = (
+        PackageProcessingDefinition.model_validate_json(
+            document.read_text(encoding="utf-8")
+        )
     )
+    return definition
 
 
 def prepare_source(source: pl.LazyFrame) -> pl.LazyFrame:
