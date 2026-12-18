@@ -1,7 +1,7 @@
 id: '488'
 title: "Admit typed template packages through the trusted registry"
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: MD-01
@@ -93,3 +93,27 @@ amendments:
       stays conditional on operator inputs MKOBI_RELEASE_WHEELHOUSE and
       MKOBI_RELEASE_ARTIFACT_ID (plan 110 B2), reported blocked when unset and never passed. The
       original two commands remain.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-18
+  revision: 692f49b65d291ae0331fe23dec4ad11ab3533c42
+  evidence:
+    - >-
+      Implementation commit 692f49b65d291ae0331fe23dec4ad11ab3533c42 delivers the shared admission gate, typed capabilities, reviewed Theiss validation hook, immutable release digest, validated-release catalog and shared wildcard package-data rule.
+    - >-
+      Changed behavior and files: TrustedPackageAnchor carries reviewed processor ownership and an optional validation hook; load_package_release admits complete resources and returns a frozen ValidatedDashboardPackage with digest; load_dashboard_package returns the admitted definition; Theiss-only processing keys, duration scale/families and eligibility are optional shared fields while theiss.validation.validate_definition enforces Theiss semantics; pure helpers live in dashboard_packages.declarations (Theiss numeric_input re-exports them); package_batch derives measure_pairs from the frozen definition via PreparedGraph.measure_pairs and imports no template package; catalog builds from validated releases with a registration-snapshot cache; models.dashboard_package re-exports release_digest while definition_fingerprints and reset fences stay unchanged.
+    - >-
+      Failing-before evidence .ai/tmp/488/failing-before.txt records 21 decisive failures against HEAD 70b50a9ed0af3707b4fbdf8ff46cfb0f224cf219 before implementation: minimal Demo-like admission, unknown capability refusal, catalog invalid-release refusal, dependency direction, release-digest/stored_graph distinction, Theiss hook enforcement and the wildcard package-data rule.
+    - >-
+      Task commands at the implementation revision: .\Makefile.ps1 test-select tests/dashboard_packages/test_resource_contracts.py -> 54 passed; .\Makefile.ps1 lint -> All checks passed! and 412 files already formatted; .\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_installed_release_check.py -> 280 passed, 1 deselected (release marker).
+    - >-
+      Dependency-direction and resource-rule proof: test_package_modules_never_import_application_layers and test_shared_preparation_does_not_import_a_template_package pass (no package module imports mkobi.api, mkobi.db, mkobi.workers, mkobi.core.task_queue, mkobi.services, mkobi.main or mkobi.app; package_batch imports only dashboard_packages.declarations, models and registry). test_pyproject_resource_inclusion_rule_covers_every_registered_manifest, test_every_registered_package_reads_every_manifest_declared_resource, test_synthetic_wheel_resource_directory_names_every_missing_file and the Theiss hook negative cases pass; Theiss resource bytes and pinned V1/V2 fingerprints remain unchanged.
+    - >-
+      Impacted verification: container test-select over package catalog/catalog-api/provisioning/lifecycle/v2-resource, query structure/entity-scope, batch preparation/null-aggregates/blank-diagnostics, Theiss numeric-input/preprocessing/grain-parity and the additional comparable-YTD, batch-runtime, Theiss rollback/live-fixture/measure-sources/browser-targets and filter-values-consistency suites -> 395 passed and 230 passed, 1 skipped.
+    - >-
+      Documentation: docs/90-adr/adr-009-dashboard-template-package.md documents the typed manifest/capabilities, approved Theiss validation hook and shared hook boundary, compatibility fingerprints and immutable release identity; the admitted Theiss 2.0.0 release digest is ba16932c060c5456a9150367293143de7aa08c1aa41642a37165c3b53734b673.
+    - >-
+      BLOCKED (B2), never claimed passed: real isolated-wheel build/install evidence with full release digest. Owner: operator/repository maintainer; missing inputs: MKOBI_RELEASE_WHEELHOUSE and MKOBI_RELEASE_ARTIFACT_ID (both unset and default pytest deselects the release marker). Deterministic source, admission, digest and synthetic installed-directory evidence is delivered in test_resource_contracts.py and test_theiss_installed_release_check.py.
+    - >-
+      Residual owned by 492: the optional shared resource fields change the generated OpenAPI schema; .ai/context/openapi.json, .ai/context/api-inventory.json and generated frontend TypeScript were not edited by 488 and require regeneration and verification in 492 through the documented lanes. config-check --contracts was not run as a 488 gate.
