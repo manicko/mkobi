@@ -1,7 +1,136 @@
 id: '498'
 title: "Cut over the frontend development server to Docker Compose Watch and remove the Vite polling path"
 type: implementation
-status: in-progress
+status: done
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-18
+  revision: 253554e477ce74acc1da80abba0bbc9641e12f92
+  evidence:
+    - >-
+      C1: Cutover idle CPU measured at delivery revision 253554e477ce74acc1da80abba0bbc9641e12f92 on
+      the running frontend container mkobi-frontend-1 with the task 495 method: a single docker exec
+      shell loop reads cgroup v2 /sys/fs/cgroup/cpu.stat usage_usec and /proc/uptime every ~2 s; CPU%
+      = delta usage_usec / (delta uptime seconds * 1e6) * 100; 61 samples give 60 consecutive
+      intervals over 120.24 s; P95 is nearest-rank as in task 495. Cutover mean 0.71 %, P95 2.85 %,
+      min 0.16 %, max 3.37 % (raw .ai/tmp/498/cgroup-cutover.txt, cgroup_stats.py,
+      cgroup-summary.json). The unchanged target mean < 5 % and P95 < 10 % is met; against the
+      recorded eded8685 polling baseline under the same method (mean 8.63 %, P95 11.59 %, min 7.07 %,
+      max 13.35 %, .ai/tmp/495/cgroup-after.txt) the mean improved 12.2x and P95 improved from 11.59 %
+      to 2.85 % (the original 100 ms baseline was mean 62.23 % / P95 65.7 %,
+      .ai/tmp/495/cgroup-before.txt), matching the 497 candidate (mean 0.74 %, P95 3.17 %). The
+      recreated container's /proc/1/environ has no CHOKIDAR_USEPOLLING or WATCHPACK_POLLING, and
+      /app/vite.config.ts matches the host file with no polling timers.
+    - >-
+      C2: HMR with the polling path removed was verified through a Node vite-hmr WebSocket client on
+      ws://127.0.0.1:5173 editing frontend/src/test/setup.ts 20 times (unique comment, restored
+      byte-identical): 20/20 (100 %) delivered a client full-reload at <= 1.5 s, min 518.8 ms, max
+      526.3 ms, mean 521.1 ms, P95 525.1 ms (.ai/tmp/498/hmr-results.json, hmr-probe2.mjs; elapsed is
+      measured from the successful host write, after Node retried pre-edit UNKNOWN write contention;
+      the raw first run is retained as .ai/tmp/498/hmr-results-run1-write-contention.json). Creation,
+      deletion and rename of __hmr_probe__.ts were verified over HTTP: SPA fallback before create,
+      text/javascript with hmrProbe after create, old path fallback after rename, renamed path
+      text/javascript, fallback after delete (.ai/tmp/498/hmr-results.json events); git status for
+      frontend/src stayed clean. Compose sync freshness and inotify with polling removed
+      (.ai/tmp/498/freshness-probe.json): host edit 596.5 ms, create 599.3 ms, rename 747.5 ms, delete
+      595.5 ms, restore 592.1 ms all matched in container /app/src, and in-container Node fs.watch
+      observed change test/setup.ts and rename/change events for the probe files. Parallel isolated
+      worktrees: a temporary detached worktree at C:\Users\Om\AppData\Local\Temp\opencode\mkobi-wt498
+      at 253554e4 derived project mkobi-mkobi-wt498-d411cb1b (ports app 24224, db 24225, frontend
+      24226, test-db 24227, test-redis 24228, test-app 24229); init --env-only, build and up exited 0,
+      both frontends returned HTTP 200; concurrent 120 s cgroup sampling gave primary mean 0.64 % /
+      P95 2.51 % and worktree mean 0.70 % / P95 2.56 %, aligned per-interval summed load over 60
+      shared intervals mean 1.34 %, P95 5.07 %, min 0.26 %, max 7.43 %
+      (.ai/tmp/498/cgroup-parallel-primary.txt, cgroup-parallel-worktree.txt,
+      parallel-sum-intervals.txt, parallel-cpu-summary.json). Editing the worktree setup.ts produced a
+      worktree client full-reload with triggeredBy /app/src/test/setup.ts in about 727 ms and zero new
+      messages on the primary client (.ai/tmp/498/parallel-hmr-results.json). Operability:
+      .\Makefile.ps1 up exit 0 recreated the frontend with no polling environment, synced the host
+      vite.config.ts byte-identically and started wrapper docker.exe and child docker-compose.exe
+      watch --no-up frontend (up.log); restart exit 0 kept the frontend container ID
+      3f7b270dcf45c7872293fdee4d7b60bfde9e1fe3d37aa225d939fb1038e8f320 and replaced both watch PIDs
+      30816/14496 -> 31884/16236 with fresh edit/create/rename/delete still matched
+      (restart-operability.json, freshness-probe-after-restart.json); dev-watch stopped the detached
+      client and ran attached up --remove-orphans --watch logging 'Watch enabled' with logs streaming
+      (devwatch-probe.json, devwatch.log); down exit 0 removed the containers/network, kept the four
+      volumes and left no matching watch process (down-operability.json). Abandoned watch cleanup on
+      the isolated worktree: a direct docker compose down --remove-orphans left both project watch
+      processes (34552/16032) alive with no container or network (abandoned-before-cleanup.json);
+      fullclean --yes --worktree-only --allow-unmerged exited 0 reporting dev: removed, stopped both
+      watch processes and removed the four project containers, network, four project-owned volumes and
+      four project images (abandoned-after-cleanup.json, worktree-fullclean.log). The probe worktree
+      was removed, no branch or integration ref was created, and the old superseded frontend image
+      3530c74a7627 was removed. Inventory before/after (.ai/tmp/498/inventory-before.txt,
+      inventory-after.txt) shows the same 6 containers, 4 volumes, 1 network, one tagged frontend
+      image (new mkobi-frontend:latest 1193bd2595ba), the same 6 pre-existing dangling images, no
+      mkobi-mkobi-wt498-d411cb1b container, network, volume or image, no second development process
+      and no temporary-data accumulation beyond the protected .ai/tmp/498 evidence; other worktrees
+      were untouched.
+    - >-
+      C3: Cutover proof at delivery revision 253554e4: docker/docker-compose.override.yml
+      services.frontend has no environment block at all, so CHOKIDAR_USEPOLLING, WATCHPACK_POLLING and
+      MKOBI_FRONTEND_CHOKIDAR_USEPOLLING are absent from the dev Compose environment;
+      docker/Dockerfile.frontend.dev declares no polling ENV; frontend/vite.config.ts server.watch
+      declares no interval, binaryInterval or usePolling and keeps only ignored ['**/coverage/**',
+      '**/dist/**', '**/.ai/**'], while host, port, /api proxy, optimizeDeps, build and test remain
+      intact. The nine initial_sync develop.watch rules (sync for src, public, index.html,
+      tsconfig.app.json, tsconfig.json, tsconfig.node.json and eslint.config.js; sync+restart for
+      vite.config.ts) and two rebuild rules (package.json, package-lock.json) are the only
+      file-synchronisation source; only the frontend_vite_cache volume remains, with port binding,
+      logs and healthcheck unchanged. Makefile.ps1 is unchanged from the 497 cutover revision and
+      contains no bounded switch or alternative dev path: one stateless project-scoped Win32_Process
+      match for the docker.exe wrapper and docker-compose.exe child, one detached watch --no-up
+      frontend after up, stop/restart on up/down/restart/clean/fullclean/worktree-finish including
+      when no Docker resource remains, failed stop reported non-zero/recorded failure, and dev-watch
+      attached with up --remove-orphans --watch; no registry, lease, PID file or state store exists.
+      .config/wt.toml is unchanged and keeps only the pre-merge check hook. No third-party dependency,
+      custom sync mechanism or second development process was introduced (frontend/package.json
+      unchanged; the no-dependency/no-custom-sync/no-second-process test pins it on the host).
+      User-facing command names and semantics and the agreed responsibility zones of the tools are
+      unchanged.
+    - >-
+      C4: The narrow sync rules and server.watch exclusions keep coverage, dist and .ai out of the
+      synchronised and watched surface while configuration files and Vite inputs stay synchronised and
+      package manifests trigger rebuild (pinned by tests/test_config.py). .dockerignore is unchanged
+      and keeps frontend/coverage/, frontend/node_modules/, the required lockfile and compose
+      protections (TestDockerignoreContextHygiene passes). .ai/tools/generate_config_catalog.py
+      exclusion text removes CHOKIDAR_USEPOLLING, and the generated .ai/context/config-catalog.json
+      and docs/99-reference/configuration-reference.md block were regenerated through the generator,
+      never hand-edited; .\Makefile.ps1 config-check --offline reports offline.catalog pass and
+      verdict clean exit 0 at the delivery revision (.ai/tmp/498/gate-config-check.log). docs/SPEC.md
+      row 3.11 remains a date-stamped historical Version History row and was assessed and left
+      untouched.
+    - >-
+      C5: Tests updated at delivery revision 253554e4: tests/test_config.py
+      TestFrontendDevWatchAndPollingPolicy now pins the cutover contract (polling declarations absent
+      from override and dev image; exact develop.watch rules; only the vite cache volume with
+      port/healthcheck/logging; server.watch polling timers absent while ignored entries and
+      host/port/proxy/optimizeDeps/build/test stay intact; no dependency, custom sync script or second
+      dev process, and only the pre-merge Worktrunk hook); tests/test_docker_build_efficiency.py keeps
+      the dev image/.dockerignore contracts with no polling environment;
+      tests/test_makefile_dev_env_guard.py, the worktree isolation, provisioning, finish-gate and
+      cleanup-isolation modules and tests/test_docker_resource_lifecycle.py pass unchanged.
+      Documentation updated: docs/11-guides/docker.md Hot Reload frontend guidance, frontend dev image
+      description and SIGBUS troubleshooting state polling removed and Compose Watch as the single
+      lane; docs/11-guides/worktree-development.md already described the delivered Compose Watch
+      cleanup lane and needed no change. Gate transcripts and exit codes at the delivery revision:
+      test-select tests/test_docker_build_efficiency.py tests/test_config.py exit 0 (488 passed, 7
+      skipped, .ai/tmp/498/gate-test-select-1.log); test-select worktree
+      isolation/provisioning/finish_gate/cleanup_isolation exit 0 (78 skipped in the container because
+      the test-app image has no pwsh, gate-test-select-2.log); test-select
+      tests/test_docker_resource_lifecycle.py exit 0 (23 skipped, gate-test-select-3.log); host-native
+      six-module uv run --no-sync pytest run exit 0 (118 passed,
+      .ai/tmp/498/gate-host-six-module.log); host-native config/docker tests exit 0 (29 passed,
+      gate-host-config.log); config-check --offline exit 0 clean; aggregate .\Makefile.ps1 check exit
+      0 (lint, typecheck, fe-lint, fe-test, fe-build, migration-check, gate-check.log). Scope
+      statement: only docker/docker-compose.override.yml, frontend/vite.config.ts,
+      tests/test_config.py, tests/test_docker_build_efficiency.py, docs/11-guides/docker.md,
+      docs/99-reference/configuration-reference.md, .ai/context/config-catalog.json,
+      .ai/tools/generate_config_catalog.py and the task record changed; no change to Makefile.ps1,
+      .config/wt.toml, docker/resource-lifecycle.json, .ai/tools/docker_resource_lifecycle.ps1,
+      docker/Dockerfile.frontend.dev, .dockerignore, frontend/src, dependency manifests,
+      CORS/proxy/healthcheck behaviour, container CPU limits or host-side Vite.
 priority: high
 risk: high
 roadmap_milestone: MAINT-03
