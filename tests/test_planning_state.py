@@ -2550,14 +2550,16 @@ def test_live_task_365_keeps_its_two_objectives(
 def test_the_live_ledger_keeps_its_two_legacy_amendments(
     planning_state: types.ModuleType,
 ) -> None:
-    """The pre-schema amendments load unchanged: two entries, four fields each.
+    """The pre-schema amendments load unchanged with their four fields each.
 
     Deliberately growth-tolerant, like the ledger test above: an appended
     replacement is lawful, and so is a ``field: state`` reopen carrying
     ``prior_result`` - the retained outcome of an objective that returned to
-    ``active`` - so the count pinned here is the count of *pre-schema* entries,
-    which this schema must never gain, rewrite or reinterpret: non-replacement
-    entries that carry no retained result (``AM-1``).
+    ``active`` - and so is a later scope authorisation appended as a
+    non-replacement ``field`` entry. The two seeded pre-schema entries stay
+    present and every non-replacement entry that carries no retained result
+    keeps the legacy shape this schema must never reinterpret (``AM-1``): four
+    fields and no kind.
     """
     findings: list[Any] = []
     ledger = planning_state.load_objectives(_REPO_ROOT, findings)
@@ -2572,11 +2574,10 @@ def test_the_live_ledger_keeps_its_two_legacy_amendments(
         for amendment in amendments
         if not amendment.is_replacement and amendment.prior_result is None
     ]
-    assert len(pre_schema) == 2
-    assert {(item.actor, item.field) for item in pre_schema} == {
+    assert {
         ("product-owner", "accepts_when"),
         ("planner", "criteria"),
-    }
+    } <= {(item.actor, item.field) for item in pre_schema}
     for amendment in pre_schema:
         assert amendment.kind is None
         assert set(amendment.model_dump(exclude_none=True)) == {

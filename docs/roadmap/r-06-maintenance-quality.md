@@ -107,13 +107,14 @@ records the gate-completion carve-out, and both are linked rather than restated.
 
 ## MAINT-03
 
-`MAINT-03` is the frontend development container idle-CPU milestone on the `MAINT` track: the Vite polling watcher burns idle CPU through Docker Desktop's Windows FUSE mount, and the milestone bounds the watched surface, the poll interval and the measurement that proves the bound. This section is navigation only; milestone state, owner, review date, acceptance conditions, objective criteria and execution order are read at their sources:
+`MAINT-03` is the frontend development container idle-CPU milestone on the `MAINT` track: it replaces Vite file polling through Docker Desktop's Windows FUSE mount with native Docker Compose Watch for the frontend development server. This section is navigation only; milestone state, owner, review date, acceptance conditions, objective criteria and execution order are read at their sources:
 
 - [`.ai/roadmap.yaml`](../../.ai/roadmap.yaml) - the `MAINT-03` row: identity, state, owner, review date, plan and acceptance claims.
 - [`.ai/objectives.yaml`](../../.ai/objectives.yaml) - objective `OBJ-031`, its scope, criteria and maintenance justification.
-- [Plan 110 - Frontend development container idle CPU and Vite watch bounds](../../.ai/plans/110-frontend-dev-container-idle-cpu.md) - the approved requirement, evidence, constraints, measurement design and acceptance mapping.
 - [The generated roadmap](../ROADMAP.md) - the milestone hierarchy, open tasks and dependency graph.
 - [Docker guide](../11-guides/docker.md) - the hot-reload and dev-image operational guidance the work updates.
+
+`MAINT-03` is accepted: its plan, its done records (`495`, `496`, `497`, `498`) and its validation report are purged, and the archive row at `docs/roadmap/archive/2026.md` plus the dependency receipts keep every retired id and the pre-deletion revision `3d5f0c9a` resolvable. Its outcome is recorded once in `OBJ-031`, and the ruling it rests on is row `DEV-1` in the decision register.
 
 ## Navigation
 

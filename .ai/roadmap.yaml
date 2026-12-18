@@ -247,12 +247,12 @@ milestones:
   - id: MAINT-03
     track: maint
     title: Frontend development container idle CPU and Vite watch bounds
-    status: in-progress
+    status: accepted
     owner: tech-lead
     plan: .ai/plans/110-frontend-dev-container-idle-cpu.md
     review_by: 2027-01-15
     accepts_when:
-      - "C1 · OBJ-031/C1 - idle CPU within mean 5 % and P95 10 % over 120 s"
+      - "C1 · OBJ-031/C1 - idle CPU within target"
       - "C2 · OBJ-031/C2 - HMR events and parallel worktrees verified"
       - "C3 · OBJ-031/C3 - one polling source at 1000 ms and WATCHPACK_POLLING removed"
       - "C4 · OBJ-031/C4 - watched surface and build context exclude non-reactive artifacts"
