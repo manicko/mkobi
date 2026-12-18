@@ -3,7 +3,7 @@ title: Audit Managed read-path Single Pass behavior
 roadmap_milestone: TRR-02
 executor: DeepSeek
 type: audit
-status: pending
+status: done
 priority: high
 risk: low
 
@@ -532,3 +532,196 @@ amendments:
       traceability. 342/343 are historical inputs, and the live task IDs 374–376 resolve to
       different records. Read the integrated Single Pass code and PERF-01 milestone directly.
       362 retains the capacity verification gate. A structural proof alone never clears it.
+research_verdict: go
+residual_items:
+  - id: PERF-01
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Delivered PERF-01 architecture verified at f69a3946c069deb035d7f2baa3cd28fe4ef8993c
+      (source code-identical to c6e8a64b87b318da44f37f9047d150625e93123a): one windowed statement
+      per reduction (_count_and_fetch), bucket-derived census for G01/G02/G04, retained-null
+      segment-derived census and missing facts for G06-G10, options batching and the options-only
+      coverage guard. No production change is authorized by this read-only audit; separate
+      census/missing residuals are disposed below. Witnesses: STATEMENT_SHAPES_OK, SERVICE_FLOW_OK.
+  - id: OI-3
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Historical source finding: the capacity work had no task; plan 95 records that consequence
+      and this audit confirms the 10x/30 s programme remains unmet. Decision request: dispose of
+      OBJ-011 and whether to authorize a later change proposal or load campaign. What it unblocks:
+      a future change proposal and any decision on task 362, whose existing blocked criteria are
+      untouched. No task is authored and no implementation occurs here.
+  - id: F-11
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Historical source alias carried by the task record; no live server read-path defect
+      attributable to it exists at f69a3946 in the managed query code inspected. Client
+      figure/Plotly timing and instrumentation are outside this server read audit and were not
+      relied on. Dead server census helpers found here are separately disposed as
+      A-365-DEAD-HELPERS. No source change in this read-only audit; evidence report section 8.
+  - id: V-3
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Historical validation correction stands: the ~800k rows removed per chart attribution was
+      withdrawn and is not relied on. This audit re-derived the live statement and call map from
+      code and witnesses at f69a3946 rather than from the old report. No code change is authorized;
+      throughput remains unmeasured and separately disposed under A-365-10X-CAPACITY.
+  - id: V-4
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Historical census-arithmetic caution stands: the census family remains adverse in the
+      historical evidence and is not dismissed. Current code still has separate G03 census, G05
+      census plus missing-dimension and G11 census statements; their exactness/duplication
+      classification is recorded in A-365-G03-CENSUS, A-365-G05-CENSUS and A-365-G11-CENSUS. No
+      change is authorized in this read-only audit.
+  - id: V-9
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Constant-cardinality fixture limitation stands: it cannot evidence real cardinality growth
+      and a green result on it is not acceptable 10x evidence. No 10x or throughput claim is made
+      here; the capacity programme decision is A-365-10X-CAPACITY and task 362 remains blocked.
+      Evidence report sections 0, 6 and 8 at f69a3946.
+  - id: A-365-G03-CENSUS
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision request: whether to authorize a follow-up change proposal to fold
+      comparable_ytd_census into comparable_ytd_totals by projecting eligible/observed sums in the
+      reduction, and/or narrow comparable_ytd_bounds when the date interval is known. Evidence:
+      report sections 2 and 3.2, G03 witness calls bounds, totals and census on both complete and
+      refusal. What it unblocks: optional G03 scan reduction; no implementation is authorized in
+      this read-only audit.
+  - id: A-365-G05-CENSUS
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision request: whether to authorize a follow-up proposal deriving G05 census and missing
+      facts from segments[0].scope (already exact on rendered-segment results) and wiring a fused
+      fallback such as the unused scope_census_with_missing for empty scopes. Evidence: report
+      sections 2, 3.2 and 7; G05 witness calls profile_segments, duration_family_totals,
+      scope_census and group_missing_dimension_facts even when segments[0].scope returned facts=5
+      and missing=1. What it unblocks: optional G05 duplicate-scan removal; no implementation is
+      authorized here.
+  - id: A-365-DEAD-HELPERS
+    disposition: pending_decision
+    owner: Tech Lead
+    detail: >-
+      Decision request: remove or deliberately wire the dead _census_coverage
+      (dashboard_query_service.py:415) and scope_census_with_missing
+      (dashboard_query_repo.py:2077 and repository_interfaces.py:1105) helpers. Evidence: report
+      section 7; git grep finds only definitions/interface declaration and AST call-site scan
+      across src/mkobi and tests finds zero calls. What it unblocks: optional cleanup or fusion
+      change proposal; dead helpers are not a live safeguard and no code changed here.
+  - id: A-365-G11-CENSUS
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      G11 separate scope_census is an exactness need under the current statement shape: scatter
+      scoped_facts covers selected visible entities while census covers the complete base scope
+      (including unselected and unrated entities) and supplies store_covered; it also supplies
+      mandatory pre-count refusal coverage with measured_facts=0. Verified by code and G11
+      complete/refusal witness at f69a3946; not a duplicate result, retain as-is for this audit.
+      Evidence report sections 2, 3.2 and 8.
+  - id: A-365-G04-PRIOR
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      G04 weekly_prior is a distinct predicate/window over requested prior ISO year/week pairs that
+      does not inherit current date bounds or entity ids; it is an exactness need for the prior
+      comparison. Refusal skips it; witness complete calls weekly_current then weekly_prior and
+      refusal calls weekly_current only. Not a duplicate; retain at f69a3946. Evidence report
+      sections 2, 3.2 and 8.
+  - id: A-365-SHARED-GRAPH
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      G01-G04 share one stored graph row set in Theiss 2.0 yet each chart executes its own
+      reduction with a distinct period, grouping and predicate (annual totals, annual shares,
+      comparable YTD, weekly); four scans are recorded as a capacity residual for the 10x
+      discussion, not a duplicate identical query and not changed here. Verified in code and
+      witness at f69a3946. Evidence report sections 2, 5.2 and 8.
+  - id: A-365-REFUSAL-COVERAGE
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Verified refusal contract at f69a3946: G01/G02/G04/G05/G06-G10 omit metric_coverage;
+      G03/G11 attach pre-count census coverage; _finalize sets output_limit=min(max_rows_per_graph,
+      remaining_budget), returned_row_count=0 and OUTPUT_LIMIT with no payload rows. Matches
+      tests/dashboard_packages/test_dashboard_query_coverage.py:1335-1417 and the witnesses; the
+      historical report section 6.3 claim is refuted. Retain contract unchanged.
+  - id: A-365-OPTIONS-GUARD
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Options batching (option_vocabularies one statement per shared predicate context) and the
+      options-only no-coverage guard (chart_ids=[] returns UNCOMPUTED with no observed_range) are
+      live at dashboard_query_service.py:936-945 and verified by statement witness and code.
+      The task-372 guard must be preserved; no change needed.
+  - id: A-365-STRUCTURAL-GUARD
+    disposition: pending_decision
+    owner: Tech Lead
+    detail: >-
+      Decision request: whether to promote a compact host-only structural guard from the two
+      witness scripts into the routine test lane. Evidence: deterministic stub-only .venv runs
+      produced STATEMENT_SHAPES_OK and SERVICE_FLOW_OK without DB, Docker, app or network. What it
+      unblocks: optional architecture regression guard; it is sound on a shared host but is not
+      throughput evidence and never clears task 362. No test change is authored here.
+  - id: A-365-10X-CAPACITY
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision request: dispose of the still-unmet 10x/30 s capacity programme (OBJ-011) and
+      whether to commission a separately approved load campaign. Evidence: no load campaign ran in
+      this audit; historical 10x reported 70.36 s best / 90.76 s median with extended deadline and
+      503 in 3/3 runs under the 30 s ceiling; 10x remains unverified and the 30 s server ceiling
+      is not a benchmark target for this audit. What it unblocks: the capacity claim and task 362
+      decision only; structural proof does not clear 362.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-18
+  revision: f69a3946c069deb035d7f2baa3cd28fe4ef8993c
+  evidence:
+    - >-
+      Read-only audit report .ai/research/365-managed-read-architecture-audit.md created at
+      f69a3946c069deb035d7f2baa3cd28fe4ef8993c (source code-identical to audit baseline
+      c6e8a64b87b318da44f37f9047d150625e93123a), SHA-256
+      9009bbd32afc6541c5d39ee3bfe17273aba2210713ab091fcc880cc95d22c4b3, with trace, per-family
+      map, statement-shape and service-flow witnesses, separate verdicts and residual dispositions.
+    - >-
+      Statement-shape witness .ai/tmp/365/witness_statement_shapes.py (SHA-256
+      0c966a9738791e138e94eb5fafec6cff9c2d2fe71eecc0b4c806eeb6b7630680) executed with
+      .venv\Scripts\python.exe .ai\tmp\365\witness_statement_shapes.py: STATEMENT_SHAPES_OK, exit
+      0; 27 repository builders each compiled/executed one PostgreSQL statement against stub rows
+      (log SHA-256 4dc6fb2fea8f0e17af285cb9906f75d6547b4032a4656c9869c74ca1e8e75745).
+    - >-
+      Service-flow witness .ai/tmp/365/witness_service_flow.py (SHA-256
+      e900c928da619e48e910612a72f64b4b84cc0498bfb4a38e64e5fff40f970899) executed with
+      .venv\Scripts\python.exe .ai\tmp\365\witness_service_flow.py: SERVICE_FLOW_OK, exit 0;
+      G01/G02/G03/G04/G05/G06-G10/G11 complete and refusal call sequences and payloads, G03/G11
+      pre-count coverage, fixed 9-call all-profile-years statement count across 1 and 2 years,
+      coverage observed_range, null/zero/legacy helpers, 2000/20000/30s/3.0s defaults and SQLSTATE
+      57014 classification; log SHA-256
+      b2f7e4a5018184741382a8f68bb38c98971fbf98f353a81f93ceeb0d57765d36.
+    - >-
+      Dead-helper proof: git grep -n "_census_coverage\|scope_census_with_missing" -- src tests
+      finds only definitions at dashboard_query_service.py:415, dashboard_query_repo.py:2077 and
+      interface repository_interfaces.py:1105; AST call-site scan across src/mkobi and tests
+      finds 0 calls. Historical report sections 6.2 and 6.3 were checked and refuted for HEAD.
+    - >-
+      Separate verdicts recorded: architecture go with residual separate-census and dead-helper
+      findings (G03, G05, G11, G04 prior, shared graph, refusal coverage, options guard); throughput
+      unverified/not established with PO disposition requested for OBJ-011/362. Source findings
+      PERF-01, OI-3, F-11, V-3, V-4 and V-9 are each disposed in residual_items; no new task authored
+      and task 362 criteria unchanged.
+    - >-
+      Environment honesty: no Docker, PostgreSQL, Redis, application server, browser or load
+      campaign was started; tests_to_run remains empty; existing DB-backed tests were read only
+      for contract confirmation. Scratch scripts and logs remain under gitignored .ai/tmp/365 and
+      their full source/output is embedded in the report appendices.

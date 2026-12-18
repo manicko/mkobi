@@ -71,7 +71,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 7 delivered task(s) await acceptance |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 2 | 451 - Audit APPEND overlap stages and confirmation fences |
-| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 3 | 365 - Audit Managed read-path Single Pass behavior |
+| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 2 | 316 - Verify Theiss weekly label density and geometry |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
@@ -97,7 +97,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | active 1 | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 2 / 2 / 0 | 451 - Audit APPEND overlap stages and confirmation fences |
 | [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | active 1 | 8 / 0 / 0 | 486 in progress; next member 488 - Admit typed template packages through the trusted registry |
-| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 3 / 2 / 1 | 365 - Audit Managed read-path Single Pass behavior |
+| [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 2 / 1 / 1 | 316 - Verify Theiss weekly label density and geometry |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | active 2 | 0 / 0 / 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
@@ -379,7 +379,6 @@ flowchart TD
     o_OBJ_012["OBJ-012 · active"]
     t_316["316 · ready · verification"]
     t_362["362 · blocked · verification"]
-    t_365["365 · ready · audit"]
     d_OBJ_011 -.-> o_OBJ_011
     d_OBJ_012 -.-> o_OBJ_012
     g_external_362_0 -.-> t_362
@@ -388,8 +387,6 @@ flowchart TD
     m_TRR_02 --> o_OBJ_012
     o_OBJ_007 --> t_316
     o_OBJ_007 --> t_362
-    o_OBJ_007 --> t_365
-    o_OBJ_011 --> t_365
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef decision fill:#dcfce7,stroke:#16a34a,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
@@ -399,7 +396,7 @@ flowchart TD
     class d_OBJ_011,d_OBJ_012 decision
     class m_TRR_02 milestone
     class o_OBJ_007,o_OBJ_011,o_OBJ_012 objective
-    class t_316,t_362,t_365 task
+    class t_316,t_362 task
 ```
 
 ### DAI-01 · Dashboard interaction architecture and filter performance
@@ -614,7 +611,6 @@ flowchart LR
     t_210["210 · blocked · verification"]
     t_252["252 · blocked · implementation"]
     t_362["362 · blocked · verification"]
-    t_365["365 · ready · audit"]
     t_414["414 · blocked · verification"]
     t_435["435 · blocked · verification"]
     t_488["488 · pending · implementation"]
@@ -630,7 +626,6 @@ flowchart LR
     g_milestone_M03 -.-> t_252
     g_prerequisite_414_8 -.-> t_414
     t_210 --> t_252
-    t_365 --> t_362
     t_488 --> t_489
     t_488 --> t_490
     t_489 --> t_491
@@ -641,7 +636,7 @@ flowchart LR
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_362_0,g_external_435_0,g_milestone_M03,g_prerequisite_414_8 blocker
-    class t_210,t_252,t_362,t_365,t_414,t_435,t_488,t_489,t_490,t_491,t_492,t_493,t_494 task
+    class t_210,t_252,t_362,t_414,t_435,t_488,t_489,t_490,t_491,t_492,t_493,t_494 task
 ```
 
 ## Legend
