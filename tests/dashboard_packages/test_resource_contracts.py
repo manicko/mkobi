@@ -3,12 +3,16 @@
 import ast
 import fnmatch
 import hashlib
+import io
 import json
 import tomllib
 from collections.abc import Callable
+from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from typing import Any
 
+import polars as pl
 import pytest
 from pydantic import ValidationError
 
@@ -18,10 +22,12 @@ from mkobi.dashboard_packages.models import (
     DashboardPackageDefinition,
     DashboardPackageManifest,
     PackageLayoutSection,
+    PackageProcessingDefinition,
 )
 from mkobi.dashboard_packages.registry import get_preprocessor, load_dashboard_package
 from mkobi.models.dashboard_package import definition_fingerprints
 from mkobi.models.enums import (
+    EnvironmentEnum,
     PackageBindingKind,
     PackageChartKind,
     PackageDenominator,
@@ -1038,7 +1044,7 @@ def test_catalog_rejects_an_invalid_registered_release_visibly(monkeypatch) -> N
         _install_payloads(monkeypatch, payloads)
         monkeypatch.setattr(catalog, "_CACHE", None)
         with pytest.raises(error_type, match=match):
-            catalog.build_catalog()
+            catalog.build_catalog(EnvironmentEnum.TEST)
 
     documents = _demo_documents()
     payloads = _payloads_from_documents(documents)
@@ -1052,7 +1058,7 @@ def test_catalog_rejects_an_invalid_registered_release_visibly(monkeypatch) -> N
     _install_payloads(monkeypatch, payloads)
     monkeypatch.setattr(catalog, "_CACHE", None)
     with pytest.raises(ValueError, match="hook refused release"):
-        catalog.build_catalog()
+        catalog.build_catalog(EnvironmentEnum.TEST)
 
 
 def _imported_modules(path: Path) -> set[str]:
@@ -1096,3 +1102,617 @@ def test_shared_preparation_does_not_import_a_template_package() -> None:
         "mkobi.dashboard_packages.models",
         "mkobi.dashboard_packages.registry",
     }, package_imports
+
+
+# --- Task 489: deterministic scaffold, distinct Demo and environment scope ---
+
+SCAFFOLD_FILE_SET = {
+    "__init__.py",
+    "README.md",
+    "charts.json",
+    "filters.json",
+    "layout.json",
+    "manifest.json",
+    "metrics.json",
+    "preprocessing.py",
+    "processing.json",
+    "sample.csv",
+}
+
+DEMO_EXPECTED_ROWS = (
+    {
+        "Date": "2025-01-06",
+        "Audience": "Adults",
+        "Brand": "Alpha",
+        "Views": "59",
+        "Reactions": "1",
+    },
+    {
+        "Date": "2025-01-13",
+        "Audience": "Adults",
+        "Brand": "Beta",
+        "Views": "83",
+        "Reactions": "9",
+    },
+    {
+        "Date": "2025-01-20",
+        "Audience": "Adults",
+        "Brand": "Alpha",
+        "Views": "45",
+        "Reactions": "2",
+    },
+    {
+        "Date": "2025-02-03",
+        "Audience": "Kids",
+        "Brand": "Alpha",
+        "Views": "46",
+        "Reactions": "15",
+    },
+    {
+        "Date": "2024-12-09",
+        "Audience": "Adults",
+        "Brand": "Alpha",
+        "Views": "94",
+        "Reactions": "15",
+    },
+    {
+        "Date": "2024-12-16",
+        "Audience": "Kids",
+        "Brand": "Beta",
+        "Views": "98",
+        "Reactions": "5",
+    },
+)
+
+DEMO_EXPECTED_CSV = (
+    b"Date,Audience,Brand,Views,Reactions\n"
+    b"2025-01-06,Adults,Alpha,59,1\n"
+    b"2025-01-13,Adults,Beta,83,9\n"
+    b"2025-01-20,Adults,Alpha,45,2\n"
+    b"2025-02-03,Kids,Alpha,46,15\n"
+    b"2024-12-09,Adults,Alpha,94,15\n"
+    b"2024-12-16,Kids,Beta,98,5\n"
+)
+
+
+def _definition_from_payloads(payloads: dict[str, bytes]) -> DashboardPackageDefinition:
+    document = {
+        "manifest": json.loads(payloads["manifest.json"]),
+        "processing": json.loads(payloads["processing.json"]),
+        "metrics": json.loads(payloads["metrics.json"]),
+        "charts": json.loads(payloads["charts.json"]),
+        "filters": json.loads(payloads["filters.json"]),
+        "layout": json.loads(payloads["layout.json"]),
+    }
+    return DashboardPackageDefinition.model_validate_json(json.dumps(document))
+
+
+def test_scaffold_cli_is_deterministic_from_absent_destination_and_clean_checkout(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert main(["scaffold", "stub_pkg"]) == 0
+    default_root = tmp_path / "src" / "mkobi" / "dashboard_packages" / "stub_pkg"
+    first = {
+        path.name: path.read_bytes()
+        for path in sorted(default_root.iterdir(), key=lambda item: item.name)
+    }
+    assert set(first) == SCAFFOLD_FILE_SET
+    output = capsys.readouterr().out
+    assert "stub_pkg" in output
+    for name in first:
+        assert name in output
+    assert not (
+        REPOSITORY_ROOT / "src" / "mkobi" / "dashboard_packages" / "stub_pkg"
+    ).exists()
+
+    second_destination = tmp_path / "nested" / "other"
+    assert main(["scaffold", "stub_pkg", "--destination", str(second_destination)]) == 0
+    capsys.readouterr()
+    second = {
+        path.name: path.read_bytes()
+        for path in sorted(second_destination.iterdir(), key=lambda item: item.name)
+    }
+    assert second == first
+
+    manifest = json.loads(first["manifest.json"])
+    assert manifest == {
+        "files": {
+            "charts": "charts.json",
+            "filters": "filters.json",
+            "layout": "layout.json",
+            "metrics": "metrics.json",
+            "processing": "processing.json",
+        },
+        "key": "stub_pkg",
+        "processor": "stub_pkg_v1",
+        "processor_version": 2,
+        "required_capabilities": ["measure_selection"],
+        "schema_version": 1,
+        "title": "Stub Pkg",
+        "version": "1.0.0",
+    }
+    definition = _definition_from_payloads(first)
+    assert definition.manifest.key == "stub_pkg"
+    assert [chart.id for chart in definition.charts] == [
+        "value-by-brand",
+        "value-share",
+    ]
+    assert [control.id for control in definition.filters] == ["audience"]
+    assert definition.metrics.default == "value"
+    assert [measure.id for measure in definition.metrics.measures] == ["value"]
+    assert first["sample.csv"].decode("utf-8").startswith("Date,Audience,Brand,Value\n")
+    assert b"\r\n" not in first["sample.csv"]
+    assert b"\r\n" not in first["preprocessing.py"]
+    readme = first["README.md"].decode("utf-8")
+    for required in (
+        "APPEND",
+        "TRUSTED_PACKAGES",
+        "_PROCESSORS",
+        "validate stub_pkg",
+        "processors",
+    ):
+        assert required in readme
+    preprocessing = first["preprocessing.py"].decode("utf-8")
+    assert "prepare_declared_source" in preprocessing
+    assert "def prepare_source(" in preprocessing
+    assert "def prepare_source_v2(" in preprocessing
+
+
+def test_scaffold_refuses_existing_destination_before_writing(tmp_path, capsys) -> None:
+    destination = tmp_path / "existing"
+    destination.mkdir()
+    sentinel = destination / "keep.txt"
+    sentinel.write_bytes(b"keep")
+    assert main(["scaffold", "stub_pkg", "--destination", str(destination)]) == 1
+    error = capsys.readouterr().err
+    assert "Dashboard package scaffold failed" in error
+    assert str(destination) in error
+    assert sorted(path.name for path in destination.iterdir()) == ["keep.txt"]
+    assert sentinel.read_bytes() == b"keep"
+
+    file_target = tmp_path / "file-target"
+    file_target.write_bytes(b"content")
+    assert main(["scaffold", "stub_pkg", "--destination", str(file_target)]) == 1
+    assert "Dashboard package scaffold failed" in capsys.readouterr().err
+    assert file_target.read_bytes() == b"content"
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert main(["scaffold", "stub_pkg", "--destination", str(empty)]) == 1
+    assert "Dashboard package scaffold failed" in capsys.readouterr().err
+    assert list(empty.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "",
+        "../stub",
+        "stub/child",
+        "1stub",
+        "Stub",
+        "stub-pkg",
+        "stub.pkg",
+        "class",
+        "theiss",
+        "demo",
+    ],
+)
+def test_scaffold_refuses_invalid_and_reserved_keys_without_writes(
+    tmp_path, capsys, key
+) -> None:
+    destination = tmp_path / "never-created"
+    assert main(["scaffold", key, "--destination", str(destination)]) == 1
+    assert "Dashboard package scaffold failed" in capsys.readouterr().err
+    assert not destination.exists()
+
+
+def test_scaffold_output_is_admitted_by_shared_registry_and_prepares_sample(
+    monkeypatch, tmp_path
+) -> None:
+    from mkobi.dashboard_packages import declarative, scaffold
+
+    payloads = scaffold.build_scaffold_payloads("stub_pkg")
+    assert set(payloads) == SCAFFOLD_FILE_SET
+    definition = _definition_from_payloads(payloads)
+    processing = PackageProcessingDefinition.model_validate_json(
+        payloads["processing.json"]
+    )
+    assert processing == definition.processing
+
+    def stub_processor(source: pl.LazyFrame) -> pl.LazyFrame:
+        return declarative.prepare_declared_source(
+            source, processing, blank_numeric_is_null=True
+        )
+
+    processors = dict(registry._PROCESSORS)
+    processors[("stub_pkg_v1", PackageProcessorVersion.BLANK_NUMERIC_IS_NULL)] = (
+        stub_processor
+    )
+    monkeypatch.setattr(registry, "_PROCESSORS", processors)
+    monkeypatch.setattr(
+        registry,
+        "_PROCESSOR_KEYS",
+        frozenset(key for key, _version in processors),
+    )
+    monkeypatch.setitem(
+        registry.TRUSTED_PACKAGES,
+        "stub_pkg",
+        registry.TrustedPackageAnchor(
+            key="stub_pkg",
+            anchor="test.stub_pkg",
+            processors=("stub_pkg_v1",),
+        ),
+    )
+    _install_payloads(monkeypatch, payloads)
+
+    release = registry.load_package_release("stub_pkg")
+    assert release.key == "stub_pkg"
+    assert release.definition.manifest.title == "Stub Pkg"
+    assert release.processor_key == "stub_pkg_v1"
+    assert release.processor_version == 2
+    assert release.processor_semantics == PackageSemanticTag.BLANK_NUMERIC_IS_NULL
+    assert release.preprocessor is stub_processor
+    assert release.validation_hook_name is None
+    assert len(release.digest) == 64
+    assert set(release.digest) <= set("0123456789abcdef")
+    assert registry.load_dashboard_package("stub_pkg") == release.definition
+
+    sample = pl.read_csv(
+        io.BytesIO(payloads["sample.csv"]), separator=",", has_header=True
+    ).lazy()
+    prepared = declarative.prepare_declared_source(
+        sample, processing, blank_numeric_is_null=True
+    ).collect()
+    assert prepared.columns == ["date", "audience", "brand", "value"]
+    assert prepared.schema["date"] == pl.Date
+    assert prepared.schema["value"] == pl.Float64
+    assert prepared.height == 4
+    assert all(value is not None for value in prepared["value"].to_list())
+    assert prepared["audience"].to_list() == ["Adults", "Adults", "Kids", "Kids"]
+
+
+def test_generic_declaration_preparation_handles_parsers_blanks_and_missing_headers() -> (
+    None
+):
+    from mkobi.dashboard_packages import declarative
+
+    processing = PackageProcessingDefinition.model_validate_json(
+        json.dumps(_demo_documents()["processing"])
+    )
+    frame = pl.DataFrame({
+        "Date": ["2025-01-02"],
+        "Brand": [" Alpha "],
+        "Views": [" 12.5 "],
+        "Ignored": ["discard"],
+    }).lazy()
+    prepared = declarative.prepare_declared_source(
+        frame, processing, blank_numeric_is_null=True
+    ).collect()
+    assert prepared.columns == ["date", "brand", "views"]
+    assert prepared["date"].to_list() == [date(2025, 1, 2)]
+    assert prepared["brand"].to_list() == ["Alpha"]
+    assert prepared["views"].to_list() == [12.5]
+
+    blank = pl.DataFrame({
+        "Date": ["2025-01-02"],
+        "Brand": ["Alpha"],
+        "Views": [""],
+    }).lazy()
+    with pytest.raises(ValueError, match="views"):
+        declarative.prepare_declared_source(
+            blank, processing, blank_numeric_is_null=False
+        ).collect()
+    observed = pl.DataFrame({
+        "Date": ["2025-01-02", "2025-01-03"],
+        "Brand": ["Alpha", "Beta"],
+        "Views": ["0", ""],
+    }).lazy()
+    result = declarative.prepare_declared_source(
+        observed, processing, blank_numeric_is_null=True
+    ).collect()
+    assert result["views"].to_list() == [0.0, None]
+
+    malformed = pl.DataFrame({
+        "Date": ["2025-01-02"],
+        "Brand": ["Alpha"],
+        "Views": ["1,5"],
+    }).lazy()
+    with pytest.raises(ValueError, match="decimal"):
+        declarative.prepare_declared_source(
+            malformed, processing, blank_numeric_is_null=True
+        ).collect()
+    missing = pl.DataFrame({
+        "Date": ["2025-01-02"],
+        "Views": ["1"],
+    }).lazy()
+    with pytest.raises(ValueError, match="Brand"):
+        declarative.prepare_declared_source(
+            missing, processing, blank_numeric_is_null=True
+        )
+
+
+def test_registered_demo_package_has_distinct_identity_contract_and_fixture() -> None:
+    from mkobi.dashboard_packages import registry as package_registry
+    from mkobi.dashboard_packages.demo import fixture, preprocessing
+
+    anchor = package_registry.trusted_packages()["demo"]
+    assert anchor.key == "demo"
+    assert anchor.anchor == "mkobi.dashboard_packages.demo"
+    assert anchor.processors == ("demo_v1",)
+    assert anchor.validate is None
+    assert anchor.environments == (
+        EnvironmentEnum.DEVELOPMENT,
+        EnvironmentEnum.TEST,
+    )
+
+    release = package_registry.load_package_release("demo")
+    definition = release.definition
+    assert release.key == "demo"
+    assert definition.manifest.key == "demo"
+    assert definition.manifest.title == "Demo"
+    assert definition.manifest.version == "1.0.0"
+    assert definition.manifest.processor == "demo_v1"
+    assert definition.manifest.processor_version == 2
+    assert definition.manifest.required_capabilities == ["measure_selection"]
+    assert [
+        (item.source, item.field, item.parser.value)
+        for item in definition.processing.fields
+    ] == [
+        ("Date", "date", "date"),
+        ("Audience", "audience", "text"),
+        ("Brand", "brand", "text"),
+        ("Views", "views", "decimal"),
+        ("Reactions", "reactions", "decimal"),
+    ]
+    assert definition.processing.base_grain == ["date", "audience", "brand"]
+    assert definition.processing.derived_fields == []
+    assert definition.processing.eligibility_field is None
+    assert definition.processing.eligibility_value is None
+    assert definition.processing.channel_suffix is None
+    assert definition.metrics.default == "views"
+    assert [measure.id for measure in definition.metrics.measures] == [
+        "views",
+        "reactions",
+    ]
+    assert [measure.field for measure in definition.metrics.measures] == [
+        "views",
+        "reactions",
+    ]
+    assert definition.metrics.duration_families == []
+    assert definition.metrics.duration_scale_seconds is None
+    charts = {chart.id: chart for chart in definition.charts}
+    assert set(charts) == {"views-by-brand", "views-share"}
+    assert charts["views-by-brand"].kind == PackageChartKind.GROUPED_BAR
+    assert charts["views-by-brand"].denominator == PackageDenominator.NONE
+    assert charts["views-by-brand"].segment_labels.value == "absolute"
+    assert charts["views-share"].kind == PackageChartKind.SHARE_BAR
+    assert charts["views-share"].denominator == PackageDenominator.ELIGIBLE_YEAR
+    assert charts["views-share"].segment_labels.value == "percent"
+    for chart in definition.charts:
+        assert chart.period == PackagePeriodPolicy.CALENDAR_YEAR
+        assert chart.dimensions == ["date", "audience", "brand"]
+        assert chart.measure_ids == ["views", "reactions"]
+        assert chart.stored_graph is None
+    assert [control.id for control in definition.filters] == ["audience"]
+    assert definition.filters[0].field == "audience"
+    assert definition.filters[0].required is True
+    assert definition.layout.top_filter_ids == ["audience"]
+    assert [section.id for section in definition.layout.sections] == ["main"]
+    assert definition.layout.sections[0].chart_ids == [
+        "views-by-brand",
+        "views-share",
+    ]
+
+    serialized = json.dumps(definition.model_dump(mode="json"))
+    for theiss_only in (
+        "RtgPerSum",
+        "StandRtgPerSum",
+        "competitor",
+        "duration_seconds",
+        "entity_scope_v2",
+        "theiss",
+    ):
+        assert theiss_only not in serialized
+
+    assert release.processor_key == "demo_v1"
+    assert release.processor_version == 2
+    assert release.processor_semantics == PackageSemanticTag.BLANK_NUMERIC_IS_NULL
+    assert release.preprocessor is preprocessing.prepare_source_v2
+    assert release.preprocessor_name == (
+        "mkobi.dashboard_packages.demo.preprocessing.prepare_source_v2"
+    )
+    assert release.validation_hook_name is None
+    assert release.digest == package_registry.load_package_release("demo").digest
+    assert len(release.digest) == 64
+    assert set(release.digest) <= set("0123456789abcdef")
+    assert package_registry.get_preprocessor("demo_v1") is preprocessing.prepare_source
+    assert (
+        package_registry.get_preprocessor("demo_v1", 2)
+        is preprocessing.prepare_source_v2
+    )
+    assert (
+        package_registry.processor_contract(
+            "demo_v1", PackageProcessorVersion.BLANK_NUMERIC_REJECTED
+        ).semantics
+        == PackageSemanticTag.BLANK_NUMERIC_REJECTED
+    )
+    assert (
+        package_registry.processor_contract(
+            "demo_v1", PackageProcessorVersion.BLANK_NUMERIC_IS_NULL
+        ).semantics
+        == PackageSemanticTag.BLANK_NUMERIC_IS_NULL
+    )
+
+    assert fixture.DEMO_SEED == 20261218
+    assert fixture.fixture_rows() == DEMO_EXPECTED_ROWS
+    assert fixture.fixture_csv() == DEMO_EXPECTED_CSV
+    source = pl.read_csv(
+        io.BytesIO(fixture.fixture_csv()), separator=",", has_header=True
+    ).lazy()
+    prepared_v2 = preprocessing.prepare_source_v2(source).collect()
+    assert prepared_v2.columns == [
+        "date",
+        "audience",
+        "brand",
+        "views",
+        "reactions",
+    ]
+    assert prepared_v2.schema["date"] == pl.Date
+    assert prepared_v2.schema["views"] == pl.Float64
+    assert prepared_v2.schema["reactions"] == pl.Float64
+    assert prepared_v2.height == 6
+    assert prepared_v2["date"].to_list() == [
+        date.fromisoformat(row["Date"]) for row in DEMO_EXPECTED_ROWS
+    ]
+    assert prepared_v2["audience"].to_list() == [
+        row["Audience"] for row in DEMO_EXPECTED_ROWS
+    ]
+    assert prepared_v2["brand"].to_list() == [
+        row["Brand"] for row in DEMO_EXPECTED_ROWS
+    ]
+    assert prepared_v2["views"].to_list() == [
+        float(row["Views"]) for row in DEMO_EXPECTED_ROWS
+    ]
+    assert prepared_v2["reactions"].to_list() == [
+        float(row["Reactions"]) for row in DEMO_EXPECTED_ROWS
+    ]
+    prepared_v1 = preprocessing.prepare_source(source).collect()
+    assert prepared_v1.equals(prepared_v2)
+    assert release.preprocessor(source).collect().equals(prepared_v2)
+
+
+@pytest.mark.parametrize(
+    "environment", [EnvironmentEnum.TEST, EnvironmentEnum.DEVELOPMENT]
+)
+def test_environment_scope_allows_demo_in_development_and_test(
+    environment: EnvironmentEnum,
+) -> None:
+    assert registry.package_available("demo", environment) is True
+    assert registry.package_available("theiss", environment) is True
+    available = registry.packages_available(environment)
+    assert list(available) == ["theiss", "demo"]
+    assert (
+        registry.ensure_package_available("demo", environment)
+        == registry.trusted_packages()["demo"]
+    )
+
+
+@pytest.mark.parametrize(
+    "environment", [EnvironmentEnum.PRODUCTION, EnvironmentEnum.STAGING]
+)
+def test_environment_scope_excludes_demo_outside_declared_tiers(
+    environment: EnvironmentEnum,
+) -> None:
+    assert registry.package_available("demo", environment) is False
+    assert registry.package_available("theiss", environment) is True
+    assert list(registry.packages_available(environment)) == ["theiss"]
+    with pytest.raises(ValueError, match="not available in the"):
+        registry.ensure_package_available("demo", environment)
+    # Registry admission remains environment-independent for validation/CI.
+    assert registry.load_package_release("demo").key == "demo"
+
+
+def test_environment_scope_unknown_keys_fail_closed() -> None:
+    with pytest.raises(ValueError, match="Unknown dashboard package"):
+        registry.package_available("../demo", EnvironmentEnum.TEST)
+    with pytest.raises(ValueError, match="Unknown dashboard package"):
+        registry.ensure_package_available("missing", EnvironmentEnum.TEST)
+
+
+def test_catalog_environment_scope_filters_releases_and_separates_cache(
+    monkeypatch,
+) -> None:
+    from mkobi.dashboard_packages import catalog
+    from mkobi.models.dashboard_package_catalog import DashboardPackageCatalogQuery
+
+    monkeypatch.setattr(catalog, "_CACHE", None)
+    monkeypatch.setattr(catalog, "_CACHE_KEY", None)
+    query = DashboardPackageCatalogQuery()
+    test_page = catalog.search_packages(query, EnvironmentEnum.TEST)
+    assert [item.key for item in test_page.items] == ["demo", "theiss"]
+    assert test_page.total_count == 2
+    production_page = catalog.search_packages(query, EnvironmentEnum.PRODUCTION)
+    assert [item.key for item in production_page.items] == ["theiss"]
+    assert production_page.total_count == 1
+    staging_page = catalog.search_packages(query, EnvironmentEnum.STAGING)
+    assert [item.key for item in staging_page.items] == ["theiss"]
+    development_page = catalog.search_packages(query, EnvironmentEnum.DEVELOPMENT)
+    assert [item.key for item in development_page.items] == ["demo", "theiss"]
+    built_production = catalog.build_catalog(EnvironmentEnum.PRODUCTION)
+    assert [item.key for item in built_production.page(query).items] == ["theiss"]
+    built_test = catalog.build_catalog(EnvironmentEnum.TEST)
+    assert [item.key for item in built_test.page(query).items] == [
+        "demo",
+        "theiss",
+    ]
+
+
+def test_catalog_cache_rebuilds_when_declared_environment_scope_changes(
+    monkeypatch,
+) -> None:
+    from mkobi.dashboard_packages import catalog
+    from mkobi.models.dashboard_package_catalog import DashboardPackageCatalogQuery
+
+    monkeypatch.setattr(catalog, "_CACHE", None)
+    monkeypatch.setattr(catalog, "_CACHE_KEY", None)
+    query = DashboardPackageCatalogQuery()
+    assert [
+        item.key
+        for item in catalog.search_packages(query, EnvironmentEnum.PRODUCTION).items
+    ] == ["theiss"]
+    anchor = registry.trusted_packages()["demo"]
+    monkeypatch.setitem(
+        registry.TRUSTED_PACKAGES, "demo", replace(anchor, environments=None)
+    )
+    assert [
+        item.key
+        for item in catalog.search_packages(query, EnvironmentEnum.PRODUCTION).items
+    ] == ["demo", "theiss"]
+
+
+def test_synthetic_wheel_member_layout_covers_every_registered_package(
+    monkeypatch, tmp_path
+) -> None:
+    """Installed-artifact resource completeness for every registered release."""
+    monkeypatch.chdir(tmp_path)
+    assert {"theiss", "demo"} <= set(registry.trusted_packages())
+    for key, anchor in registry.trusted_packages().items():
+        manifest = registry.load_package_manifest(key)
+        filenames = {
+            anchor.manifest_file,
+            *manifest.files.model_dump().values(),
+        }
+        assert (
+            REPOSITORY_ROOT
+            / "src"
+            / "mkobi"
+            / "dashboard_packages"
+            / key
+            / "__init__.py"
+        ).is_file()
+        root = registry.files(anchor.anchor)
+        payloads = {
+            name: root.joinpath(name).read_text(encoding="utf-8").encode("utf-8")
+            for name in filenames
+        }
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                registry,
+                "files",
+                lambda _package, payloads=payloads: _ResourceDirectory(payloads),
+            )
+            release = registry.load_package_release(key)
+            assert release.definition.manifest.key == key
+            assert len(release.digest) == 64
+            for missing in sorted(filenames):
+                patch.setattr(
+                    registry,
+                    "files",
+                    lambda _package, payloads=payloads, missing=missing: (
+                        _ResourceDirectory(payloads, absent=frozenset({missing}))
+                    ),
+                )
+                with pytest.raises((OSError, ValueError), match=missing):
+                    registry.load_package_release(key)

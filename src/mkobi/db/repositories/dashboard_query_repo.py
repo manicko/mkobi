@@ -287,8 +287,9 @@ class RowScope:
         profile_year: int | None = None,
         display_brands: tuple[str, ...] = (),
         entity_scope: QueryEntityScope | None = None,
+        allowed_measures: frozenset[str] = frozenset(_MEASURE_KEYS),
     ) -> None:
-        if measure not in _MEASURE_KEYS:
+        if measure not in allowed_measures:
             raise ValueError(f"Unsupported measure: {measure}")
         self.audience = audience
         self.measure = measure
@@ -299,6 +300,7 @@ class RowScope:
         self.profile_year = profile_year
         self.display_brands = display_brands
         self.entity_scope = entity_scope
+        self.allowed_measures = allowed_measures
 
 
 @dataclass(frozen=True)
@@ -344,8 +346,6 @@ class DashboardQueryRepository:
     @staticmethod
     def _measure_value(measure: str) -> Any:
         """A typed numeric measure from the stored JSONB metric."""
-        if measure not in _MEASURE_KEYS:
-            raise ValueError(f"Unsupported measure: {measure}")
         return cast(Model.metrics[measure].astext, Float)
 
     @staticmethod
@@ -356,8 +356,6 @@ class DashboardQueryRepository:
         row stored before coverage existed has no such path, so the count is a
         genuine SQL NULL and the caller applies the value-only rule.
         """
-        if measure not in _MEASURE_KEYS:
-            raise ValueError(f"Unsupported measure: {measure}")
         return cast(
             Model.metrics[COVERAGE_KEY]["measures"][measure]["observed"].astext, Integer
         )
@@ -365,8 +363,6 @@ class DashboardQueryRepository:
     @staticmethod
     def _measure_coverage_available(measure: str) -> Any:
         """Whether the row carries a coverage count for one measure at all."""
-        if measure not in _MEASURE_KEYS:
-            raise ValueError(f"Unsupported measure: {measure}")
         return Model.metrics[COVERAGE_KEY]["measures"][measure].is_not(None)
 
     def _measure_observation(self, measure: str) -> tuple[Any, Any]:
@@ -1008,6 +1004,7 @@ class DashboardQueryRepository:
             entity_scope=scope.entity_scope,
             date_start=date(first_year, 1, 1),
             date_end=cutoff,
+            allowed_measures=scope.allowed_measures,
         )
         typed = self._filtered_relation(
             graph_id, dashboard_id, window_scope, finite_date_bounds=True
@@ -1092,6 +1089,7 @@ class DashboardQueryRepository:
             entity_scope=scope.entity_scope,
             date_start=date(first_year, 1, 1),
             date_end=cutoff,
+            allowed_measures=scope.allowed_measures,
         )
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
@@ -1240,6 +1238,7 @@ class DashboardQueryRepository:
                 if scope.entity_scope is not None
                 else None
             ),
+            allowed_measures=scope.allowed_measures,
         )
         typed = self._filtered_relation(graph_id, dashboard_id, prior_scope)
         iso_year = extract("isoyear", typed.c.typed_date)
@@ -1699,7 +1698,10 @@ class DashboardQueryRepository:
         by_year: bool = False,
         finite_date_bounds: bool = False,
     ) -> Any:
-        if raw_measure not in _MEASURE_KEYS or standard_measure not in _MEASURE_KEYS:
+        if (
+            raw_measure not in scope.allowed_measures
+            or standard_measure not in scope.allowed_measures
+        ):
             raise ValueError("Unsupported duration family measure")
         raw_observed = self._measure_observed(raw_measure)
         standard_observed = self._measure_observed(standard_measure)

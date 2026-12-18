@@ -13,9 +13,9 @@ from httpx import AsyncClient
 
 from mkobi.app import API_PREFIX
 from mkobi.core.security import create_access_token
-from mkobi.dashboard_packages import catalog
+from mkobi.dashboard_packages import catalog, registry
 from mkobi.db.repositories.user_repo import UserRepository
-from mkobi.models.enums import ErrorCode, UserRole
+from mkobi.models.enums import EnvironmentEnum, ErrorCode, UserRole
 
 CATALOG_PATH = "/dashboards/packages"
 
@@ -43,8 +43,27 @@ class TestAdminSuccess:
         body = response.json()
         theiss = next(item for item in body["items"] if item["key"] == "theiss")
         assert theiss == {"key": "theiss", "title": "Theiss", "version": "2.0.0"}
-        assert body["total_count"] >= 1
+        demo = next(item for item in body["items"] if item["key"] == "demo")
+        assert demo == {"key": "demo", "title": "Demo", "version": "1.0.0"}
+        assert body["total_count"] == len(registry.trusted_packages())
         assert body["offset"] == 0 and body["limit"] == 20
+
+    async def test_production_environment_excludes_demo_from_catalog(
+        self, authenticated_client: AsyncClient, monkeypatch
+    ) -> None:
+        from mkobi.api.routes import dashboard_package_catalog as route
+        from mkobi.config import get_config
+
+        production = get_config().model_copy(
+            update={"environment": EnvironmentEnum.PRODUCTION}
+        )
+        monkeypatch.setattr(route, "get_config", lambda: production)
+        response = await authenticated_client.get(CATALOG_PATH)
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert [item["key"] for item in body["items"]] == ["theiss"]
+        assert body["total_count"] == 1
+        assert "demo" not in response.text
 
     async def test_admin_query_search_and_bounds(
         self, authenticated_client: AsyncClient
@@ -54,12 +73,13 @@ class TestAdminSuccess:
         )
         assert matched.status_code == status.HTTP_200_OK
         assert [item["key"] for item in matched.json()["items"]] == ["theiss"]
+        assert matched.json()["total_count"] == 1
         paged = await authenticated_client.get(
             CATALOG_PATH, params={"offset": 5, "limit": 1}
         )
         body = paged.json()
         assert body["items"] == [] and body["offset"] == 5 and body["limit"] == 1
-        assert body["total_count"] == matched.json()["total_count"]
+        assert body["total_count"] == len(registry.trusted_packages())
 
 
 class TestAuthorization:

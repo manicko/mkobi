@@ -1,0 +1,15 @@
+{
+  "delimiter": ",",
+  "encoding": "utf-8",
+  "decimal_separator": ".",
+  "date_format": "%Y-%m-%d",
+  "fields": [
+    {"source": "Date", "field": "date", "parser": "date"},
+    {"source": "Audience", "field": "audience", "parser": "text"},
+    {"source": "Brand", "field": "brand", "parser": "text"},
+    {"source": "Views", "field": "views", "parser": "decimal"},
+    {"source": "Reactions", "field": "reactions", "parser": "decimal"}
+  ],
+  "derived_fields": [],
+  "base_grain": ["date", "audience", "brand"]
+}

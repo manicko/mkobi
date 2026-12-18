@@ -22,6 +22,9 @@ from mkobi.models.dashboard_package_catalog import (
     DashboardPackageManifestPivot,
     DashboardPackageManifestSnapshot,
 )
+from mkobi.models.enums import EnvironmentEnum
+
+ENVIRONMENT = EnvironmentEnum.TEST
 
 
 @pytest.fixture(autouse=True)
@@ -101,13 +104,19 @@ class TestRealRegistration:
     """The installed Theiss is discoverable through the trusted table."""
 
     def test_theiss_is_discoverable_with_its_declared_identity(self) -> None:
-        page = catalog.search_packages(_query())
+        page = catalog.search_packages(_query(), ENVIRONMENT)
         theiss = next(item for item in page.items if item.key == "theiss")
         assert theiss.title == "Theiss"
         assert theiss.version == "2.0.0"
         assert page.total_count == len({
             anchor.key for anchor in registry.trusted_packages().values()
         })
+        assert "demo" in {item.key for item in page.items}
+
+    def test_production_environment_excludes_the_development_demo(self) -> None:
+        production = catalog.search_packages(_query(), EnvironmentEnum.PRODUCTION)
+        assert [item.key for item in production.items] == ["theiss"]
+        assert production.total_count == 1
 
     def test_second_registration_appears_without_api_conditionals(
         self, monkeypatch
@@ -119,7 +128,7 @@ class TestRealRegistration:
                 "catalog_fixture": _manifest("catalog_fixture", "Catalog Fixture"),
             },
         )
-        page = catalog.search_packages(_query())
+        page = catalog.search_packages(_query(), ENVIRONMENT)
         assert [item.key for item in page.items] == ["catalog_fixture", "theiss"]
         assert page.items[0].title == "Catalog Fixture"
         assert page.items[0].version == "1.0.0"
@@ -265,7 +274,7 @@ class TestValidatedReleaseReads:
         )
         monkeypatch.setattr(catalog, "_CACHE", None)
 
-        built = catalog.build_catalog()
+        built = catalog.build_catalog(ENVIRONMENT)
         assert reader.reads == ["theiss"]
         # Repeated searches and pages reuse the immutable snapshot: no re-read.
         for offset in range(0, 60, 20):
@@ -279,8 +288,8 @@ class TestValidatedReleaseReads:
         )
         monkeypatch.setattr(catalog, "_CACHE", None)
 
-        first = catalog.search_packages(_query())
-        second = catalog.search_packages(_query(q="theiss"))
+        first = catalog.search_packages(_query(), ENVIRONMENT)
+        second = catalog.search_packages(_query(q="theiss"), ENVIRONMENT)
         assert reader.reads == ["theiss"]
         assert first.model_dump() == second.model_dump()
 
@@ -291,17 +300,19 @@ class TestValidatedReleaseReads:
         fixture = _manifest("catalog_fixture", "Catalog Fixture")
         _install(monkeypatch, manifests)
         monkeypatch.setattr(catalog, "_CACHE", None)
-        assert [item.key for item in catalog.search_packages(_query()).items] == [
-            "theiss"
-        ]
+        assert [
+            item.key for item in catalog.search_packages(_query(), ENVIRONMENT).items
+        ] == ["theiss"]
         _install(monkeypatch, {**manifests, "catalog_fixture": fixture})
-        assert [item.key for item in catalog.search_packages(_query()).items] == [
+        assert [
+            item.key for item in catalog.search_packages(_query(), ENVIRONMENT).items
+        ] == [
             "catalog_fixture",
             "theiss",
         ]
 
     def test_catalog_exposes_no_definition_fields(self) -> None:
-        item = catalog.search_packages(_query()).items[0]
+        item = catalog.search_packages(_query(), ENVIRONMENT).items[0]
         assert set(item.model_dump()) == {"key", "title", "version"}
 
 
@@ -334,7 +345,7 @@ class TestFailuresAreVisible:
         )
         monkeypatch.setattr(catalog, "_CACHE", None)
         with pytest.raises(ValidationError):
-            catalog.build_catalog()
+            catalog.build_catalog(ENVIRONMENT)
 
     def test_manifest_key_mismatch_fails_visibly(self, monkeypatch, tmp_path) -> None:
         package_root = tmp_path / "mkobi_fixture_anchor"
@@ -353,7 +364,7 @@ class TestFailuresAreVisible:
             registry.TrustedPackageAnchor(key="theiss", anchor=package_root.name),
         )
         with pytest.raises(ValueError, match="Manifest key does not match"):
-            catalog.build_catalog()
+            catalog.build_catalog(ENVIRONMENT)
         with pytest.raises(ValueError, match="Manifest key does not match"):
             registry.load_dashboard_package("theiss")
 

@@ -1,0 +1,13 @@
+[
+  {
+    "id": "audience",
+    "label": "Audience",
+    "kind": "select",
+    "binding": "row",
+    "field": "audience",
+    "scope": "global",
+    "required": true,
+    "default_policy": "require_choice",
+    "chart_ids": ["views-by-brand", "views-share"]
+  }
+]

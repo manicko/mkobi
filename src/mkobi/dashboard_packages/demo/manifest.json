@@ -1,0 +1,18 @@
+{
+  "key": "demo",
+  "schema_version": 1,
+  "version": "1.0.0",
+  "title": "Demo",
+  "processor": "demo_v1",
+  "processor_version": 2,
+  "required_capabilities": [
+    "measure_selection"
+  ],
+  "files": {
+    "processing": "processing.json",
+    "metrics": "metrics.json",
+    "charts": "charts.json",
+    "filters": "filters.json",
+    "layout": "layout.json"
+  }
+}

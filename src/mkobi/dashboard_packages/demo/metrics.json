@@ -1,0 +1,8 @@
+{
+  "default": "views",
+  "measures": [
+    {"id": "views", "label": "Views", "field": "views", "family": "ordinary", "standardized": false, "reduction": "sum"},
+    {"id": "reactions", "label": "Reactions", "field": "reactions", "family": "ordinary", "standardized": false, "reduction": "sum"}
+  ],
+  "duration_families": []
+}

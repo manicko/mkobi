@@ -1141,6 +1141,7 @@ class DashboardQueryService:
             profile_year=None,
             date_start=global_scope.date_start,
             date_end=global_scope.date_end,
+            allowed_measures=global_scope.allowed_measures,
         )
 
     @staticmethod
@@ -1169,6 +1170,7 @@ class DashboardQueryService:
             profile_year=year,
             date_start=date_start,
             date_end=date_end,
+            allowed_measures=global_scope.allowed_measures,
         )
 
     async def _resolve_v2_structure_scope(
@@ -1394,6 +1396,9 @@ class DashboardQueryService:
                     c,
                     entity_scope_mode=entity_scope_mode,
                     measure=selected_measure,
+                    allowed_measures=frozenset(
+                        item.id for item in definition.metrics.measures
+                    ),
                 ),
             )
             for c in definition.filters
@@ -1425,6 +1430,9 @@ class DashboardQueryService:
             date_end=request.date_interval.end if request.date_interval else None,
             display_brands=tuple(request.display_brands),
             entity_scope=request.entity_scope,
+            allowed_measures=frozenset(
+                measure.id for measure in definition.metrics.measures
+            ),
         )
 
     def _chart_scope(
@@ -1445,6 +1453,7 @@ class DashboardQueryService:
             profile_year=None if is_scatter else profile_year,
             display_brands=scope_base.display_brands,
             entity_scope=scope_base.entity_scope,
+            allowed_measures=scope_base.allowed_measures,
         )
 
     # --- Chart dispatch -----------------------------------------------------
@@ -3739,6 +3748,7 @@ class DashboardQueryService:
             profile_year=None,
             display_brands=(),
             entity_scope=entity_scope,
+            allowed_measures=scope_base.allowed_measures,
         )
 
     @classmethod
@@ -3748,6 +3758,7 @@ class DashboardQueryService:
         *,
         entity_scope_mode: bool,
         measure: str,
+        allowed_measures: frozenset[str],
     ) -> tuple[OptionContextSlot, ...]:
         """The request slots this control's own option read actually varies with.
 
@@ -3773,7 +3784,9 @@ class DashboardQueryService:
                 # A static vocabulary (rating, dimension mode) runs no SQL and
                 # never consults the row context, so no slot can move it.
                 return ("static",)
-            scope = cls._probe_row_scope(measure, entity_scope_mode, vary)
+            scope = cls._probe_row_scope(
+                measure, entity_scope_mode, vary, allowed_measures
+            )
             return (
                 cls._option_context_key(cls._option_context(control, scope), False),
                 dim_key,
@@ -3808,7 +3821,10 @@ class DashboardQueryService:
 
     @staticmethod
     def _probe_row_scope(
-        measure: str, entity_scope_mode: bool, vary: OptionContextSlot | None
+        measure: str,
+        entity_scope_mode: bool,
+        vary: OptionContextSlot | None,
+        allowed_measures: frozenset[str],
     ) -> RowScope:
         """One sentinel scope; ``vary`` moves exactly one slot off its base value."""
 
@@ -3862,6 +3878,7 @@ class DashboardQueryService:
             entity_scope=DashboardQueryService._probe_entity_scope(
                 entity_scope_mode, vary
             ),
+            allowed_measures=allowed_measures,
         )
 
     # --- Coverage -----------------------------------------------------------

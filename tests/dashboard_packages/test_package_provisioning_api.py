@@ -23,7 +23,12 @@ from mkobi.models.dashboard_package import (
     DashboardPackagePreviewRequest,
     definition_fingerprints,
 )
-from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
+from mkobi.models.enums import (
+    DashboardPermission,
+    EnvironmentEnum,
+    ErrorCode,
+    UserRole,
+)
 from mkobi.models.user import UserRead
 from mkobi.services.dashboard_package_service import DashboardPackageService
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
@@ -681,4 +686,90 @@ async def test_http_apply_unrelated_integrity_failure_is_not_mislabeled(
         )
     assert response.status_code == 500, response.text
     assert response.json()["code"] == ErrorCode.INTERNAL_ERROR
+    assert await _count_owned(maker) == before
+
+
+async def test_production_environment_refuses_demo_service_before_mutation(
+    package_env, monkeypatch
+):
+    from mkobi.config import get_config
+    from mkobi.models.enums import EnvironmentEnum
+    from mkobi.services import dashboard_package_service
+
+    maker, actor, service = package_env
+    production = get_config().model_copy(
+        update={"environment": EnvironmentEnum.PRODUCTION}
+    )
+    monkeypatch.setattr(dashboard_package_service, "get_config", lambda: production)
+    async with maker() as db:
+        await db.get(User, actor)
+        before = await _count_owned(maker)
+        with pytest.raises(AppException) as preview_error:
+            await service.preview("demo", DashboardPackagePreviewRequest(), db)
+        with pytest.raises(AppException) as apply_error:
+            await service.apply("demo", DashboardPackageApplyRequest(), db)
+        await db.rollback()
+        theiss = await service.preview("theiss", DashboardPackagePreviewRequest(), db)
+        after = await _count_owned(maker)
+    assert preview_error.value.code == ErrorCode.VALIDATION_ERROR
+    assert apply_error.value.code == ErrorCode.VALIDATION_ERROR
+    assert "not available in the 'production' environment" in preview_error.value.detail
+    assert "not available in the 'production' environment" in apply_error.value.detail
+    assert len([change for change in theiss.changes if change.entity == "graph"]) == 8
+    assert after == before
+
+
+@pytest.mark.parametrize(
+    "environment", [EnvironmentEnum.TEST, EnvironmentEnum.DEVELOPMENT]
+)
+async def test_demo_preview_is_available_in_declared_environment(
+    package_env, monkeypatch, environment
+):
+    from mkobi.config import get_config
+    from mkobi.services import dashboard_package_service
+
+    maker, actor, service = package_env
+    config = get_config().model_copy(update={"environment": environment})
+    monkeypatch.setattr(dashboard_package_service, "get_config", lambda: config)
+    before = await _count_owned(maker)
+    async with maker() as db:
+        await db.get(User, actor)
+        preview = await service.preview("demo", DashboardPackagePreviewRequest(), db)
+    assert preview.package_key == "demo"
+    assert len([change for change in preview.changes if change.entity == "graph"]) == 2
+    assert {
+        change.local_key for change in preview.changes if change.entity == "filter"
+    } == {"audience"}
+    assert {
+        change.local_key for change in preview.changes if change.entity == "layout"
+    } == {"layout"}
+    assert await _count_owned(maker) == before
+
+
+async def test_http_apply_demo_refused_in_production_without_mutation(
+    package_env, monkeypatch
+):
+    from mkobi.config import get_config
+    from mkobi.models.enums import EnvironmentEnum
+    from mkobi.services import dashboard_package_service
+
+    maker, actor, service = package_env
+    current_user = await _prepare_actor(maker, actor)
+    production = get_config().model_copy(
+        update={"environment": EnvironmentEnum.PRODUCTION}
+    )
+    monkeypatch.setattr(dashboard_package_service, "get_config", lambda: production)
+    app = _apply_app(maker, service, actor)
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    before = await _count_owned(maker)
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post("/dashboards/packages/demo/apply", json={})
+        preview = await client.post("/dashboards/packages/demo/preview", json={})
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == ErrorCode.VALIDATION_ERROR.value
+    assert "not available in the 'production' environment" in response.json()["detail"]
+    assert preview.status_code == 422, preview.text
+    assert preview.json()["code"] == ErrorCode.VALIDATION_ERROR.value
     assert await _count_owned(maker) == before

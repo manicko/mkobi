@@ -1,9 +1,10 @@
 """Callable, HTTP-free projection, filtering, sorting and paging of packages.
 
-Browsing builds from the complete validated release of every registered trusted
-key through the shared admission gate. An invalid release fails construction
+Browsing builds from validated releases eligible for the requested environment
+through the shared admission gate. An invalid eligible release fails construction
 visibly and is never silently omitted; repeated browsing reuses the immutable
-cached descriptor snapshot while the registration snapshot is unchanged.
+cached descriptor snapshot while the environment and registration snapshot are
+unchanged.
 """
 
 import threading
@@ -19,30 +20,37 @@ from mkobi.models.dashboard_package_catalog import (
     DashboardPackageManifestPivot,
     DashboardPackageManifestSnapshot,
 )
+from mkobi.models.enums import EnvironmentEnum
 
 
-def _validated_releases() -> Mapping[str, ValidatedDashboardPackage]:
-    """Admit one validated release for every registered trusted key."""
+def _validated_releases(
+    environment: EnvironmentEnum,
+) -> Mapping[str, ValidatedDashboardPackage]:
+    """Admit one validated release for every reviewed key eligible in this tier."""
     # Trusted registrations are read from the registry module at call time so a
     # reviewed addition (or a test-only registration) is visible without changing
     # any API conditional.
     return {
         anchor.key: registry.load_package_release(anchor.key)
-        for anchor in registry.trusted_packages().values()
+        for anchor in registry.packages_available(environment).values()
     }
 
 
-def _registration_key() -> tuple[tuple[object, ...], ...]:
-    """A stable cache key for the current trusted registration snapshot."""
-    return tuple(
-        (
-            anchor.key,
-            anchor.anchor,
-            anchor.manifest_file,
-            anchor.processors,
-            anchor.validate,
-        )
-        for anchor in registry.trusted_packages().values()
+def _registration_key(environment: EnvironmentEnum) -> tuple[object, ...]:
+    """A stable cache key for the environment and trusted registration snapshot."""
+    return (
+        environment,
+        tuple(
+            (
+                anchor.key,
+                anchor.anchor,
+                anchor.manifest_file,
+                anchor.processors,
+                anchor.validate,
+                anchor.environments,
+            )
+            for anchor in registry.trusted_packages().values()
+        ),
     )
 
 
@@ -92,13 +100,13 @@ class DashboardPackageCatalog:
 
 
 _CACHE: DashboardPackageCatalog | None = None
-_CACHE_KEY: tuple[tuple[object, ...], ...] | None = None
+_CACHE_KEY: tuple[object, ...] | None = None
 _CACHE_LOCK = threading.Lock()
 
 
-def build_catalog() -> DashboardPackageCatalog:
-    """Build a fresh catalog from validated releases; invalid data fails visibly."""
-    releases = _validated_releases()
+def build_catalog(environment: EnvironmentEnum) -> DashboardPackageCatalog:
+    """Build a fresh catalog from eligible validated releases; failures stay visible."""
+    releases = _validated_releases(environment)
     return DashboardPackageCatalog(
         snapshot=DashboardPackageManifestSnapshot.from_manifests({
             key: release.manifest for key, release in releases.items()
@@ -106,17 +114,19 @@ def build_catalog() -> DashboardPackageCatalog:
     )
 
 
-def get_catalog() -> DashboardPackageCatalog:
-    """Return the process-lifetime catalog for the current registration snapshot."""
+def get_catalog(environment: EnvironmentEnum) -> DashboardPackageCatalog:
+    """Return the process-lifetime catalog for this tier and registration snapshot."""
     global _CACHE, _CACHE_KEY
-    key = _registration_key()
+    key = _registration_key(environment)
     with _CACHE_LOCK:
         if _CACHE is None or _CACHE_KEY != key:
-            _CACHE = build_catalog()
+            _CACHE = build_catalog(environment)
             _CACHE_KEY = key
         return _CACHE
 
 
-def search_packages(query: DashboardPackageCatalogQuery) -> DashboardPackageCatalogPage:
+def search_packages(
+    query: DashboardPackageCatalogQuery, environment: EnvironmentEnum
+) -> DashboardPackageCatalogPage:
     """Search the cached catalog; repeated calls reuse the same descriptor snapshot."""
-    return get_catalog().page(query)
+    return get_catalog(environment).page(query)

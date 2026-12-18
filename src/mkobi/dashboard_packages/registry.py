@@ -6,6 +6,10 @@ from dataclasses import dataclass
 from importlib.resources import files
 from typing import cast
 
+from mkobi.dashboard_packages.demo.preprocessing import (
+    prepare_source as prepare_demo_source,
+    prepare_source_v2 as prepare_demo_source_v2,
+)
 from mkobi.dashboard_packages.models import (
     DashboardPackageDefinition,
     DashboardPackageManifest,
@@ -22,7 +26,11 @@ from mkobi.dashboard_packages.theiss.preprocessing import (
     prepare_source_v2,
 )
 from mkobi.dashboard_packages.theiss.validation import validate_definition
-from mkobi.models.enums import PackageProcessorVersion, PackageSemanticTag
+from mkobi.models.enums import (
+    EnvironmentEnum,
+    PackageProcessorVersion,
+    PackageSemanticTag,
+)
 
 _LEGACY = PackageProcessorVersion.BLANK_NUMERIC_REJECTED
 
@@ -33,8 +41,11 @@ class TrustedPackageAnchor:
 
     ``anchor`` names an importable package under ``mkobi.dashboard_packages``;
     it is a literal in this table and is never derived from a request value.
-    ``processors`` names the reviewed processor keys this package owns and
-    ``validate`` names its optional reviewed validation hook.
+    ``processors`` names the reviewed processor keys this package owns,
+    ``validate`` names its optional reviewed validation hook, and
+    ``environments`` names the selection tiers allowed for activation. ``None``
+    keeps the package available in every environment; admission itself stays
+    environment-independent so validation covers every registered release.
     """
 
     key: str
@@ -42,6 +53,7 @@ class TrustedPackageAnchor:
     manifest_file: str = "manifest.json"
     processors: tuple[str, ...] = ()
     validate: Callable[[DashboardPackageDefinition], None] | None = None
+    environments: tuple[EnvironmentEnum, ...] | None = None
 
 
 # The one trusted package table: listings and full loads resolve through it.
@@ -54,6 +66,12 @@ TRUSTED_PACKAGES: dict[str, TrustedPackageAnchor] = {
         processors=("theiss_v1",),
         validate=validate_definition,
     ),
+    "demo": TrustedPackageAnchor(
+        key="demo",
+        anchor="mkobi.dashboard_packages.demo",
+        processors=("demo_v1",),
+        environments=(EnvironmentEnum.DEVELOPMENT, EnvironmentEnum.TEST),
+    ),
 }
 
 # The one trusted version table: a reviewed processor version and the retained
@@ -65,6 +83,8 @@ _SEMANTICS: dict[PackageProcessorVersion, PackageSemanticTag] = {
 _PROCESSORS: dict[tuple[str, PackageProcessorVersion], Preprocessor] = {
     ("theiss_v1", PackageProcessorVersion.BLANK_NUMERIC_REJECTED): prepare_source,
     ("theiss_v1", PackageProcessorVersion.BLANK_NUMERIC_IS_NULL): prepare_source_v2,
+    ("demo_v1", PackageProcessorVersion.BLANK_NUMERIC_REJECTED): prepare_demo_source,
+    ("demo_v1", PackageProcessorVersion.BLANK_NUMERIC_IS_NULL): prepare_demo_source_v2,
 }
 _PROCESSOR_KEYS = frozenset(key for key, _version in _PROCESSORS)
 
@@ -83,6 +103,34 @@ def resolve_package_anchor(key: str) -> TrustedPackageAnchor:
     anchor = TRUSTED_PACKAGES.get(key)
     if anchor is None:
         raise ValueError(f"Unknown dashboard package: {key!r}")
+    return anchor
+
+
+def package_available(key: str, environment: EnvironmentEnum) -> bool:
+    """Return whether a reviewed package key is selectable in one environment."""
+    anchor = resolve_package_anchor(key)
+    return anchor.environments is None or environment in anchor.environments
+
+
+def packages_available(environment: EnvironmentEnum) -> dict[str, TrustedPackageAnchor]:
+    """Return the reviewed registrations eligible for one selection tier."""
+    return {
+        key: anchor
+        for key, anchor in TRUSTED_PACKAGES.items()
+        if anchor.environments is None or environment in anchor.environments
+    }
+
+
+def ensure_package_available(
+    key: str, environment: EnvironmentEnum
+) -> TrustedPackageAnchor:
+    """Resolve a reviewed package and refuse activation outside its declared scope."""
+    anchor = resolve_package_anchor(key)
+    if anchor.environments is not None and environment not in anchor.environments:
+        raise ValueError(
+            f"Dashboard package {key!r} is not available in the "
+            f"{environment.value!r} environment"
+        )
     return anchor
 
 

@@ -1,0 +1,7 @@
+{
+  "top_filter_ids": ["audience"],
+  "sections": [
+    {"id": "main", "chart_ids": ["views-by-brand", "views-share"], "filter_ids": []}
+  ],
+  "stack_on_narrow_screens": true
+}

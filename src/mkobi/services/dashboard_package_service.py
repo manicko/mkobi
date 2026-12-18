@@ -12,7 +12,10 @@ from mkobi.dashboard_packages.models import (
     PackageChartDefinition,
     stored_graph_identity,
 )
-from mkobi.dashboard_packages.registry import load_dashboard_package
+from mkobi.dashboard_packages.registry import (
+    ensure_package_available,
+    load_dashboard_package,
+)
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.filters import Filter
 from mkobi.db.models.graphs import Graph
@@ -197,8 +200,9 @@ class DashboardPackageService(IDashboardPackageService):
         self.access_repo = AccessRepository()
 
     def _load_definition(self, package_key: str) -> DashboardPackageDefinition:
-        """Resolve trusted registry keys only; caller definitions and paths never execute."""
+        """Resolve eligible trusted registry keys only; never caller paths."""
         try:
+            ensure_package_available(package_key, get_config().environment)
             return load_dashboard_package(package_key)
         except ValueError as exc:
             raise AppException(

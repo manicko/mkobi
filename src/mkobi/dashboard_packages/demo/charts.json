@@ -1,0 +1,26 @@
+[
+  {
+    "id": "views-by-brand",
+    "code": "G01",
+    "title": "Views by brand",
+    "kind": "grouped_bar",
+    "orientation": "v",
+    "period": "calendar_year",
+    "dimensions": ["date", "audience", "brand"],
+    "measure_ids": ["views", "reactions"],
+    "denominator": "none",
+    "segment_labels": "absolute"
+  },
+  {
+    "id": "views-share",
+    "code": "G02",
+    "title": "Views share",
+    "kind": "share_bar",
+    "orientation": "v",
+    "period": "calendar_year",
+    "dimensions": ["date", "audience", "brand"],
+    "measure_ids": ["views", "reactions"],
+    "denominator": "eligible_year",
+    "segment_labels": "percent"
+  }
+]

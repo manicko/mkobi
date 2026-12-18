@@ -1,10 +1,9 @@
 """Admin-authorized, bounded discovery of trusted dashboard packages.
 
-The catalog reads manifests only. Full definitions stay lazy on the apply path,
-so this route never imports package data while an admin is browsing.
-
-This module is AdminUser-gated, unlike the sibling ``dashboard_packages``
-preview/apply routes which authorize through the managed dashboard guard.
+The catalog lists validated releases eligible for the running environment and
+returns descriptors only; full definitions stay on the apply path. This module
+is AdminUser-gated, unlike the sibling ``dashboard_packages`` preview/apply
+routes which authorize through the managed dashboard guard.
 """
 
 from fastapi import APIRouter, Query, status
@@ -17,6 +16,7 @@ from mkobi.api.schemas.responses import (
     error_429,
     error_500,
 )
+from mkobi.config import get_config
 from mkobi.dashboard_packages.catalog import search_packages
 from mkobi.models.dashboard_package_catalog import (
     DashboardPackageCatalogPage,
@@ -54,6 +54,6 @@ async def list_dashboard_packages_endpoint(
         20, ge=1, le=100, description="Maximum descriptors in this page"
     ),
 ) -> DashboardPackageCatalogPage:
-    """Return one page of the manifest-only catalog; search logic stays callable."""
+    """Return one page of the environment-scoped catalog; search stays callable."""
     query = DashboardPackageCatalogQuery(q=q, offset=offset, limit=limit)
-    return search_packages(query)
+    return search_packages(query, get_config().environment)
