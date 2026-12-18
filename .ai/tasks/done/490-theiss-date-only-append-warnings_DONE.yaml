@@ -1,0 +1,82 @@
+id: '490'
+title: "Use represented dates for Theiss APPEND warnings"
+type: implementation
+status: done
+priority: high
+risk: medium
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: DeepSeek
+batch_parent: '486'
+depends_on:
+  - "488"
+source_reference: .ai/plans/109-managed-dashboard-template-cutover.md
+source_section: "Approved delivery"
+source_findings:
+  - "TRR-R13"
+  - "TRR-R15"
+description: "Implement Theiss date-only APPEND through the trusted template policy and the existing batch overlap/report/confirmation path. A range check comes first. Compare exact represented dates inside an intersection. Reuse the same core service for API and UI decisions."
+files:
+  - path: src/mkobi/dashboard_packages/theiss
+    targets:
+      - type: contract
+        name: "explicit APPEND policy declaration"
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - type: contract
+        name: "overlap evaluation during preparation and publication"
+  - path: src/mkobi/db/repositories/ingestion_batch_repo.py
+    targets:
+      - type: contract
+        name: "published overlap scope and bound confirmation"
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - type: contract
+        name: "typed overlap report and digest"
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - type: contract
+        name: "confirm/cancel lifecycle"
+  - path: frontend/src/features/dashboards/ui
+    targets:
+      - type: contract
+        name: "managed upload warning and controls"
+acceptance_criteria:
+  - "In date mode, disjoint ranges exit without evaluating exact dates. An intersection without exact dates in common proceeds normally. A represented date in common yields a distinct typed possible-duplication warning; no full-key, segment or hash probe runs."
+  - "Warning tells the user that some dates already exist and appending may duplicate data. Existing Cancel upload stops publication, and Append anyway requires the confirmation bound to the current overlap evidence and publication revision."
+  - "Cover load and confirm/cancel through the programmatic entry point and the UI mapping, including stale confirmation and atomic publication. Reuse existing data and lock boundaries. Full-key checking and its persistence remain outside this task."
+acceptance_evidence:
+  - "Date-only classification and call-count checks, fresh/confirmed state transitions and control tests for both warning actions."
+tests_to_run:
+  - ".\\Makefile.ps1 test-select -k 'append and (overlap or confirm)'"
+  - ".\\Makefile.ps1 fe-test"
+documentation_impact:
+  affected:
+    - path: docs/07-frontend/upload-ui.md
+      action: "Describe exact-date possible-duplication warnings and both actions."
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-18
+  revision: f0d04c6ad1558ce8ac359e98872898d0a2eadcf5
+  evidence:
+    - >-
+      Implementation commit f0d04c6ad1558ce8ac359e98872898d0a2eadcf5 delivers the typed date-only APPEND warning path through the existing overlap/report/confirmation machinery (files: src/mkobi/models/enums.py, src/mkobi/dashboard_packages/models.py, src/mkobi/dashboard_packages/registry.py, src/mkobi/dashboard_packages/scaffold.py, src/mkobi/dashboard_packages/theiss/manifest.json, src/mkobi/dashboard_packages/demo/manifest.json, tests/dashboard_packages/fixtures/theiss_design_v2/manifest.json, src/mkobi/db/repositories/aggregated_data_repo.py, src/mkobi/interfaces/repository_interfaces.py, src/mkobi/workers/ingestion_batch_worker.py, src/mkobi/models/ingestion_batch.py, src/mkobi/db/repositories/ingestion_batch_repo.py, src/mkobi/services/ingestion_batch_service.py, frontend/src/features/upload/model/managedBatchState.ts, frontend/src/features/upload/ui/BatchProgress.tsx, frontend/src/features/upload/model/useManagedBatchController.ts, frontend/src/shared/types/ingestionBatch.types.ts, frontend/src/shared/types/enums.ts, tests/dashboard_packages/test_batch_date_overlap.py, test_batch_publication.py, test_batch_api.py, test_batch_recovery.py, test_batch_repository.py, test_batch_stage_timing.py, test_package_v2_resource.py, test_resource_contracts.py, frontend upload/type tests, and docs).
+    - >-
+      Policy/manifest/digest/fingerprint proof: PackageAppendPolicy(DATE_ONLY) exists and DashboardPackageManifest.append_policy is optional with reserved full_key refused as "APPEND policy 'full_key' is not supported in this release"; absent policy omits from model_dump and frozen V1 fixture bytes/fingerprints remain unchanged; registry requires a declared policy and rejects missing/full_key/unknown; Theiss keeps version 2.0.0 with manifest append_policy date_only, release digest e327c7ed1e18e873bdb3d90a8d1c07324feef71ae475ba72ed42131df4690494, definition_fingerprints ('889b5fdbcde7549b0198a8cc2658bece1e8da7a1bc10e606f9b9489d36335cf1','b2e48fd93d5d936bd0bd872857ce29af8489856f9675ea9b6a8b42a436dbc281') where only the definition hash moved while the data-contract fingerprint/reset fences are unchanged; Demo and scaffold emit date_only. Proven by test_append_policy_overlap_manifest_requires_declaration_and_rejects_full_key, test_append_policy_overlap_enters_release_digest_and_keeps_theiss_version, test_append_policy_overlap_declarations_for_demo_and_scaffold and the updated scaffold/fixture/manifest pins.
+    - >-
+      Two-stage classification/call-count/SQL proof: test_append_date_mode_overlap_disjoint_ranges_skip_exact_date_evaluation proves one stored_period_bounds min/max aggregate, zero exact-range query, zero segment/represented/iterator/canonicalization calls and zero lease renewal with level none; test_append_date_mode_overlap_intersecting_bounds_without_common_date_proceeds proves one bounded SELECT DISTINCT dims ->> 'date' restricted to the bounds intersection returning empty and publishing normally; test_append_date_mode_overlap_shared_date_warns_for_confirmation proves exact shared date evidence, level date_overlap, confirmation_required true, AWAITING_CONFIRMATION and unchanged aggregates/revision; test_append_date_mode_overlap_runs_no_segment_full_key_or_hash_probe asserts exactly two date statements with no segment_key_overlap, jsonb_to_recordset, LATERAL, unique-key index or hash SQL; test_append_date_mode_overlap_empty_incoming_and_empty_store_skip_probes proves empty store bounds-only and empty incoming zero overlap SQL; test_append_date_mode_overlap_repository_bounds_and_range_queries proves repository bounds/range behavior and SQL shape; test_append_date_mode_overlap_pass_renews_lease_and_completes plus test_append_overlap_pass_renews_the_lease_between_date_stages prove one inter-stage renewal per intersecting pass and none on disjoint exit.
+    - >-
+      Confirm/cancel/stale/atomic proof: test_append_date_mode_overlap_confirm_bound_to_generation_revision_and_digest proves missing/null/wrong-generation/wrong-warning-revision/wrong-digest loads are refused 400 INVALID_TRANSITION with current date report and no mutation, the exact tuple queues generation+1, confirmed_revision/confirmed_report_digest bind to the warning revision and digest, confirmation adds values once (100+50=150, revision 2) and a consumed tuple cannot reconfirm; test_append_date_mode_overlap_cancel_leaves_data_and_revision_unchanged proves cancel writes no aggregate/revision/epoch/filter change and refuses later confirmation; test_batch_repository::test_append_date_overlap_report_confirms_and_emits_date_level proves the same digest/CAS fence on a date report; existing moved-revision, tampered-digest and single-atomic-commit publication tests pass for date warnings (test_moved_revision_forces_reconfirmation_without_adding_values, test_moved_revision_without_remaining_dates_publishes_without_a_warning, test_tampered_confirmed_digest_reconfirms_without_publishing, test_merge_and_completion_share_one_publication_transaction).
+    - >-
+      Frontend warning/copy/actions proof: managedBatchState maps date_overlap + confirmation_required=true to notice kind overlap_date_warning with copy "Some dates in this upload already exist in the dashboard. Appending may double-count data for those dates." plus Append anyway/Cancel upload meaning, keeps confirmation_required=false informational date_overlap as overlap_notice, and computes the observed generation/warning-revision/report-digest tuple; BatchProgress renders Append anyway and Cancel upload (non-warning Cancel unchanged); controller sends the exact observed Load tuple and the server cancel once. Proven by managedBatchState.test.ts, managedBatchOverlapAndStop.test.ts, BatchProgress.test.tsx, ManagedBatchUploadModal.test.tsx, ImportMonitor.test.tsx and the full fe-test run.
+    - >-
+      Documentation: docs/07-frontend/upload-ui.md describes exact represented-date warnings, both actions, digest/generation binding and informational/key compatibility; docs/03-processing/processing-api.md updates the APPEND overlap contract, date stages, outcomes, worked cases, cancellation label and lease-renewal rule; docs/99-reference/api-capability-inventory.md updates the overlap note; docs/90-adr/adr-009-dashboard-template-package.md records the delivered manifest policy/scaffold declaration.
+    - >-
+      Commands at the implementation revision: .\Makefile.ps1 test-select -k 'append and (overlap or confirm)' -> 19 passed, 5929 deselected; .\Makefile.ps1 fe-test -> 110 files, 2443 tests passed; .\Makefile.ps1 lint -> All checks passed! and 418 files already formatted; .\Makefile.ps1 fe-lint -> clean (eslint no findings); impacted backend suites -> resource_contracts/package_v2/catalog/catalog_api/lifecycle/provisioning_api/theiss_grain_parity/agent_parity/installed_release_check 480 passed (test_package_catalog 4 pre-existing enum-mirror failures fixed and rerun 32 passed), batch_publication/stage_timing/repository/api/recovery 209 passed + test_overlap_check_plan_and_cost fixed and rerun passed (70/70), rehearsal+stage_events 14 passed. Failing-before evidence is .ai/tmp/490/failing-before.txt (HEAD 244aeb3e: host probes showed missing policy/repository methods, old digest ba16932c, frontend 5 date-warning test failures, backend collection blocked on missing enum, old selection passed only the two superseded append_overlap_pass tests).
+    - >-
+      Unrelated existing defects observed and not modified: .\Makefile.ps1 typecheck reports two pre-existing errors in untouched files (src/mkobi/dashboard_packages/demo/preprocessing.py no-any-return and src/mkobi/services/dashboard_query_service.py arg-type). The frontend enum parity test also exposed a pre-existing missing DashboardPackageCapability mirror from task 488; the enum mirror was expanded so fe-test passes without changing runtime behavior.
+    - >-
+      B2 remains blocked and is never claimed passed: real isolated-wheel evidence requires operator inputs MKOBI_RELEASE_WHEELHOUSE and MKOBI_RELEASE_ARTIFACT_ID (both unset; default pytest deselects the release marker); owner operator/repository maintainer. Only deterministic source and synthetic installed-directory checks ran and passed; the harness was not edited.
+    - >-
+      Generated contract drift deferred to task 492: the additive DashboardPackageManifest.append_policy / PackageAppendPolicy OpenAPI schema drift (together with 488's optional resource schema drift) was left unregenerated; no .ai/context/openapi.json, api-inventory.json or generated TypeScript was hand-edited.
