@@ -419,7 +419,11 @@ export function BatchProgress({ controller, readWriteIntent, now = Date.now }: B
                 {overlapWarning ? 'Append anyway' : 'Load'}
               </Button>
             )}
-            {canCancel && <Button variant="contained" color="error" onClick={cancel}>Cancel</Button>}
+            {canCancel && (
+              <Button variant="contained" color="error" onClick={cancel}>
+                {overlapWarning ? 'Cancel upload' : 'Cancel'}
+              </Button>
+            )}
           </Box>
         )}
 

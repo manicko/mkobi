@@ -950,13 +950,61 @@ describe('distinguishable recovery states', { timeout: SUITE_TIMEOUT_MS }, () =>
     renderProgress(controller)
 
     const region = screen.getByRole('region', { name: /batch progress/i })
-    // Exactly the two Level 3 actions are offered.
+    // Exactly the two warning actions are offered.
     expect(within(region).getByRole('button', { name: /append anyway/i })).toBeInTheDocument()
-    expect(within(region).getByRole('button', { name: /^cancel$/i })).toBeInTheDocument()
+    expect(within(region).getByRole('button', { name: /cancel upload/i })).toBeInTheDocument()
     await user.click(within(region).getByRole('button', { name: /append anyway/i }))
     expect(spies.loadObservedWarning).toHaveBeenCalledTimes(1)
-    // Cancel is the server cancel, not a local warning dismissal.
-    await user.click(within(region).getByRole('button', { name: /^cancel$/i }))
+    // Cancel upload is the server cancel, not a local warning dismissal.
+    await user.click(within(region).getByRole('button', { name: /cancel upload/i }))
+    expect(spies.cancel).toHaveBeenCalledTimes(1)
+    expect(spies.cancel).toHaveBeenCalledWith(3)
+  })
+
+  it('offers Append anyway and Cancel upload for a date warning without extra calls', async () => {
+    const user = userEvent.setup()
+    const warning = view({
+      status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+      phase: 'awaiting_confirmation',
+      loadEnabled: true,
+      load: { generation: 4, warning_revision: 9 },
+      notices: [{
+        kind: 'overlap_date_warning',
+        severity: 'warning',
+        message:
+          'Some dates in this upload already exist in the dashboard. ' +
+          'Appending may double-count data for those dates. ' +
+          'Append anyway adds the whole batch; Cancel upload stops this upload before publication and writes none of its rows.',
+      }],
+    })
+    const overlap = {
+      level: 'date_overlap' as const,
+      detected: true,
+      confirmationRequired: true,
+      loadOwed: true,
+      warning: { generation: 4, warningRevision: 9 },
+      digest: 'digest-date-warning',
+      incomingDates: ['2026-01-05'],
+      overlappingDates: ['2026-01-05'],
+      aggregateRows: { incoming: 0, matching: 0, new: 0, identical: 0, perGraph: [] },
+      tuple: { generation: 4, warningRevision: 9, reportDigest: 'digest-date-warning' },
+      uncertain: false,
+    }
+    const { controller, spies } = createControllerDouble(snapshot({ view: warning, overlap }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/Some dates in this upload already exist in the dashboard/i)).toBeInTheDocument()
+    expect(within(region).getByText(/Appending may double-count data for those dates/i)).toBeInTheDocument()
+    expect(within(region).getByRole('button', { name: /append anyway/i })).toBeInTheDocument()
+    expect(within(region).getByRole('button', { name: /cancel upload/i })).toBeInTheDocument()
+    expect(within(region).queryByRole('button', { name: /^cancel$/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^load$/i })).toBeNull()
+
+    await user.click(within(region).getByRole('button', { name: /append anyway/i }))
+    expect(spies.loadObservedWarning).toHaveBeenCalledTimes(1)
+    expect(spies.loadObservedWarning).toHaveBeenCalledWith(3)
+    await user.click(within(region).getByRole('button', { name: /cancel upload/i }))
     expect(spies.cancel).toHaveBeenCalledTimes(1)
     expect(spies.cancel).toHaveBeenCalledWith(3)
   })

@@ -466,6 +466,27 @@ class IAggregatedDataRepository(abc.ABC):
         """Return uncapped date intersection for one verified retained base."""
         raise NotImplementedError
 
+    async def stored_period_bounds(
+        self,
+        dashboard_id: UUID,
+        graph_id: UUID,
+        db: AsyncSession,
+    ) -> tuple[date | None, date | None]:
+        """Return inclusive stored date bounds of one graph, or ``(None, None)``."""
+        raise NotImplementedError
+
+    async def represented_dates_in_range(
+        self,
+        dashboard_id: UUID,
+        graph_id: UUID,
+        db: AsyncSession,
+        start: date,
+        end: date,
+        incoming_dates: tuple[date, ...],
+    ) -> set[date]:
+        """Return represented dates in ``[start, end]`` intersected with incoming."""
+        raise NotImplementedError
+
     @abc.abstractmethod
     async def bulk_insert(
         self,

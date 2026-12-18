@@ -21,7 +21,7 @@ from mkobi.data.processing.package_batch import (
     iter_prepared_graph_chunks,
     prepare_batch,
 )
-from mkobi.data.storage.manager import StorageManager, _canonicalize_dims
+from mkobi.data.storage.manager import StorageManager
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
@@ -40,6 +40,8 @@ from mkobi.models.enums import (
     ErrorCode,
     FileExtensionEnum,
     IngestionMemberStatus as MemberState,
+    OverlapLevel,
+    PackageAppendPolicy,
     PackageDataStatus,
 )
 from mkobi.models.ingestion_batch import (
@@ -256,10 +258,47 @@ def next_chunk[T](iterator: Iterator[T]) -> tuple[bool, T | None]:
 
 @dataclass(frozen=True)
 class AppendOverlap:
-    """Classified date/key overlap: a warning input, never a refusal."""
+    """Classified date overlap: a warning input, never a refusal."""
 
     overlapping_dates: tuple[date, ...]
     report: dict[str, Any]
+
+
+def resolve_append_policy(binding: DashboardPackageBinding) -> PackageAppendPolicy:
+    """Resolve the frozen release's APPEND policy and fail closed when absent.
+
+    The policy travels with the frozen binding snapshot, never with a package
+    key branch or a request value. A pre-policy snapshot or an unsupported
+    policy settles as an owned processing failure instead of silently falling
+    back to a key probe.
+    """
+    policy = binding.snapshot.manifest.append_policy
+    if policy is None:
+        raise AppException(
+            ErrorCode.PROCESSING_FAILED,
+            detail="Managed batch APPEND policy is not declared",
+        )
+    if policy is not PackageAppendPolicy.DATE_ONLY:
+        raise AppException(
+            ErrorCode.PROCESSING_FAILED,
+            detail=f"APPEND policy {policy.value!r} is not supported for this batch",
+        )
+    return policy
+
+
+def overlap_confirmation_required(policy: PackageAppendPolicy, level: str) -> bool:
+    """Gate a proven overlap level for the policy declared by the template.
+
+    ``date_only`` warns solely on a represented shared date. A future full-key
+    policy would gate on a key match; until then a non-date policy is refused
+    before any report is persisted.
+    """
+    if policy is PackageAppendPolicy.DATE_ONLY:
+        return level == OverlapLevel.DATE_OVERLAP.value
+    raise AppException(
+        ErrorCode.PROCESSING_FAILED,
+        detail=f"APPEND policy {policy.value!r} is not supported for this batch",
+    )
 
 
 async def detect_append_overlap(
@@ -272,115 +311,72 @@ async def detect_append_overlap(
     chunk_rows: int,
     on_chunk: Callable[[], Awaitable[None]] | None = None,
 ) -> AppendOverlap:
-    """Classify APPEND overlap by aggregated keys, inside the transaction.
+    """Classify date-only APPEND overlap in two bounded stages.
 
-    The level is decided by keys, never by metric values. The date question is
-    asked of the stored base graph only (``none`` means no incoming date is
-    already represented). The key question is asked at the most detailed grain
-    the package declares -- the charts whose ``segment_field is not None``, which
-    are the six segment graphs (G05-G10) for this package -- whose stored key
-    includes the segment dimension. The base graph and G11 are coarser and serve
-    the date step; they are not probed by name.
+    The frozen package's declared ``date_only`` policy is resolved first; a
+    missing or unsupported policy fails closed and never falls back to the
+    legacy segment probe. Empty incoming dates perform no SQL. Otherwise stage
+    one reads the stored base graph's inclusive date bounds in one scalar
+    aggregate; an empty store or disjoint incoming bounds exits with
+    ``level="none"`` and no exact-date query. When the bounds intersect, stage
+    two reads the distinct stored dates inside the bounds intersection and
+    intersects them with the incoming dates in Python. A non-empty exact
+    intersection yields ``level="date_overlap"`` and raw
+    ``confirmation_required=True``; ``publish_prepared`` narrows the gate for
+    the declared policy.
 
-    ``on_chunk`` is awaited once per bounded probe document while the segment pass
-    runs; the publication passes its execution-lease renewal, so the pass cannot
-    outlive the lease. It changes no count and no level.
+    The base graph is the chart whose dimensions equal the package's
+    ``base_grain``; every packaged chart retains that common daily base grain,
+    so it is the date source. No segment-key, full-key, hash or recordset probe
+    runs in date mode, and no prepared-chunk stream is opened. ``on_chunk`` is
+    awaited once between the two bounded statements when the bounds intersect,
+    so the publication's execution-lease renewal covers both stages; it changes
+    no classification.
 
-    The gate is the reader's: Level 1 (``none``) publishes silently; Level 2
-    (``date_overlap``, no segment-graph key match) publishes with an
-    informational notice and no decision; Level 3 (``key_overlap``) stops for
-    confirmation. The report's ``confirmation_required`` is a raw date-overlap
-    default that ``publish_prepared`` narrows to Level 3. The managed publication
-    merges the stored additive primitives, so a Level 2 top-up adds the new facts
-    instead of replacing an exact key. Counts are aggregate rows (one fact can
-    appear in several segment graphs). ``identical`` is an exact ``metrics``
-    equality count including coverage: a diagnostic only, never a level input and
-    never a proof of duplication.
+    Date-mode report totals are zero with an empty ``per_graph`` because no
+    aggregate-key rows were probed, and ``excluded_chart_ids`` names every chart
+    as outside that probe. The digest is unchanged: level, dates, excluded
+    charts, confirmation requirement and the zero aggregate totals are its
+    decision inputs.
     """
     definition = binding.snapshot
+    resolve_append_policy(binding)
     graph_ids = binding.runtime_ids.graphs
     repository = AggregatedDataRepository()
-    base = next(
-        chart
-        for chart in definition.charts
-        if chart.dimensions == definition.processing.base_grain
-    )
-    overlapping = await repository.represented_dates_for_graph(
-        target.id,
-        graph_ids[base.stored_graph_key],
-        db,
-        prepared.incoming_dates,
-    )
-    segment_charts = [
-        chart for chart in definition.charts if chart.segment_field is not None
-    ]
-    segment_graph_ids = {graph_ids[chart.stored_graph_key] for chart in segment_charts}
-    rows_by_graph = {
-        graph.graph_id: sum(part.rows for part in graph.parts)
-        for graph in prepared.graphs
-    }
-    counts = {}
-    if overlapping and segment_graph_ids and prepared.counts.eligible_rows:
-        stream = iter_prepared_graph_chunks(prepared, staging, chunk_rows)
-        try:
-            matches = await repository.segment_key_overlap(
-                target.id,
-                (
-                    # The writer canonicalises dims at the storage boundary, so
-                    # the probe must materialise the identical rendering: a
-                    # numeric segment would otherwise never match its stored key.
-                    (chunk.graph_id, _canonicalize_dims(record.dims), record.metrics)
-                    for chunk in stream
-                    if chunk.graph_id in segment_graph_ids
-                    for record in chunk.records
-                ),
-                db,
-                on_chunk=on_chunk,
-            )
-        finally:
-            stream.close()
-        counts = {row.graph_id: row for row in matches}
-
-    per_graph: list[dict[str, Any]] = []
-    totals = {"incoming": 0, "matching": 0, "new": 0, "identical": 0}
-    for chart in segment_charts:
-        graph_id = graph_ids[chart.stored_graph_key]
-        found = counts.get(graph_id)
-        incoming = (
-            found.incoming_rows if found is not None else rows_by_graph.get(graph_id, 0)
+    incoming_dates = tuple(sorted(prepared.incoming_dates))
+    overlapping: set[date] = set()
+    if incoming_dates:
+        base = next(
+            chart
+            for chart in definition.charts
+            if chart.dimensions == definition.processing.base_grain
         )
-        matching = found.matching_rows if found is not None else 0
-        identical = found.identical_rows if found is not None else 0
-        per_graph.append({
-            "graph_id": str(graph_id),
-            "chart_id": chart.id,
-            "dimensions": list(chart.dimensions),
-            "incoming": incoming,
-            "matching": matching,
-            "new": incoming - matching,
-            "identical": identical,
-        })
-        totals["incoming"] += incoming
-        totals["matching"] += matching
-        totals["new"] += incoming - matching
-        totals["identical"] += identical
-
-    if not overlapping:
-        level = "none"
-    elif totals["matching"]:
-        level = "key_overlap"
-    else:
-        level = "date_overlap"
+        base_graph_id = graph_ids[base.stored_graph_key]
+        stored_min, stored_max = await repository.stored_period_bounds(
+            target.id, base_graph_id, db
+        )
+        if stored_min is not None and stored_max is not None:
+            incoming_min, incoming_max = incoming_dates[0], incoming_dates[-1]
+            if stored_min <= incoming_max and incoming_min <= stored_max:
+                if on_chunk is not None:
+                    await on_chunk()
+                overlapping = await repository.represented_dates_in_range(
+                    target.id,
+                    base_graph_id,
+                    db,
+                    max(stored_min, incoming_min),
+                    min(stored_max, incoming_max),
+                    incoming_dates,
+                )
+    level = "date_overlap" if overlapping else "none"
+    totals = {"incoming": 0, "matching": 0, "new": 0, "identical": 0}
     report: dict[str, Any] = {
         "level": level,
-        # Raw date-overlap default; ``publish_prepared`` narrows the gate to Level 3.
         "confirmation_required": bool(overlapping),
-        "incoming_dates": sorted(item.isoformat() for item in prepared.incoming_dates),
+        "incoming_dates": sorted(item.isoformat() for item in incoming_dates),
         "overlapping_dates": sorted(item.isoformat() for item in overlapping),
-        "aggregate_rows": {**totals, "per_graph": per_graph},
-        "excluded_chart_ids": sorted(
-            chart.id for chart in definition.charts if chart.segment_field is None
-        ),
+        "aggregate_rows": {**totals, "per_graph": []},
+        "excluded_chart_ids": sorted(chart.id for chart in definition.charts),
     }
     return AppendOverlap(overlapping_dates=tuple(sorted(overlapping)), report=report)
 
@@ -500,11 +496,15 @@ async def publish_prepared(
             )
             overlap_ms = round((time.perf_counter() - overlap_started) * 1000.0, 3)
             await renew_publication(claim, db, config)
-            # Narrow the gate to the three levels: only a KEY_OVERLAP batch stops
-            # for confirmation. A date-only overlap proceeds with its persisted
-            # notice; a key overlap stays loadable and its `Append anyway` runs
-            # the additive merge of task 327. No level refuses the batch.
-            confirmation_required = overlap.report["level"] == "key_overlap"
+            # Narrow the gate by the frozen package's declared policy: a
+            # date_only batch stops for confirmation on a represented shared
+            # date, while a future key-checking policy would stop on key overlap.
+            # No level refuses the batch; a confirmed Append anyway runs the
+            # additive merge of task 327.
+            policy = resolve_append_policy(binding)
+            confirmation_required = overlap_confirmation_required(
+                policy, overlap.report["level"]
+            )
             report = {**overlap.report, "confirmation_required": confirmation_required}
             current_revision = state.published_revision or 0
             # Revalidate the confirmation against the state under the lock. The
@@ -512,9 +512,10 @@ async def publish_prepared(
             # revision, and its digest is derived from the decision-relevant
             # report content only, so a drifting `identical` count can never
             # invalidate it. A moved revision re-checks the recomputed
-            # intersections: a Level 3 warning is re-requested only when keys
-            # still match, otherwise the batch publishes silently. `identical`
-            # never decides a level and a digit drift is not a staleness input.
+            # intersections: a warning is re-requested only when a shared
+            # represented date still overlaps, otherwise the batch publishes
+            # silently. `identical` never decides a level and a digit drift is
+            # not a staleness input.
             revision_moved = (
                 batch.confirmed_revision is None
                 or batch.confirmed_revision != current_revision

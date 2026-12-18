@@ -19,6 +19,7 @@ from mkobi.models.enums import (
     AggregationFunctionEnum,
     DashboardPackageCapability,
     OrientationEnum,
+    PackageAppendPolicy,
     PackageBindingKind,
     PackageChartKind,
     PackageControlKind,
@@ -68,7 +69,7 @@ class PackageResourceFiles(ResourceModel):
 
 
 class DashboardPackageManifest(ResourceModel):
-    """Resource identity and explicitly declared host capabilities."""
+    """Resource identity, APPEND policy and explicitly declared capabilities."""
 
     key: LocalId
     schema_version: Annotated[int, Field(ge=1, le=1)]
@@ -76,6 +77,9 @@ class DashboardPackageManifest(ResourceModel):
     title: Label
     processor: LocalId
     processor_version: Annotated[int, Field(ge=1)]
+    #: Required on every admitted publishable release; optional only so frozen
+    #: historical fixtures and pre-policy snapshots still parse.
+    append_policy: PackageAppendPolicy | None = None
     required_capabilities: list[LocalId]
     files: PackageResourceFiles
 
@@ -89,6 +93,44 @@ class DashboardPackageManifest(ResourceModel):
             raise ValueError("Unknown required capabilities: " + ", ".join(unknown))
         _unique(values, "required capabilities")
         return values
+
+    @field_validator("append_policy", mode="before")
+    @classmethod
+    def validate_append_policy(cls, value: object) -> object:
+        """Resolve the admitted token and refuse the reserved full-key policy."""
+        if value is None or isinstance(value, PackageAppendPolicy):
+            return value
+        if value == "full_key":
+            raise ValueError(
+                "APPEND policy 'full_key' is not supported in this release"
+            )
+        if isinstance(value, str):
+            try:
+                return PackageAppendPolicy(value)
+            except ValueError:
+                return value
+        return value
+
+    @model_serializer(mode="wrap")
+    def serialize_manifest(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        """Omit an absent policy so frozen historical manifests stay byte-stable."""
+        data: dict[str, object] = handler(self)
+        if self.append_policy is None:
+            data.pop("append_policy", None)
+        return data
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls,
+        schema: CoreSchema,
+        handler: GetJsonSchemaHandler,
+    ) -> JsonSchemaValue:
+        """Describe the typed field even when the serializer omits an absent value."""
+        documented = dict(schema)
+        documented.pop("serialization", None)
+        return handler(cast(CoreSchema, documented))
 
 
 class PackageProcessorContract(ResourceModel):

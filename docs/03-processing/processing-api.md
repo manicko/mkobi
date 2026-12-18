@@ -346,12 +346,14 @@ The upload pipeline automatically fetches the dashboard's `processing_config` fr
 
 #### The APPEND overlap contract (product-wide standard)
 
-This subsection documents the shipped Managed APPEND behavior. For the approved
-Managed-only target, `TRR-R13` lets each template choose a date or full-key check.
-Theiss will use date-only checking. A match under the selected policy will warn
-of possible duplication and offer Cancel upload or Append anyway. The shipped
-behavior below still uses the segment-graph probe and auto-proceeds on date-only
-overlap. [Target behavior](../90-adr/adr-007-mergeable-generic-aggregate-states.md#target-append-behavior)
+This subsection documents the shipped Managed APPEND behavior. `TRR-R13` lets
+each template choose a date or full-key check through its manifest
+`append_policy`. This release admits `date_only` only (`PackageAppendPolicy`);
+the reserved `full_key` token is refused at manifest validation until its
+contract exists, and every admitted publishable release must declare a policy.
+Theiss and the managed Demo declare `date_only`. Under the selected policy a
+match warns of possible duplication and offers **Cancel upload** or **Append
+anyway**. [Target behavior](../90-adr/adr-007-mergeable-generic-aggregate-states.md#target-append-behavior)
 
 **APPEND adds incoming data.** A new aggregate key is inserted. A key that already
 exists merges the underlying aggregate **components**, and a derived metric is
@@ -373,62 +375,70 @@ canonical form (`StorageManager._canonicalize_dims`, via
 `utils/dimension_identity.py::render_dimension_scalar`), so an incoming numeric segment
 matches the identity it will actually be written as.
 
-**Shipped grain and key selection.** The worker selects the following aggregate projections
-from the activated package definition:
+**Date-only grain and two stages.** The worker resolves the policy from the frozen
+binding snapshot (`binding.snapshot.manifest.append_policy`); a missing or
+unsupported policy fails closed and never falls back to a key probe. Empty incoming
+dates perform no overlap SQL. Otherwise `detect_append_overlap`
+(`workers/ingestion_batch_worker.py`) evaluates the stored base graph — the chart
+whose dimensions equal `PackageProcessingDefinition.base_grain` — in two bounded
+statements:
 
-| Question | Rule |
-| --- | --- |
-| Which grain decides a match? | The stored graphs selected through a declared `segment_field`. |
-| Which dimensions define a match? | That grain's canonical key dimensions: in the current model `graph_id` plus every key in `dims`. |
-| Which charts are compared? | The charts storing rows at that grain. Charts resolved to a coarser grain are outside key matching and serve the date step only. |
+1. **Bounds.** One scalar aggregate reads the stored graph's minimum and maximum
+   `dims ->> 'date'` values (`AggregatedDataRepository.stored_period_bounds`). An
+   empty store or disjoint incoming bounds exits with `level=none`; no exact-date
+   query runs.
+2. **Exact represented dates.** Only when the bounds intersect, one bounded
+   `SELECT DISTINCT dims ->> 'date'` reads stored dates inside the intersection
+   `[max(stored_min, incoming_min), min(stored_max, incoming_max)]`
+   (`represented_dates_in_range`), intersected with the incoming dates in Python.
+   An empty intersection publishes normally; a represented date in common yields
+   `level=date_overlap`.
 
-Theiss is the current package-specific example: G05–G10 each add one segment dimension
-(`duration_seconds`, `ad_type`, `distribution`, `prime_status`, `position`, `channel`)
-to the base grain, so they are the probe — their `PackageChartDefinition.segment_field`
-is set; the base graph shared by G01–G04 and the G11 scatter are coarser and are
-reported in `excluded_chart_ids`. The date step is asked of the chart whose dimensions
-equal `PackageProcessingDefinition.base_grain`
-(`workers/ingestion_batch_worker.py::detect_append_overlap`). Two definition
-requirements follow, because the probe resolves its charts from the definition: a
-definition must contain a chart whose dimensions equal `base_grain` for the date step
-(the lookup is a bare `next(...)`, so a definition without one raises `StopIteration`
-and fails the run), and a chart with `segment_field` set for the key step — a
-definition with no segment chart runs the date step only and can never report Level 3.
-For the target contract, see [Create Dashboard → Plan the overlap grain](../11-guides/create-dashboard.md#plan-the-overlap-grain).
+No segment-key, full-key, hash or recordset probe runs in date mode, and no
+prepared-chunk stream is opened. One execution-lease renewal runs between the two
+stages when the bounds intersect. The retained key-probe repository methods
+(`segment_key_overlap`, `represented_dates_for_graph`) remain as repository-level
+regression only; no production caller invokes them in date mode. For the grain
+decision, see [Create Dashboard → Plan the overlap grain](../11-guides/create-dashboard.md#plan-the-overlap-grain).
 
-**Metric values play no part in key matching.** The level is decided by keys alone.
-`GraphOverlap.identical` counts incoming rows whose whole `metrics` document equals the
-stored one; it stays in the report as a diagnostic, never proves duplication and never
-gates publication. Equal and unequal values produce the same level for the same keys.
+**Only the declared policy decides; metric values never do.** In date mode the
+overlap evidence is the shared represented date set. In key mode the level is
+decided by aggregate keys alone; `GraphOverlap.identical` counts incoming rows
+whose whole `metrics` document equals the stored one and stays diagnostic only.
+Equal and unequal values produce the same level.
 
-**The three outcomes.**
+**The outcomes.**
 
-| Level | Condition | Required behaviour |
+| Level / gate | Condition | Required behaviour |
 | --- | --- | --- |
-| 1 — `none` | No date overlap | Publish normally, with no notice and no decision. |
-| 2 — `date_overlap` | Dates overlap and aggregate keys are distinct | Publish additively and show an informational notice. No confirmation. |
-| 3 — `key_overlap` | At least one aggregate key matches | Warn before publication. Offer **Append anyway**, which adds the entire batch, and **Cancel**, which leaves published data unchanged. |
+| `none` | No represented date (or key) overlap | Publish normally, with no notice and no decision. |
+| `date_overlap`, `confirmation_required=false` | Informational shared date (legacy/non-date policy form) | Publish additively and show an informational notice. No confirmation. |
+| `date_overlap`, `confirmation_required=true` | Date-only template shares a represented date | Warn before publication. Offer **Append anyway**, which adds the entire batch, and **Cancel upload**, which leaves published data unchanged. |
+| `key_overlap` | Key-checking template matches at least one aggregate key (reserved future policy) | Warn before publication. Offer **Append anyway** and **Cancel upload**. |
 
 A match signals **possible double counting**; it does not prove the source records are
-duplicates. The persisted report also carries the incoming and overlapping dates,
-per-graph counts (`incoming`, `matching`, `new`, `identical`), `excluded_chart_ids` and
-a `digest`. It is published as `BatchStatus.overlap`
+duplicates. The persisted report carries `level`, `confirmation_required`,
+`incoming_dates`, `overlapping_dates`, `aggregate_rows` and `excluded_chart_ids` and
+a computed `digest`. A date-mode report carries all-zero `aggregate_rows` with an
+empty `per_graph` because no key probe ran, and names every chart in
+`excluded_chart_ids`. It is published as `BatchStatus.overlap`
 (`OverlapLevel`, see [Enums](../09-database/enums.md)); `status` stays the
 authoritative batch state machine.
 
 **Worked cases.**
 
-| Incoming batch | Stored data | Level | What happens |
+| Incoming batch | Stored data | Outcome | What happens |
 | --- | --- | --- | --- |
-| Dates not yet published | Any | 1 `none` | Publishes silently. |
-| A stored date, but a distinct `(graph_id, dims)` key at the probe grain | A stored date with different keys | 2 `date_overlap` | Publishes additively with an informational notice; no confirmation. |
-| The same key with metrics **equal** to the stored values | Key `K` = 100 | 3 `key_overlap` | Warns and waits. Equality is a diagnostic, not a reason to skip the warning. |
-| The same key with metrics **different** from the stored values | Key `K` = 100 | 3 `key_overlap` | Warns and waits; the values are added on **Append anyway**. |
-| The same key carrying 50 | Key `K` = 100 | 3 `key_overlap` | **Append anyway** publishes 150; **Cancel** leaves 100 published and writes none of the batch's rows. |
+| Disjoint date range | Any stored dates | `none` | Bounds exit without evaluating exact dates; publishes silently. |
+| Intersecting bounds with no common represented date | Stored dates inside the incoming span | `none` | Bounded exact-date query finds no shared date; publishes normally with no warning. |
+| A represented date in common, distinct keys or equal values | Stored date `D` | `date_overlap`, confirmation required | Warns and waits; **Append anyway** adds the whole batch, **Cancel upload** leaves published data and writes none of the batch's rows. |
+| A key-checking policy with the same key and metrics **equal** | Key `K` = 100 | `key_overlap` | Warns and waits; equality is a diagnostic, not a reason to skip the warning. |
+| A key-checking policy with the same key carrying 50 | Key `K` = 100 | `key_overlap` | **Append anyway** publishes 150; **Cancel upload** leaves 100 published and writes none of the batch's rows. |
 
-**Confirmation freshness.** A Level 3 batch pauses in `AWAITING_CONFIRMATION` and the
-report is persisted on `ingestion_batches.overlap_report`. Load is the confirmation —
-there is no separate confirm endpoint:
+**Confirmation freshness.** A confirmation-requiring batch pauses in
+`AWAITING_CONFIRMATION` and the report is persisted on
+`ingestion_batches.overlap_report`. Load is the confirmation — there is no separate
+confirm endpoint:
 
 `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load` with
 `{generation, warning_revision, report_digest}`.
@@ -447,25 +457,26 @@ current report.
 
 Publication re-runs detection under the dashboard's publication lock, so the overlap
 check, the merge and the completion are one atomic commit. If the published revision
-moved since the confirmation, the intersections are re-evaluated and fresh confirmation
-is required **when Level 3 still applies**; a moved revision with no remaining key match
+moved since the confirmation, the overlap is re-evaluated and fresh confirmation
+is required **when the policy still requires one** (a shared represented date in date
+mode or a key match in key mode); a moved revision with no remaining overlap
 publishes without a new warning.
 
-> **Verified behaviour (2026-12-10).** `workers/ingestion_batch_worker.py::publish_prepared`
-> re-requests confirmation only when `confirmation_required` is true **and** the
-> published revision moved or the decision digest changed, so a stale Level 2 result
-> never re-pauses and a drifting diagnostic count never blocks a confirmed Level 3
-> batch. The same transaction performs the check, the additive merge, the revision bump
-> and the completion.
+> **Verified behaviour (2026-12-18).** `workers/ingestion_batch_worker.py::publish_prepared`
+> resolves the frozen policy and re-requests confirmation only when the policy-aware
+> gate is true **and** the published revision moved or the decision digest changed, so
+> an informational `date_overlap` notice never re-pauses and a drifting diagnostic count
+> never blocks a confirmed warning. The same transaction performs the check, the
+> additive merge, the revision bump and the completion.
 
-**Cancellation.** **Cancel** leaves the published data exactly as it was: no aggregate
-row, `published_revision` or `reset_epoch` changes. The route is
+**Cancellation.** **Cancel upload** leaves the published data exactly as it was: no
+aggregate row, `published_revision` or `reset_epoch` changes. The route is
 `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/cancel`; it answers
 `200 BatchStatus` with `cancelled`, writes only the batch's status and terminal
 instants, and refuses a publishing, terminal or expired batch with
-`400 INVALID_TRANSITION`. The managed dialog's Level 3 **Cancel** sends this request
-(`useManagedBatchController.ts::cancel` via `BatchProgress.tsx`), so the batch ends
-`cancelled` rather than staying loadable. See
+`400 INVALID_TRANSITION`. The managed dialog's warning **Cancel upload** sends this
+request (`useManagedBatchController.ts::cancel` via `BatchProgress.tsx`), so the batch
+ends `cancelled` rather than staying loadable. See
 [Upload UI → Overlap warning and Load](../07-frontend/upload-ui.md#overlap-warning-and-load-three-levels).
 
 **Idempotency and atomicity.** A retry of the same prepared batch never adds its values
@@ -532,16 +543,13 @@ commit. The persistence and migration are owned by
 the budget that bounds its cost is measured in
 `tests/dashboard_packages/test_batch_stage_timing.py`.
 
-**The APPEND overlap pass renews the execution lease as it runs.** That pass reads the
-whole prepared stream and probes each bounded document (4,000 incoming segment rows per
-statement), which at the recorded corpus scale costs **0.24–0.29 ms per stored row** —
-164–194 s at 677,349 rows — so it outlasts the 120 s execution lease unless renewed: before
-this rule a corpus-scale append aborted at the post-overlap renewal and never reached its
-first write. The pass now renews the same lease once per bounded document, exactly as the
-flush loop and the preparation progress callback do, so its worst case is one document's
-work rather than the whole stream; a corpus-scale append measured 152 renewals per pass
-with a 1.1 s median and a 12.6 s maximum gap inside the 120 s lease, and completed with
-revision 2 and every additive total exactly doubled.
+**The APPEND overlap pass renews the execution lease between its date stages.** The
+date-only pass runs one bounds aggregate and, only when the bounds intersect, one
+bounded exact-date query, renewing the same execution lease once between the two
+statements. Disjoint ranges exit after the bounds statement with no inter-stage
+renewal. The lease renewal, the check and the single publication commit remain inside
+the same transaction, so a pass longer than the lease remains bounded to one stage's
+work at a time.
 
 ---
 

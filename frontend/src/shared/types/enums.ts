@@ -118,8 +118,10 @@ export const SERVER_ONLY_FAMILIES = [
   // packaging validators; the client never selects a processor version.
   'PackageProcessorVersion',
   'PackageSemanticTag',
-  // APPEND overlap and merge policy (tasks 327/329): backend storage and
-  // detection vocabulary the client consumes only as generated wire types.
+  // APPEND overlap and merge policy (tasks 327/329/490): backend storage,
+  // detection and manifest-declaration vocabulary the client consumes only as
+  // generated wire types.
+  'PackageAppendPolicy',
   'OverlapLevel',
   'AggregateMergePolicy',
 ] as const
@@ -217,6 +219,17 @@ export const PackageEntityKind = {
 export type PackageEntityKind = (typeof PackageEntityKind)[keyof typeof PackageEntityKind]
 
 export const DashboardPackageCapability = {
+  MEASURE_SELECTION: 'measure_selection',
+  DISPLAY_BRAND_FOLDING: 'display_brand_folding',
+  SCOPED_FILTERS: 'scoped_filters',
+  DAILY_BASE_REDUCTION: 'daily_base_reduction',
+  MIXED_BAR_LINE: 'mixed_bar_line',
+  HORIZONTAL_STACKS: 'horizontal_stacks',
+  ABSOLUTE_STACKS_PERCENT_LABELS: 'absolute_stacks_percent_labels',
+  DURATION_ANNOTATIONS: 'duration_annotations',
+  ISO_YTD_SCATTER: 'iso_ytd_scatter',
+  DISPLAY_GROUP_SUMMARIES: 'display_group_summaries',
+  PAIRED_LAYOUT: 'paired_layout',
   ENTITY_SCOPE_V2: 'entity_scope_v2',
 } as const
 export type DashboardPackageCapability = (typeof DashboardPackageCapability)[keyof typeof DashboardPackageCapability]

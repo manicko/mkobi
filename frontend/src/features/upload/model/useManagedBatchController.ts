@@ -2835,8 +2835,9 @@ export function createManagedBatchController(
       return Promise.resolve(refusal('stale_warning'))
     }
     if (overlap.loadOwed !== true) {
-      // The server's report no longer requires confirmation (a Level 2 notice, a
-      // local dismissal, or a completed batch), so the producer owes none.
+      // The server's report no longer requires confirmation (an informational
+      // date_overlap notice, a local dismissal, or a completed batch), so the
+      // producer owes none.
       settleLoad(observed, 'unexplained')
       return Promise.resolve(refusal('no_confirmation_owed'))
     }

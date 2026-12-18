@@ -5,6 +5,7 @@
   "title": "Theiss",
   "processor": "theiss_v1",
   "processor_version": 2,
+  "append_policy": "date_only",
   "required_capabilities": [
     "measure_selection",
     "display_brand_folding",

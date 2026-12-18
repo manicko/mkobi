@@ -736,7 +736,7 @@ describe('shared Import Monitor controls and motion', { timeout: 10_000 }, () =>
     const { spies } = renderMonitor(snapshot({ view, overlap }))
 
     const append = screen.getByRole('button', { name: /append anyway/i })
-    const cancel = screen.getByRole('button', { name: /^cancel$/i })
+    const cancel = screen.getByRole('button', { name: /cancel upload/i })
     await user.click(append)
     expect(spies.loadObservedWarning).toHaveBeenCalledTimes(1)
     await user.click(cancel)

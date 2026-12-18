@@ -248,6 +248,51 @@ describe('overlap report projection', () => {
       warning: null,
     })
   })
+
+  it('a date_overlap warning requires a Load and names the date risk and both actions', () => {
+    const report = overlap('date_overlap', true)
+    const batch = awaitingStatus(report)
+    const projected = resolveOverlapReport({ batch })
+    expect(projected).toMatchObject({
+      level: 'date_overlap',
+      detected: true,
+      confirmationRequired: true,
+      loadOwed: true,
+      warning: { generation: 1, warningRevision: 7 },
+      digest: report.digest,
+      tuple: { generation: 1, warningRevision: 7, reportDigest: report.digest },
+    })
+    const viewResult = shown(view({ batch, overlap: projected }))
+    expect(viewResult.loadEnabled).toBe(true)
+    const warning = viewResult.notices.find((entry) => entry.kind === 'overlap_date_warning')
+    expect(warning?.severity).toBe('warning')
+    expect(warning?.message).toMatch(/Some dates in this upload already exist in the dashboard/i)
+    expect(warning?.message).toMatch(/Appending may double-count data for those dates/i)
+    expect(warning?.message).toMatch(/Append anyway/)
+    expect(warning?.message).toMatch(/Cancel upload/)
+    expect(warning?.message).not.toMatch(/Reset \+ Load/i)
+    expect(viewResult.notices.some((entry) => entry.kind === 'overlap_notice')).toBe(false)
+    expect(viewResult.notices.some((entry) => entry.kind === 'overlap_warning')).toBe(false)
+  })
+
+  it('a completed date_overlap warning owes no confirmation and keeps no stale warning', () => {
+    const batch = status({
+      status: IngestionBatchStatus.COMPLETED,
+      warning_revision: 7,
+      overlap: overlap('date_overlap', true),
+    })
+    const projected = resolveOverlapReport({ batch })
+    expect(projected).toMatchObject({
+      level: 'date_overlap',
+      confirmationRequired: false,
+      loadOwed: false,
+      warning: null,
+      tuple: null,
+    })
+    const viewResult = shown(view({ batch, overlap: projected }))
+    expect(viewResult.loadEnabled).toBe(false)
+    expect(viewResult.notices.some((entry) => entry.kind === 'overlap_date_warning')).toBe(false)
+  })
 })
 
 /** The advertised policy every draft case validates against. */

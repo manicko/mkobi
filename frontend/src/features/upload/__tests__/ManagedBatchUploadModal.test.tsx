@@ -19,13 +19,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { FileExtensionEnum, IngestionBatchStatus, IngestionMemberStatus } from '../../../shared/types/enums'
+import {
+  FileExtensionEnum,
+  IngestionBatchStatus,
+  IngestionCleanupStatus,
+  IngestionMemberStatus,
+} from '../../../shared/types/enums'
 import type { BatchStatus } from '../../../shared/types/ingestionBatch.types'
 import {
   beginAuthenticatedSession,
   getAuthenticatedSessionAuthority,
 } from '../../../shared/auth/tokenStore'
 import {
+  resolveBatchView,
+  resolveOverlapReport,
   type BatchDraftMember,
   type BatchViewResult,
   type BatchViewSuccess,
@@ -489,6 +496,66 @@ describe('warning only from observed AWAITING_CONFIRMATION', { timeout: SUITE_TI
     const region = screen.getByRole('region', { name: /batch progress/i })
     expect(within(region).getByText(/the incoming dates overlap/i)).toBeInTheDocument()
     expect(within(region).getByRole('button', { name: /^load$/i })).toBeEnabled()
+  })
+
+  it('renders the date warning copy and both actions from the typed report', async () => {
+    const user = userEvent.setup()
+    const batch: BatchStatus = {
+      id: 'batch-1',
+      dashboard_id: DASHBOARD_ID,
+      generation: 2,
+      status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+      members: [],
+      uploaded_members: 1,
+      prepared_members: 1,
+      progress: 75,
+      warning_revision: 2,
+      incoming_dates: ['2026-01-05'],
+      overlap: {
+        level: 'date_overlap',
+        confirmation_required: true,
+        digest: 'digest-date-warning',
+        incoming_dates: ['2026-01-05'],
+        overlapping_dates: ['2026-01-05'],
+        aggregate_rows: { incoming: 0, matching: 0, new: 0, identical: 0, per_graph: [] },
+        excluded_chart_ids: ['value-by-brand'],
+      },
+      cleanup_status: IngestionCleanupStatus.PENDING,
+      cleanup_error: null,
+      error: null,
+      result: null,
+      server_time: '2026-11-07T00:00:00.000Z',
+      delivery_uncertain: null,
+    }
+    const overlap = resolveOverlapReport({ batch })
+    const viewResult = resolveBatchView({
+      dashboardId: DASHBOARD_ID,
+      batch,
+      now: () => Date.parse('2026-11-07T00:00:00.000Z'),
+      overlap,
+    })
+    if (!viewResult.ok) throw new Error('expected a published view')
+    const { controller, spies } = createControllerDouble(snapshot({
+      phase: 'observing',
+      batchId: 'batch-1',
+      sessionRevision: 4,
+      view: viewResult,
+      overlap,
+    }))
+    renderModal(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/Some dates in this upload already exist in the dashboard/i)).toBeInTheDocument()
+    expect(within(region).getByText(/Appending may double-count data for those dates/i)).toBeInTheDocument()
+    expect(within(region).queryByRole('button', { name: /^load$/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^cancel$/i })).toBeNull()
+
+    await user.click(within(region).getByRole('button', { name: /append anyway/i }))
+    expect(spies.loadObservedWarning).toHaveBeenCalledTimes(1)
+    expect(spies.loadObservedWarning).toHaveBeenCalledWith(4)
+    await user.click(within(region).getByRole('button', { name: /cancel upload/i }))
+    expect(spies.cancel).toHaveBeenCalledTimes(1)
+    expect(spies.cancel).toHaveBeenCalledWith(4)
   })
 
   it.each([

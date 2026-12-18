@@ -1118,8 +1118,9 @@ class IngestionBatchService(IIngestionBatchService):
                     db,
                 )
                 if not confirmed:
-                    # A missing or stale digest is a re-read, not a dead end: the
-                    # current report is returned so the user re-confirms against it.
+                    # A missing or stale digest for a date or key warning is a
+                    # re-read, not a dead end: the current report is returned so
+                    # the user re-confirms against it.
                     report = build_overlap_report(batch.overlap_report)
                     raise AppException(
                         ErrorCode.INVALID_TRANSITION,

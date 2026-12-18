@@ -911,21 +911,22 @@ class BatchLoadRequest(BatchContract):
     generation: int = Field(ge=1)
     warning_revision: int = Field(ge=0)
     #: The digest of the overlap report the user confirmed. Required to load a
-    #: ``KEY_OVERLAP`` batch; a missing or stale digest is refused with the
-    #: current report so the user re-confirms against the current state.
+    #: confirmation-requiring batch (date or key overlap); a missing or stale
+    #: digest is refused with the current report so the user re-confirms
+    #: against the current state.
     report_digest: str | None = None
 
 
 class GraphOverlap(BatchContract):
-    """One segment graph's contribution to an APPEND overlap report.
+    """One segment graph's contribution to a key-mode APPEND overlap report.
 
-    ``matching`` is the aggregate-key intersection that decides a Level 3
-    warning. ``identical`` is a diagnostic only: it counts incoming rows whose
-    whole ``metrics`` document -- including ``__mkobi_coverage`` -- is exactly
-    equal to the stored row. It is never a decision input, never a proof of
-    duplication, and never enters the confirmation digest. The probe covers the
-    most detailed grain the package declares (``chart.segment_field is not
-    None``), not every graph by name.
+    ``matching`` is the aggregate-key intersection that decides a key warning.
+    ``identical`` is a diagnostic only: it counts incoming rows whose whole
+    ``metrics`` document -- including ``__mkobi_coverage`` -- is exactly equal
+    to the stored row. It is never a decision input, never a proof of duplication,
+    and never enters the confirmation digest. The key probe covers the most
+    detailed grain the package declares (``chart.segment_field is not None``),
+    not every graph by name. A date-mode report never populates these rows.
     """
 
     graph_id: UUID
@@ -938,7 +939,12 @@ class GraphOverlap(BatchContract):
 
 
 class AggregateOverlapRows(BatchContract):
-    """Aggregate-row totals across the segment graphs and their per-graph rows."""
+    """Aggregate-row totals and their per-graph rows.
+
+    A date-mode report carries all-zero totals and an empty ``per_graph``
+    because no aggregate-key probe ran; ``overlapping_dates`` and
+    ``incoming_dates`` carry its decision evidence.
+    """
 
     incoming: int = Field(ge=0)
     matching: int = Field(ge=0)
@@ -950,11 +956,15 @@ class AggregateOverlapRows(BatchContract):
 class OverlapReport(BatchContract):
     """The typed APPEND overlap report the publication transaction persists.
 
-    The level is decided by aggregated keys: ``confirmation_required`` is true
-    only for ``KEY_OVERLAP``, where the batch waits for an explicit
-    ``Append anyway``. ``date_overlap`` publishes with an informational notice
-    and no decision; ``none`` is silent. ``identical`` and the per-graph counts
-    are diagnostics only and never decide a level.
+    ``confirmation_required`` is the policy-aware gate: a date-only template
+    warns on ``date_overlap`` with a non-empty ``overlapping_dates`` (the typed
+    possible-duplication warning) and stops for an explicit ``Append anyway``;
+    ``date_overlap`` with ``confirmation_required`` false is only the
+    informational notice; ``key_overlap`` is the key-checking policy warning;
+    ``none`` is silent. A date-mode report carries all-zero ``aggregate_rows``
+    with an empty ``per_graph`` and every chart in ``excluded_chart_ids``.
+    ``identical`` and the per-graph counts are diagnostics only and never
+    decide a level.
 
     ``digest`` identifies the warning the user decided on, computed from the
     decision-relevant content (see :func:`overlap_report_digest`). ``confirm_load``
@@ -1122,8 +1132,8 @@ class BatchStatus(BatchContract):
     incoming_dates: tuple[date, ...] = ()
     #: The typed APPEND overlap report the publication transaction persisted, or
     #: ``None`` for a batch that never ran detection. ``confirmation_required``
-    #: tells the client whether a Load is still owed; the digest is what a Load
-    #: must echo back.
+    #: tells the client whether a Load is still owed (date or key warning); the
+    #: digest is what a Load must echo back.
     overlap: OverlapReport | None = None
     cleanup_status: "IngestionCleanupStatus"
     cleanup_error: BatchFailure | None = None

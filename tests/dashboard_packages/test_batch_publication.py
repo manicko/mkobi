@@ -806,55 +806,49 @@ async def test_level_one_publishes_silently_and_persists_a_none_report(managed_c
     assert report["level"] == "none"
     assert report["confirmation_required"] is False
     assert report["overlapping_dates"] == []
-    assert report["aggregate_rows"]["matching"] == 0
-    graph_rows = report["aggregate_rows"]["per_graph"]
-    assert len(graph_rows) == 6
-    assert all(row["incoming"] == 1 for row in graph_rows)
-    assert all(row["matching"] == 0 and row["new"] == 1 for row in graph_rows)
-    assert report["aggregate_rows"]["incoming"] == 6
-    assert set(report["excluded_chart_ids"]) == {
-        "annual-brand-volume",
-        "annual-brand-share",
-        "brand-year-comparison",
-        "weekly-brand-comparison",
-        "weekly-weight-scatter",
+    assert report["aggregate_rows"] == {
+        "incoming": 0,
+        "matching": 0,
+        "new": 0,
+        "identical": 0,
+        "per_graph": [],
     }
+    assert report["incoming_dates"] == ["2024-01-03"]
+    assert report["excluded_chart_ids"] == sorted(
+        chart.id for chart in activated.binding.snapshot.charts
+    )
     rows, state, _ = await snapshot(managed_case)
     assert rows and state.published_revision == 1
 
 
-async def test_level_two_base_collision_proceeds_with_a_notice(managed_case):
-    """Date overlap without a segment-key match is a Level 2 notice, not a stop.
-
-    The incoming row shares the stored base-graph key but every segment value
-    differs, so no segment graph matches. The batch proceeds without a decision
-    and persists the report as an informational notice.
-    """
+async def test_append_date_mode_overlap_base_collision_warns_for_confirmation(
+    managed_case,
+):
+    """A shared represented date warns even when every segment value differs."""
     first = await run(managed_case, await admit(managed_case, [[source_row()]]))
     assert first.status == State.COMPLETED
     before = await snapshot(managed_case)
     batch = await admit(managed_case, [[_base_collision_row()]])
     result = await run(managed_case, batch)
-    assert result.status == State.COMPLETED
+    assert result.status == State.AWAITING_CONFIRMATION
     report = await overlap_report_of(managed_case, batch.id)
     assert report["level"] == "date_overlap"
-    assert report["confirmation_required"] is False
+    assert report["confirmation_required"] is True
     assert report["overlapping_dates"] == ["2024-01-03"]
-    totals = report["aggregate_rows"]
-    assert totals["matching"] == 0
-    assert totals["incoming"] == totals["new"] == 6
-    graph_rows = report["aggregate_rows"]["per_graph"]
-    assert len(graph_rows) == 6
-    assert all(
-        row["matching"] == 0 and row["new"] == row["incoming"] for row in graph_rows
-    )
-    # It published: the base collision added to the existing row (additive merge).
-    after = await snapshot(managed_case)
-    assert after != before
+    assert report["aggregate_rows"] == {
+        "incoming": 0,
+        "matching": 0,
+        "new": 0,
+        "identical": 0,
+        "per_graph": [],
+    }
+    assert await snapshot(managed_case) == before
 
 
-async def test_level_three_segment_match_is_reported_and_still_gated(managed_case):
-    """A segment-graph key match is Level 3; the report counts rows, not facts."""
+async def test_append_date_mode_overlap_same_date_is_gated_without_key_counts(
+    managed_case,
+):
+    """A same-date batch is gated by the date warning without key-probe counts."""
     first = await run(managed_case, await admit(managed_case, [[source_row()]]))
     assert first.status == State.COMPLETED
     before = await snapshot(managed_case)
@@ -862,27 +856,16 @@ async def test_level_three_segment_match_is_reported_and_still_gated(managed_cas
     result = await run(managed_case, batch)
     assert result.status == State.AWAITING_CONFIRMATION
     report = await overlap_report_of(managed_case, batch.id)
-    assert report["level"] == "key_overlap"
+    assert report["level"] == "date_overlap"
     assert report["confirmation_required"] is True
-    totals = report["aggregate_rows"]
-    assert (
-        totals["incoming"] == totals["matching"] == totals["new"] + totals["matching"]
-    ), [
-        (
-            row["chart_id"],
-            row["incoming"],
-            row["matching"],
-            row["new"],
-            row["identical"],
-        )
-        for row in totals["per_graph"]
-    ]
-    assert totals["matching"] == 6
-    assert totals["identical"] == 0
-    graph_rows = report["aggregate_rows"]["per_graph"]
-    assert len(graph_rows) == 6
-    assert {row["matching"] for row in graph_rows} == {1}
-    assert {row["identical"] for row in graph_rows} == {0}
+    assert report["overlapping_dates"] == ["2024-01-03"]
+    assert report["aggregate_rows"] == {
+        "incoming": 0,
+        "matching": 0,
+        "new": 0,
+        "identical": 0,
+        "per_graph": [],
+    }
     assert await snapshot(managed_case) == before
 
 
@@ -915,8 +898,8 @@ async def test_cancel_from_the_warning_writes_nothing(managed_case):
     assert after[1].reset_epoch == before_epoch
 
 
-async def test_identical_rows_compare_the_whole_metrics_document(managed_case):
-    """A republished identical fact matches and is identical; a changed sum is not."""
+async def test_append_date_mode_overlap_identical_rows_still_warn(managed_case):
+    """Identical and changed values on a represented date both trigger the warning."""
     first = await run(managed_case, await admit(managed_case, [[source_row()]]))
     assert first.status == State.COMPLETED
     identical = await run(
@@ -925,23 +908,32 @@ async def test_identical_rows_compare_the_whole_metrics_document(managed_case):
     )
     assert identical.status == State.AWAITING_CONFIRMATION
     report = await overlap_report_of(managed_case, identical.id)
-    assert report["level"] == "key_overlap"
-    assert report["aggregate_rows"]["matching"] == 6
-    assert report["aggregate_rows"]["identical"] == 6
-    assert {row["identical"] for row in report["aggregate_rows"]["per_graph"]} == {1}
-    # A different supplied sum shares the key but is not identical.
+    assert report["level"] == "date_overlap"
+    assert report["confirmation_required"] is True
+    assert report["overlapping_dates"] == ["2024-01-03"]
+    assert report["aggregate_rows"] == {
+        "incoming": 0,
+        "matching": 0,
+        "new": 0,
+        "identical": 0,
+        "per_graph": [],
+    }
+    # A different supplied sum shares the date and reaches the same warning.
     changed = await run(
         managed_case,
         await admit(managed_case, [[source_row(RtgPerSum="150")]]),
     )
     assert changed.status == State.AWAITING_CONFIRMATION
     changed_report = await overlap_report_of(managed_case, changed.id)
-    assert changed_report["aggregate_rows"]["matching"] == 6
-    assert changed_report["aggregate_rows"]["identical"] == 0
+    assert changed_report["level"] == "date_overlap"
+    assert changed_report["confirmation_required"] is True
+    assert changed_report["overlapping_dates"] == ["2024-01-03"]
 
 
-async def test_identical_counts_never_change_the_level(managed_case):
-    """Same keys and totals decide the level; only the `identical` diagnostic moves."""
+async def test_append_date_mode_overlap_values_do_not_change_the_date_warning(
+    managed_case,
+):
+    """Different metric values give the same date warning and digest."""
     from mkobi.models.ingestion_batch import overlap_report_digest
 
     first = await run(
@@ -958,14 +950,22 @@ async def test_identical_counts_never_change_the_level(managed_case):
     assert changed.status == State.AWAITING_CONFIRMATION
     identical_report = await overlap_report_of(managed_case, identical.id)
     changed_report = await overlap_report_of(managed_case, changed.id)
-    # Same level and matching totals; the exact-equality count differs.
-    assert identical_report["level"] == changed_report["level"] == "key_overlap"
-    assert identical_report["aggregate_rows"]["matching"] == 6
-    assert changed_report["aggregate_rows"]["matching"] == 6
-    assert identical_report["aggregate_rows"]["identical"] == 6
-    assert changed_report["aggregate_rows"]["identical"] == 0
-    # The diagnostic never enters the confirmation digest: the decision is the
-    # same, so the digest the user would confirm is the same.
+    assert identical_report["level"] == changed_report["level"] == "date_overlap"
+    assert identical_report["confirmation_required"] is True
+    assert changed_report["confirmation_required"] is True
+    assert identical_report["overlapping_dates"] == ["2024-01-03"]
+    assert changed_report["overlapping_dates"] == ["2024-01-03"]
+    assert (
+        identical_report["aggregate_rows"]
+        == changed_report["aggregate_rows"]
+        == {
+            "incoming": 0,
+            "matching": 0,
+            "new": 0,
+            "identical": 0,
+            "per_graph": [],
+        }
+    )
     assert overlap_report_digest(identical_report) == overlap_report_digest(
         changed_report
     )
@@ -1270,18 +1270,18 @@ async def test_moved_revision_forces_reconfirmation_without_adding_values(manage
     assert values == {"2024-01-03": 150.0, "2025-01-01": 7.0}
 
 
-async def test_moved_revision_without_remaining_keys_publishes_without_a_warning(
+async def test_moved_revision_without_remaining_dates_publishes_without_a_warning(
     managed_case,
 ):
-    """A moved revision re-checks the keys: with no match it publishes silently."""
+    """A moved revision re-checks the dates: with no overlap it publishes silently."""
     maker, _, activated, _ = managed_case
     first = await run(managed_case, await admit(managed_case, [[source_row()]]))
     assert first.status == State.COMPLETED
-    # A date-only overlap: shares the stored date but no segment key.
-    batch = await admit(managed_case, [[_base_collision_row()]])
+    # A disjoint date batch cannot share a represented date with the store.
+    batch = await admit(managed_case, [[source_row(researchDate="2025-01-01")]])
     # Record a confirmation taken at an older published revision on a batch that
-    # matches no segment key any more: the moved revision re-checks the keys and
-    # must not re-warn when none still match.
+    # matches no represented date any more: the moved revision re-checks the
+    # dates and must not re-warn when none still overlap.
     async with maker() as db:
         await db.execute(
             update(IngestionBatch)
@@ -1292,7 +1292,7 @@ async def test_moved_revision_without_remaining_keys_publishes_without_a_warning
     result = await run(managed_case, batch)
     assert result.status == State.COMPLETED
     report = await overlap_report_of(managed_case, batch.id)
-    assert report["level"] == "date_overlap"
+    assert report["level"] == "none"
     assert report["confirmation_required"] is False
 
 
@@ -1706,105 +1706,6 @@ async def test_same_session_renewals_support_publication_longer_than_one_lease(
     completed = await run(managed_case, batch)
     assert completed.status == State.COMPLETED and calls == 8
     assert completed.result.published_revision == 1
-
-
-async def test_append_overlap_pass_longer_than_the_lease_still_completes(
-    managed_case, monkeypatch
-):
-    """A pass whose total work exceeds the lease completes and merges once.
-
-    ``detect_append_overlap`` has no loop of its own in ``publish_prepared``: it
-    materialises the whole prepared stream and probes each bounded document.
-    Before the renewal hook nothing renewed the lease while it ran, so a pass
-    longer than the lease died at the post-overlap renewal with "Batch state
-    changed or its deadline elapsed", before the first flush -- the corpus-scale
-    abort this task fixes. The lease keeps its shipped duration; only this test's
-    clock is shortened, and the pass is slowed by a wrapper that preserves the
-    rendering it must match.
-    """
-    from mkobi.db.repositories import aggregated_data_repo as repo_module
-    from mkobi.models.enums import OverlapLevel
-    from mkobi.models.ingestion_batch import BatchLoadRequest
-    from mkobi.workers import ingestion_batch_worker as worker
-
-    maker, service, activated, config = managed_case
-    config.managed_batch = config.managed_batch.model_copy(
-        update={
-            "db_statement_timeout_seconds": 1,
-            "db_lock_timeout_seconds": 1,
-            "lease_safety_margin_seconds": 1,
-            "heartbeat_seconds": 1,
-            "execution_lease_seconds": 3,
-        }
-    )
-    # Three bounded probe documents of six records: each document fits inside the
-    # three-second lease, their sum does not.
-    monkeypatch.setattr(repo_module, "OVERLAP_ROWS_PER_STATEMENT", 6)
-    original_render = worker._canonicalize_dims
-
-    def slow_render(dims):
-        rendered = original_render(dims)
-        time.sleep(0.35)
-        return rendered
-
-    monkeypatch.setattr(worker, "_canonicalize_dims", slow_render)
-
-    first = await run(managed_case, await admit(managed_case, [_dated_rows(3)]))
-    assert first.status == State.COMPLETED, first.error
-    before, _, _ = await snapshot(managed_case)
-
-    incoming = await admit(managed_case, [_dated_rows(3)])
-    warned = await run(managed_case, incoming)
-    assert warned.status == State.AWAITING_CONFIRMATION, warned.error
-    assert warned.overlap is not None
-    assert warned.overlap.level is OverlapLevel.KEY_OVERLAP
-    assert (
-        warned.overlap.aggregate_rows.matching == warned.overlap.aggregate_rows.incoming
-    )
-
-    async with maker() as db:
-        queued = await service.load(
-            activated.dashboard_id,
-            incoming.id,
-            BatchLoadRequest(
-                generation=warned.generation,
-                warning_revision=warned.warning_revision,
-                report_digest=warned.overlap.digest,
-            ),
-            db,
-        )
-    completed = await run(managed_case, queued)
-    assert completed.status == State.COMPLETED, completed.error
-
-    after, state, _ = await snapshot(managed_case)
-    assert state.published_revision == 2
-    assert len(after) == len(before), "the append must not change the key count"
-
-    def doubled(value):
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, int | float):
-            return value * 2
-        if isinstance(value, dict):
-            return {key: doubled(item) for key, item in value.items()}
-        return value
-
-    def rounded(value):
-        if isinstance(value, float):
-            return float(f"{value:.12g}")
-        if isinstance(value, dict):
-            return {key: rounded(item) for key, item in value.items()}
-        return value
-
-    stored = {
-        (row.graph_id, json.dumps(row.dims, sort_keys=True)): row.metrics
-        for row in after
-    }
-    for row in before:
-        key = (row.graph_id, json.dumps(row.dims, sort_keys=True))
-        assert json.dumps(rounded(stored[key]), sort_keys=True) == json.dumps(
-            rounded(doubled(row.metrics)), sort_keys=True
-        ), f"key {key} did not double exactly"
 
 
 async def test_heartbeat_and_target_freshness_never_select_retained_aggregate_rows(
@@ -3267,15 +3168,15 @@ def _incoming_records(
 
 
 async def _publication_seconds(managed_case: Any) -> float:
-    """Time one real publication carrying the same 12,000 segment-graph keys.
+    """Time one real publication carrying 2,000 facts on disjoint dates.
 
-    The batch carries 2,000 facts on distinct dates whose dates overlap the
-    stored fixture but whose segment keys do not, so it is a Level 2 date-only
-    overlap that publishes without a decision (preparation, publication, options
-    and completion).
+    The stored fixture represents dates from 2020-01-01 through 2021-02-03, so
+    dates starting in 2022 have disjoint bounds: the date-mode pass exits after
+    the bounds statement and publication proceeds (preparation, publication,
+    options and completion) without a confirmation pause.
     """
     maker, service, activated, _ = managed_case
-    start = date(2020, 1, 1)
+    start = date(2022, 1, 1)
     facts = [
         source_row(
             researchDate=(start + timedelta(days=index % 20)).isoformat(),
@@ -3378,21 +3279,86 @@ async def _shape_plan(
     return join_nodes, date_nodes
 
 
-async def test_overlap_check_plan_and_cost(managed_case):
-    """The probe plans onto both indexes and stays within the pre-registered bound.
+async def _date_detection_seconds(
+    maker: Any,
+    activated: Any,
+    base_graph: Any,
+    dates: tuple[date, ...],
+) -> float:
+    """Time the two production date-mode overlap statements."""
+    repository = AggregatedDataRepository()
+    async with maker() as db:
+        started = time.perf_counter()
+        bounds = await repository.stored_period_bounds(
+            activated.dashboard_id, base_graph, db
+        )
+        shared = await repository.represented_dates_in_range(
+            activated.dashboard_id,
+            base_graph,
+            db,
+            dates[0],
+            dates[-1],
+            dates,
+        )
+        elapsed = time.perf_counter() - started
+        assert bounds == (date(2020, 1, 1), date(2020, 1, 1) + timedelta(days=399))
+        assert shared == set(dates)
+        await db.rollback()
+    return elapsed
 
-    Measured on this fixture: temporary table 0.174 s, chunked 0.159 s (so the
-    chunked shape ships), against a 3.957 s real publication of the same 12,000
-    segment keys -> 4.0 %. The join plan is ``Nested Loop -> Limit -> Index Scan``
-    on ``uq_aggregated_data_dashboard_graph_dims`` with the full three-column
-    ``Index Cond`` (16,200 shared hit blocks, 13.7 ms); the date plan is an
-    ``Index Scan`` on ``idx_aggregated_data_dashboard_graph_date`` (820 hit
-    blocks, 0.59 ms, 7 rows).
+
+async def _date_detection_plan(
+    maker: Any,
+    activated: Any,
+    base_graph: Any,
+    dates: tuple[date, ...],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Capture the plans of the bounds aggregate and bounded date query."""
+    repository = AggregatedDataRepository()
+    async with maker() as db:
+        with fx.capture_query_reads(maker) as reads:
+            await repository.stored_period_bounds(
+                activated.dashboard_id, base_graph, db
+            )
+            await repository.represented_dates_in_range(
+                activated.dashboard_id,
+                base_graph,
+                db,
+                dates[0],
+                dates[-1],
+                dates,
+            )
+        bounds_read = next(
+            read
+            for read in reads
+            if "min(dims ->> 'date')" in read.sql and "aggregated_data" in read.sql
+        )
+        range_read = next(
+            read
+            for read in reads
+            if "SELECT DISTINCT dims ->> 'date'" in read.sql
+            and "aggregated_data" in read.sql
+        )
+        raw = (await (await db.connection()).get_raw_connection()).driver_connection
+        bounds_nodes = _plan_nodes(await _explain(raw, bounds_read))
+        range_nodes = _plan_nodes(await _explain(raw, range_read))
+        await db.rollback()
+    return bounds_nodes, range_nodes
+
+
+async def test_overlap_check_plan_and_cost(managed_case):
+    """The date pass plans onto the date index and stays within the rotated bound.
+
+    The retained key-probe repository methods are also measured as a regression:
+    the chunked shape stays within noise of the temporary table and both
+    statements plan onto their indexes. The production date-mode pass runs one
+    bounds aggregate and one bounded date query; those two statements stay under
+    the pre-registered absolute bound and under 10% of publishing a batch with
+    the same 12,000 segment-graph keys on disjoint dates.
     """
     maker, _, activated, _ = managed_case
     await _seed_overlap_rows(maker, activated)
     records = _incoming_records(activated)
-    publication_seconds = await _publication_seconds(managed_case)
     base_graph = activated.binding.runtime_ids.graphs["annual-brand-volume"]
     dates = tuple(
         sorted({date(2020, 1, 1) + timedelta(days=index) for index in range(7)})
@@ -3413,7 +3379,6 @@ async def test_overlap_check_plan_and_cost(managed_case):
         temporary_seconds,
         chunked_seconds,
     )
-    detection_seconds = chunked_seconds
     join_nodes, date_nodes = await _shape_plan(
         maker, activated, records, base_graph, dates, "chunked"
     )
@@ -3440,6 +3405,34 @@ async def test_overlap_check_plan_and_cost(managed_case):
         node.get("Index Name") == "idx_aggregated_data_dashboard_graph_date"
         for node in date_nodes
     ), date_nodes
+    detection_seconds = min([
+        await _date_detection_seconds(maker, activated, base_graph, dates)
+        for _ in range(3)
+    ])
+    bounds_nodes, range_nodes = await _date_detection_plan(
+        maker, activated, base_graph, dates
+    )
+    assert not [
+        node
+        for node in bounds_nodes
+        if node.get("Node Type") == "Seq Scan"
+        and node.get("Relation Name") == "aggregated_data"
+    ], bounds_nodes
+    assert any(
+        node.get("Index Name") == "idx_aggregated_data_dashboard_graph_date"
+        for node in bounds_nodes
+    ), bounds_nodes
+    assert not [
+        node
+        for node in range_nodes
+        if node.get("Node Type") == "Seq Scan"
+        and node.get("Relation Name") == "aggregated_data"
+    ], range_nodes
+    assert any(
+        node.get("Index Name") == "idx_aggregated_data_dashboard_graph_date"
+        for node in range_nodes
+    ), range_nodes
+    publication_seconds = await _publication_seconds(managed_case)
     assert detection_seconds <= OVERLAP_MAX_SECONDS, detection_seconds
     assert detection_seconds <= OVERLAP_MAX_WRITE_SHARE * publication_seconds, (
         detection_seconds,

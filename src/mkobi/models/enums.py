@@ -58,12 +58,27 @@ class UploadMode(StrEnum):
     APPEND = "append"
 
 
-class OverlapLevel(StrEnum):
-    """How an APPEND batch's incoming keys relate to already-published data.
+class PackageAppendPolicy(StrEnum):
+    """How a trusted template checks APPEND overlap against published data.
 
-    ``NONE`` publishes silently. ``DATE_OVERLAP`` only shares dates and proceeds
-    with an informational notice. ``KEY_OVERLAP`` shares aggregate keys and stops
-    for an explicit ``Append anyway`` (an additive load).
+    ``DATE_ONLY`` compares stored and incoming date bounds first and, only
+    inside their intersection, the exact represented dates. ``full_key`` is
+    reserved for a future full-key contract and is refused by manifest
+    validation until it is supported; there is no replacement mode here because
+    resetting data is a separate workflow.
+    """
+
+    DATE_ONLY = "date_only"
+
+
+class OverlapLevel(StrEnum):
+    """How an APPEND batch's incoming dates or keys meet published data.
+
+    ``NONE`` publishes silently. ``DATE_OVERLAP`` with ``confirmation_required``
+    false is an informational notice; with ``confirmation_required`` true it is
+    the date-only possible-duplication warning that stops for an explicit
+    ``Append anyway``. ``KEY_OVERLAP`` shares aggregate keys and stops for
+    confirmation on a key-checking policy.
     """
 
     NONE = "none"

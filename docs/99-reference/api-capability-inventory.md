@@ -263,22 +263,23 @@ dependency callables in `src/mkobi/api/deps.py` is:
 > single-send Load/Cancel, explicit clear). No operation was added or renamed by
 > the Theiss V2 resource work — the backend was already complete.
 
-> **Load is the Level 3 confirmation; no endpoint was added.** `GET
+> **Load is the warning confirmation; no endpoint was added.** `GET
 > …/ingestion-batches/{batch_id}` returns a typed `BatchStatus.overlap` (level
-> `none` / `date_overlap` / `key_overlap`, the per-graph counts and a `digest`). A
-> `date_overlap` shares stored dates but no matching key and publishes with an
-> informational notice and no confirmation. When the level is `key_overlap` (at least
-> one aggregated key matches at the most detailed suitable level — the segment graphs
-> G05–G10; the base graph and G11 serve the date step), the batch stops in
-> `AWAITING_CONFIRMATION`; `POST …/{batch_id}/load` is the confirmation and its body
-> carries `report_digest` beside `generation` and `warning_revision`. A missing or
-> stale digest is a problem+json `400` `INVALID_TRANSITION` carrying
-> `details.current_report`. The API name stays Load; the UI labels the Level 3 action
-> **Append anyway**. The level is decided by keys, never by metric values. `POST
-> …/{batch_id}/cancel` is the server-side terminal cancel, and the warning's Cancel
-> action sends the same request; the three-level contract added no operation. The rule
-> is product-wide (`TRR-R8`); the segment grain named here is this package's instance of
-> it — see
+> `none` / `date_overlap` / `key_overlap`, dates, aggregate rows and a `digest`).
+> A date-only template (the admitted `date_only` manifest policy used by Theiss
+> and Demo) compares stored/incoming date bounds first and exact represented dates
+> only inside an intersection; a shared represented date stops the batch in
+> `AWAITING_CONFIRMATION` with `level=date_overlap` and
+> `confirmation_required=true`. A `date_overlap` with
+> `confirmation_required=false` keeps the informational notice and publishes
+> without a confirmation. A key-checking policy (reserved future `full_key`
+> contract; no current template declares it) uses `level=key_overlap`.
+> `POST …/{batch_id}/load` is the confirmation and its body carries
+> `report_digest` beside `generation` and `warning_revision`. A missing or stale
+> digest is a problem+json `400` `INVALID_TRANSITION` carrying
+> `details.current_report`. The API name stays Load; the UI labels the warning
+> action **Append anyway**, and **Cancel upload** sends the server-side terminal
+> `POST …/{batch_id}/cancel` request. No operation was added. See
 > [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard).
 
 > **Member blank-cell diagnostics.** Member preparation persists

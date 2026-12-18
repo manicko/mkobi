@@ -322,7 +322,7 @@ the dual global progress bars with:
 | --- | --- |
 | Draft selected | Summary "Ready to import", local selected sizes, stored `—`, local row actions and removable/reorderable rows; no server stage evidence. |
 | Admitting / uploading / queued / preparing | Server phase label, open stage elapsed, closed spans, measured local transfer indicator when the lane holds a byte ledger, indeterminate publication notice, per-row transfer and preparation states; Start and draft changes withheld while frozen. |
-| Awaiting confirmation | Action-required state, confirmation wait shown as user wait separate from measured service time, server warning tuple, **Append anyway**/**Load** and **Cancel** exactly under the controller's authority. |
+| Awaiting confirmation | Action-required state, confirmation wait shown as user wait separate from measured service time, server warning tuple, **Append anyway** and **Cancel upload** for a warning (or **Load** / **Cancel** for a non-warning load) exactly under the controller's authority. |
 | Stale / paused read | Last accepted snapshot retained, elapsed frozen at `view.at`, explicit stale/pause or transport-unknown alert; no invented failure state. |
 | Unknown write | Unknown-create or unconfirmed-write warning, no replay, read-only **Refresh status** only when the controller permits reconciliation. |
 | Failed / cleanup warning | One batch-level failure alert with reviewed detail when batch-level, per-row file errors, cleanup warning kept separately; no Cancel/write after a terminal failure. |
@@ -361,40 +361,56 @@ status that carries it; a later read never rebases it.
 
 The server's typed `BatchStatus.overlap` report is authoritative. The dialog does
 not infer an overlap from the incoming dates or the client's own inventory, and
-the client inventory **no longer suppresses Load**: a `key_overlap` report
-requires a decision even when the client sent every reported date.
+the client inventory **no longer suppresses Load**: a confirmation-requiring
+report requires a decision even when the client sent every reported date.
 
-- **Level 1 — `none`.** Dates do not overlap; the batch publishes silently, with no
-  notice and no decision.
-- **Level 2 — `date_overlap`, no matching key.** The batch shares stored dates but no
-  aggregated key at the dashboard's overlap grain. The status carries an informational
-  notice that those dates are added to rather than replaced; the batch proceeds
-  **without** a confirmation.
-- **Level 3 — `key_overlap`, at least one aggregated key matches.** The status stops in
-  `AWAITING_CONFIRMATION` with the per-graph counts (aggregate rows, not source
-  facts) and a `digest`. The warning states a possible double count because at
-  least one aggregated key matches, whatever the metric values are — equal values do
-  not make the upload a duplicate. Two controls are offered:
+- **Level 1 — `none`.** No represented date overlaps; the batch publishes
+  silently, with no notice and no decision.
+- **Date warning — `date_overlap` with `confirmation_required=true`.** The
+  dashboard's template declares the date-only APPEND policy (Theiss and the
+  managed Demo). The server compares stored and incoming date bounds first:
+  disjoint ranges exit without evaluating exact dates; intersecting bounds
+  compare exact represented dates only inside the intersection, and an
+  intersection with no represented date in common proceeds normally. A
+  represented date in common stops the batch in `AWAITING_CONFIRMATION` with
+  `overlapping_dates`, `incoming_dates`, a zero-filled `aggregate_rows` and every
+  chart in `excluded_chart_ids` (no segment-key, full-key or hash probe runs in
+  date mode). The warning states **"Some dates in this upload already exist in
+  the dashboard. Appending may double-count data for those dates."** Two
+  controls are offered:
   - **Append anyway** calls `POST …/ingestion-batches/{batch_id}/load` with the observed
     `{generation, warning_revision, report_digest}` (`loadObservedWarning`), which adds
     the whole batch. A missing or stale tuple is refused with a problem+json `400`
     (`INVALID_TRANSITION`) carrying `details.current_report`, after which the dialog
     re-reads the status and shows the refreshed report.
-  - **Cancel** calls the server cancel,
+  - **Cancel upload** calls the server cancel,
     `POST …/ingestion-batches/{batch_id}/cancel`, which writes no aggregate row and
     moves the batch to terminal `cancelled`. The published data, `published_revision`
     and `reset_epoch` are unchanged.
+- **Informational notice — `date_overlap` with `confirmation_required=false`.**
+  A legacy or non-date policy shared date is shown as an informational notice
+  that those dates are added to rather than replaced; the batch proceeds
+  **without** a confirmation.
+- **Key warning — `key_overlap` with `confirmation_required=true`.** A
+  key-checking policy (the reserved future `full_key` contract; no current
+  template declares it) stops in `AWAITING_CONFIRMATION` with the per-graph
+  counts (aggregate rows, not source facts) and a `digest`, offering the same
+  **Append anyway** and **Cancel upload** actions. The warning states a possible
+  double count because at least one aggregated key matches, whatever the metric
+  values are — equal values do not make the upload a duplicate.
 
-The check runs at the **most detailed appropriate aggregate grain the dashboard
-declares** — for the current Theiss package the segment graphs (G05–G10), whose key
-includes the segment dimension; the base graph and G11 are coarser and serve the date
-step. The level is decided by keys, never by metric values: exact numeric equality may
-serve only as a diagnostic, and `identical` counts stay in the report. A match is a
-risk signal, not proof of duplication. The confirmation binds to the prepared batch and
-the overlap report the operator saw, and the report digest covers only decision-relevant
-content, so a drifting diagnostic count cannot re-prompt. If the published revision
-changes before the write, the intersections are re-checked and the warning is shown
-again only when a key still matches. The canonical contract is
+The level is decided by the declared policy, never by metric values: in date
+mode the decision evidence is the exact shared represented dates; in key mode
+exact numeric equality may serve only as a diagnostic. A match is a risk signal,
+not proof of duplication. The confirmation binds to the prepared batch and the
+overlap report the operator saw, and the report digest covers only
+decision-relevant content, so a drifting diagnostic count cannot re-prompt. If
+the published revision changes before the write, the overlap is re-checked under
+the publication lock and the warning is shown again only when a represented date
+(or key) still overlaps. A `date_overlap` report with
+`confirmation_required=true` is the date warning; `confirmation_required=false`
+keeps the informational notice for non-date or legacy paths. The canonical
+contract is
 [Processing API → Processing Modes](../03-processing/processing-api.md#the-append-overlap-contract-product-wide-standard).
 The upload contract has no correction or rewrite step and does not route a user to
 Reset; `Reset data` is a separate operation.

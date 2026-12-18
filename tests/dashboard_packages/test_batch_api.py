@@ -992,8 +992,9 @@ async def test_http_load_stale_digest_returns_current_report(api_case):
     problem = stale.json()
     assert problem["code"] == ErrorCode.INVALID_TRANSITION
     current = problem["details"]["current_report"]
-    assert current["level"] == "key_overlap"
+    assert current["level"] == "date_overlap"
     assert current["confirmation_required"] is True
+    assert current["overlapping_dates"] == ["2024-01-03"]
     # The batch stayed loadable: re-confirming against the returned report works.
     accepted = await client.post(
         path + "/load",

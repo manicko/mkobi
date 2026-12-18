@@ -579,9 +579,13 @@ export function resolveOverlapReport(input: BatchOverlapInput): BatchOverlapView
   if (report === null) return null
   const level: BatchOverlapLevel = report.level
   const awaiting = batch.status === IngestionBatchStatus.AWAITING_CONFIRMATION
+  // The server's typed pair is authoritative: a date warning is
+  // (date_overlap, confirmation_required=true), a key warning is
+  // (key_overlap, confirmation_required=true). An informational date_overlap
+  // notice keeps confirmation_required=false and owes no Load.
   const confirmationRequired = awaiting &&
     report.confirmation_required === true &&
-    level === 'key_overlap'
+    (level === 'date_overlap' || level === 'key_overlap')
   const digest = report.digest
   const loadOwed = confirmationRequired
   const warning = confirmationRequired && batch.warning_revision !== null
@@ -724,6 +728,7 @@ export interface BatchDeliveryView {
 export type BatchNoticeKind =
   | 'zero_eligible'
   | 'overlap_notice'
+  | 'overlap_date_warning'
   | 'overlap_warning'
   | 'cleanup_failed'
   | 'delivery_unverified'
@@ -778,7 +783,8 @@ export interface BatchNotice {
 const NOTICE_TEXT: Readonly<Record<BatchNoticeKind, [BatchNoticeSeverity, string]>> = Object.freeze({
   zero_eligible: ['warning', 'No source rows were eligible, so the dashboard data was left unchanged.'],
   overlap_notice: ['info', 'The incoming dates overlap data that is already published; the values are added to the existing dates rather than replacing them.'],
-  overlap_warning: ['warning', 'Some incoming rows match data that is already published; Append anyway adds the whole batch to it and may double-count. Cancel stops this upload before publication and writes none of its rows.'],
+  overlap_date_warning: ['warning', 'Some dates in this upload already exist in the dashboard. Appending may double-count data for those dates. Append anyway adds the whole batch; Cancel upload stops this upload before publication and writes none of its rows.'],
+  overlap_warning: ['warning', 'Some incoming rows match data that is already published; Append anyway adds the whole batch to it and may double-count. Cancel upload stops this upload before publication and writes none of its rows.'],
   cleanup_failed: ['warning', 'Temporary batch files could not be removed yet; cleanup retries automatically.'],
   delivery_unverified: ['warning', 'The background job could not be verified yet.'],
   blank_cells: ['warning', 'The file has blank cells in numeric fields; the import continued.'],
@@ -1396,12 +1402,16 @@ export function resolveBatchView(input: BatchViewInput): BatchViewResult {
 
   const notices: BatchNotice[] = []
   if (input.overlap !== undefined && input.overlap !== null) {
-    if (input.overlap.level === 'date_overlap') {
-      // Level 2: an informational notice; the batch proceeds without a decision.
-      notices.push(notice('overlap_notice'))
-    } else if (input.overlap.confirmationRequired) {
-      // Level 3: a warning until the user appends anyway or cancels the batch.
+    if (input.overlap.level === 'date_overlap' && input.overlap.confirmationRequired) {
+      // Date-only warning: shared represented dates may duplicate data until the
+      // user appends anyway or cancels the upload.
+      notices.push(notice('overlap_date_warning'))
+    } else if (input.overlap.level === 'key_overlap' && input.overlap.confirmationRequired) {
+      // Key warning: a key match stops until the user appends anyway or cancels.
       notices.push(notice('overlap_warning'))
+    } else if (input.overlap.level === 'date_overlap') {
+      // Informational date notice only when no confirmation is required.
+      notices.push(notice('overlap_notice'))
     }
   }
   if (batch.result !== null && batch.result.counts.eligible_rows === 0) {

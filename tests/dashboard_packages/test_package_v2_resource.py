@@ -71,7 +71,7 @@ V1_FILE_SHA256 = {
 }
 # The shipped manifest now selects processor version 2 (blank numeric is null).
 PACKAGED_MANIFEST_SHA256 = (
-    "8c08350fd6edd0f905aab7e10dac5ce9bdda0df53a7d8d722d697aff011e7a49"
+    "2a78d430158cb5fa03d785bf91af1bda87fba8f063730e6c4e5dd66bb297947f"
 )
 
 # Chart storage order, IDs, dimensions and measure IDs are frozen by the
@@ -214,8 +214,10 @@ def test_packaged_manifest_declares_the_accepted_v2_capability() -> None:
     manifest = load_dashboard_package("theiss").manifest
     shipped = json.loads((_package_dir() / "manifest.json").read_text(encoding="utf-8"))
     assert shipped["version"] == "2.0.0"
+    assert shipped["append_policy"] == "date_only"
     assert manifest.schema_version == 1
     assert manifest.key == "theiss"
+    assert manifest.append_policy.value == "date_only"
     assert (manifest.processor, manifest.processor_version) == ("theiss_v1", 2)
     assert manifest.files.model_dump() == {
         "processing": "processing.json",

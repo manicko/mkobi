@@ -493,6 +493,50 @@ async def test_claim_boundary_blocks_a_token_holder_and_a_completed_batch(batch_
         await db.commit()
 
 
+async def test_append_date_overlap_report_confirms_and_emits_date_level(batch_case):
+    """A date warning report confirms through the same digest and CAS fence."""
+    claim = await prepared(batch_case)
+    maker, repo, admission, _ = batch_case
+    report = {
+        "level": "date_overlap",
+        "confirmation_required": True,
+        "incoming_dates": ["2026-01-01"],
+        "overlapping_dates": ["2026-01-01"],
+        "aggregate_rows": {
+            "incoming": 0,
+            "matching": 0,
+            "new": 0,
+            "identical": 0,
+            "per_graph": [],
+        },
+        "excluded_chart_ids": ["views-by-brand", "views-share"],
+    }
+    digest = overlap_report_digest(report)
+    async with maker() as db:
+        assert await repo.await_confirmation(
+            claim, (date(2026, 1, 1),), 4, db, overlap_report=report
+        )
+        await db.commit()
+    async with maker() as db:
+        paused = await repo.get(admission.id, db)
+        assert paused is not None
+        assert paused.status == State.AWAITING_CONFIRMATION
+        assert paused.warning_revision == 4
+        assert paused.overlap_report == report
+    async with maker() as db:
+        assert not await repo.confirm_load(admission.id, 1, 4, "stale", db)
+        assert not await repo.confirm_load(admission.id, 1, 4, None, db)
+        assert await repo.confirm_load(admission.id, 1, 4, digest, db)
+        await db.commit()
+    async with maker() as db:
+        confirmed = await repo.get(admission.id, db)
+        assert confirmed is not None
+        assert confirmed.status == State.QUEUED
+        assert confirmed.confirmed_revision == 4
+        assert confirmed.confirmed_report_digest == digest
+        assert not await repo.confirm_load(admission.id, 1, 4, digest, db)
+
+
 async def test_repeated_load_with_the_same_tuple_is_refused(batch_case):
     """A Load is a one-shot compare-and-set: the same tuple cannot confirm twice."""
     claim = await prepared(batch_case)

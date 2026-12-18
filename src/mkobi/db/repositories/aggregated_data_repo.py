@@ -51,6 +51,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    Date,
     Text,
     bindparam,
     cast,
@@ -296,6 +297,74 @@ class AggregatedDataRepository(IAggregatedDataRepository):
                 model.graph_id == graph_id,
                 value >= ordered[0].isoformat(),
                 value <= ordered[-1].isoformat(),
+            )
+            .distinct()
+        )
+        wanted = set(incoming_dates)
+        return {date.fromisoformat(row) for row in rows} & wanted
+
+    async def stored_period_bounds(
+        self,
+        dashboard_id: UUID,
+        graph_id: UUID,
+        db: AsyncSession,
+    ) -> tuple[date | None, date | None]:
+        """Return the inclusive stored date bounds of one graph.
+
+        One scalar aggregate reads the stored ISO-8601 text key
+        (``dims ->> 'date'``) and casts only the two returned scalars to
+        ``date``, the same index-compatible shape the dashboard query repository
+        uses for observed bounds: the row-level ``(dims ->> 'date')::date`` cast
+        is STABLE and matches no index expression, while the text minimum and
+        maximum order chronologically because the write path stores
+        ``date.isoformat()``. An empty graph returns ``(None, None)``;
+        malformed extremal values fail the scalar cast rather than producing an
+        approximate bound.
+        """
+        model = aggregated_data_model.AggregatedData
+        key = literal_column("dims ->> 'date'")
+        row = (
+            await db.execute(
+                select(
+                    cast(func.min(key), Date),
+                    cast(func.max(key), Date),
+                ).where(
+                    model.dashboard_id == dashboard_id,
+                    model.graph_id == graph_id,
+                )
+            )
+        ).one()
+        return row[0], row[1]
+
+    async def represented_dates_in_range(
+        self,
+        dashboard_id: UUID,
+        graph_id: UUID,
+        db: AsyncSession,
+        start: date,
+        end: date,
+        incoming_dates: tuple[date, ...],
+    ) -> set[date]:
+        """Return represented dates inside ``[start, end]`` that are also incoming.
+
+        The range is the stored/incoming bounds intersection, not the whole
+        incoming span, so a disjoint represented set stays an empty result.
+        The date key is rendered as a SQL literal to keep the shipped expression
+        index ``idx_aggregated_data_dashboard_graph_date`` usable, while the two
+        range values stay bind parameters. The returned set is intersected with
+        ``incoming_dates`` in Python and never contains a date outside it.
+        """
+        if not incoming_dates or start > end:
+            return set()
+        model = aggregated_data_model.AggregatedData
+        value = literal_column("dims ->> 'date'")
+        rows = await db.scalars(
+            select(value)
+            .where(
+                model.dashboard_id == dashboard_id,
+                model.graph_id == graph_id,
+                value >= start.isoformat(),
+                value <= end.isoformat(),
             )
             .distinct()
         )

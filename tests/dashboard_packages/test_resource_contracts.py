@@ -28,6 +28,7 @@ from mkobi.dashboard_packages.registry import get_preprocessor, load_dashboard_p
 from mkobi.models.dashboard_package import definition_fingerprints
 from mkobi.models.enums import (
     EnvironmentEnum,
+    PackageAppendPolicy,
     PackageBindingKind,
     PackageChartKind,
     PackageDenominator,
@@ -489,6 +490,7 @@ def _demo_documents() -> dict[str, Any]:
             "title": "Demo Fixture",
             "processor": "demo_fixture_v1",
             "processor_version": 2,
+            "append_policy": "date_only",
             "required_capabilities": ["measure_selection"],
             "files": {
                 "processing": "processing.json",
@@ -714,6 +716,118 @@ def test_manifest_rejects_unknown_and_duplicate_required_capabilities() -> None:
     }
     with pytest.raises(ValidationError, match="Duplicate required capabilities"):
         DashboardPackageManifest.model_validate(duplicate)
+
+
+def test_append_policy_overlap_manifest_requires_declaration_and_rejects_full_key(
+    monkeypatch,
+) -> None:
+    """The typed APPEND policy is required for admission and full_key is reserved."""
+    manifest = load_dashboard_package("theiss").manifest
+    assert manifest.append_policy is PackageAppendPolicy.DATE_ONLY
+    shipped = json.loads(
+        (
+            REPOSITORY_ROOT / "src/mkobi/dashboard_packages/theiss/manifest.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert shipped["append_policy"] == "date_only"
+
+    dumped = manifest.model_dump(mode="json")
+    assert dumped["append_policy"] == "date_only"
+    absent_document = {
+        key: value for key, value in dumped.items() if key != "append_policy"
+    }
+    absent = DashboardPackageManifest.model_validate(absent_document)
+    assert absent.append_policy is None
+    assert "append_policy" not in absent.model_dump(mode="json")
+    assert "append_policy" not in absent.model_dump()
+
+    with pytest.raises(
+        ValidationError,
+        match="APPEND policy 'full_key' is not supported in this release",
+    ):
+        DashboardPackageManifest.model_validate({**dumped, "append_policy": "full_key"})
+    with pytest.raises(ValidationError):
+        DashboardPackageManifest.model_validate({**dumped, "append_policy": "none"})
+    with pytest.raises(ValidationError):
+        DashboardPackageManifest.model_validate({**dumped, "append_policy": "unknown"})
+
+    _register_processor(monkeypatch)
+    missing_documents = _demo_documents()
+    missing_documents["manifest"].pop("append_policy", None)
+    payloads = _register_fixture(
+        monkeypatch,
+        "demo_fixture",
+        missing_documents,
+        processors=("demo_fixture_v1",),
+    )
+    _install_payloads(monkeypatch, payloads)
+    with pytest.raises(ValueError, match="must declare an APPEND policy"):
+        registry.load_package_release("demo_fixture")
+
+    reserved_documents = _demo_documents()
+    reserved_documents["manifest"]["append_policy"] = "full_key"
+    reserved_payloads = _register_fixture(
+        monkeypatch,
+        "demo_fixture",
+        reserved_documents,
+        processors=("demo_fixture_v1",),
+    )
+    _install_payloads(monkeypatch, reserved_payloads)
+    with pytest.raises(
+        ValidationError,
+        match="APPEND policy 'full_key' is not supported in this release",
+    ):
+        registry.load_package_release("demo_fixture")
+
+
+def test_append_policy_overlap_enters_release_digest_and_keeps_theiss_version() -> None:
+    """The policy is part of release identity; Theiss keeps version 2.0.0."""
+    from mkobi.dashboard_packages.release import release_digest
+    from mkobi.dashboard_packages.theiss.validation import validate_definition
+
+    release = registry.load_package_release("theiss")
+    assert release.manifest.version == "2.0.0"
+    assert release.manifest.append_policy is PackageAppendPolicy.DATE_ONLY
+    assert release.digest == registry.load_package_release("theiss").digest
+
+    definition = release.definition
+    without_policy = definition.model_copy(
+        update={
+            "manifest": definition.manifest.model_copy(update={"append_policy": None})
+        }
+    )
+    digest_without_policy = release_digest(
+        without_policy,
+        processor_key=release.processor_key,
+        processor_version=release.processor_version,
+        processor_semantics=release.processor_semantics,
+        preprocessor=release.preprocessor,
+        validation_hook=validate_definition,
+    )
+    assert digest_without_policy != release.digest
+    with_policy = definition_fingerprints(definition)
+    without = definition_fingerprints(without_policy)
+    # The policy is a definition change, never a retained-data reset fence.
+    assert with_policy[0] != without[0]
+    assert with_policy[1] == without[1]
+
+
+def test_append_policy_overlap_declarations_for_demo_and_scaffold() -> None:
+    """Demo and scaffolded packages declare the shared date_only APPEND policy."""
+    from mkobi.dashboard_packages import scaffold
+
+    demo = registry.load_package_release("demo")
+    assert demo.manifest.append_policy is PackageAppendPolicy.DATE_ONLY
+    assert demo.manifest.model_dump(mode="json")["append_policy"] == "date_only"
+
+    payloads = scaffold.build_scaffold_payloads("stub_pkg")
+    manifest = json.loads(payloads["manifest.json"])
+    assert manifest["append_policy"] == "date_only"
+    definition = _definition_from_payloads(payloads)
+    assert definition.manifest.append_policy is PackageAppendPolicy.DATE_ONLY
+    readme = payloads["README.md"].decode("utf-8")
+    assert "date_only" in readme
+    assert "full_key" in readme
 
 
 def test_registry_wraps_reviewed_hook_failure_with_package_key(monkeypatch) -> None:
@@ -1217,6 +1331,7 @@ def test_scaffold_cli_is_deterministic_from_absent_destination_and_clean_checkou
 
     manifest = json.loads(first["manifest.json"])
     assert manifest == {
+        "append_policy": "date_only",
         "files": {
             "charts": "charts.json",
             "filters": "filters.json",

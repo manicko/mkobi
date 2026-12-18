@@ -773,9 +773,9 @@ async def test_redelivered_generation_rechecks_against_the_current_store(
     assert redelivered.generation == 2 and redelivered.status == State.QUEUED
 
     rerun = await run(managed_case, redelivered)
-    # Detection re-ran against the current store and still found the segment key.
+    # Detection re-ran against the current store and still found the shared date.
     assert rerun.status == State.AWAITING_CONFIRMATION
-    assert rerun.overlap is not None and rerun.overlap.level == "key_overlap"
+    assert rerun.overlap is not None and rerun.overlap.level == "date_overlap"
 
 
 async def test_reset_between_confirmation_and_rerun_is_refused_by_frozen_epoch(

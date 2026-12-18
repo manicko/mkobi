@@ -609,10 +609,11 @@ class IngestionBatchRepository(IIngestionBatchRepository):
     ) -> bool:
         """Confirm a paused batch against the exact overlap report the user saw.
 
-        The caller holds the dashboard lock, so the persisted report cannot
-        change between the digest comparison and the compare-and-set. A missing
-        or stale digest confirms nothing and returns ``False``; the service then
-        answers with the current report so the user re-confirms against it.
+        Applies to any confirmation-requiring warning, date or key. The caller
+        holds the dashboard lock, so the persisted report cannot change between
+        the digest comparison and the compare-and-set. A missing or stale digest
+        confirms nothing and returns ``False``; the service then answers with
+        the current report so the user re-confirms against it.
         """
         if report_digest is None:
             return False

@@ -210,6 +210,8 @@ def _admit(key: str, anchor: TrustedPackageAnchor) -> ValidatedDashboardPackage:
         DashboardPackageDefinition,
         DashboardPackageDefinition.model_validate_json(json.dumps(documents)),
     )
+    if definition.manifest.append_policy is None:
+        raise ValueError(f"Package {key!r} must declare an APPEND policy")
     if anchor.validate is not None:
         try:
             anchor.validate(definition)

@@ -5,6 +5,7 @@
   "title": "Demo",
   "processor": "demo_v1",
   "processor_version": 2,
+  "append_policy": "date_only",
   "required_capabilities": [
     "measure_selection"
   ],

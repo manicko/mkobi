@@ -95,8 +95,9 @@ export interface BatchLoadRequest {
   warning_revision: number
   /**
    * The digest of the overlap report the user confirmed (task 329). Required to
-   * load a ``key_overlap`` batch; a missing or stale digest is answered with the
-   * current report so the user re-confirms against it.
+   * load a confirmation-requiring report (date or key overlap); a missing or
+   * stale digest is answered with the current report so the user re-confirms
+   * against it.
    */
   report_digest?: string | null
 }
@@ -197,8 +198,9 @@ export interface BatchStatus {
   /**
    * The typed APPEND overlap report the producer persisted (task 329). ``null``
    * or absent for a batch that never ran detection. ``confirmation_required``
-   * tells the client whether a Load is still owed; ``digest`` is what a Load
-   * must echo back.
+   * tells the client whether a Load is still owed (date or key warning);
+   * ``digest`` is what a Load must echo back. A date-mode report carries zero
+   * aggregate rows and every chart in ``excluded_chart_ids``.
    */
   overlap?: OverlapReport | null
   cleanup_status: IngestionCleanupStatus

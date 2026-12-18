@@ -349,28 +349,24 @@ async def test_dead_lease_publishes_no_stage(managed_case):
     assert stalled.stages == ()
 
 
-async def test_append_overlap_pass_renews_the_lease_per_bounded_document(
+async def test_append_overlap_pass_renews_the_lease_between_date_stages(
     managed_case, monkeypatch
 ):
-    """The overlap pass renews at every probe document, and every gap fits the lease.
+    """The date overlap pass renews once between its two bounded statements.
 
-    The pass has no loop in ``publish_prepared``; its cadence is the repository's
-    bounded-document boundary. The spy records each renewal issued while
-    ``detect_append_overlap`` is on the stack, so the count is the document count
-    and the gaps are the real intervals the lease has to cover -- including the
-    interval from the renewal that brackets the pass to its first document.
+    The spy records every renewal issued while ``detect_append_overlap`` is on
+    the stack: one inter-stage renewal per intersecting pass and none on a
+    disjoint exit. Every measured gap fits the configured lease.
     """
-    from mkobi.db.repositories import aggregated_data_repo as repo_module
     from mkobi.models.enums import OverlapLevel
     from mkobi.models.ingestion_batch import BatchLoadRequest
 
     maker, service, activated, config = managed_case
     lease_seconds = config.managed_batch.execution_lease_seconds
-    monkeypatch.setattr(repo_module, "OVERLAP_ROWS_PER_STATEMENT", 6)
 
     first = await publication.run(
         managed_case,
-        await publication.admit(managed_case, [publication._dated_rows(3)]),
+        await publication.admit(managed_case, [[source_row(RtgPerSum="100")]]),
     )
     assert first.status == State.COMPLETED
 
@@ -402,11 +398,11 @@ async def test_append_overlap_pass_renews_the_lease_per_bounded_document(
     monkeypatch.setattr(worker, "renew_publication", renew)
     monkeypatch.setattr(worker, "detect_append_overlap", detect)
 
-    incoming = await publication.admit(managed_case, [publication._dated_rows(3)])
+    incoming = await publication.admit(managed_case, [[source_row(RtgPerSum="50")]])
     warned = await publication.run(managed_case, incoming)
     assert warned.status == State.AWAITING_CONFIRMATION
     assert warned.overlap is not None
-    assert warned.overlap.level is OverlapLevel.KEY_OVERLAP
+    assert warned.overlap.level is OverlapLevel.DATE_OVERLAP
     async with maker() as db:
         queued = await service.load(
             activated.dashboard_id,
@@ -421,14 +417,23 @@ async def test_append_overlap_pass_renews_the_lease_per_bounded_document(
     completed = await publication.run(managed_case, queued)
     assert completed.status == State.COMPLETED
 
-    # The warning attempt and the confirmed retry each run the pass exactly once;
-    # the first publication never entered it (no date overlap on an empty store).
+    # The warning attempt and the confirmed retry each run one intersecting pass.
     assert len(attempts) == 2
-    assert [len(attempt["gaps"]) for attempt in attempts] == [3, 3]
     for attempt in attempts:
+        assert len(attempt["gaps"]) == 1, attempt
         assert all(0.0 <= gap < lease_seconds for gap in attempt["gaps"]), attempt[
             "gaps"
         ]
+
+    # A disjoint range exits without an inter-stage renewal.
+    attempts.clear()
+    disjoint = await publication.admit(
+        managed_case,
+        [[source_row(researchDate="2025-01-01", RtgPerSum="7")]],
+    )
+    completed_disjoint = await publication.run(managed_case, disjoint)
+    assert completed_disjoint.status == State.COMPLETED
+    assert len(attempts) == 1 and attempts[0]["gaps"] == []
 
 
 async def test_awaiting_confirmation_projects_the_pause_stage(managed_case):

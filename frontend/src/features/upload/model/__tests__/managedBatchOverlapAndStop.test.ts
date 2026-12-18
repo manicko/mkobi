@@ -150,6 +150,7 @@ function awaiting(
   generation: number,
   warningRevision: number | null,
   dates: readonly string[] = [...INCOMING],
+  level: 'date_overlap' | 'key_overlap' = 'key_overlap',
 ): BatchStatus {
   return status({
     generation,
@@ -162,7 +163,7 @@ function awaiting(
     incoming_dates: warningRevision === null ? [] : [...dates],
     overlap: warningRevision === null
       ? null
-      : overlapReport('key_overlap', true, dates),
+      : overlapReport(level, true, dates),
     cleanup_status: IngestionCleanupStatus.PENDING,
   })
 }
@@ -399,6 +400,7 @@ async function reachWarning(
   api: ApiDouble,
   tuple: { generation: number; warningRevision: number | null },
   sentDates: readonly string[] = [],
+  level: 'date_overlap' | 'key_overlap' = 'key_overlap',
 ): Promise<void> {
   lane.setFiles([csv('a.csv')])
   const command = lane.start(REVISION())
@@ -418,6 +420,7 @@ async function reachWarning(
     tuple.generation,
     tuple.warningRevision,
     sentDates.length > 0 ? sentDates : [...INCOMING],
+    level,
   ))
   await settleTurn()
   await command
@@ -510,6 +513,83 @@ describe('overlap levels and the Load decision', () => {
     // The refusal settled this tuple: asking again sends nothing more.
     await expect(lane.loadObservedWarning(REVISION())).resolves.toEqual({ ok: false, reason: 'conflict' })
     expect(OPS(api).filter((op) => op === 'load')).toHaveLength(1)
+  })
+
+  it('requires a Load for a date warning and sends its exact tuple once', async () => {
+    const { lane, api } = createLane()
+    await reachWarning(
+      lane,
+      api,
+      { generation: 1, warningRevision: 4 },
+      [...SENT_DATES],
+      'date_overlap',
+    )
+
+    const snapshot = lane.getSnapshot()
+    expect(snapshot.overlap).toMatchObject({
+      level: 'date_overlap',
+      confirmationRequired: true,
+      loadOwed: true,
+      warning: { generation: 1, warningRevision: 4 },
+      overlappingDates: [...SENT_DATES],
+    })
+    if (snapshot.view?.ok !== true) throw new Error('expected a published view')
+    expect(snapshot.view.loadEnabled).toBe(true)
+    expect(snapshot.view.load).toEqual({ generation: 1, warning_revision: 4 })
+    expect(snapshot.view.notices).toContainEqual(
+      expect.objectContaining({ kind: 'overlap_date_warning', severity: 'warning' }),
+    )
+    expect(OPS(api).filter((op) => op === 'load')).toHaveLength(0)
+
+    const command = lane.loadObservedWarning(REVISION())
+    await flush()
+    expect(api.calls.filter((call) => call.op === 'load')).toEqual([{
+      op: 'load',
+      batchId: BATCH_ID,
+      generation: 1,
+      warningRevision: 4,
+      reportDigest: snapshot.overlap?.digest,
+    }])
+    api.loads[0].resolve(admitted(1, { status: IngestionBatchStatus.QUEUED, generation: 2 }))
+    await expect(command).resolves.toMatchObject({ ok: true, batchId: BATCH_ID })
+  })
+
+  it('cancels a date warning on the server once and never sends a Load', async () => {
+    const { lane, api } = createLane()
+    await reachWarning(
+      lane,
+      api,
+      { generation: 2, warningRevision: 5 },
+      [...SENT_DATES],
+      'date_overlap',
+    )
+    expect(lane.getSnapshot().overlap).toMatchObject({
+      level: 'date_overlap',
+      loadOwed: true,
+    })
+    api.calls.length = 0
+
+    const command = lane.cancel(REVISION())
+    await flush()
+    // Cancel first reads a fresh status, then sends the server cancel.
+    expect(OPS(api)).toEqual(['getStatus'])
+    api.reads[1].resolve(awaiting(2, 5, [...SENT_DATES], 'date_overlap'))
+    await flush()
+    expect(api.calls.filter((call) => call.op === 'cancel')).toEqual([
+      { op: 'cancel', batchId: BATCH_ID },
+    ])
+    expect(OPS(api).filter((op) => op === 'load')).toHaveLength(0)
+    api.cancels[0].resolve(admitted(1, {
+      status: IngestionBatchStatus.CANCELLED,
+      generation: 2,
+      warning_revision: 5,
+    }))
+    await expect(command).resolves.toMatchObject({ ok: true })
+    expect(lane.getSnapshot().view).toMatchObject({
+      ok: true,
+      status: IngestionBatchStatus.CANCELLED,
+    })
+    expect(lane.getSnapshot().overlap?.loadOwed ?? false).toBe(false)
   })
 })
 
