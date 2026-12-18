@@ -70,7 +70,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [PA-ING-06](roadmap/r-01-pa-ingestion.md#pa-ing-06) | in-progress | implementor | 0 | Acceptance gate: no open task; 21 delivered task(s) await acceptance |
 | [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 7 delivered task(s) await acceptance |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
-| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 2 | 451 - Audit APPEND overlap stages and confirmation fences |
+| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 1 | 452 - Audit APPEND probe and merge batching |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 2 | 316 - Verify Theiss weekly label density and geometry |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 - Verify integrated interaction and performance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
@@ -95,7 +95,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [PA-ING-07](roadmap/r-01-pa-ingestion.md#pa-ing-07) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 7 delivered task(s) await acceptance |
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | active 1 | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
-| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 2 / 2 / 0 | 451 - Audit APPEND overlap stages and confirmation fences |
+| [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 1 / 1 / 0 | 452 - Audit APPEND probe and merge batching |
 | [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | active 1 | 8 / 0 / 0 | 486 in progress; next member 488 - Admit typed template packages through the trusted registry |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 2 / 1 / 1 | 316 - Verify Theiss weekly label density and geometry |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 1 / 0 | 382 - Verify integrated interaction and performance |
@@ -291,7 +291,6 @@ flowchart TD
     o_OBJ_009["OBJ-009 · active"]
     o_OBJ_010["OBJ-010 · active"]
     o_OBJ_013["OBJ-013 · rejected"]
-    t_451["451 · ready · audit"]
     t_452["452 · ready · audit"]
     d_OBJ_009 -.-> o_OBJ_009
     d_OBJ_010 -.-> o_OBJ_010
@@ -299,7 +298,6 @@ flowchart TD
     m_TRR_01 --> o_OBJ_009
     m_TRR_01 --> o_OBJ_010
     m_TRR_01 --> o_OBJ_013
-    o_OBJ_006 --> t_451
     o_OBJ_006 --> t_452
     classDef decision fill:#dcfce7,stroke:#16a34a,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
@@ -308,7 +306,7 @@ flowchart TD
     class d_OBJ_009,d_OBJ_010 decision
     class m_TRR_01 milestone
     class o_OBJ_006,o_OBJ_009,o_OBJ_010,o_OBJ_013 objective
-    class t_451,t_452 task
+    class t_452 task
 ```
 
 ### MD-01 · Managed-only dashboard templates

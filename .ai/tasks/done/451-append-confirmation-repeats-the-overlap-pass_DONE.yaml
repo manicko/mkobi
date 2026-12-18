@@ -1,0 +1,264 @@
+id: '451'
+
+title: Audit APPEND overlap stages and confirmation fences
+
+
+roadmap_milestone: TRR-01
+objective: OBJ-006
+
+executor: DeepSeek
+status: done
+type: audit
+risk: low
+
+priority: medium
+
+depends_on: []
+
+source_reference: .ai/research/po-append-and-managed-read-audits.md
+
+source_section: 451 APPEND overlap stages
+source_findings: [TRR-R15, TRR-R13]
+
+# historical_description: >-
+#   Deliberately not milestone work. On the append arm the overlap pass runs once, the batch
+#   stops for the level-3 confirmation, and the confirmed attempt runs the whole pass again:
+#   ~192 s per pass, ~385 s of a 956 s append wall (~40 %). Under the advisory publication lock
+#   the answer cannot change unless the published revision moves, and the pass's answer already
+#   exists with a digest the confirmation binds to.
+
+# historical_acceptance_criteria:
+#   - >-
+#     Either the confirmation is shown to reuse the recorded pass (its answer and digest, with
+#     the revision check that makes reuse sound), or the duplication is measured at the recorded
+#     corpus scale and recorded as accepted with its share of the append wall.
+#   - >-
+#     The overlap answer, its three levels, its digest and the confirmation round trip keep their
+#     meaning; no lock, lease or budget is widened.
+
+out_of_scope:
+  - >-
+    Implementing anything: this entry records the measured finding and the decision it needs.
+
+# Queue review at c8a18c73
+# The repeat-pass cost comes from the shipped segment probe, which TRR-R13 replaces for Theiss. Reassess with the date-only route before committing to a repeat-pass optimization. This entry remains a backlog assessment.
+
+description: >-
+  Audit the overlap work on an initial APPEND attempt and on the confirmed attempt at a pinned
+  checkout. Trace the worker, the confirmation service and the actual repository query shapes.
+  Compare the running path with TRR-R13 and TRR-R15. Inspect the historical profile at
+  .ai/research/390-publication-reference-profile.md to attribute the earlier segment-probe cost.
+  Make an evidence-based recommendation about rechecking and reuse after confirmation.
+acceptance_criteria:
+  - >-
+    Map the first phase to committed and incoming MIN/MAX and the disjoint fast exit. Demonstrate
+    with a bounded spy or query-shape check whether disjoint ranges skip identity and segment work.
+    Record the actual call sequence and SQL or query builder expressions with semantic code anchors.
+  - >-
+    Map the second phase to the intersection. Distinguish exact shared dates for Theiss from
+    complete declared row keys for a future full-key package. Compare the shipped code with the
+    rule, including intersecting bounds with no represented date in common. Distinguish the two
+    computational phases from the report's result classifications.
+  - >-
+    Explain whether and why the confirmed attempt repeats each phase, what the stored report proves,
+    and how its digest, published revision, advisory lock and lease constrain any reuse. Preserve
+    Cancel upload and Append anyway, the revision and digest fences, and existing budgets.
+  - >-
+    Account separately for the historical roughly 192 s per pass, 385 s combined and 956 s wall.
+    Separate historical timings from any current result. Use existing plans or a small attributable
+    probe only where it resolves a material uncertainty, and name unmeasured stages explicitly.
+    Present keep, reuse or rework options with evidence, costs and a go/go-with-changes/no-go verdict.
+acceptance_evidence:
+  - .ai/research/451-append-overlap-stages.md with the code and query trace, initial/confirmed branch evidence and residual dispositions.
+tests_to_run: []
+documentation_impact:
+  affected:
+    - path: .ai/research/451-append-overlap-stages.md
+      action: Write a short evidence-based audit using inspection and a reproducible bounded witness.
+amendments:
+  - actor: planner
+    date: '2026-12-17'
+    field: scope_and_acceptance
+    rationale: >-
+      PO ruling recorded in .ai/research/po-append-and-managed-read-audits.md,
+      section 451 APPEND overlap stages. Replaces the original description and criteria at 3bd0457c,
+      which presumed a reuse-or-accept decision before auditing the current paths. Code changes and
+      a long replay are outside this audit. Findings requiring implementation return to PO.
+research_verdict: go
+residual_items:
+  - id: TRR-R15
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision request: dispose of the comparison between the shipped two-phase path and the
+      TRR-R15 rule. Phase 1 uses base-graph bounded SELECT DISTINCT dims ->> 'date' (incoming
+      min/max range plus set intersection) rather than a literal stored/incoming MIN/MAX scalar
+      comparison; disjoint ranges do skip phase 2, prepared stream and on-chunk renewals (witness
+      calls only represented_dates_for_graph, level=none). Phase 2 probes all segment-graph records
+      once any represented date overlaps (witness probed record date 2026-01-10 outside
+      overlapping_dates=[2026-01-01]), relying on date being in the segment dims for match
+      exactness. What it unblocks: a follow-up implementation/rework proposal (including task 490's
+      approved date-only route and intersection-restricted probe) or acceptance of the current
+      shape; no code is implemented in this read-only audit. Evidence report sections 1-2, 6 and
+      witness logs at revision 8af2ec6e6dad703ba1877ef75771af7f8e0f07fc.
+  - id: TRR-R13
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision request: decide whether and when to reuse the confirmed-attempt overlap report
+      after task 490's approved date-only Theiss route, and whether to authorize a follow-up
+      reuse/rework change. Current HEAD Theiss still probes segment aggregate keys rather than a
+      dedicated date-only check; task 490 owns the date-only warning route and no dependency or
+      amendment is authored on 490 here. What it unblocks: an optional implementation proposal
+      with a reuse fence (binding/definition/prepared-input/policy identity) or keep; evidence
+      report sections 2-6 at revision 8af2ec6e6dad703ba1877ef75771af7f8e0f07fc.
+  - id: A-451-CONFIRMED-REPEAT
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Confirmed attempt repeats both overlap phases because publish_prepared calls
+      detect_append_overlap before comparing confirmed_revision/confirmed_report_digest and
+      confirm_load opens generation+1 and invalidates prepared outputs; witness sequences show
+      detect before await_confirmation/store on warning, confirmed-unchanged, stale-digest and
+      moved-revision cases. Historical cost: confirmed overlap_ms 192,437.1 ms, warning pass
+      ~192-194 s (derived remainder), combined ~385 s, finalize-to-terminal wall 956.107 s.
+      Decision request: authorize reuse with an explicit input/binding/policy fence or keep; what
+      it unblocks: future implementation proposal; no code change here.
+  - id: A-451-REUSE-FENCE
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Stored overlap_report, confirmed_report_digest, confirmed_revision/warning_revision and
+      overlap_report_digest (level, dates, excluded charts, confirmation flag, incoming/matching;
+      excludes identical/per-graph diagnostics) exist, and the advisory lock/lease hold across
+      publication, but the stored report/digest has no explicit prepared-input, binding,
+      definition or overlap-policy identity fence and confirm_load opens a new preparation
+      generation. Decision request: require and specify such a fence (or equivalent proof) before
+      reuse is implemented; what it unblocks: safe reuse proposal after 490; no lock, lease or
+      budget change in this audit.
+  - id: A-451-PHASE1-RANGE
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Shipped phase 1 is represented_dates_for_graph (aggregated_data_repo.py:270-303): empty
+      incoming no SQL; otherwise SELECT DISTINCT dims ->> 'date' on the base graph bounded by
+      incoming min/max and exact set intersection, including gap elimination; disjoint ranges call
+      only phase 1 and skip phase 2, prepared stream and on_chunk renewals. This is stricter than
+      a literal MIN/MAX scalar comparison and is verified by witness at
+      8af2ec6e6dad703ba1877ef75771af7f8e0f07fc; no code change in this audit.
+  - id: A-451-PHASE2-PROBE
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Phase 2 (worker.py:314-342; aggregated_data_repo.py:305-426) selects segment charts
+      segment_field is not None (Theiss G05-G10 six), filters prepared chunks to their graph ids,
+      canonicalizes dims, chunks 4000 records, uses one jsonb_to_recordset statement per chunk
+      with a lateral LIMIT 1 uniqueness probe on (dashboard_id, graph_id, (dims)::text), awaits
+      on_chunk per chunk and accumulates incoming/matching/identical per graph. Witness 4002
+      records produced chunks [4000,2], 2 statements, 2 on_chunk calls and summed result
+      (incoming=4002, matching=3, identical=1). No shape defect; rule consequence is separately
+      pending in TRR-R15.
+  - id: A-451-CLASSIFICATIONS
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Computation phases are distinct from report result classifications: level none when not
+      overlapping, key_overlap when aggregate matching > 0, otherwise date_overlap; raw
+      confirmation_required=bool(overlapping) is narrowed in publish_prepared to
+      level==key_overlap; identical is exact whole-metrics diagnostic, never a level input and
+      excluded from digest. Witness confirmed disjoint none, intersecting bounds with no
+      represented date none/empty dates, shared date with no key match date_overlap raw true but
+      gate false, and matching key key_overlap. No change needed.
+  - id: A-451-FENCES
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Confirmation/revision/digest/lock/lease and Cancel/Append paths verified: confirm_load
+      accepts only matching digest/generation/warning_revision/AWAITING status/report under lock
+      and CASes generation+1; missing/stale/wrong status/generation/report refuse without
+      mutation; await_confirmation stores incoming_dates/warning_revision/overlap_report/
+      confirmation_started_at and clears execution token/lease; store_overlap_report persists
+      report without status change; enter_publication sets publishing; complete_publication
+      stamps result/finished/token clear; cancel sets cancelled/finished_at guarded by status !=
+      publishing and expires_at, with no publication; service load stale digest returns
+      INVALID_TRANSITION with refreshed current_report and rolls back; service cancel commits
+      status only. Advisory lock is held across publication and lease renewed per probe chunk;
+      budgets unchanged. Evidence witness CONFIRMATION_PATH_OK.
+  - id: A-451-HISTORICAL-ACCOUNT
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Historical profile 390 at source revision 081309ed on an instrumented image reports
+      confirmed overlap_ms 192,437.1 ms, warning pass ~192-194 s (derived remainder), combined
+      ~385 s, finalize-to-terminal wall 956.107 s (preparation 74.066 s + publication window
+      684.515 s + unaccounted 197.52 s); staging construction/decode inside passes
+      92,196.2/2,096.1 ms and 105,225.6/2,408.3 ms; store probe/merge 89,549.8/168,269.0 ms
+      belongs to the store path, not the overlap pass. This audit measured no timing; unmeasured
+      stages, phase split and pause are named in report section 5; no historical number is
+      adopted as a current claim. No code change needed.
+  - id: A-451-WITNESS-GUARD
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Two standalone host-only witness scripts under gitignored .ai/tmp/451 (transient magic
+      stub for the Windows libmagic gap; no DB/Docker/app/timing) reproduced query shapes, fast
+      exits, segment chunk/probe counts, digest behavior, confirmation/publish/cancel sequences
+      and SQL prefixes; exact scripts and outputs are embedded in report appendices. Existing
+      DB-backed tests were read only, not executed. No production or test change introduced by
+      this audit.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-18
+  revision: 8af2ec6e6dad703ba1877ef75771af7f8e0f07fc
+  evidence:
+    - >-
+      Read-only audit report .ai/research/451-append-overlap-stages.md created at
+      8af2ec6e6dad703ba1877ef75771af7f8e0f07fc (source code-identical to audit baseline
+      c6e8a64b87b318da44f37f9047d150625e93123a), SHA-256
+      c3989dfec4324bb5fde443850dcb21ca28d3b1efc7cbca5122984406dbfe983f, with code/query trace,
+      phase/classification mapping, historical accounting, options and residual dispositions.
+    - >-
+      Overlap-phases witness .ai/tmp/451/witness_overlap_phases.py (SHA-256
+      8ece39610b2c5a5c87b1b5f8fbf847ef63eba96b231876d43265a40f555e417c) run with
+      .venv\Scripts\python.exe .ai\tmp\451\witness_overlap_phases.py: OVERLAP_PHASES_OK, exit 0.
+      Phase 1 compiled SELECT DISTINCT dims ->> 'date' bounded by incoming min/max and exact
+      intersection (empty incoming 0 statements; gap Jan5 -> empty; Jan1/Jan10 kept). Disjoint
+      ranges called only represented_dates_for_graph with prepared iterator called 0 and
+      on_chunk 0; shared date with matching segment records called represented_dates_for_graph +
+      segment_key_overlap, 4002-record chunking [4000,2], 2 statements/2 on_chunk calls for the
+      probe witness, canonical_dims {'brand':'A','date':'2026-01-01','duration_seconds':'10'},
+      probed dates ['2026-01-01','2026-01-10'] while overlapping_dates=['2026-01-01'], level
+      key_overlap vs date_overlap vs none; digest includes decision fields and excludes
+      identical/per_graph. Log SHA-256
+      b74ea243235c86f7bfc13a4278dd666df2887ec2ca248ff25abe13c4157be8af.
+    - >-
+      Confirmation-path witness .ai/tmp/451/witness_confirmation_path.py (SHA-256
+      898548e7e5eb26c0ae864cdb8b2d6105c2b59d897b507c3a7d6ca917730cbc8b) run with
+      .venv\Scripts\python.exe .ai\tmp\451\witness_confirmation_path.py: CONFIRMATION_PATH_OK,
+      exit 0. confirm_load accepted issues select + fenced batch update returning + member
+      invalidation; missing/stale/wrong generation/warning_revision/status/report refuse without
+      mutation; await_confirmation/store_overlap_report/enter_publication/cancel SQL fields
+      verified; publish_prepared sequences show detect_append_overlap before
+      await_confirmation/store on warning attempt, confirmed attempt, stale digest and moved
+      revision; date_overlap does not pause; service load accepted/stale-report and cancel
+      paths verified. Log SHA-256
+      ff38d02d51c8a1b8239f92692790f69f9c3278a44a1aa620e013a9509e0d9fac.
+    - >-
+      Historical accounting separated from current evidence: profile 390 at 081309ed
+      instrumented image reports confirmed attempt overlap_ms 192,437.1 ms, derived warning pass
+      ~192-194 s, combined ~385 s, finalize-to-terminal wall 956.107 s (prep 74.066 + window
+      684.515 + unaccounted 197.52), staging decode/construction inside passes and store
+      probe/merge separately attributed; this read-only audit ran no timing campaign and makes no
+      current latency claim. Unmeasured stages and gaps are named in report section 5.
+    - >-
+      Option recommendation recorded: keep current repeat-pass fences now; reuse deferred until
+      task 490's approved date-only route and a PO-approved identity fence; rework/date-only
+      alignment belongs to 490 and the reuse proposal. Source findings TRR-R15 and TRR-R13 are
+      each disposed in residual_items; no task was created and no other task record or criteria
+      was edited.
+    - >-
+      Environment honesty: no Docker, PostgreSQL, Redis, application server, browser, network or
+      timing campaign was started; tests_to_run remains empty; DB-backed tests were read only.
+      The Windows libmagic gap was handled only by a transient in-memory magic module stub in the
+      scratch scripts; no repository file was edited for it.
