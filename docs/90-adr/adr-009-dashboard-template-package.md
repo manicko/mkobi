@@ -15,7 +15,7 @@ related:
 
 ## Status
 
-Approved by the Product Owner on 2026-12-17. Implementation is pending. `TRR-R14` approves the direct Managed-only cutover. `TRR-R13` and `TRR-R15` govern the APPEND policy and check stages. [Decision register](../00-overview/decision-register.md#ingestion-and-publication), [APPEND rules](adr-007-mergeable-generic-aggregate-states.md#target-append-behavior).
+Approved by the Product Owner on 2026-12-17. Implementation is in progress: task 488 delivered the typed template contract, trusted hook registry and immutable release identity; the remaining cutover members track the approved transition below. `TRR-R14` approves the direct Managed-only cutover. `TRR-R13` and `TRR-R15` govern the APPEND policy and check stages. [Decision register](../00-overview/decision-register.md#ingestion-and-publication), [APPEND rules](adr-007-mergeable-generic-aggregate-states.md#target-append-behavior).
 
 ## Audit at `3bd0457c`
 
@@ -90,6 +90,24 @@ Add one common required CI entry point within the existing pipeline. Run structu
 | Interaction and parity | Reuse the managed interaction tests and callable control/query paths for `DIA-1` through `DIA-5` where applicable. Keep browser evidence for rendered behavior. Pin Theiss chart values, export and date-overlap warning with its existing small fixtures and value oracle. |
 
 Theiss is the maintained reference package. Cover the full date-mode warning path, including cancellation and explicit continuation. Use a distinct minimal registered Demo package as both the disposable development dashboard and the second compliance fixture. Limit development seeding to non-production environments. Only require full-key hash lifecycle cases when that capability is shipped. This avoids adding identity storage to Theiss.
+
+## Delivered contract, hooks and release identity (task 488)
+
+The shared loader in [`registry.py`](../../src/mkobi/dashboard_packages/registry.py) is the single admission gate. A reviewed `TrustedPackageAnchor` names the only importable package directory, the processor keys that package owns and one optional reviewed validation hook; there is no filesystem scan, request-supplied path or dynamic discovery. `load_package_release(key)` resolves the fixed key, reads and validates the manifest and every manifest-declared resource, resolves an exact reviewed processor version, enforces processor-key ownership and runs the reviewed hook before computing and returning a frozen `ValidatedDashboardPackage`. `load_dashboard_package(key)` returns that admission's definition.
+
+The manifest keeps its strict resource model (`extra="forbid"`), schema version, immutable release `version`, processor identity and declared resource files. `required_capabilities` is validated against the extended `DashboardPackageCapability` vocabulary without duplicates. Shared structural, capability-gate, reference, placement and stored-graph-identity validators stay in the shared [resource models](../../src/mkobi/dashboard_packages/models.py). Theiss-specific semantics live in the reviewed Theiss validation hook ([`validation.py`](../../src/mkobi/dashboard_packages/theiss/validation.py)), invoked only through the Theiss registration: eligibility and Theiss-era processing declarations, supplied rating-sum semantics, duration bases and scale, duration annotation segments and entity-scope controls. The inert Theiss-era processing keys remain optional shared fields solely so existing Theiss resource bytes and V1/V2 fingerprints stay byte-identical; a scaffolded package omits them.
+
+Shared declaration helpers (`numeric_fields`, `resolve_source_columns`, `is_blank_numeric`, `parse_decimal`, `duration_pairs`) form the leaf [`declarations.py`](../../src/mkobi/dashboard_packages/declarations.py), still re-exported at the legacy Theiss import path. The shared preparation path reads duration pairs from the frozen validated definition carried on `PreparedGraph.measure_pairs`; it imports no template package. Dependency-direction tests prohibit package imports of routes, ORM/DB, workers, task queue, services, main or app.
+
+### Compatibility fingerprints
+
+`definition_fingerprints(definition)` continues to return `(definition_fingerprint, data_contract_fingerprint)` over the document with `stored_graph` stripped. It drives `DashboardPackageBinding.fingerprint`, `data_contract_fingerprint`, preview change detection, retained-data incompatibility acknowledgement and reset fences. Its values and tuple shape are unchanged.
+
+### Immutable release identity
+
+[`release.py`](../../src/mkobi/dashboard_packages/release.py) computes canonical SHA-256 `release_digest` over a document with schema `mkobi.dashboard_package.release/v1`: manifest, processing, metrics, charts (including each `stored_graph` mapping), filters and layout from the validated model dump, plus processor key, version, retained-data semantics and the reviewed preprocessor and validation-hook identities (`module.qualname`, not source bytes). The digest is exposed as `ValidatedDashboardPackage.digest` and re-exported from [`dashboard_package.py`](../../src/mkobi/models/dashboard_package.py). A stored-graph mapping edit changes the release digest while both existing fingerprints remain unchanged. A change to reviewed hook implementation semantics requires a package release version bump. The release identity is distinct from the fence fingerprints and is persisted by the later release-projection migration, not in the binding schema here.
+
+The catalog builds from validated releases for every registered key; an invalid release fails visibly instead of being omitted, and its cache is keyed by the registration snapshot. Every registered package's manifest-declared JSON files are included by the shared setuptools package-data wildcard `"*" = ["*.json"]` from source and wheel. Real isolated-wheel evidence remains conditional on the operator wheelhouse inputs (`B2`); deterministic source and synthetic installed-directory checks prove the inclusion rule and admission gate.
 
 ## Approved transition
 

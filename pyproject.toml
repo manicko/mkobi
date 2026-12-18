@@ -60,7 +60,7 @@ exclude = ["tests/.pytest_cache*"]
 namespaces = true
 
 [tool.setuptools.package-data]
-"mkobi.dashboard_packages.theiss" = ["*.json"]
+"*" = ["*.json"]
 
 # Ruff top-level global settings
 [tool.ruff]

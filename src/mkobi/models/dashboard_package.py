@@ -8,6 +8,10 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mkobi.dashboard_packages.models import DashboardPackageDefinition
+from mkobi.dashboard_packages.release import (
+    RELEASE_DIGEST_SCHEMA as RELEASE_DIGEST_SCHEMA,
+    release_digest as release_digest,
+)
 from mkobi.models.dashboard_name import DashboardName
 from mkobi.models.enums import PackageDataStatus, PackageDiffAction, PackageEntityKind
 
@@ -126,6 +130,12 @@ def definition_fingerprints(definition: DashboardPackageDefinition) -> tuple[str
     the document without that key, so declaring or changing it never changes an
     existing package's complete-definition or retained-data identity. The data
     contract already projects only each chart's id, dimensions and measures.
+
+    These fingerprints drive the existing definition-change and retained-data
+    reset fences. The immutable release identity is :func:`release_digest`, which
+    covers every semantic and provisioning resource, including ``stored_graph``
+    mappings, plus the reviewed processor and validation-hook identities; it is
+    never a replacement for either fingerprint.
     """
     document = definition.model_dump(mode="json")
     for chart in document["charts"]:

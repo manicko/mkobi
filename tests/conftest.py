@@ -912,17 +912,17 @@ def _clear_redis_client_caches() -> None:
             cache_clear()
 
 
-#: The invariant: the pairing cache is cleared around every test that asserts it
-#: is cold, in any session shape.
+#: The invariant: the duration-pair cache is cleared around every test that
+#: asserts it is cold, in any session shape.
 @pytest.fixture(autouse=True)
 def _clear_pairing_cache():
-    """Keep ``package_batch``'s process-global pairing cache cold around every test.
+    """Keep the shared duration-pair cache cold around every test.
 
-    ``mkobi.data.processing.package_batch._pairing`` is a process-wide memo keyed
-    on the measure-id tuple, and the packaged definition it reads is process-global
-    state too. A test that replaces either must not hand its pairs to the next
-    test, so the cache is cleared before and after every test in the suite -- the
-    two preparation tests in ``tests/dashboard_packages`` assert exactly this.
+    ``mkobi.dashboard_packages.declarations._resolve_duration_pairs`` is a
+    process-wide memo keyed on the immutable family/measure key. A test that
+    replaces a definition or the cache must not hand its pairs to the next test,
+    so the cache is cleared before and after every test in the suite -- the two
+    preparation tests in ``tests/dashboard_packages`` assert exactly this.
 
     Declared here, at the root, and no longer in
     ``tests/dashboard_packages/conftest.py`` where it used to live: pytest
@@ -939,13 +939,13 @@ def _clear_pairing_cache():
     directory node is created once per session, so a fixture declared here cannot
     be separated from an item by collection order.
     """
-    from mkobi.data.processing import package_batch
+    from mkobi.dashboard_packages import declarations
 
-    package_batch._pairing.cache_clear()
+    declarations._resolve_duration_pairs.cache_clear()
     try:
         yield
     finally:
-        package_batch._pairing.cache_clear()
+        declarations._resolve_duration_pairs.cache_clear()
 
 
 # Captured at import time, before any fixture can patch the module.

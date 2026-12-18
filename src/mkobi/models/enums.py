@@ -685,6 +685,17 @@ class DashboardQueryAnnotationKind(StrEnum):
 class DashboardPackageCapability(StrEnum):
     """Recognized capabilities of a frozen dashboard package."""
 
+    MEASURE_SELECTION = "measure_selection"
+    DISPLAY_BRAND_FOLDING = "display_brand_folding"
+    SCOPED_FILTERS = "scoped_filters"
+    DAILY_BASE_REDUCTION = "daily_base_reduction"
+    MIXED_BAR_LINE = "mixed_bar_line"
+    HORIZONTAL_STACKS = "horizontal_stacks"
+    ABSOLUTE_STACKS_PERCENT_LABELS = "absolute_stacks_percent_labels"
+    DURATION_ANNOTATIONS = "duration_annotations"
+    ISO_YTD_SCATTER = "iso_ytd_scatter"
+    DISPLAY_GROUP_SUMMARIES = "display_group_summaries"
+    PAIRED_LAYOUT = "paired_layout"
     ENTITY_SCOPE_V2 = "entity_scope_v2"
 
 

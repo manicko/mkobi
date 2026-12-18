@@ -1,8 +1,8 @@
 """Catalog boundary contracts for browsing trusted dashboard packages.
 
 The route exposes a bounded, admin-authorized page of package descriptors. The
-pivot is the manifest-only projection that lets a catalog report the package's
-identity without loading charts, metrics, filters, layout or processing files.
+pivot is the validated manifest projection that lets a catalog report each
+admitted release's identity without exposing its definition resources.
 """
 
 from collections.abc import Mapping
@@ -15,7 +15,7 @@ from mkobi.dashboard_packages.models import DashboardPackageManifest
 
 @dataclass(frozen=True, slots=True)
 class DashboardPackageManifestPivot:
-    """Immutable manifest-only descriptor used by catalog construction."""
+    """Immutable validated-manifest descriptor used by catalog construction."""
 
     key: str
     title: str
@@ -25,13 +25,13 @@ class DashboardPackageManifestPivot:
     def from_manifest(
         cls, manifest: DashboardPackageManifest
     ) -> "DashboardPackageManifestPivot":
-        """Project the declared package identity without loading more resources."""
+        """Project the declared package identity from an admitted manifest."""
         return cls(key=manifest.key, title=manifest.title, version=manifest.version)
 
 
 @dataclass(frozen=True, slots=True)
 class DashboardPackageManifestSnapshot:
-    """Process-lifetime manifest descriptors of every reviewed registration.
+    """Process-lifetime manifest descriptors of admitted trusted releases.
 
     The catalog owns one of these; it is intentionally not a mutable mapping and
     exposes only descriptors, never the manifests themselves.

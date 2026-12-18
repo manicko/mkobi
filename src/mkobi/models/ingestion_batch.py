@@ -513,6 +513,7 @@ class PreparedGraph(BatchContract):
     graph_id: UUID
     dimensions: tuple[str, ...]
     measure_ids: tuple[str, ...]
+    measure_pairs: tuple[tuple[str, str], ...] = ()
     parts: tuple[PreparedGraphPart, ...]
 
 

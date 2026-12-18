@@ -899,6 +899,7 @@ def test_workspace_is_a_synthetic_copy_without_build_residue(tmp_path: Path) -> 
         "__init__.py",
         "preprocessing.py",
         "numeric_input.py",
+        "validation.py",
     }
     assert (workspace / "pyproject.toml").read_text(encoding="utf-8") == (
         REPOSITORY_ROOT / "pyproject.toml"
@@ -1014,7 +1015,7 @@ def test_packages_find_configures_namespace_discovery() -> None:
     assert find["where"] == ["src"]
     assert find["include"] == ["mkobi", "mkobi.*"]
     assert find["namespaces"] is True
-    assert setuptools["package-data"]["mkobi.dashboard_packages.theiss"] == ["*.json"]
+    assert setuptools["package-data"] == {"*": ["*.json"]}
 
 
 def test_built_wheel_ships_every_package_and_declared_resource(tmp_path: Path) -> None:

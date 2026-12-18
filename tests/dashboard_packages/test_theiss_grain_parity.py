@@ -54,6 +54,7 @@ import polars as pl
 import pytest
 from sqlalchemy import delete, func, select, text
 
+from mkobi.dashboard_packages.declarations import duration_pairs
 from mkobi.dashboard_packages.models import DashboardPackageDefinition
 from mkobi.dashboard_packages.registry import load_dashboard_package
 from mkobi.dashboard_packages.theiss.preprocessing import prepare_source_v2
@@ -358,18 +359,19 @@ async def _materialise(
     """
     definition = result.binding.snapshot
     measures = tuple(measure.id for measure in definition.metrics.measures)
+    pairs = duration_pairs(definition.metrics, measures)
     counts: dict[str, int] = {}
     async with maker() as db:
         written: set[str] = set()
         for chart in definition.charts:
             dimensions = tuple(chart.dimensions)
-            grouped = _group(canonical.lazy(), dimensions, measures).collect()
+            grouped = _group(canonical.lazy(), dimensions, measures, pairs).collect()
             counts[chart.id] = grouped.height
             if chart.stored_graph_key in written:
                 continue
             written.add(chart.stored_graph_key)
             for row in grouped.iter_rows(named=True):
-                record = aggregate_record(row, dimensions, measures)
+                record = aggregate_record(row, dimensions, measures, pairs)
                 db.add(
                     AggregatedData(
                         dashboard_id=result.dashboard_id,
@@ -604,6 +606,7 @@ async def _store_additive(
     """
     definition = result.binding.snapshot
     measures = tuple(measure.id for measure in definition.metrics.measures)
+    pairs = duration_pairs(definition.metrics, measures)
     async with maker() as db:
         manager = StorageManager(db)
         seen: set[str] = set()
@@ -612,10 +615,10 @@ async def _store_additive(
                 continue
             seen.add(chart.stored_graph_key)
             dimensions = tuple(chart.dimensions)
-            grouped = _group(frame.lazy(), dimensions, measures).collect()
+            grouped = _group(frame.lazy(), dimensions, measures, pairs).collect()
             aggregates = []
             for row in grouped.iter_rows(named=True):
-                record = aggregate_record(row, dimensions, measures)
+                record = aggregate_record(row, dimensions, measures, pairs)
                 aggregates.append({
                     "graph_id": result.binding.runtime_ids.graphs[
                         chart.stored_graph_key

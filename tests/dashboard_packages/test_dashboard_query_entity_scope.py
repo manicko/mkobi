@@ -19,6 +19,7 @@ from mkobi.api.deps import get_current_user_dependency, get_dashboard_query_serv
 from mkobi.api.routes.dashboard_queries import router as query_router
 from mkobi.dashboard_packages.models import DashboardPackageDefinition
 from mkobi.dashboard_packages.registry import load_dashboard_package
+from mkobi.dashboard_packages.theiss.validation import validate_definition
 from mkobi.models.dashboard_package import (
     DashboardPackageApplyRequest,
     DashboardPackageApplyResult,
@@ -746,8 +747,10 @@ def test_resource_marker_requires_valid_controls_and_changes_the_data_fingerprin
         control for control in data["filters"] if control["id"] == "dimension_mode"
     )
     mode["default"] = "unsupported"
-    with pytest.raises(ValidationError, match="supported static default"):
-        DashboardPackageDefinition.model_validate_json(json.dumps(data))
+    with pytest.raises(ValueError, match="supported static default"):
+        validate_definition(
+            DashboardPackageDefinition.model_validate_json(json.dumps(data))
+        )
 
 
 def test_explicit_null_scope_and_search_survive_request_round_trip():

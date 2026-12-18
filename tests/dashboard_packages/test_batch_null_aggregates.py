@@ -234,13 +234,17 @@ def _aggregate(tmp_path, name: str, member_rows) -> dict[str, dict[str, Any]]:
     what a consumer receives.
     """
     template, parts = _prepared_parts(tmp_path, name, member_rows)
-    frame = merge_parts(parts, template.dimensions, template.measure_ids).collect(
-        engine="streaming"
-    )
+    frame = merge_parts(
+        parts, template.dimensions, template.measure_ids, template.measure_pairs
+    ).collect(engine="streaming")
     return {
         record.dims["date"]: record.metrics
         for row in frame.iter_rows(named=True)
-        for record in [aggregate_record(row, template.dimensions, template.measure_ids)]
+        for record in [
+            aggregate_record(
+                row, template.dimensions, template.measure_ids, template.measure_pairs
+            )
+        ]
     }
 
 
@@ -314,7 +318,9 @@ def _legacy_part(tmp_path, covered, template) -> str:
     """
     legacy = tmp_path / "legacy.parquet"
     template_frame = (
-        merge_parts(covered, template.dimensions, template.measure_ids)
+        merge_parts(
+            covered, template.dimensions, template.measure_ids, template.measure_pairs
+        )
         .select([*template.dimensions, *template.measure_ids])
         .collect(engine="streaming")
     )
@@ -334,13 +340,17 @@ def _legacy_part(tmp_path, covered, template) -> str:
 
 
 def _aggregate_over(parts, template) -> dict[str, dict[str, Any]]:
-    frame = merge_parts(parts, template.dimensions, template.measure_ids).collect(
-        engine="streaming"
-    )
+    frame = merge_parts(
+        parts, template.dimensions, template.measure_ids, template.measure_pairs
+    ).collect(engine="streaming")
     return {
         record.dims["date"]: record.metrics
         for row in frame.iter_rows(named=True)
-        for record in [aggregate_record(row, template.dimensions, template.measure_ids)]
+        for record in [
+            aggregate_record(
+                row, template.dimensions, template.measure_ids, template.measure_pairs
+            )
+        ]
     }
 
 

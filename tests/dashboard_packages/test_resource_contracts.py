@@ -1,12 +1,18 @@
 """Resource relationships and the agreed Theiss definition contract."""
 
+import ast
+import fnmatch
 import hashlib
 import json
+import tomllib
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
+from mkobi.dashboard_packages import registry
 from mkobi.dashboard_packages.__main__ import main
 from mkobi.dashboard_packages.models import (
     DashboardPackageDefinition,
@@ -20,7 +26,20 @@ from mkobi.models.enums import (
     PackageChartKind,
     PackageDenominator,
     PackagePeriodPolicy,
+    PackageProcessorVersion,
     PackageScope,
+    PackageSemanticTag,
+)
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+FORBIDDEN_PACKAGE_IMPORTS = (
+    "mkobi.api",
+    "mkobi.db",
+    "mkobi.workers",
+    "mkobi.core.task_queue",
+    "mkobi.services",
+    "mkobi.main",
+    "mkobi.app",
 )
 
 V1_THEISS_FINGERPRINTS = (
@@ -444,3 +463,636 @@ def test_processor_lookup_pins_exact_version_and_preserves_default(monkeypatch):
     monkeypatch.setattr(registry, "get_preprocessor", recorded)
     registry.load_dashboard_package("theiss")
     assert seen == [("theiss_v1", 2)]
+
+
+# --- Typed admission, release identity and shared resource boundaries --------
+
+
+def _demo_preprocessor(source: object) -> object:
+    """Test-only reviewed processor: admission resolves it but never runs it."""
+    return source
+
+
+def _demo_documents() -> dict[str, Any]:
+    """A minimal package with no Theiss-only fields, declarations or pairs."""
+    return {
+        "manifest": {
+            "key": "demo_fixture",
+            "schema_version": 1,
+            "version": "1.0.0",
+            "title": "Demo Fixture",
+            "processor": "demo_fixture_v1",
+            "processor_version": 2,
+            "required_capabilities": ["measure_selection"],
+            "files": {
+                "processing": "processing.json",
+                "metrics": "metrics.json",
+                "charts": "charts.json",
+                "filters": "filters.json",
+                "layout": "layout.json",
+            },
+        },
+        "processing": {
+            "delimiter": ",",
+            "encoding": "utf-8",
+            "decimal_separator": ".",
+            "date_format": "%Y-%m-%d",
+            "fields": [
+                {"source": "Date", "field": "date", "parser": "date"},
+                {"source": "Brand", "field": "brand", "parser": "text"},
+                {"source": "Views", "field": "views", "parser": "decimal"},
+            ],
+            "derived_fields": [],
+            "base_grain": ["date", "brand"],
+        },
+        "metrics": {
+            "default": "Views",
+            "measures": [
+                {
+                    "id": "Views",
+                    "label": "Views",
+                    "field": "views",
+                    "family": "ordinary",
+                    "standardized": False,
+                    "reduction": "sum",
+                }
+            ],
+        },
+        "charts": [
+            {
+                "id": "views-by-brand",
+                "code": "G01",
+                "title": "Views by brand",
+                "kind": "grouped_bar",
+                "orientation": "v",
+                "period": "calendar_year",
+                "dimensions": ["date", "brand"],
+                "measure_ids": ["Views"],
+                "denominator": "none",
+                "segment_labels": "absolute",
+            },
+            {
+                "id": "views-share",
+                "code": "G02",
+                "title": "Views share",
+                "kind": "share_bar",
+                "orientation": "v",
+                "period": "calendar_year",
+                "dimensions": ["date", "brand"],
+                "measure_ids": ["Views"],
+                "denominator": "eligible_year",
+                "segment_labels": "percent",
+            },
+        ],
+        "filters": [
+            {
+                "id": "brand",
+                "label": "Brand",
+                "kind": "select",
+                "binding": "row",
+                "field": "brand",
+                "scope": "global",
+                "chart_ids": ["views-by-brand", "views-share"],
+            }
+        ],
+        "layout": {
+            "top_filter_ids": [],
+            "sections": [
+                {
+                    "id": "main",
+                    "chart_ids": ["views-by-brand", "views-share"],
+                    "filter_ids": ["brand"],
+                }
+            ],
+            "stack_on_narrow_screens": True,
+        },
+    }
+
+
+def _payloads_from_documents(documents: dict[str, Any]) -> dict[str, bytes]:
+    """Separate one definition document into the packaged file payloads."""
+    manifest = documents["manifest"]
+    payloads = {"manifest.json": json.dumps(manifest).encode("utf-8")}
+    for role, filename in manifest["files"].items():
+        payloads[filename] = json.dumps(documents[role]).encode("utf-8")
+    return payloads
+
+
+class _Entry:
+    """Minimal installed-resource entry exposing ``read_text``."""
+
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+
+    def read_text(self, encoding: str = "utf-8") -> str:
+        return self._payload.decode(encoding)
+
+
+class _ResourceDirectory:
+    """An installed directory holding only the packaged resource files."""
+
+    def __init__(
+        self, payloads: dict[str, bytes], *, absent: frozenset[str] = frozenset()
+    ) -> None:
+        self._payloads = payloads
+        self._absent = absent
+
+    def joinpath(self, name: str) -> _Entry:
+        if name in self._absent or name not in self._payloads:
+            raise FileNotFoundError(name)
+        return _Entry(self._payloads[name])
+
+
+def _register_processor(monkeypatch, key: str = "demo_fixture_v1") -> None:
+    """Register one test-only processor in the reviewed registry tables."""
+    processors = dict(registry._PROCESSORS)
+    processors[(key, PackageProcessorVersion.BLANK_NUMERIC_IS_NULL)] = (
+        _demo_preprocessor
+    )
+    monkeypatch.setattr(registry, "_PROCESSORS", processors)
+    monkeypatch.setattr(
+        registry,
+        "_PROCESSOR_KEYS",
+        frozenset(processor_key for processor_key, _version in processors),
+    )
+
+
+def _register_fixture(
+    monkeypatch,
+    key: str,
+    documents: dict[str, Any],
+    *,
+    processors: tuple[str, ...],
+    validate: Callable[[DashboardPackageDefinition], None] | None = None,
+) -> dict[str, bytes]:
+    """Add one reviewed anchor and return its packaged resource payloads."""
+    anchor = registry.TrustedPackageAnchor(
+        key=key,
+        anchor=f"test.{key}",
+        processors=processors,
+        validate=validate,
+    )
+    monkeypatch.setitem(registry.TRUSTED_PACKAGES, key, anchor)
+    return _payloads_from_documents(documents)
+
+
+def _install_payloads(monkeypatch, payloads: dict[str, bytes]) -> None:
+    monkeypatch.setattr(registry, "files", lambda package: _ResourceDirectory(payloads))
+
+
+def _theiss_documents() -> dict[str, Any]:
+    return load_dashboard_package("theiss").model_dump(mode="json")
+
+
+class _RecordingRoot:
+    """Record every resource filename the loader joins under one package root."""
+
+    def __init__(self, root: Any, reads: list[str]) -> None:
+        self._root = root
+        self._reads = reads
+
+    def joinpath(self, name: str) -> Any:
+        self._reads.append(name)
+        return self._root.joinpath(name)
+
+
+def test_registry_admits_minimal_non_theiss_package_without_theiss_declarations(
+    monkeypatch,
+) -> None:
+    """A scaffolded minimal package needs no duration, eligibility or scope keys."""
+    _register_processor(monkeypatch)
+    documents = _demo_documents()
+    payloads = _register_fixture(
+        monkeypatch,
+        "demo_fixture",
+        documents,
+        processors=("demo_fixture_v1",),
+    )
+    _install_payloads(monkeypatch, payloads)
+
+    release = registry.load_package_release("demo_fixture")
+
+    assert release.key == "demo_fixture"
+    assert release.definition.manifest.key == "demo_fixture"
+    assert release.definition.processing.eligibility_field is None
+    assert release.definition.processing.eligibility_value is None
+    assert release.definition.processing.channel_suffix is None
+    assert release.definition.processing.ratings_are_supplied_sums is None
+    assert release.definition.metrics.duration_scale_seconds is None
+    assert release.definition.metrics.duration_families == []
+    assert release.processor_key == "demo_fixture_v1"
+    assert release.processor_version == 2
+    assert release.processor_semantics == PackageSemanticTag.BLANK_NUMERIC_IS_NULL
+    assert release.preprocessor is _demo_preprocessor
+    assert release.preprocessor_name == (
+        f"{_demo_preprocessor.__module__}.{_demo_preprocessor.__qualname__}"
+    )
+    assert release.validation_hook_name is None
+    assert len(release.digest) == 64
+    assert set(release.digest) <= set("0123456789abcdef")
+    assert load_dashboard_package("demo_fixture") == release.definition
+
+
+def test_manifest_rejects_unknown_and_duplicate_required_capabilities() -> None:
+    """Capabilities are a closed, typed vocabulary with no duplicate entries."""
+    manifest = load_dashboard_package("theiss").manifest.model_dump(mode="json")
+    unknown = {
+        **manifest,
+        "required_capabilities": ["entity_scope_v2", "unsupported_capability"],
+    }
+    with pytest.raises(ValidationError, match="unsupported_capability"):
+        DashboardPackageManifest.model_validate(unknown)
+    duplicate = {
+        **manifest,
+        "required_capabilities": ["entity_scope_v2", "entity_scope_v2"],
+    }
+    with pytest.raises(ValidationError, match="Duplicate required capabilities"):
+        DashboardPackageManifest.model_validate(duplicate)
+
+
+def test_registry_wraps_reviewed_hook_failure_with_package_key(monkeypatch) -> None:
+    """A reviewed validation hook rejection is attributable to its package."""
+    _register_processor(monkeypatch)
+
+    def rejecting(_definition: DashboardPackageDefinition) -> None:
+        raise ValueError("rejected by reviewed hook")
+
+    payloads = _register_fixture(
+        monkeypatch,
+        "demo_fixture",
+        _demo_documents(),
+        processors=("demo_fixture_v1",),
+        validate=rejecting,
+    )
+    _install_payloads(monkeypatch, payloads)
+    with pytest.raises(
+        ValueError,
+        match="Package 'demo_fixture' validation failed: rejected by reviewed hook",
+    ):
+        registry.load_package_release("demo_fixture")
+
+
+def test_registry_rejects_unowned_and_unknown_processor_registrations(
+    monkeypatch,
+) -> None:
+    """A package admits only the processor keys its reviewed anchor owns."""
+    _register_processor(monkeypatch)
+    payloads = _register_fixture(
+        monkeypatch,
+        "demo_fixture",
+        _demo_documents(),
+        processors=("another_processor_v1",),
+    )
+    _install_payloads(monkeypatch, payloads)
+    with pytest.raises(
+        ValueError,
+        match="Processor 'demo_fixture_v1' is not registered for package 'demo_fixture'",
+    ):
+        registry.load_package_release("demo_fixture")
+
+    unknown_documents = _demo_documents()
+    unknown_documents["manifest"]["processor"] = "unregistered_processor_v1"
+    payloads = _register_fixture(
+        monkeypatch,
+        "demo_fixture",
+        unknown_documents,
+        processors=("demo_fixture_v1",),
+    )
+    _install_payloads(monkeypatch, payloads)
+    with pytest.raises(ValueError, match="Unknown trusted preprocessor"):
+        registry.load_package_release("demo_fixture")
+
+
+def test_registry_release_digest_is_distinct_and_covers_stored_graph_and_hooks(
+    monkeypatch,
+) -> None:
+    """The immutable release identity includes stored_graph and reviewed hooks."""
+    from mkobi.dashboard_packages.release import release_digest
+    from mkobi.dashboard_packages.theiss.preprocessing import prepare_source
+    from mkobi.dashboard_packages.theiss.validation import validate_definition
+    from mkobi.models.dashboard_package import canonical_fingerprint
+
+    release = registry.load_package_release("theiss")
+    again = registry.load_package_release("theiss")
+    assert release.digest == again.digest
+    definition = release.definition
+    full, data = definition_fingerprints(definition)
+    assert release.digest not in (full, data)
+    assert release.digest != canonical_fingerprint(definition.model_dump(mode="json"))
+
+    hook = registry.TRUSTED_PACKAGES["theiss"].validate
+    assert hook is validate_definition
+    identity = {
+        "processor_key": release.processor_key,
+        "processor_version": release.processor_version,
+        "processor_semantics": release.processor_semantics,
+        "preprocessor": release.preprocessor,
+        "validation_hook": hook,
+    }
+    assert release_digest(definition, **identity) == release.digest
+
+    document = definition.model_dump(mode="json")
+    chart = next(item for item in document["charts"] if item.get("stored_graph"))
+    chart["stored_graph"] = None
+    mutated = DashboardPackageDefinition.model_validate_json(json.dumps(document))
+    assert definition_fingerprints(mutated) == (full, data)
+    assert release_digest(mutated, **identity) != release.digest
+
+    variants = (
+        {**identity, "processor_key": "other_v1"},
+        {**identity, "processor_version": 1},
+        {**identity, "processor_semantics": PackageSemanticTag.BLANK_NUMERIC_REJECTED},
+        {**identity, "preprocessor": prepare_source},
+        {**identity, "validation_hook": None},
+    )
+    digests = {release_digest(definition, **variant) for variant in variants}
+    assert len(digests) == len(variants)
+    assert release.digest not in digests
+
+    payloads = _payloads_from_documents(_theiss_documents())
+    _install_payloads(monkeypatch, payloads)
+    assert registry.load_package_release("theiss").digest == release.digest
+
+
+def _drop_theiss_eligibility(data: dict[str, Any]) -> None:
+    data["processing"].pop("eligibility_field")
+    data["processing"].pop("eligibility_value")
+
+
+def _drop_theiss_channel_suffix(data: dict[str, Any]) -> None:
+    data["processing"].pop("channel_suffix")
+
+
+def _supplied_sums_false(data: dict[str, Any]) -> None:
+    data["processing"]["ratings_are_supplied_sums"] = False
+
+
+def _zero_duration_not_preserved(data: dict[str, Any]) -> None:
+    data["processing"]["preserve_zero_duration"] = False
+
+
+def _ratings_multiplied(data: dict[str, Any]) -> None:
+    data["processing"]["multiply_ratings_by_quantity"] = True
+
+
+def _drop_duration_families(data: dict[str, Any]) -> None:
+    data["metrics"]["duration_families"] = []
+
+
+def _drop_duration_scale(data: dict[str, Any]) -> None:
+    data["metrics"].pop("duration_scale_seconds")
+
+
+def _duration_annotation_wrong_segment(data: dict[str, Any]) -> None:
+    chart = next(item for item in data["charts"] if item["code"] == "G05")
+    chart["segment_field"] = "brand"
+    chart["show_duration_average"] = True
+
+
+def _entity_mode_unsupported(data: dict[str, Any]) -> None:
+    control = next(item for item in data["filters"] if item["id"] == "dimension_mode")
+    control["default"] = "unsupported"
+
+
+def _duration_profile_missing_companion(data: dict[str, Any]) -> None:
+    chart = next(item for item in data["charts"] if item["code"] == "G05")
+    chart["measure_ids"] = [
+        measure for measure in chart["measure_ids"] if measure != "StandRtgPerSum"
+    ]
+
+
+def _entity_scope_missing_grain(data: dict[str, Any]) -> None:
+    data["processing"]["base_grain"] = [
+        field for field in data["processing"]["base_grain"] if field != "brand"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        pytest.param(_drop_theiss_eligibility, "eligibility", id="no-eligibility"),
+        pytest.param(
+            _drop_theiss_channel_suffix, "channel_suffix", id="no-channel-suffix"
+        ),
+        pytest.param(
+            _supplied_sums_false, "supplied rating sums", id="supplied-sums-false"
+        ),
+        pytest.param(
+            _zero_duration_not_preserved, "zero duration", id="zero-duration-false"
+        ),
+        pytest.param(
+            _ratings_multiplied,
+            "multiply ratings by quantity",
+            id="ratings-multiplied",
+        ),
+        pytest.param(
+            _drop_duration_families,
+            "Every measure family requires duration bases",
+            id="duration-families",
+        ),
+        pytest.param(_drop_duration_scale, "duration scale", id="duration-scale"),
+        pytest.param(
+            _duration_annotation_wrong_segment,
+            "Duration annotation requires duration_seconds segments",
+            id="duration-annotation",
+        ),
+        pytest.param(
+            _entity_mode_unsupported, "supported static default", id="entity-mode"
+        ),
+        pytest.param(
+            _duration_profile_missing_companion,
+            "both measures in each rating family",
+            id="duration-profile",
+        ),
+        pytest.param(
+            _entity_scope_missing_grain,
+            "category, brand and advertiser",
+            id="entity-grain",
+        ),
+    ],
+)
+def test_theiss_validation_hook_enforces_every_moved_declaration(
+    monkeypatch, mutation, message
+) -> None:
+    """Theiss-coupled rules stay enforced through trusted registry admission."""
+    documents = _theiss_documents()
+    mutation(documents)
+    _install_payloads(monkeypatch, _payloads_from_documents(documents))
+    with pytest.raises(ValueError) as raised:
+        load_dashboard_package("theiss")
+    assert "Package 'theiss' validation failed" in str(raised.value)
+    assert message in str(raised.value)
+
+
+def test_synthetic_wheel_resource_directory_names_every_missing_file(
+    monkeypatch, tmp_path
+) -> None:
+    """Installed-artifact loading succeeds only with every declared resource."""
+    monkeypatch.chdir(tmp_path)
+    _register_processor(monkeypatch)
+    payloads = _register_fixture(
+        monkeypatch,
+        "demo_fixture",
+        _demo_documents(),
+        processors=("demo_fixture_v1",),
+    )
+    _install_payloads(monkeypatch, payloads)
+    assert registry.load_package_release("demo_fixture").key == "demo_fixture"
+    for missing in sorted(payloads):
+        monkeypatch.setattr(
+            registry,
+            "files",
+            lambda package, missing=missing: _ResourceDirectory(
+                payloads, absent=frozenset({missing})
+            ),
+        )
+        with pytest.raises((OSError, ValueError), match=missing):
+            registry.load_package_release("demo_fixture")
+
+
+def test_every_registered_package_reads_every_manifest_declared_resource(
+    monkeypatch, tmp_path
+) -> None:
+    """The exact resource set read is the manifest file plus every declared file."""
+    monkeypatch.chdir(tmp_path)
+    expected: dict[str, set[str]] = {}
+    anchors = registry.trusted_packages()
+    for key, anchor in anchors.items():
+        manifest = registry.load_package_manifest(key)
+        expected[key] = {anchor.manifest_file, *manifest.files.model_dump().values()}
+    reads: list[str] = []
+    original = registry.files
+    monkeypatch.setattr(
+        registry,
+        "files",
+        lambda package: _RecordingRoot(original(package), reads),
+    )
+    for key in anchors:
+        reads.clear()
+        release = registry.load_package_release(key)
+        assert set(reads) == expected[key]
+        assert release.definition.manifest.key == key
+
+
+def test_pyproject_resource_inclusion_rule_covers_every_registered_manifest() -> None:
+    """One shared package-data wildcard covers every registered package resource."""
+    project = tomllib.loads(
+        (REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    package_data = project["tool"]["setuptools"]["package-data"]
+    assert package_data.get("*") == ["*.json"]
+    assert "mkobi.dashboard_packages.theiss" not in package_data
+    patterns = package_data["*"]
+    for key, anchor in registry.trusted_packages().items():
+        manifest = registry.load_package_manifest(key)
+        filenames = {anchor.manifest_file, *manifest.files.model_dump().values()}
+        for filename in filenames:
+            assert any(fnmatch.fnmatch(filename, pattern) for pattern in patterns), (
+                key,
+                filename,
+            )
+
+
+def test_catalog_rejects_an_invalid_registered_release_visibly(monkeypatch) -> None:
+    """An invalid release fails catalog construction instead of being omitted."""
+    from mkobi.dashboard_packages import catalog
+
+    _register_processor(monkeypatch)
+
+    def rejecting(_definition: DashboardPackageDefinition) -> None:
+        raise ValueError("hook refused release")
+
+    cases = {
+        "missing-resource": (
+            lambda payloads: payloads.pop("charts.json"),
+            OSError,
+            "charts.json",
+        ),
+        "malformed-json": (
+            lambda payloads: payloads.__setitem__("charts.json", b"["),
+            json.JSONDecodeError,
+            None,
+        ),
+        "bad-processor-version": (
+            lambda payloads: payloads.__setitem__(
+                "manifest.json",
+                json.dumps({
+                    **json.loads(payloads["manifest.json"]),
+                    "processor_version": 99,
+                }).encode("utf-8"),
+            ),
+            ValueError,
+            "version",
+        ),
+    }
+    for mutate, error_type, match in cases.values():
+        documents = _demo_documents()
+        payloads = _payloads_from_documents(documents)
+        mutate(payloads)
+        anchor = registry.TrustedPackageAnchor(
+            key="demo_fixture",
+            anchor="test.demo_fixture",
+            processors=("demo_fixture_v1",),
+        )
+        monkeypatch.setattr(registry, "TRUSTED_PACKAGES", {"demo_fixture": anchor})
+        _install_payloads(monkeypatch, payloads)
+        monkeypatch.setattr(catalog, "_CACHE", None)
+        with pytest.raises(error_type, match=match):
+            catalog.build_catalog()
+
+    documents = _demo_documents()
+    payloads = _payloads_from_documents(documents)
+    anchor = registry.TrustedPackageAnchor(
+        key="demo_fixture",
+        anchor="test.demo_fixture",
+        processors=("demo_fixture_v1",),
+        validate=rejecting,
+    )
+    monkeypatch.setattr(registry, "TRUSTED_PACKAGES", {"demo_fixture": anchor})
+    _install_payloads(monkeypatch, payloads)
+    monkeypatch.setattr(catalog, "_CACHE", None)
+    with pytest.raises(ValueError, match="hook refused release"):
+        catalog.build_catalog()
+
+
+def _imported_modules(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            modules.add(node.module)
+    return modules
+
+
+def test_package_modules_never_import_application_layers() -> None:
+    """Trusted package code cannot reach routes, ORM, queue, services or app."""
+    root = REPOSITORY_ROOT / "src" / "mkobi" / "dashboard_packages"
+    paths = sorted(root.rglob("*.py"))
+    assert paths
+    for path in paths:
+        for module in _imported_modules(path):
+            assert not any(
+                module == forbidden or module.startswith(f"{forbidden}.")
+                for forbidden in FORBIDDEN_PACKAGE_IMPORTS
+            ), (path, module)
+
+
+def test_shared_preparation_does_not_import_a_template_package() -> None:
+    """The shared batch path imports only the shared package leaves."""
+    path = (
+        REPOSITORY_ROOT / "src" / "mkobi" / "data" / "processing" / "package_batch.py"
+    )
+    modules = _imported_modules(path)
+    assert not any(
+        module.startswith("mkobi.dashboard_packages.theiss") for module in modules
+    ), modules
+    package_imports = {
+        module for module in modules if module.startswith("mkobi.dashboard_packages")
+    }
+    assert package_imports <= {
+        "mkobi.dashboard_packages.declarations",
+        "mkobi.dashboard_packages.models",
+        "mkobi.dashboard_packages.registry",
+    }, package_imports

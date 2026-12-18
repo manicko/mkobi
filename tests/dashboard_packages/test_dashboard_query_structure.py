@@ -18,6 +18,7 @@ from sqlalchemy import delete, event
 from mkobi.api.deps import get_current_user_dependency, get_dashboard_query_service
 from mkobi.api.routes.dashboard_queries import router as query_router
 from mkobi.dashboard_packages.models import DashboardPackageDefinition
+from mkobi.dashboard_packages.theiss.validation import validate_definition
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.repositories.dashboard_query_repo import RowScope
 from mkobi.models.dashboard_package import (
@@ -799,10 +800,16 @@ async def test_invalid_duration_definition_has_typed_trusted_preview_refusal(
     else:
         chart["measure_ids"].remove("StandRtgPerSum")
         reason = "both measures in each rating family"
+
+    def admitted(_key):
+        definition = DashboardPackageDefinition.model_validate_json(json.dumps(payload))
+        validate_definition(definition)
+        return definition
+
     monkeypatch.setattr(
         dashboard_package_service,
         "load_dashboard_package",
-        lambda _: DashboardPackageDefinition.model_validate_json(json.dumps(payload)),
+        admitted,
     )
     service = dashboard_package_service.DashboardPackageService(
         scope_env.package_service.guard

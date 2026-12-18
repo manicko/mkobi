@@ -6,20 +6,23 @@ from dataclasses import dataclass
 from importlib.resources import files
 from typing import cast
 
-import polars as pl
-
 from mkobi.dashboard_packages.models import (
     DashboardPackageDefinition,
     DashboardPackageManifest,
     PackageProcessorContract,
 )
+from mkobi.dashboard_packages.release import (
+    Preprocessor as Preprocessor,
+    ValidatedDashboardPackage,
+    callable_identity,
+    release_digest,
+)
 from mkobi.dashboard_packages.theiss.preprocessing import (
     prepare_source,
     prepare_source_v2,
 )
+from mkobi.dashboard_packages.theiss.validation import validate_definition
 from mkobi.models.enums import PackageProcessorVersion, PackageSemanticTag
-
-Preprocessor = Callable[[pl.LazyFrame], pl.LazyFrame]
 
 _LEGACY = PackageProcessorVersion.BLANK_NUMERIC_REJECTED
 
@@ -30,11 +33,15 @@ class TrustedPackageAnchor:
 
     ``anchor`` names an importable package under ``mkobi.dashboard_packages``;
     it is a literal in this table and is never derived from a request value.
+    ``processors`` names the reviewed processor keys this package owns and
+    ``validate`` names its optional reviewed validation hook.
     """
 
     key: str
     anchor: str
     manifest_file: str = "manifest.json"
+    processors: tuple[str, ...] = ()
+    validate: Callable[[DashboardPackageDefinition], None] | None = None
 
 
 # The one trusted package table: listings and full loads resolve through it.
@@ -42,7 +49,10 @@ class TrustedPackageAnchor:
 # runtime upload, a directory scan or a caller-supplied path.
 TRUSTED_PACKAGES: dict[str, TrustedPackageAnchor] = {
     "theiss": TrustedPackageAnchor(
-        key="theiss", anchor="mkobi.dashboard_packages.theiss"
+        key="theiss",
+        anchor="mkobi.dashboard_packages.theiss",
+        processors=("theiss_v1",),
+        validate=validate_definition,
     ),
 }
 
@@ -91,6 +101,12 @@ def load_package_manifest(key: str) -> DashboardPackageManifest:
     return manifest
 
 
+def _known_version(version: int) -> PackageProcessorVersion | None:
+    return next(
+        (item for item in PackageProcessorVersion if item.number == version), None
+    )
+
+
 def processor_contract(
     key: str, version: PackageProcessorVersion
 ) -> PackageProcessorContract:
@@ -113,8 +129,8 @@ def get_preprocessor(key: str, version: int | None = None) -> Preprocessor:
         raise ValueError(f"Unknown trusted preprocessor: {key!r}")
     if version is None:
         return _PROCESSORS[(key, _LEGACY)]
-    known = [item for item in PackageProcessorVersion if item.number == version]
-    processor = _PROCESSORS.get((key, known[0])) if known else None
+    known = _known_version(version)
+    processor = _PROCESSORS.get((key, known)) if known else None
     if processor is None:
         raise ValueError(
             f"Unknown trusted preprocessor version: {key!r} version {version}"
@@ -122,18 +138,63 @@ def get_preprocessor(key: str, version: int | None = None) -> Preprocessor:
     return processor
 
 
-def load_dashboard_package(key: str) -> DashboardPackageDefinition:
-    """Load and validate every resource relative to a fixed package anchor."""
-    anchor = resolve_package_anchor(key)
+def _admit(key: str, anchor: TrustedPackageAnchor) -> ValidatedDashboardPackage:
+    """Run the complete admission gate: resources, processor, hook and digest."""
     manifest = load_package_manifest(anchor.key)
-    get_preprocessor(manifest.processor, manifest.processor_version)
+    processor = get_preprocessor(manifest.processor, manifest.processor_version)
+    if manifest.processor not in anchor.processors:
+        raise ValueError(
+            f"Processor {manifest.processor!r} is not registered for package {key!r}"
+        )
+    version = _known_version(manifest.processor_version)
+    if version is None:
+        raise ValueError(
+            f"Unknown trusted preprocessor version: {manifest.processor!r} version {manifest.processor_version}"
+        )
+    contract = processor_contract(manifest.processor, version)
     root = files(anchor.anchor)
     documents: dict[str, object] = {"manifest": manifest.model_dump(mode="json")}
     for role, filename in manifest.files.model_dump().items():
         documents[role] = json.loads(
             root.joinpath(filename).read_text(encoding="utf-8")
         )
-    return cast(
+    definition = cast(
         DashboardPackageDefinition,
         DashboardPackageDefinition.model_validate_json(json.dumps(documents)),
     )
+    if anchor.validate is not None:
+        try:
+            anchor.validate(definition)
+        except ValueError as exc:
+            raise ValueError(f"Package {key!r} validation failed: {exc}") from exc
+    digest = release_digest(
+        definition,
+        processor_key=manifest.processor,
+        processor_version=manifest.processor_version,
+        processor_semantics=contract.semantics,
+        preprocessor=processor,
+        validation_hook=anchor.validate,
+    )
+    return ValidatedDashboardPackage(
+        key=key,
+        manifest=manifest,
+        definition=definition,
+        processor_key=manifest.processor,
+        processor_version=manifest.processor_version,
+        processor_semantics=contract.semantics,
+        preprocessor=processor,
+        preprocessor_name=cast(str, callable_identity(processor)),
+        validation_hook_name=callable_identity(anchor.validate),
+        digest=digest,
+    )
+
+
+def load_package_release(key: str) -> ValidatedDashboardPackage:
+    """Resolve and admit one complete validated release through the trusted anchor."""
+    anchor = resolve_package_anchor(key)
+    return _admit(anchor.key, anchor)
+
+
+def load_dashboard_package(key: str) -> DashboardPackageDefinition:
+    """Load and validate every resource relative to a fixed package anchor."""
+    return load_package_release(key).definition

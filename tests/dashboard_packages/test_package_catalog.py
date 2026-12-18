@@ -1,20 +1,22 @@
-"""Manifest-only catalog: trusted registration, search, ordering and paging.
+"""Validated-release catalog: trusted registration, search, ordering and paging.
 
 Every test exercises the callable module, never HTTP, so the search, sort and
-page logic is provable headlessly. The catalog rebuilds from the trusted
-registry on every build; the process cache is cleared per test so no state
-leaks between cases.
+page logic is provable headlessly. Catalog construction admits each registered
+release through the trusted registry; the process cache is keyed by the
+registration snapshot and cleared per test so no state leaks between cases.
 """
 
+import json
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pytest
 from pydantic import ValidationError
 
 from mkobi.dashboard_packages import catalog, registry
 from mkobi.dashboard_packages.models import DashboardPackageManifest
+from mkobi.dashboard_packages.release import ValidatedDashboardPackage
 from mkobi.models.dashboard_package_catalog import (
     DashboardPackageCatalogQuery,
     DashboardPackageManifestPivot,
@@ -46,27 +48,36 @@ def _manifest(key: str, title: str, version: str = "1.0.0") -> DashboardPackageM
 
 @dataclass(frozen=True, slots=True)
 class _RecordingReader:
-    """Counts every manifest read and refuses any full-definition load."""
+    """Counts every validated-release read during catalog construction."""
 
-    manifests: dict[str, DashboardPackageManifest]
+    releases: dict[str, ValidatedDashboardPackage]
     reads: list[str]
 
-    def __call__(self, key: str) -> DashboardPackageManifest:
+    def __call__(self, key: str) -> ValidatedDashboardPackage:
         self.reads.append(key)
-        return self.manifests[key]
+        return self.releases[key]
 
 
 def _install(
     monkeypatch, manifests: dict[str, DashboardPackageManifest]
 ) -> _RecordingReader:
-    """Register the given manifests as the trusted catalog source."""
-    reader = _RecordingReader(manifests=manifests, reads=[])
+    """Register the given manifests as validated release readers."""
+    base = registry.load_package_release("theiss")
+    releases = {
+        key: replace(base, key=key, manifest=manifest)
+        for key, manifest in manifests.items()
+    }
+    reader = _RecordingReader(releases=releases, reads=[])
     anchors = {
-        key: registry.TrustedPackageAnchor(key=key, anchor=f"test.{key}")
+        key: registry.TrustedPackageAnchor(
+            key=key,
+            anchor=f"test.{key}",
+            processors=("theiss_v1",),
+        )
         for key in manifests
     }
     monkeypatch.setattr(registry, "TRUSTED_PACKAGES", anchors)
-    monkeypatch.setattr(registry, "load_package_manifest", reader)
+    monkeypatch.setattr(registry, "load_package_release", reader)
     return reader
 
 
@@ -243,18 +254,15 @@ class TestInvalidBounds:
         }
 
 
-class TestManifestOnlyReads:
-    """Construction reads manifests; repeated browsing never loads a definition."""
+class TestValidatedReleaseReads:
+    """Construction admits each registered release; browsing reuses one snapshot."""
 
-    def test_construction_reads_only_manifests_once(self, monkeypatch) -> None:
+    def test_construction_admits_every_registered_release_once(
+        self, monkeypatch
+    ) -> None:
         reader = _install(
             monkeypatch, {"theiss": registry.load_package_manifest("theiss")}
         )
-
-        def forbidden_full_load(*args, **kwargs):
-            pytest.fail("Catalog browsing loaded a full definition")
-
-        monkeypatch.setattr(registry, "load_dashboard_package", forbidden_full_load)
         monkeypatch.setattr(catalog, "_CACHE", None)
 
         built = catalog.build_catalog()
@@ -265,7 +273,7 @@ class TestManifestOnlyReads:
             built.page(_query(q="THEISS", offset=offset))
         assert reader.reads == ["theiss"]
 
-    def test_process_cache_reads_manifests_once_across_calls(self, monkeypatch) -> None:
+    def test_process_cache_admits_releases_once_across_calls(self, monkeypatch) -> None:
         reader = _install(
             monkeypatch, {"theiss": registry.load_package_manifest("theiss")}
         )
@@ -276,6 +284,22 @@ class TestManifestOnlyReads:
         assert reader.reads == ["theiss"]
         assert first.model_dump() == second.model_dump()
 
+    def test_cache_rebuilds_when_the_registration_snapshot_changes(
+        self, monkeypatch
+    ) -> None:
+        manifests = {"theiss": registry.load_package_manifest("theiss")}
+        fixture = _manifest("catalog_fixture", "Catalog Fixture")
+        _install(monkeypatch, manifests)
+        monkeypatch.setattr(catalog, "_CACHE", None)
+        assert [item.key for item in catalog.search_packages(_query()).items] == [
+            "theiss"
+        ]
+        _install(monkeypatch, {**manifests, "catalog_fixture": fixture})
+        assert [item.key for item in catalog.search_packages(_query()).items] == [
+            "catalog_fixture",
+            "theiss",
+        ]
+
     def test_catalog_exposes_no_definition_fields(self) -> None:
         item = catalog.search_packages(_query()).items[0]
         assert set(item.model_dump()) == {"key", "title", "version"}
@@ -285,26 +309,29 @@ class TestFailuresAreVisible:
     """Invalid trusted data fails loudly instead of being omitted."""
 
     def test_invalid_manifest_propagates_instead_of_being_dropped(
-        self, monkeypatch
+        self, monkeypatch, tmp_path
     ) -> None:
+        package_root = tmp_path / "mkobi_broken_anchor"
+        package_root.mkdir()
         valid = registry.load_package_manifest("theiss")
-        _install(monkeypatch, {"theiss": valid})
-
-        def invalid_reader(key: str) -> DashboardPackageManifest:
-            if key == "theiss":
-                return valid
-            return DashboardPackageManifest.model_validate({
-                **valid.model_dump(mode="json"),
-                "key": "bad",
-                "title": "",
-            })
-
-        anchors = {
-            "theiss": registry.TrustedPackageAnchor("theiss", "test.theiss"),
-            "broken": registry.TrustedPackageAnchor("broken", "test.broken"),
-        }
-        monkeypatch.setattr(registry, "TRUSTED_PACKAGES", anchors)
-        monkeypatch.setattr(registry, "load_package_manifest", invalid_reader)
+        invalid_manifest = DashboardPackageManifest.model_validate({
+            **valid.model_dump(mode="json"),
+            "key": "broken",
+            "title": "Valid",
+        }).model_dump(mode="json")
+        invalid_manifest["title"] = ""
+        (package_root / "manifest.json").write_text(
+            json.dumps(invalid_manifest), encoding="utf-8"
+        )
+        monkeypatch.delitem(sys.modules, package_root.name, raising=False)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        monkeypatch.setitem(
+            registry.TRUSTED_PACKAGES,
+            "broken",
+            registry.TrustedPackageAnchor(
+                key="broken", anchor=package_root.name, processors=("theiss_v1",)
+            ),
+        )
         monkeypatch.setattr(catalog, "_CACHE", None)
         with pytest.raises(ValidationError):
             catalog.build_catalog()

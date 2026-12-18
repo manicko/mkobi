@@ -4,7 +4,6 @@ This synchronous module owns no database session, queue, publication or lease.
 Only grouped scalar/chunk outputs leave Polars' lazy execution boundary.
 """
 
-import functools
 from collections.abc import Callable, Generator, Mapping, Sequence
 from datetime import date
 from pathlib import Path
@@ -15,16 +14,16 @@ import polars as pl
 from polars.exceptions import PanicException as _PolarsPanicException
 
 from mkobi.config import ManagedBatchSettings
+from mkobi.dashboard_packages.declarations import (
+    duration_pairs,
+    numeric_fields,
+    resolve_source_columns,
+)
 from mkobi.dashboard_packages.models import (
     DashboardPackageDefinition,
     PackageProcessingDefinition,
 )
 from mkobi.dashboard_packages.registry import Preprocessor, get_preprocessor
-from mkobi.dashboard_packages.theiss.numeric_input import (
-    numeric_fields,
-    resolve_source_columns,
-)
-from mkobi.dashboard_packages.theiss.preprocessing import metrics_definition
 from mkobi.data.loaders.loader import CSVLoader
 from mkobi.models.data import LoaderConfig
 from mkobi.models.enums import ErrorCode
@@ -367,30 +366,6 @@ def _pair_key(raw: str, standard: str) -> str:
     return f"{raw}__{standard}"
 
 
-@functools.cache
-def _pairing(measures: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
-    """The declared raw/standard duration families a chart's measures form.
-
-    A family pairs its two supplied sums so a ratio over them is read only from
-    facts that observed both. A chart that binds neither member of a family
-    declares no pair.
-
-    The result is cached because the packaged Theiss ``metrics.json`` this reads
-    is an immutable package resource for the lifetime of the process; it is the
-    packaged definition, deliberately not the batch's frozen ``binding.snapshot``.
-    """
-    metrics = metrics_definition()
-    by_id = {measure.id: measure for measure in metrics.measures}
-    bound = set(measures)
-    return tuple(
-        (family.raw_measure, family.standard_measure)
-        for family in metrics.duration_families
-        if {family.raw_measure, family.standard_measure} <= bound
-        and not by_id[family.raw_measure].standardized
-        and by_id[family.standard_measure].standardized
-    )
-
-
 # Invariant of the global reduction
 # --------------------------------
 # 1. A stored measure equals the sum over the facts that observed it.
@@ -518,15 +493,16 @@ def _group(
     source: pl.LazyFrame,
     dimensions: tuple[str, ...],
     measures: tuple[str, ...],
+    pairs: tuple[tuple[str, str], ...],
 ) -> pl.LazyFrame:
     """Aggregate every dimension key into the observation sums of the contract.
 
     A member's facts and the merge of the members' parts run through this one
     reduction, so the aggregate cannot depend on how the facts were partitioned.
     The value of a measure is the sum of the per-row ``sum`` contributions (see
-    the invariant above), never a value re-derived from a count.
+    the invariant above), never a value re-derived from a count. ``pairs`` are
+    the declared raw/standard duration families of this graph's measures.
     """
-    pairs = _pairing(measures)
     source = _as_contributions(source, measures, pairs)
     contributions: list[pl.Expr] = [
         pl.col(_CONTRIBUTION_FACTS).sum().alias(_FACTS_COLUMN)
@@ -650,6 +626,7 @@ def merge_parts(
     parts: Sequence[Path | str],
     dimensions: tuple[str, ...],
     measures: tuple[str, ...],
+    pairs: tuple[tuple[str, str], ...],
 ) -> pl.LazyFrame:
     """Merge every member's parts of one chart by the global reduction.
 
@@ -675,6 +652,7 @@ def merge_parts(
         pl.scan_parquet(paths, schema=union, missing_columns="insert"),
         dimensions,
         measures,
+        pairs,
     )
 
 
@@ -779,7 +757,12 @@ def _prepare_member(
     before_rows, before_bytes = budget.intermediate_rows, budget.bytes
     graphs = tuple(
         _write_parts(
-            _group(canonical.lazy(), graph.dimensions, graph.measure_ids),
+            _group(
+                canonical.lazy(),
+                graph.dimensions,
+                graph.measure_ids,
+                graph.measure_pairs,
+            ),
             graph,
             claim,
             staging,
@@ -823,17 +806,24 @@ def _graph_templates(
     """
     templates: list[PreparedGraph] = []
     seen: set[str] = set()
+    pairs_by_measures: dict[tuple[str, ...], tuple[tuple[str, str], ...]] = {}
     for chart in definition.charts:
         key = chart.stored_graph_key
         if key in seen:
             continue
         seen.add(key)
+        measures = tuple(chart.measure_ids)
+        pairs = pairs_by_measures.get(measures)
+        if pairs is None:
+            pairs = duration_pairs(definition.metrics, measures)
+            pairs_by_measures[measures] = pairs
         templates.append(
             PreparedGraph(
                 chart_id=chart.id,
                 graph_id=graph_ids[key],
                 dimensions=tuple(chart.dimensions),
-                measure_ids=tuple(chart.measure_ids),
+                measure_ids=measures,
+                measure_pairs=pairs,
                 parts=(),
             )
         )
@@ -957,7 +947,12 @@ def prepare_batch(
         ]
         if inputs:
             graph = _write_parts(
-                merge_parts(inputs, template.dimensions, template.measure_ids),
+                merge_parts(
+                    inputs,
+                    template.dimensions,
+                    template.measure_ids,
+                    template.measure_pairs,
+                ),
                 template,
                 claim,
                 staging,
@@ -996,7 +991,11 @@ def _stated_count(value: float | None) -> int | None:
     return None if value is None else int(value)
 
 
-def _stored_coverage(row: dict[str, Any], measures: tuple[str, ...]) -> dict[str, Any]:
+def _stored_coverage(
+    row: dict[str, Any],
+    measures: tuple[str, ...],
+    pairs: tuple[tuple[str, str], ...],
+) -> dict[str, Any]:
     """Project one aggregated row's carried counts into the reserved object.
 
     The object is validated by :class:`AggregateCoverage` at the record
@@ -1005,14 +1004,14 @@ def _stored_coverage(row: dict[str, Any], measures: tuple[str, ...]) -> dict[str
     only by rows that predate coverage keeps every count null rather than
     claiming a zero.
     """
-    pairs: dict[str, PairObservation] = {}
-    for raw, standard in _pairing(measures):
+    observations: dict[str, PairObservation] = {}
+    for raw, standard in pairs:
         joint, raw_sum, standard_sum = _pair_columns(raw, standard)
         # A pair sum is only stated where the pair was jointly observed: a float
         # sum of all-null parts is 0.0, so the joint count alone decides, and a
         # missing joint count withholds the sums rather than asserting a zero.
         observed = _stated_count(row[joint])
-        pairs[_pair_key(raw, standard)] = PairObservation(
+        observations[_pair_key(raw, standard)] = PairObservation(
             joint_observed=observed,
             raw_sum=row[raw_sum] if observed else None,
             standard_sum=row[standard_sum] if observed else None,
@@ -1023,7 +1022,7 @@ def _stored_coverage(row: dict[str, Any], measures: tuple[str, ...]) -> dict[str
             name: MeasureObservation(observed=_stated_count(row[_count_column(name)]))
             for name in measures
         },
-        pairs=pairs,
+        pairs=observations,
     ).model_dump(mode="json")
     return coverage
 
@@ -1032,12 +1031,14 @@ def aggregate_record(
     row: dict[str, Any],
     dimensions: tuple[str, ...],
     measures: tuple[str, ...],
+    pairs: tuple[tuple[str, str], ...],
 ) -> PreparedAggregateRecord:
     """The stored record of one globally merged row.
 
     One rule builds every record: each declared measure is the value the merge
     produced — a real ``float`` or ``null`` — and the reserved coverage key holds
     the counts of the same row. Dimensions are rendered JSON-safe here, once.
+    ``pairs`` are the declared raw/standard duration pairs of the graph.
     """
     dims: dict[str, Any] = {
         name: row[name].isoformat() if isinstance(row[name], date) else row[name]
@@ -1046,7 +1047,7 @@ def aggregate_record(
     metrics: dict[str, float | None | dict[str, Any]] = {
         name: row[name] for name in measures
     }
-    metrics[COVERAGE_KEY] = _stored_coverage(row, measures)
+    metrics[COVERAGE_KEY] = _stored_coverage(row, measures, pairs)
     return PreparedAggregateRecord(dims=dims, metrics=metrics)
 
 
@@ -1089,7 +1090,10 @@ def iter_prepared_graph_chunks(
                         for row in frame.iter_rows(named=True):
                             records.append(
                                 aggregate_record(
-                                    row, graph.dimensions, graph.measure_ids
+                                    row,
+                                    graph.dimensions,
+                                    graph.measure_ids,
+                                    graph.measure_pairs,
                                 )
                             )
                         if records:

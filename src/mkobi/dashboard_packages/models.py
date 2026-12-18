@@ -8,6 +8,7 @@ from pydantic import (
     Field,
     GetJsonSchemaHandler,
     SerializerFunctionWrapHandler,
+    field_validator,
     model_serializer,
     model_validator,
 )
@@ -17,7 +18,6 @@ from pydantic_core import CoreSchema
 from mkobi.models.enums import (
     AggregationFunctionEnum,
     DashboardPackageCapability,
-    DashboardQueryDimensionMode,
     OrientationEnum,
     PackageBindingKind,
     PackageChartKind,
@@ -79,6 +79,17 @@ class DashboardPackageManifest(ResourceModel):
     required_capabilities: list[LocalId]
     files: PackageResourceFiles
 
+    @field_validator("required_capabilities")
+    @classmethod
+    def validate_required_capabilities(cls, values: list[str]) -> list[str]:
+        """Accept only the typed capability vocabulary without duplicates."""
+        supported = {member.value for member in DashboardPackageCapability}
+        unknown = sorted({item for item in values if item not in supported})
+        if unknown:
+            raise ValueError("Unknown required capabilities: " + ", ".join(unknown))
+        _unique(values, "required capabilities")
+        return values
+
 
 class PackageProcessorContract(ResourceModel):
     """Declared retained-data semantics of one supported processor version.
@@ -120,14 +131,14 @@ class PackageProcessingDefinition(ResourceModel):
     fields: list[PackageSourceField]
     derived_fields: list[LocalId]
     base_grain: list[LocalId]
-    eligibility_field: LocalId
-    eligibility_value: Label
-    channel_suffix: Label
-    unknown_prime_values: list[str]
-    unknown_prime_label: Label
-    ratings_are_supplied_sums: bool
-    multiply_ratings_by_quantity: bool
-    preserve_zero_duration: bool
+    eligibility_field: LocalId | None = None
+    eligibility_value: Label | None = None
+    channel_suffix: Label | None = None
+    unknown_prime_values: list[str] | None = None
+    unknown_prime_label: Label | None = None
+    ratings_are_supplied_sums: bool | None = None
+    multiply_ratings_by_quantity: bool | None = None
+    preserve_zero_duration: bool | None = None
 
     @model_validator(mode="after")
     def validate_fields(self) -> Self:
@@ -138,11 +149,16 @@ class PackageProcessingDefinition(ResourceModel):
         _unique(self.base_grain, "base grain")
         _references(self.base_grain, set(canonical), "base grain")
         by_field = {item.field: item for item in self.fields}
-        eligibility = by_field.get(self.eligibility_field)
-        if eligibility is None or eligibility.parser != PackageParser.ELIGIBILITY:
-            raise ValueError("Eligibility must reference a declared eligibility field")
-        if not eligibility.required:
-            raise ValueError("Eligibility field must be required")
+        if (self.eligibility_field is None) != (self.eligibility_value is None):
+            raise ValueError("Eligibility field and value must be declared together")
+        if self.eligibility_field is not None:
+            eligibility = by_field.get(self.eligibility_field)
+            if eligibility is None or eligibility.parser != PackageParser.ELIGIBILITY:
+                raise ValueError(
+                    "Eligibility must reference a declared eligibility field"
+                )
+            if not eligibility.required:
+                raise ValueError("Eligibility field must be required")
         return self
 
 
@@ -170,8 +186,10 @@ class PackageMetricsDefinition(ResourceModel):
 
     default: LocalId
     measures: list[PackageMeasureDefinition]
-    duration_scale_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)]
-    duration_families: list[PackageDurationFamily]
+    duration_scale_seconds: (
+        Annotated[float, Field(gt=0, allow_inf_nan=False)] | None
+    ) = None
+    duration_families: list[PackageDurationFamily] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_measures(self) -> Self:
@@ -197,10 +215,6 @@ class PackageMetricsDefinition(ResourceModel):
                 raise ValueError(
                     "Duration requires raw and standardized measures in one family"
                 )
-        if {item.family for item in self.measures} != {
-            item.family for item in self.duration_families
-        }:
-            raise ValueError("Every measure family requires duration bases")
         if any(item.reduction != AggregationFunctionEnum.SUM for item in self.measures):
             raise ValueError("Packaged rating bases must be additive sums")
         return self
@@ -302,8 +316,6 @@ class PackageChartDefinition(ResourceModel):
             )
         if self.previous_year_total_line and self.kind != PackageChartKind.BAR_LINE:
             raise ValueError("Previous-year total line requires bar_line capability")
-        if self.show_duration_average and self.segment_field != "duration_seconds":
-            raise ValueError("Duration annotation requires duration_seconds segments")
         return self
 
 
@@ -452,8 +464,6 @@ class DashboardPackageDefinition(ResourceModel):
                 raise ValueError(
                     "Observed-week scatter requires the entity_scope_v2 capability"
                 )
-            if entity_scope_v2 and chart.is_duration_profile:
-                self._validate_v2_duration_profile(chart)
             if chart.segment_field is not None:
                 _references(
                     [chart.segment_field], set(chart.dimensions), "chart segment"
@@ -502,8 +512,6 @@ class DashboardPackageDefinition(ResourceModel):
         _unique(placed_filters, "control placements")
         if set(placed_charts) != set(charts) or set(placed_filters) != set(filters):
             raise ValueError("Layout must place every chart and control exactly once")
-        if entity_scope_v2:
-            self._validate_entity_scope_controls(set(charts))
         return self
 
     @model_validator(mode="after")
@@ -519,79 +527,6 @@ class DashboardPackageDefinition(ResourceModel):
                     "Charts sharing a stored graph must declare one data identity"
                 )
         return self
-
-    def _validate_v2_duration_profile(self, chart: PackageChartDefinition) -> None:
-        if not chart.show_duration_average:
-            raise ValueError(
-                "Entity scope duration profile requires the average duration annotation"
-            )
-        bound_measures = set(chart.measure_ids)
-        families = {
-            measure.family
-            for measure in self.metrics.measures
-            if measure.id in bound_measures
-        }
-        for pair in self.metrics.duration_families:
-            if (
-                pair.family in families
-                and not {pair.raw_measure, pair.standard_measure} <= bound_measures
-            ):
-                raise ValueError(
-                    "Entity scope duration profile must bind both measures in each rating family"
-                )
-
-    def _validate_entity_scope_controls(self, chart_ids: set[str]) -> None:
-        if not {"category", "brand", "advertiser"}.issubset(self.processing.base_grain):
-            raise ValueError(
-                "Entity scope requires category, brand and advertiser in the base grain"
-            )
-        categories = [
-            control
-            for control in self.filters
-            if control.binding == PackageBindingKind.ROW and control.field == "category"
-        ]
-        modes = [
-            control
-            for control in self.filters
-            if control.binding == PackageBindingKind.PARAMETER
-            and control.parameter == "dimension_mode"
-        ]
-        entities = [
-            control
-            for control in self.filters
-            if control.binding == PackageBindingKind.PARAMETER
-            and control.parameter == "entity_ids"
-        ]
-        if any(len(controls) != 1 for controls in (categories, modes, entities)):
-            raise ValueError(
-                "Entity scope requires one category, mode and entity control"
-            )
-        category, mode, entity = categories[0], modes[0], entities[0]
-        if any(
-            control.scope != PackageScope.GLOBAL or set(control.chart_ids) != chart_ids
-            for control in (category, mode, entity)
-        ):
-            raise ValueError(
-                "Entity scope controls must be global and apply to every chart"
-            )
-        if (
-            mode.kind != PackageControlKind.SELECT
-            or mode.multiple
-            or mode.options_from_data
-            or mode.default
-            not in tuple(member.value for member in DashboardQueryDimensionMode)
-        ):
-            raise ValueError("Entity mode control requires a supported static default")
-        if any(
-            control.kind != PackageControlKind.MULTISELECT
-            or not control.multiple
-            or not control.empty_means_all
-            or not control.options_from_data
-            for control in (category, entity)
-        ):
-            raise ValueError(
-                "Category and entity controls must be data-driven multi-selects with empty meaning all"
-            )
 
 
 def _unique(values: list[str], context: str) -> None:

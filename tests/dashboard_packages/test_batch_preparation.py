@@ -15,6 +15,7 @@ import pytest
 from pydantic import BaseModel
 
 from mkobi.config import ManagedBatchSettings
+from mkobi.dashboard_packages.models import DashboardPackageDefinition
 from mkobi.dashboard_packages.registry import load_dashboard_package
 from mkobi.data.processing import package_batch
 from mkobi.data.processing.package_batch import (
@@ -26,7 +27,7 @@ from mkobi.models.dashboard_package import (
     DashboardPackageRuntimeIds,
     definition_fingerprints,
 )
-from mkobi.models.enums import ErrorCode, FileExtensionEnum
+from mkobi.models.enums import ErrorCode, FileExtensionEnum, PackageProcessorVersion
 from mkobi.models.ingestion_batch import (
     BatchAdmission,
     BatchMemberDeclaration,
@@ -884,16 +885,12 @@ def test_narrow_parquet_writer_panic_is_typed(tmp_path, monkeypatch):
     assert not list(inputs[2].root.rglob("*.partial"))
 
 
-def test_pairing_resolution_is_cached_per_distinct_measure_tuple(monkeypatch):
+def test_pairing_resolution_is_cached_per_distinct_measure_tuple():
     """Two calls with one tuple plus a different tuple resolve twice, not thrice."""
-    resolutions = []
-    original = package_batch.metrics_definition
+    from mkobi.dashboard_packages import declarations
 
-    def counting_definition():
-        resolutions.append(1)
-        return original()
-
-    monkeypatch.setattr(package_batch, "metrics_definition", counting_definition)
+    declarations._resolve_duration_pairs.cache_clear()
+    metrics = load_dashboard_package("theiss").metrics
     shared = (
         "RtgPerSum",
         "StandRtgPerSum",
@@ -901,29 +898,201 @@ def test_pairing_resolution_is_cached_per_distinct_measure_tuple(monkeypatch):
         "StandSalesRtgPerSum",
     )
     other = ("RtgPerSum",)
-    assert package_batch._pairing(shared) == package_batch._pairing(shared)
-    package_batch._pairing(other)
-    assert len(resolutions) == 2
+    pairs = declarations.duration_pairs(metrics, shared)
+    assert ("RtgPerSum", "StandRtgPerSum") in pairs
+    assert declarations.duration_pairs(metrics, shared) == pairs
+    assert declarations.duration_pairs(metrics, other) == ()
+    info = declarations._resolve_duration_pairs.cache_info()
+    assert (info.hits, info.misses) == (1, 2)
 
 
 def test_preparation_resolves_each_distinct_chart_measure_tuple_once(
     tmp_path, monkeypatch
 ):
-    """A two-member batch resolves the packaged definition once per distinct tuple."""
+    """A two-member batch resolves the frozen definition once per distinct tuple."""
     inputs = batch_input(tmp_path, [[source_row()], [source_row(RtgPerSum="150")]])
     distinct = {
         tuple(chart.measure_ids) for chart in inputs[0].context.binding.snapshot.charts
     }
     resolutions = []
-    original = package_batch.metrics_definition
+    original = package_batch.duration_pairs
 
-    def counting_definition():
-        resolutions.append(1)
-        return original()
+    def counting_pairs(metrics, measures):
+        resolutions.append(measures)
+        return original(metrics, measures)
 
-    monkeypatch.setattr(package_batch, "metrics_definition", counting_definition)
+    monkeypatch.setattr(package_batch, "duration_pairs", counting_pairs)
     prepare_batch(*inputs, ManagedBatchSettings(chunk_rows=1))
     assert len(resolutions) == len(distinct)
+    assert set(resolutions) == distinct
+
+
+def _demo_definition() -> DashboardPackageDefinition:
+    """A minimal non-Theiss package with no duration families or Theiss keys."""
+    documents = {
+        "manifest": {
+            "key": "demo_fixture",
+            "schema_version": 1,
+            "version": "1.0.0",
+            "title": "Demo Fixture",
+            "processor": "demo_fixture_v1",
+            "processor_version": 2,
+            "required_capabilities": ["measure_selection"],
+            "files": {
+                "processing": "processing.json",
+                "metrics": "metrics.json",
+                "charts": "charts.json",
+                "filters": "filters.json",
+                "layout": "layout.json",
+            },
+        },
+        "processing": {
+            "delimiter": ",",
+            "encoding": "utf-8",
+            "decimal_separator": ".",
+            "date_format": "%Y-%m-%d",
+            "fields": [
+                {"source": "Date", "field": "date", "parser": "date"},
+                {"source": "Brand", "field": "brand", "parser": "text"},
+                {"source": "Views", "field": "views", "parser": "decimal"},
+            ],
+            "derived_fields": [],
+            "base_grain": ["date", "brand"],
+        },
+        "metrics": {
+            "default": "views",
+            "measures": [
+                {
+                    "id": "views",
+                    "label": "Views",
+                    "field": "views",
+                    "family": "ordinary",
+                    "standardized": False,
+                    "reduction": "sum",
+                }
+            ],
+        },
+        "charts": [
+            {
+                "id": "views-by-brand",
+                "code": "G01",
+                "title": "Views by brand",
+                "kind": "grouped_bar",
+                "orientation": "v",
+                "period": "calendar_year",
+                "dimensions": ["date", "brand"],
+                "measure_ids": ["views"],
+                "denominator": "none",
+                "segment_labels": "absolute",
+            }
+        ],
+        "filters": [],
+        "layout": {
+            "top_filter_ids": [],
+            "sections": [
+                {
+                    "id": "main",
+                    "chart_ids": ["views-by-brand"],
+                    "filter_ids": [],
+                }
+            ],
+            "stack_on_narrow_screens": True,
+        },
+    }
+    return DashboardPackageDefinition.model_validate_json(json.dumps(documents))
+
+
+def _demo_preprocessor(source: pl.LazyFrame) -> pl.LazyFrame:
+    return source.select(
+        pl.col("Date").cast(pl.String).str.strptime(pl.Date, "%Y-%m-%d").alias("date"),
+        pl.col("Brand").cast(pl.String).str.strip_chars().alias("brand"),
+        pl
+        .col("Views")
+        .cast(pl.String)
+        .str.strip_chars()
+        .cast(pl.Float64)
+        .alias("views"),
+    )
+
+
+def _demo_admission(tmp_path):
+    definition = _demo_definition()
+    manifest = definition.manifest
+    full, data = definition_fingerprints(definition)
+    binding = DashboardPackageBinding(
+        package_key=manifest.key,
+        schema_version=manifest.schema_version,
+        version=manifest.version,
+        processor_key=manifest.processor,
+        processor_version=manifest.processor_version,
+        snapshot=definition,
+        fingerprint=full,
+        data_contract_fingerprint=data,
+        definition_revision=1,
+        runtime_ids=DashboardPackageRuntimeIds(
+            graphs={chart.stored_graph_key: uuid4() for chart in definition.charts}
+        ),
+    )
+    admission = BatchAdmission(
+        id=uuid4(),
+        context=FrozenBatchContext(
+            dashboard_id=uuid4(), uploader_id=uuid4(), binding=binding, reset_epoch=0
+        ),
+        members=(
+            BatchMemberDeclaration(
+                id=uuid4(),
+                ordinal=0,
+                filename="demo.csv",
+                extension=FileExtensionEnum.CSV,
+            ),
+        ),
+        policy=execution_policy_snapshot(ManagedBatchSettings()),
+    )
+    claim = ExecutionClaim(batch_id=admission.id, generation=1, token=uuid4())
+    staging = BatchStaging(tmp_path, admission.id)
+    staging.create_parent(admission.members[0].original_reference).write_bytes(
+        b"Date,Brand,Views\n2024-01-03,Alpha,10\n2024-01-04,Beta,20\n"
+    )
+    return admission, claim, staging
+
+
+def test_preparation_of_a_non_theiss_definition_without_pairs_succeeds(
+    tmp_path, monkeypatch
+):
+    """The shared preparation path carries no Theiss or duration assumptions."""
+    from mkobi.dashboard_packages import registry
+
+    monkeypatch.setattr(
+        registry,
+        "_PROCESSORS",
+        dict(registry._PROCESSORS)
+        | {
+            (
+                "demo_fixture_v1",
+                PackageProcessorVersion.BLANK_NUMERIC_IS_NULL,
+            ): _demo_preprocessor
+        },
+    )
+    monkeypatch.setattr(
+        registry,
+        "_PROCESSOR_KEYS",
+        frozenset(registry._PROCESSOR_KEYS) | {"demo_fixture_v1"},
+    )
+    admission, claim, staging = _demo_admission(tmp_path)
+    result = prepare_batch(admission, claim, staging, ManagedBatchSettings())
+    assert len(result.graphs) == 1
+    graph = result.graphs[0]
+    assert graph.measure_pairs == ()
+    chunks = list(iter_prepared_graph_chunks(result, staging, 10))
+    assert len(chunks) == 1
+    by_date = {record.dims["date"]: record for record in chunks[0].records}
+    assert set(by_date) == {"2024-01-03", "2024-01-04"}
+    for record in by_date.values():
+        coverage = record.metrics["__mkobi_coverage"]
+        assert coverage["pairs"] == {}
+        assert coverage["measures"]["views"] == {"observed": 1}
+    assert by_date["2024-01-03"].metrics["views"] == 10.0
+    assert by_date["2024-01-04"].metrics["views"] == 20.0
 
 
 def _csv_plan_kind(frame: pl.LazyFrame) -> str | None:

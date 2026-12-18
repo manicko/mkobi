@@ -9,13 +9,13 @@ from importlib.resources import files
 
 import polars as pl
 
+from mkobi.dashboard_packages.declarations import (
+    numeric_fields,
+    resolve_source_columns,
+)
 from mkobi.dashboard_packages.models import (
     PackageMetricsDefinition,
     PackageProcessingDefinition,
-)
-from mkobi.dashboard_packages.theiss.numeric_input import (
-    numeric_fields,
-    resolve_source_columns,
 )
 
 _BARRIER: dict[str, bool] = {
