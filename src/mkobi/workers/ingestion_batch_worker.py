@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mkobi.config import Settings, get_config
 from mkobi.core.task_queue import effective_deadline
+from mkobi.dashboard_packages.models import resolve_period_source_chart
 from mkobi.data.processing.package_batch import (
     iter_prepared_graph_chunks,
     prepare_batch,
@@ -325,13 +326,15 @@ async def detect_append_overlap(
     ``confirmation_required=True``; ``publish_prepared`` narrows the gate for
     the declared policy.
 
-    The base graph is the chart whose dimensions equal the package's
-    ``base_grain``; every packaged chart retains that common daily base grain,
-    so it is the date source. No segment-key, full-key, hash or recordset probe
-    runs in date mode, and no prepared-chunk stream is opened. ``on_chunk`` is
-    awaited once between the two bounded statements when the bounds intersect,
-    so the publication's execution-lease renewal covers both stages; it changes
-    no classification.
+    The base graph is the canonical period-source chart resolved by the shared
+    package contract: the first declared chart whose dimension set equals the
+    package's ``base_grain`` set with the canonical date field present. Every
+    packaged chart retains that common daily base grain, so it is the date
+    source. Strict-superset charts are never the period source. No segment-key,
+    full-key, hash or recordset probe runs in date mode, and no prepared-chunk
+    stream is opened. ``on_chunk`` is awaited once between the two bounded
+    statements when the bounds intersect, so the publication's execution-lease
+    renewal covers both stages; it changes no classification.
 
     Date-mode report totals are zero with an empty ``per_graph`` because no
     aggregate-key rows were probed, and ``excluded_chart_ids`` names every chart
@@ -346,11 +349,15 @@ async def detect_append_overlap(
     incoming_dates = tuple(sorted(prepared.incoming_dates))
     overlapping: set[date] = set()
     if incoming_dates:
-        base = next(
-            chart
-            for chart in definition.charts
-            if chart.dimensions == definition.processing.base_grain
-        )
+        base = resolve_period_source_chart(definition)
+        if base is None:
+            raise AppException(
+                ErrorCode.PROCESSING_FAILED,
+                detail=(
+                    "Managed batch has no canonical date period source for base "
+                    f"grain {list(definition.processing.base_grain)!r}"
+                ),
+            )
         base_graph_id = graph_ids[base.stored_graph_key]
         stored_min, stored_max = await repository.stored_period_bounds(
             target.id, base_graph_id, db

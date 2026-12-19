@@ -39,6 +39,7 @@ from mkobi.dashboard_packages.models import (
     DashboardPackageDefinition,
     PackageChartDefinition,
     PackageFilterDefinition,
+    chart_is_period_source,
 )
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.graphs import Graph
@@ -1079,7 +1080,7 @@ class DashboardQueryService:
         for chart in definition.charts:
             if (
                 self._is_v2_market_chart(chart)
-                and chart.dimensions == definition.processing.base_grain
+                and chart_is_period_source(chart, definition)
                 and selected_measure in chart.measure_ids
             ):
                 return chart

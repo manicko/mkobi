@@ -11,6 +11,8 @@ hash probe runs in this mode.
 from __future__ import annotations
 
 import asyncio
+import gzip
+import json
 import time
 from contextlib import contextmanager
 from datetime import date
@@ -18,7 +20,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import delete, event, select
 
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.ingestion_batch import IngestionBatch
@@ -842,3 +844,251 @@ async def test_append_date_mode_overlap_pass_renews_lease_and_completes(
         "range",
     ]
     assert all(elapsed >= 1.8 for _name, elapsed in durations)
+
+
+def _reordered_binding(key: str) -> tuple[Any, Any]:
+    """Return a real binding whose exact base-grain charts reorder dimensions."""
+    from mkobi.dashboard_packages.models import DashboardPackageDefinition
+    from mkobi.dashboard_packages.registry import load_dashboard_package
+    from mkobi.models.dashboard_package import (
+        DashboardPackageBinding,
+        DashboardPackageRuntimeIds,
+        definition_fingerprints,
+    )
+
+    definition = load_dashboard_package(key)
+    document = definition.model_dump(mode="json")
+    base_grain = set(document["processing"]["base_grain"])
+    for chart in document["charts"]:
+        if set(chart["dimensions"]) == base_grain:
+            chart["dimensions"] = list(reversed(chart["dimensions"]))
+    reordered = DashboardPackageDefinition.model_validate_json(json.dumps(document))
+    fingerprint, data_fingerprint = definition_fingerprints(reordered)
+    binding = DashboardPackageBinding(
+        package_key=reordered.manifest.key,
+        schema_version=reordered.manifest.schema_version,
+        version=reordered.manifest.version,
+        processor_key=reordered.manifest.processor,
+        processor_version=reordered.manifest.processor_version,
+        snapshot=reordered,
+        fingerprint=fingerprint,
+        data_contract_fingerprint=data_fingerprint,
+        definition_revision=1,
+        runtime_ids=DashboardPackageRuntimeIds(
+            graphs={chart.stored_graph_key: uuid4() for chart in reordered.charts}
+        ),
+    )
+    return binding, reordered
+
+
+@pytest.mark.parametrize("key", ["theiss", "demo"])
+async def test_detect_append_overlap_resolves_reordered_base_grain_chart(
+    key, monkeypatch
+):
+    """Both real bindings resolve the same period source after reordering."""
+    from types import SimpleNamespace
+
+    binding, definition = _reordered_binding(key)
+    base_chart = next(
+        chart
+        for chart in definition.charts
+        if frozenset(chart.dimensions) == frozenset(definition.processing.base_grain)
+    )
+    expected_graph = binding.runtime_ids.graphs[base_chart.stored_graph_key]
+    target_id = uuid4()
+    calls: list[tuple[Any, Any]] = []
+
+    async def bounds(self: Any, dashboard_id: Any, graph_id: Any, db: Any):
+        calls.append((dashboard_id, graph_id))
+        return (None, None)
+
+    async def range_query(*args: Any, **kwargs: Any):
+        raise AssertionError("range query must not run without stored bounds")
+
+    monkeypatch.setattr(AggregatedDataRepository, "stored_period_bounds", bounds)
+    monkeypatch.setattr(
+        AggregatedDataRepository, "represented_dates_in_range", range_query
+    )
+    result = await worker.detect_append_overlap(
+        SimpleNamespace(id=target_id),
+        binding,
+        SimpleNamespace(incoming_dates=(date(2024, 1, 3),)),
+        None,
+        None,
+        chunk_rows=10,
+    )
+    assert result.report["level"] == "none"
+    assert result.report["confirmation_required"] is False
+    assert calls == [(target_id, expected_graph)]
+
+
+def test_market_rank_source_resolves_reordered_base_grain_chart():
+    """The query market rank source uses the shared order-insensitive rule."""
+    from mkobi.services.dashboard_query_service import DashboardQueryService
+
+    _binding, definition = _reordered_binding("theiss")
+    service = object.__new__(DashboardQueryService)
+    chart = service._market_rank_source(definition, "RtgPerSum")
+    assert chart.id == "annual-brand-volume"
+    assert frozenset(chart.dimensions) == frozenset(definition.processing.base_grain)
+
+
+def _demo_batch_upload(maker, batch_service, dashboard_id: Any, payload: bytes):
+    from mkobi.models.enums import FileExtensionEnum
+    from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
+
+    async def upload():
+        async with maker() as db:
+            status = await batch_service.create(
+                dashboard_id,
+                BatchCreateRequest(
+                    members=(
+                        BatchInput(
+                            filename="demo.csv.gz",
+                            extension=FileExtensionEnum.CSV_GZ,
+                        ),
+                    )
+                ),
+                db,
+            )
+            member = status.members[0]
+
+            async def chunks():
+                for offset in range(0, len(payload), 8192):
+                    yield payload[offset : offset + 8192]
+
+            await batch_service.upload_member(
+                dashboard_id,
+                status.id,
+                member.id,
+                chunks(),
+                "application/gzip",
+                db,
+            )
+            return await batch_service.finalize(dashboard_id, status.id, db)
+
+    return upload()
+
+
+@pytest.fixture
+async def demo_date_case(package_env, tmp_path, monkeypatch):
+    """Activate the real Demo package and own its durable batch rows."""
+    from mkobi.config import get_config
+    from mkobi.models.dashboard_package import DashboardPackageApplyRequest
+    from mkobi.services.ingestion_batch_service import IngestionBatchService
+    from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+
+    maker, actor, package_service = package_env
+    async with maker() as db:
+        activated = await package_service.apply(
+            "demo", DashboardPackageApplyRequest(), db
+        )
+        await db.commit()
+    config = get_config().model_copy(deep=True)
+    config.upload.temp_dir = str(tmp_path)
+    batch_service = IngestionBatchService(ManagedDashboardGuard(actor), config=config)
+
+    async def deliver(*args: Any, **kwargs: Any):
+        return None
+
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.ensure_batch_delivery", deliver
+    )
+    try:
+        yield maker, batch_service, activated, config
+    finally:
+        async with maker() as db:
+            await db.execute(
+                delete(AggregatedData).where(
+                    AggregatedData.dashboard_id == activated.dashboard_id
+                )
+            )
+            await db.execute(
+                delete(IngestionBatch).where(
+                    IngestionBatch.context["dashboard_id"].astext
+                    == str(activated.dashboard_id)
+                )
+            )
+            await db.commit()
+
+
+async def test_demo_date_mode_overlap_warns_digest_fences_cancel_and_confirms(
+    demo_date_case,
+):
+    """Real Demo publication warns on shared dates, fences and continues."""
+    from mkobi.dashboard_packages.demo.fixture import fixture_csv, fixture_rows
+    from mkobi.models.ingestion_batch import (
+        BatchLoadRequest,
+        overlap_report_digest,
+    )
+    from mkobi.utils.exceptions import AppException
+
+    maker, batch_service, activated, config = demo_date_case
+    case = (maker, batch_service, activated, config)
+    payload = gzip.compress(fixture_csv())
+    dashboard_id = activated.dashboard_id
+
+    first_batch = await _demo_batch_upload(maker, batch_service, dashboard_id, payload)
+    first = await run(case, first_batch)
+    assert first.status == State.COMPLETED, first.error
+    first_report = await overlap_report_of(case, first_batch.id)
+    assert first_report["level"] == "none"
+    assert first_report["confirmation_required"] is False
+    after_first = await snapshot(case)
+    assert after_first[1].published_revision == 1
+
+    warned_batch = await _demo_batch_upload(maker, batch_service, dashboard_id, payload)
+    warned = await run(case, warned_batch)
+    assert warned.status == State.AWAITING_CONFIRMATION, warned.error
+    assert warned.overlap is not None
+    assert warned.overlap.level is OverlapLevel.DATE_OVERLAP
+    assert warned.overlap.confirmation_required is True
+    report = await overlap_report_of(case, warned_batch.id)
+    assert report["level"] == "date_overlap"
+    assert report["confirmation_required"] is True
+    assert report["overlapping_dates"] == sorted({
+        row["Date"] for row in fixture_rows()
+    })
+    assert warned.overlap.digest == overlap_report_digest(report)
+
+    async with maker() as db:
+        with pytest.raises(AppException):
+            await batch_service.load(
+                dashboard_id,
+                warned_batch.id,
+                BatchLoadRequest(
+                    generation=warned.generation,
+                    warning_revision=warned.warning_revision,
+                    report_digest="0" * 64,
+                ),
+                db,
+            )
+        await db.rollback()
+        cancelled = await batch_service.cancel(dashboard_id, warned_batch.id, db)
+    assert cancelled.status == State.CANCELLED
+    after_cancel = await snapshot(case)
+    assert after_cancel[0] == after_first[0]
+    assert after_cancel[1].published_revision == after_first[1].published_revision
+
+    confirmed_batch = await _demo_batch_upload(
+        maker, batch_service, dashboard_id, payload
+    )
+    confirmed_warned = await run(case, confirmed_batch)
+    assert confirmed_warned.status == State.AWAITING_CONFIRMATION
+    assert confirmed_warned.overlap is not None
+    async with maker() as db:
+        loaded = await batch_service.load(
+            dashboard_id,
+            confirmed_batch.id,
+            BatchLoadRequest(
+                generation=confirmed_warned.generation,
+                warning_revision=confirmed_warned.warning_revision,
+                report_digest=confirmed_warned.overlap.digest,
+            ),
+            db,
+        )
+    completed = await run(case, loaded)
+    assert completed.status == State.COMPLETED, completed.error
+    after_confirm = await snapshot(case)
+    assert after_confirm[1].published_revision == 2
+    assert after_confirm[1].reset_epoch == after_first[1].reset_epoch

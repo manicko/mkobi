@@ -32,6 +32,7 @@ from mkobi.models.enums import (
     PackageBindingKind,
     PackageChartKind,
     PackageDenominator,
+    PackageParser,
     PackagePeriodPolicy,
     PackageProcessorVersion,
     PackageScope,
@@ -718,6 +719,94 @@ def test_manifest_rejects_unknown_and_duplicate_required_capabilities() -> None:
         DashboardPackageManifest.model_validate(duplicate)
 
 
+def test_date_only_reordered_base_grain_chart_resolves_as_period_source() -> None:
+    """Reordered base-grain charts are admitted and resolve to the same chart."""
+    from mkobi.dashboard_packages import models as package_models
+
+    documents = _demo_documents()
+    for chart in documents["charts"]:
+        chart["dimensions"] = ["brand", "date"]
+    definition = DashboardPackageDefinition.model_validate_json(json.dumps(documents))
+    resolver = getattr(package_models, "resolve_period_source_chart", None)
+    assert resolver is not None
+    resolved = resolver(definition)
+    assert resolved is not None
+    assert resolved.id == "views-by-brand"
+    assert resolved.dimensions == ["brand", "date"]
+
+
+def test_date_only_superset_chart_beside_base_chart_is_not_period_source() -> None:
+    """A strict-superset chart stays valid beside an exact base-grain chart."""
+    from mkobi.dashboard_packages import models as package_models
+
+    documents = _demo_documents()
+    documents["charts"][0]["dimensions"] = ["brand", "date", "views"]
+    definition = DashboardPackageDefinition.model_validate_json(json.dumps(documents))
+    resolver = getattr(package_models, "resolve_period_source_chart", None)
+    assert resolver is not None
+    resolved = resolver(definition)
+    assert resolved is not None
+    assert resolved.id == "views-share"
+    assert resolved.dimensions == ["date", "brand"]
+
+
+def test_date_only_superset_only_charts_are_refused_with_diagnostic() -> None:
+    """A date-only package without an exact base-grain chart is refused."""
+    documents = _demo_documents()
+    for chart in documents["charts"]:
+        chart["dimensions"] = ["brand", "date", "views"]
+    with pytest.raises(ValidationError) as raised:
+        DashboardPackageDefinition.model_validate_json(json.dumps(documents))
+    message = str(raised.value)
+    assert "Date-only APPEND" in message
+    assert "processing base grain" in message
+    assert "'brand'" in message and "'date'" in message
+    assert "views-by-brand" in message
+    assert "views-share" in message
+
+
+def test_date_only_requires_canonical_date_field_in_base_grain() -> None:
+    """The canonical date field must be part of the declared base grain."""
+    documents = _demo_documents()
+    documents["processing"]["base_grain"] = ["brand"]
+    for chart in documents["charts"]:
+        chart["dimensions"] = ["brand"]
+    with pytest.raises(ValidationError) as raised:
+        DashboardPackageDefinition.model_validate_json(json.dumps(documents))
+    message = str(raised.value)
+    assert "Date-only APPEND" in message
+    assert "canonical date field" in message
+    assert "'date'" in message
+    assert "base grain" in message
+
+
+def test_date_only_requires_canonical_date_source_parser() -> None:
+    """The canonical date field must map to a required date parser."""
+    documents = _demo_documents()
+    date_field = next(
+        item for item in documents["processing"]["fields"] if item["field"] == "date"
+    )
+    date_field["parser"] = PackageParser.TEXT.value
+    with pytest.raises(ValidationError, match="required date parser"):
+        DashboardPackageDefinition.model_validate_json(json.dumps(documents))
+
+
+def test_registered_theiss_and_demo_expose_one_resolvable_period_source() -> None:
+    """Both shipped packages resolve one canonical base-grain period source."""
+    from mkobi.dashboard_packages import models as package_models
+
+    resolver = getattr(package_models, "resolve_period_source_chart", None)
+    assert resolver is not None
+    for key in ("theiss", "demo"):
+        definition = load_dashboard_package(key)
+        resolved = resolver(definition)
+        assert resolved is not None, key
+        assert frozenset(resolved.dimensions) == frozenset(
+            definition.processing.base_grain
+        )
+        assert "date" in resolved.dimensions
+
+
 def test_append_policy_overlap_manifest_requires_declaration_and_rejects_full_key(
     monkeypatch,
 ) -> None:
@@ -985,6 +1074,10 @@ def _entity_scope_missing_grain(data: dict[str, Any]) -> None:
     data["processing"]["base_grain"] = [
         field for field in data["processing"]["base_grain"] if field != "brand"
     ]
+    for chart in data["charts"]:
+        chart["dimensions"] = [
+            field for field in chart["dimensions"] if field != "brand"
+        ]
 
 
 @pytest.mark.parametrize(

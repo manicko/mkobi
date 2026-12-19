@@ -39,6 +39,9 @@ LocalId = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]*$")]
 ResourceFile = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*\.json$")]
 Label = Annotated[str, Field(min_length=1)]
 
+#: Canonical date field stored in aggregate dims and required for date-only APPEND.
+PERIOD_SOURCE_FIELD = "date"
+
 # One retained-data rule per supported version: the number never changes meaning.
 _VERSION_SEMANTICS: dict[PackageProcessorVersion, PackageSemanticTag] = {
     PackageProcessorVersion.BLANK_NUMERIC_REJECTED: PackageSemanticTag.BLANK_NUMERIC_REJECTED,
@@ -554,6 +557,7 @@ class DashboardPackageDefinition(ResourceModel):
         _unique(placed_filters, "control placements")
         if set(placed_charts) != set(charts) or set(placed_filters) != set(filters):
             raise ValueError("Layout must place every chart and control exactly once")
+        validate_date_only_period_source(self)
         return self
 
     @model_validator(mode="after")
@@ -575,6 +579,78 @@ def _unique(values: list[str], context: str) -> None:
     """Reject ambiguous local identities."""
     if len(values) != len(set(values)):
         raise ValueError(f"Duplicate {context}")
+
+
+def chart_matches_base_grain(
+    chart: PackageChartDefinition, processing: PackageProcessingDefinition
+) -> bool:
+    """Return whether a chart retains exactly the processing base grain set."""
+    return frozenset(chart.dimensions) == frozenset(processing.base_grain)
+
+
+def chart_is_period_source(
+    chart: PackageChartDefinition, definition: DashboardPackageDefinition
+) -> bool:
+    """Return whether a chart is an exact canonical date-only period source."""
+    return (
+        PERIOD_SOURCE_FIELD in definition.processing.base_grain
+        and chart_matches_base_grain(chart, definition.processing)
+    )
+
+
+def resolve_period_source_chart(
+    definition: DashboardPackageDefinition,
+) -> PackageChartDefinition | None:
+    """Return the first declared exact base-grain chart, or ``None``."""
+    return next(
+        (
+            chart
+            for chart in definition.charts
+            if chart_is_period_source(chart, definition)
+        ),
+        None,
+    )
+
+
+def validate_date_only_period_source(definition: DashboardPackageDefinition) -> None:
+    """Refuse a date-only package without one canonical resolvable period source."""
+    if definition.manifest.append_policy is not PackageAppendPolicy.DATE_ONLY:
+        return
+    processing = definition.processing
+    base_grain = list(processing.base_grain)
+    chart_ids = ", ".join(chart.id for chart in definition.charts) or "<none>"
+    if PERIOD_SOURCE_FIELD not in base_grain:
+        raise ValueError(
+            "Date-only APPEND requires the canonical date field "
+            f"{PERIOD_SOURCE_FIELD!r} in the processing base grain {base_grain!r}; "
+            f"chart ids: {chart_ids}"
+        )
+    date_source = next(
+        (item for item in processing.fields if item.field == PERIOD_SOURCE_FIELD),
+        None,
+    )
+    if (
+        date_source is None
+        or date_source.parser != PackageParser.DATE
+        or not date_source.required
+    ):
+        raise ValueError(
+            "Date-only APPEND requires the canonical date field "
+            f"{PERIOD_SOURCE_FIELD!r} mapped to a required date parser"
+        )
+    if resolve_period_source_chart(definition) is None:
+        summaries = (
+            ", ".join(
+                f"{chart.id} (dimensions={list(chart.dimensions)!r})"
+                for chart in definition.charts
+            )
+            or "<none>"
+        )
+        raise ValueError(
+            "Date-only APPEND requires one chart whose dimension set equals the "
+            f"processing base grain {base_grain!r}; no matching chart among: "
+            f"{summaries}"
+        )
 
 
 def stored_graph_identity(
