@@ -168,7 +168,9 @@ def registered_release_rows() -> list[dict[str, Any]]:
     """Return every validated registered release in registration order.
 
     Environment scope is runtime selection policy and never filters the
-    repository projection, so every tier installs the same catalog.
+    repository projection, so every tier installs the same catalog. This live
+    resolver is for future forward admissions; revision 000000000014 projects
+    its own frozen snapshot and must not call it.
     """
     return [release_row_for(load_package_release(key)) for key in trusted_packages()]
 

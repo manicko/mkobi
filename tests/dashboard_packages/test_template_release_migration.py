@@ -55,6 +55,9 @@ _RELEASE_GRANTS_ARTEFACT = (
     / "shared"
     / "app-role-grants.sql"
 )
+_RELEASE_FIXTURE = (
+    Path(__file__).resolve().parent / "release_projection_v14_fixture.json"
+)
 _PREVIOUS_HEAD = "000000000013"
 _SUBJECT_REVISION = "000000000014"
 _HEAD_REVISION = "000000000015"
@@ -139,6 +142,11 @@ def _migration_module() -> Any:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _release_fixture_rows() -> list[dict[str, Any]]:
+    """Return the independent revision-000014 release projection fixture."""
+    return json.loads(_RELEASE_FIXTURE.read_text(encoding="utf-8"))
 
 
 @asynccontextmanager
@@ -442,6 +450,17 @@ def _runtime_role() -> str:
     return get_config().database.user
 
 
+async def _release_rows_snapshot(engine: AsyncEngine) -> tuple[str, ...]:
+    async with engine.connect() as connection:
+        result = await connection.execute(
+            text(
+                "SELECT to_jsonb(t)::text FROM dashboard_template_releases t "
+                "ORDER BY package_key, version"
+            )
+        )
+        return tuple(str(value) for (value,) in result.all())
+
+
 def _quote_role(role: str) -> str:
     """Quote a role identifier for the live test SQL."""
     return '"' + role.replace('"', '""') + '"'
@@ -721,7 +740,7 @@ async def test_fresh_install_projects_every_registered_release_and_required_fk()
     async with _managed_database("base") as scratch:
         await _upgrade(scratch.migration, "head")
         assert await _version(scratch.engine) == (_HEAD_REVISION,)
-        expected = projection.registered_release_rows()
+        expected = _release_fixture_rows()
         assert {row["package_key"] for row in expected} == {"theiss", "demo"}
         # Every tier installs the same repository projection; Demo's scope is
         # only runtime selection policy.
@@ -739,7 +758,7 @@ async def test_fresh_install_projects_every_registered_release_and_required_fk()
             by_key = {str(row[1]): row for row in rows}
             for expected_row in expected:
                 row = by_key[expected_row["package_key"]]
-                assert row[0] == expected_row["id"]
+                assert str(row[0]) == expected_row["id"]
                 assert row[2] == expected_row["schema_version"]
                 assert row[3] == expected_row["version"]
                 assert row[4] == expected_row["processor_key"]
@@ -817,7 +836,7 @@ async def test_empty_current_schema_upgrade_installs_projection_without_mutation
         )
         assert await _scalar(
             scratch.engine, "SELECT count(*) FROM dashboard_template_releases"
-        ) == len(projection.registered_release_rows())
+        ) == len(_release_fixture_rows())
 
 
 @pytest.mark.parametrize(
@@ -880,7 +899,7 @@ async def test_attested_disposable_is_replaced_and_globals_survive(
         )
         assert await _scalar(
             scratch.engine, "SELECT count(*) FROM dashboard_template_releases"
-        ) == len(projection.registered_release_rows())
+        ) == len(_release_fixture_rows())
 
 
 @pytest.mark.parametrize(
@@ -1318,6 +1337,132 @@ async def test_existing_release_revision_database_gains_owner_guard_and_grants()
         await _apply_artefact_release_block(scratch.admin_engine, runtime_role)
         await _assert_runtime_catalog_denied(scratch)
         await _assert_owner_guard_and_immutability(scratch)
+
+
+async def test_revision_000014_projects_frozen_rows_online_and_offline(monkeypatch):
+    fixture = _release_fixture_rows()
+    calls: list[str] = []
+
+    def varied_registered_rows():
+        calls.append("registered_release_rows")
+        altered = json.loads(json.dumps(fixture))
+        altered[-1]["version"] = "9.9.9"
+        return altered
+
+    def forbidden_live_resolver(*args, **kwargs):
+        calls.append("load_package_release")
+        raise AssertionError("the revision must not consult the live registry")
+
+    async with _managed_database(_PREVIOUS_HEAD) as scratch:
+        monkeypatch.setattr(
+            projection, "registered_release_rows", varied_registered_rows
+        )
+        monkeypatch.setattr(
+            "mkobi.dashboard_packages.registry.trusted_packages",
+            lambda: ("theiss", "demo", "extra"),
+        )
+        monkeypatch.setattr(
+            "mkobi.dashboard_packages.registry.load_package_release",
+            forbidden_live_resolver,
+        )
+        monkeypatch.setattr(
+            "mkobi.db.template_release_projection.load_package_release",
+            forbidden_live_resolver,
+        )
+        await _upgrade(scratch.migration, _SUBJECT_REVISION)
+        assert await _version(scratch.engine) == (_SUBJECT_REVISION,)
+        assert calls == []
+        async with scratch.admin_engine.connect() as connection:
+            rows = (
+                await connection.execute(
+                    text(
+                        "SELECT id, package_key, schema_version, version, "
+                        "processor_key, processor_version, release_digest, definition "
+                        "FROM dashboard_template_releases ORDER BY package_key"
+                    )
+                )
+            ).all()
+        assert len(rows) == len(fixture)
+        by_key = {str(row[1]): row for row in rows}
+        for expected in fixture:
+            row = by_key[expected["package_key"]]
+            assert str(row[0]) == expected["id"]
+            assert row[2] == expected["schema_version"]
+            assert row[3] == expected["version"]
+            assert row[4] == expected["processor_key"]
+            assert row[5] == expected["processor_version"]
+            assert row[6] == expected["release_digest"]
+            assert row[7] == expected["definition"]
+
+        unreachable = "postgresql+asyncpg://invalid:invalid@127.0.0.1:1/invalid"
+        upgrade_config = Config("alembic.ini")
+        upgrade_config.set_main_option("sqlalchemy.url", unreachable)
+        output = StringIO()
+        with redirect_stdout(output):
+            await asyncio.to_thread(
+                command.upgrade,
+                upgrade_config,
+                f"{_PREVIOUS_HEAD}:{_SUBJECT_REVISION}",
+                sql=True,
+            )
+        rendered = output.getvalue()
+        assert calls == []
+        assert "template_release_authority" not in rendered
+        assert "set_config" not in rendered
+        for expected in fixture:
+            assert f"'{expected['id']}'::uuid" in rendered
+            assert f"'{expected['release_digest']}'" in rendered
+            canonical = json.dumps(
+                expected["definition"],
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            )
+            escaped = canonical.replace("'", "''")
+            assert escaped in rendered
+
+
+async def test_revision_000014_preserves_exact_rows_and_refuses_conflicts():
+    module = _migration_module()
+    frozen = getattr(module, "FROZEN_RELEASE_ROWS", None)
+    assert frozen is not None
+    fixture = _release_fixture_rows()
+    async with _managed_database(_PREVIOUS_HEAD) as scratch:
+        await _upgrade(scratch.migration, _SUBJECT_REVISION)
+        before = await _release_rows_snapshot(scratch.admin_engine)
+        assert len(before) == len(fixture)
+
+        async with scratch.admin_engine.begin() as connection:
+            await connection.run_sync(
+                lambda sync_connection: module._install_releases(
+                    sync_connection, frozen
+                )
+            )
+        assert await _release_rows_snapshot(scratch.admin_engine) == before
+
+        identity_conflict = json.loads(json.dumps(fixture[-1]))
+        identity_conflict["id"] = uuid4()
+        identity_conflict["release_digest"] = "f" * 64
+        content_conflict = json.loads(json.dumps(fixture[0]))
+        content_conflict["id"] = UUID(content_conflict["id"])
+        content_conflict["definition"]["tampered"] = True
+        for conflict in (identity_conflict, content_conflict):
+            with pytest.raises(preflight.IncompatibleReleaseProjection):
+                async with scratch.admin_engine.begin() as connection:
+                    await connection.run_sync(
+                        lambda sync_connection, row=conflict: module._install_releases(
+                            sync_connection, [row]
+                        )
+                    )
+            assert await _release_rows_snapshot(scratch.admin_engine) == before
+
+
+def test_revision_000014_pins_rows_without_live_registry_dependency():
+    source = _REVISION_FILE.read_text(encoding="utf-8")
+    assert "FROZEN_RELEASE_ROWS" in source
+    assert "registered_release_rows" not in source
+    assert "load_package_release" not in source
+    assert "trusted_packages" not in source
 
 
 async def test_repository_requires_release_and_rejects_generic_release_edit():
