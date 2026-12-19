@@ -54,8 +54,14 @@ import {
   denseManagedCapture,
 } from '../../../test/managedExportDenseCapture'
 
-/** The heavy command suite runs several whole dense exports; the repo convention. */
-const SUITE_TIMEOUT_MS = 20_000
+/**
+ * The heavy command suite runs several whole dense exports. Under the full
+ * 4-worker coverage gate, the former 20_000 ms budget timed out at 22-38 s per
+ * case (isolated runs pass); 120_000 ms is a bounded heavy-suite budget with
+ * headroom, following the repo convention of no global test timeout. This only
+ * sizes the timeout and changes no production code or assertion.
+ */
+const SUITE_TIMEOUT_MS = 120_000
 
 const VIEWPORT = { width: 1600, height: 650 }
 const PNG_URL = 'data:image/png;base64,iVBORw0KGgo='
