@@ -47,13 +47,15 @@ import math
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date
 from typing import Any
 
 import pytest
-from sqlalchemy import event, func, select, text
+from sqlalchemy import distinct, event, func, select, text
 from sqlalchemy.engine import Connection, ExecutionContext
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.repositories.dashboard_query_repo import (
     DashboardQueryRepository,
     RowScope,
@@ -272,6 +274,320 @@ async def _run_once(service: Any, dashboard_id: Any) -> float:
     return (time.perf_counter() - started) * 1000.0
 
 
+def _plan_nodes(node: Any) -> list[dict[str, Any]]:
+    """Every plan node in one EXPLAIN JSON tree, root first."""
+    found: list[dict[str, Any]] = []
+    if isinstance(node, dict):
+        if "Node Type" in node:
+            found.append(node)
+        for value in node.values():
+            found.extend(_plan_nodes(value))
+    elif isinstance(node, list):
+        for value in node:
+            found.extend(_plan_nodes(value))
+    return found
+
+
+def _as_json_payload(raw: Any) -> dict[str, Any]:
+    """Decode one ``EXPLAIN (FORMAT JSON)`` scalar into its plan payload."""
+    payload = raw
+    if isinstance(payload, (str, bytes, bytearray)):
+        payload = json.loads(payload)
+    if isinstance(payload, list):
+        payload = payload[0]
+    return payload
+
+
+_PLAN_FIELDS = (
+    ("Relation Name", "relation"),
+    ("Index Name", "index"),
+    ("Index Cond", "index_cond"),
+    ("Recheck Cond", "recheck_cond"),
+    ("Filter", "filter"),
+    ("Rows Removed by Filter", "rows_removed_by_filter"),
+    ("Actual Startup Time", "startup_ms"),
+    ("Actual Total Time", "total_ms"),
+    ("Sort Key", "sort_key"),
+    ("Sort Space Type", "sort_space_type"),
+    ("Sort Space Used", "sort_space_used"),
+    ("Workers Planned", "workers_planned"),
+    ("Workers Launched", "workers_launched"),
+    ("Shared Hit Blocks", "shared_hit_blocks"),
+    ("Shared Read Blocks", "shared_read_blocks"),
+    ("Temp Read Blocks", "temp_read_blocks"),
+    ("Temp Written Blocks", "temp_written_blocks"),
+)
+_BUFFER_FIELDS = (
+    "Shared Hit Blocks",
+    "Shared Read Blocks",
+    "Shared Dirtied Blocks",
+    "Shared Written Blocks",
+    "Local Hit Blocks",
+    "Local Read Blocks",
+    "Temp Read Blocks",
+    "Temp Written Blocks",
+)
+
+
+def _plan_summary(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """The chosen plan nodes and their work counters, in plan order."""
+    summary: list[dict[str, Any]] = []
+    for node in _plan_nodes(payload.get("Plan", {})):
+        entry: dict[str, Any] = {
+            "node_type": node.get("Node Type"),
+            "actual_rows": node.get("Actual Rows"),
+            "actual_loops": node.get("Actual Loops"),
+        }
+        for source, name in _PLAN_FIELDS:
+            if source in node:
+                entry[name] = node[source]
+        summary.append(entry)
+    return summary
+
+
+def _buffer_counters(payload: dict[str, Any]) -> dict[str, Any]:
+    """The root node's inclusive buffer and temporary-space counters."""
+    nodes = _plan_nodes(payload.get("Plan", {}))
+    root = nodes[0] if nodes else {}
+    return {
+        name.lower().replace(" ", "_"): int(root[name])
+        for name in _BUFFER_FIELDS
+        if root.get(name) is not None
+    }
+
+
+def _explained(payload: dict[str, Any]) -> dict[str, Any]:
+    """The plan and work counters one ``EXPLAIN (ANALYZE, BUFFERS)`` payload states."""
+    return {
+        "planning_ms": payload.get("Planning Time"),
+        "execution_ms": payload.get("Execution Time"),
+        "buffers": _buffer_counters(payload),
+        "nodes": _plan_summary(payload),
+    }
+
+
+def _jsonable(value: object) -> object:
+    """One captured parameter value in a JSON-serialisable form."""
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    return str(value)
+
+
+def _vocabulary_label(sql: str) -> str:
+    """Identify the vocabulary group a captured statement serves."""
+    if "EXTRACT(year FROM" in sql:
+        return "brand+year"
+    if "ARRAY[dims ->> 'audience']" in sql:
+        return "audience"
+    return "category"
+
+
+def _option_group_inputs(
+    service: Any,
+    definition: Any,
+    request: Any,
+) -> tuple[list[dict[str, Any]], RowScope | None]:
+    """The request's grouped option contexts and its period context, without SQL.
+
+    This mirrors ``_option_pages``' grouping using the production context and
+    key functions, so each captured vocabulary statement can be paired with the
+    eligibility predicate it was built from.
+    """
+    scope_base = service._base_scope(request, definition)
+    controls = {control.id: control for control in definition.filters}
+    groups: list[dict[str, Any]] = []
+    positions: dict[tuple[object, ...], int] = {}
+    bounds_context: RowScope | None = None
+    for page_request in request.options:
+        control = controls[page_request.control_id]
+        dim_key = service._data_vocabulary_key(control, request.entity_scope)
+        if dim_key is None:
+            continue
+        context = service._option_context(control, scope_base)
+        if dim_key == "date":
+            bounds_context = context
+            continue
+        finite = (
+            dim_key == "year"
+            and context.entity_scope is not None
+            and (
+                context.date_start in (date.min, date.max)
+                or context.date_end in (date.min, date.max)
+            )
+        )
+        key = service._option_context_key(context, finite)
+        if key not in positions:
+            positions[key] = len(groups)
+            groups.append({"context": context, "finite": finite, "dim_keys": []})
+        groups[positions[key]]["dim_keys"].append(dim_key)
+    return groups, bounds_context
+
+
+async def _option_cardinality(
+    maker: async_sessionmaker[AsyncSession],
+    repo: DashboardQueryRepository,
+    graph_id: Any,
+    dashboard_id: Any,
+    context: RowScope,
+    *,
+    finite_date_bounds: bool = False,
+    dim_keys: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Eligible rows and complete value cardinalities under one option context."""
+    async with maker() as db:
+        conditions = repo.row_conditions(
+            graph_id,
+            dashboard_id,
+            context,
+            finite_date_bounds=finite_date_bounds,
+        )
+        eligible = await db.scalar(
+            select(func.count()).select_from(AggregatedData).where(*conditions)
+        )
+        complete: dict[str, int] = {}
+        for dim_key in dim_keys:
+            expression = repo._option_value_expression(dim_key)
+            values = await db.scalar(
+                select(func.count(distinct(expression)))
+                .select_from(AggregatedData)
+                .where(*conditions, expression.is_not(None))
+            )
+            complete[dim_key] = int(values or 0)
+    return {"eligible_rows": int(eligible or 0), "complete_values": complete}
+
+
+async def _explain_json(
+    maker: async_sessionmaker[AsyncSession], read: fx.QueryRead
+) -> dict[str, Any]:
+    """``EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`` the captured statement."""
+    named, parameters = fx.explain_statement(read)
+    async with maker() as db:
+        raw = (
+            await db.execute(
+                text("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + named),
+                parameters,
+            )
+        ).scalar_one()
+    return _as_json_payload(raw)
+
+
+async def _print_statement_diagnosis(
+    maker: async_sessionmaker[AsyncSession],
+    service: Any,
+    result: Any,
+    graph_id: Any,
+) -> None:
+    """Capture the exact statements, cardinalities, plans and work counters.
+
+    The run set reports the envelope; this diagnostic attributes it to each
+    production statement: query count and shape, bound input values, eligible
+    row and complete value cardinality of each option context, the planner's
+    chosen nodes and work counters, and the per-statement wall time. It runs
+    after the measured sample on the same warm, freshly seeded dataset.
+    """
+    request = _options_request()
+    with fx.capture_query_reads(maker) as reads, timed_statements(maker) as timings:
+        await service.query(result.dashboard_id, request)
+    timed = [milliseconds for _sql, milliseconds in timings]
+    assert len(reads) == len(timed) == 4, (len(reads), len(timed))
+    timed_reads = list(zip(reads, timed, strict=True))
+
+    groups, bounds_context = _option_group_inputs(
+        service, result.binding.snapshot, request
+    )
+    repo = DashboardQueryRepository()
+    async with maker() as db:
+        table_rows = int(
+            await db.scalar(text("SELECT count(*) FROM aggregated_data")) or 0
+        )
+        graph_rows = int(
+            await db.scalar(
+                select(func.count())
+                .select_from(AggregatedData)
+                .where(
+                    AggregatedData.dashboard_id == result.dashboard_id,
+                    AggregatedData.graph_id == graph_id,
+                )
+            )
+            or 0
+        )
+    vocabulary = [
+        (read, milliseconds)
+        for read, milliseconds in timed_reads
+        if "unnest(" in read.sql
+    ]
+    bounds = [
+        (read, milliseconds)
+        for read, milliseconds in timed_reads
+        if "unnest(" not in read.sql
+    ]
+    assert len(vocabulary) == len(groups) == 3, (len(vocabulary), len(groups))
+    assert len(bounds) == 1, len(bounds)
+    assert bounds_context is not None
+    labels = [_vocabulary_label(read.sql) for read, _ in vocabulary]
+    assert labels == ["category", "audience", "brand+year"], labels
+    assert ["+".join(group["dim_keys"]) for group in groups] == labels
+
+    print(
+        "504-QUERY-SHAPE "
+        + json.dumps(
+            {
+                "table_rows": table_rows,
+                "graph_rows": graph_rows,
+                "row_count": DOCUMENTED_ROW_COUNT,
+                "query_count": len(reads),
+                "vocabulary_statements": len(vocabulary),
+                "bounds_statements": len(bounds),
+                "request_controls": [
+                    page_request.control_id for page_request in request.options
+                ],
+            },
+            sort_keys=True,
+        )
+    )
+
+    bounds_read, bounds_ms = bounds[0]
+    bounds_cardinality = await _option_cardinality(
+        maker, repo, graph_id, result.dashboard_id, bounds_context
+    )
+    entries = [
+        {
+            "label": "bounds",
+            "statement_ms": _characteristic(bounds_ms),
+            "sql": " ".join(bounds_read.sql.split()),
+            "parameters": [_jsonable(value) for value in bounds_read.parameters],
+            "transferred_rows": bounds_read.transferred_rows,
+            **bounds_cardinality,
+            **_explained(await _explain_json(maker, bounds_read)),
+        }
+    ]
+    for label, group, (read, milliseconds) in zip(
+        labels, groups, vocabulary, strict=True
+    ):
+        cardinality = await _option_cardinality(
+            maker,
+            repo,
+            graph_id,
+            result.dashboard_id,
+            group["context"],
+            finite_date_bounds=group["finite"],
+            dim_keys=tuple(group["dim_keys"]),
+        )
+        entries.append({
+            "label": label,
+            "statement_ms": _characteristic(milliseconds),
+            "sql": " ".join(read.sql.split()),
+            "parameters": [_jsonable(value) for value in read.parameters],
+            "transferred_rows": read.transferred_rows,
+            **cardinality,
+            **_explained(await _explain_json(maker, read)),
+        })
+    for entry in entries:
+        print("504-DIAGNOSIS " + json.dumps(entry, sort_keys=True))
+
+
 async def test_options_only_read_latency_on_the_documented_shape(
     managed_query_env: Any,
 ) -> None:
@@ -336,6 +652,7 @@ async def test_options_only_read_latency_on_the_documented_shape(
             sort_keys=True,
         )
     )
+    await _print_statement_diagnosis(maker, service, result, graph_id)
 
 
 async def test_period_bounds_statement_uses_the_date_index_at_the_documented_count(
