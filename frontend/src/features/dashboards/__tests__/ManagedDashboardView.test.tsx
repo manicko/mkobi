@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { StrictMode } from 'react'
 import { readFileSync } from 'node:fs'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Data } from 'plotly.js'
@@ -528,6 +528,13 @@ const CONTENDED_INTERACTION_TIMEOUT_MS = 80_000
  */
 const FILE_TEST_TIMEOUT_MS = 30_000
 
+/**
+ * Async query budget for this heavy rendered suite under the four-worker
+ * coverage gate: the 1 s Testing Library default timed out waiting for the
+ * rendered chart in a V2 restore case that passes isolated (~2.8 s). 5 s is a
+ * bounded per-file budget and does not replace the wider per-case testTimeout.
+ */
+configure({ asyncUtilTimeout: 5_000 })
 vi.setConfig({ testTimeout: FILE_TEST_TIMEOUT_MS })
 
 function makeBrandsDashboard(): DashboardDetail {
