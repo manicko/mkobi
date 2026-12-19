@@ -117,7 +117,11 @@ services:
       # override from .env) governs migrate, app and rq-worker identically.
       args:
         - UV_VERSION=${UV_VERSION:-0.11.16}
-    command: ["alembic", "upgrade", "head"]
+    # Migrations run as the migration/release principal (postgres), then the
+    # runtime role's release-catalog grants are reconciled in place so an
+    # existing database already at revision 000000000014 is read-only before
+    # the application starts. Role/grant DDL stays out of Alembic.
+    command: ["sh", "-c", "alembic upgrade head && python -m mkobi.db.starter --reconcile-release-grants mkobi_app"]
     environment:
       # The production tier is pinned: this file is the production deployment
       # definition and must not resolve to another tier through an env file.

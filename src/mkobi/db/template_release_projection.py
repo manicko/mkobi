@@ -18,10 +18,6 @@ from mkobi.dashboard_packages.release import (
     validated_release_identifier,
 )
 
-#: Transaction-local setting the guard accepts as the migration authority.
-RELEASE_AUTHORITY_SETTING = "mkobi.template_release_authority"
-RELEASE_AUTHORITY_VALUE = "migration"
-
 RELEASE_TABLE = "dashboard_template_releases"
 
 CREATE_TABLE_SQL = """
@@ -44,11 +40,15 @@ CREATE TABLE dashboard_template_releases (
 CREATE_GUARD_FUNCTION_SQL = """
 CREATE OR REPLACE FUNCTION mkobi_dashboard_template_release_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE
+    relation_owner oid;
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        IF coalesce(
-            current_setting('mkobi.template_release_authority', true), ''
-        ) <> 'migration' THEN
+        SELECT rel.relowner INTO relation_owner
+        FROM pg_class rel
+        WHERE rel.oid = TG_RELID;
+        IF relation_owner IS NULL
+           OR NOT pg_has_role(current_user, relation_owner, 'MEMBER') THEN
             RAISE EXCEPTION
                 'dashboard_template_releases rows are admitted only by the versioned migration authority'
                 USING ERRCODE = '42501';

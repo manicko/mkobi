@@ -13,6 +13,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _ARTEFACT = _REPO_ROOT / "docker" / "init-scripts" / "shared" / "app-role-grants.sql"
 _INIT_SCRIPT = _REPO_ROOT / "docker" / "init-scripts" / "01-create-app-role.sh"
 _ALEMBIC_DIR = _REPO_ROOT / "alembic"
+_MAKEFILE = _REPO_ROOT / "Makefile.ps1"
 
 # Role DDL that must never appear under alembic/. A role is cluster-global; a
 # per-database migration cannot describe it, and a role created by a migration
@@ -22,6 +23,7 @@ _FORBIDDEN_ALEMBIC_DDL = (
     "REVOKE",
     "CREATE ROLE",
     "ALTER DEFAULT PRIVILEGES",
+    "template_release_authority",
 )
 
 
@@ -77,6 +79,62 @@ def test_artefact_holds_the_full_grant_set() -> None:
     assert "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public" in text
     assert "GRANT USAGE ON ALL SEQUENCES IN SCHEMA public" in text
     assert "ALTER DEFAULT PRIVILEGES IN SCHEMA public" in text
+
+
+def test_artefact_keeps_the_release_catalog_read_only_for_the_runtime_role() -> None:
+    """The guarded release block follows the broad DML grants and is idempotent."""
+    text = _artefact_text()
+    assert "to_regclass('public.dashboard_template_releases') IS NOT NULL" in text
+    assert (
+        "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE "
+        "public.dashboard_template_releases FROM mkobi_app" in text
+    )
+    assert (
+        "GRANT SELECT ON TABLE public.dashboard_template_releases TO mkobi_app" in text
+    )
+    assert text.index("ALTER DEFAULT PRIVILEGES IN SCHEMA public") < text.index(
+        "REVOKE INSERT, UPDATE, DELETE, TRUNCATE"
+    )
+
+
+def test_globals_export_keeps_the_release_catalog_read_only() -> None:
+    """The cluster-globals export mirrors the artefact after its broad grants."""
+    text = _MAKEFILE.read_text(encoding="utf-8")
+    start = text.index("function Export-ClusterGlobals")
+    end = text.index("function Get-BackupStamp", start)
+    section = text[start:end]
+    assert "dashboard_template_releases" in section
+    assert "to_regclass" in section
+    assert "REVOKE INSERT, UPDATE, DELETE, TRUNCATE" in section
+    assert "GRANT SELECT ON TABLE public.dashboard_template_releases" in section
+    assert section.index(
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO mkobi_app"
+    ) < section.index("REVOKE INSERT, UPDATE, DELETE, TRUNCATE")
+
+
+def test_migrate_services_reconcile_release_grants_after_upgrade() -> None:
+    """Every migration path reconciles the release catalog after upgrading."""
+    expected = (
+        "alembic upgrade head && python -m mkobi.db.starter "
+        "--reconcile-release-grants mkobi_app"
+    )
+    files = (
+        _REPO_ROOT / "docker" / "docker-compose.yml",
+        _REPO_ROOT / "docker" / "docker-compose.override.yml",
+        _REPO_ROOT / "docker" / "docker-compose.test.yml",
+        _REPO_ROOT / "docker" / "docker-compose.parity.yml",
+        _REPO_ROOT / "tests" / "dashboard_packages" / "theiss_v2_browser_stage.py",
+        _REPO_ROOT
+        / "tests"
+        / "dashboard_packages"
+        / "theiss_v2_managed_batch_rehearsal_stage.py",
+        _REPO_ROOT
+        / "tests"
+        / "dashboard_packages"
+        / "theiss_v2_package_rollback_stage.py",
+    )
+    for path in files:
+        assert expected in path.read_text(encoding="utf-8"), path
 
 
 def test_artefact_documents_the_per_tier_difference() -> None:

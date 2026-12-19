@@ -3581,6 +3581,7 @@ awk '
 }
 { print }
 END {
+  sq = sprintf("%c", 39);
   printf "\n-- mkobi_app grants (source: docker/init-scripts/01-create-app-role.sh; USAGE on schema public)\n";
   print "GRANT CONNECT ON DATABASE :\"globals_db\" TO mkobi_app;";
   print "GRANT USAGE ON SCHEMA public TO mkobi_app;";
@@ -3588,6 +3589,8 @@ END {
   print "GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO mkobi_app;";
   print "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mkobi_app;";
   print "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE ON SEQUENCES TO mkobi_app;";
+  print "-- dashboard_template_releases is read-only for the runtime role (guarded; safe before/after restore).";
+  print "DO $release_catalog$ BEGIN IF to_regclass(" sq "public.dashboard_template_releases" sq ") IS NOT NULL THEN EXECUTE " sq "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.dashboard_template_releases FROM mkobi_app" sq "; EXECUTE " sq "GRANT SELECT ON TABLE public.dashboard_template_releases TO mkobi_app" sq "; END IF; END $release_catalog$;";
 }
 ' /tmp/mkobi-globals.raw.sql > /tmp/mkobi-globals.sql
 rm -f /tmp/mkobi-globals.raw.sql

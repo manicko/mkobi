@@ -469,7 +469,11 @@ def render_compose(
             },
             "migrate": {
                 "image": app_image,
-                "command": ["alembic", "upgrade", "head"],
+                "command": [
+                    "sh",
+                    "-c",
+                    "alembic upgrade head && python -m mkobi.db.starter --reconcile-release-grants mkobi_app",
+                ],
                 "environment": {
                     **shared,
                     "DATABASE__USER": "postgres",

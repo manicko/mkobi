@@ -6,7 +6,9 @@
 # The role definition and every grant live in ONE referenced artefact,
 # shared/app-role-grants.sql. This script only supplies its psql variables
 # (`app_password`, `dbname`) and loads it; it does not transcribe the grants, so
-# the artefact and this load cannot drift.
+# the artefact and this load cannot drift. The artefact also re-applies the
+# guarded read-only release-catalog block; it is a no-op before migrations
+# create that table and safe to re-run after restores.
 #
 # NOTE: PostgreSQL 18+ uses the 'builtin' locale provider with C.UTF-8, which
 # provides immutable collation that never changes across OS updates. No template1

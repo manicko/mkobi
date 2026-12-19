@@ -71,7 +71,10 @@ services:
       target: test
       args:
         - UV_VERSION=${UV_VERSION:-0.11.16}
-    command: ["alembic", "upgrade", "head"]
+    # Mirrors the production migrate service: apply migrations as the
+    # migration/release principal, then reconcile the runtime role's
+    # read-only release-catalog grants.
+    command: ["sh", "-c", "alembic upgrade head && python -m mkobi.db.starter --reconcile-release-grants mkobi_app"]
     environment:
       ENV: test
       HOME: /tmp

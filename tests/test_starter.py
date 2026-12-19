@@ -27,6 +27,7 @@ from mkobi.db import starter as starter_module  # noqa: E402
 from mkobi.db.starter import (  # noqa: E402
     DatabaseStarter,
     DatabaseStarterConfig,
+    UnsafeTemplateReleasePrivilegesError,
     UnsafeTestDatabaseRecreationError,
     assert_safe_test_database_name,
     main,
@@ -1161,6 +1162,65 @@ class TestVerifyRolePrivileges:
         # the admin role (postgres) never appears anywhere in this probe.
         assert engine.connection.params == [{"role": "mkobi_app"}]
         assert "'mkobi_app'" not in engine.connection.statements[0]
+
+    def test_read_only_release_catalog_privileges_pass(self, monkeypatch):
+        """SELECT without DML on the release catalog is the accepted shape."""
+        _pin_configured_env_role(monkeypatch, "mkobi_app")
+        engine = _PrivilegeProbeEngine(
+            row=(False, True, True, False, False, False, False)
+        )
+
+        starter = DatabaseStarter(DatabaseStarterConfig())
+        starter._main_engine = engine  # type: ignore[assignment]
+
+        import asyncio
+
+        asyncio.run(starter._verify_role_privileges())
+
+    def test_writable_release_catalog_privileges_fail_closed(self, monkeypatch):
+        """A runtime role with catalog DML abort start-up with the remedy."""
+        _pin_configured_env_role(monkeypatch, "mkobi_app")
+        engine = _PrivilegeProbeEngine(
+            row=(False, True, True, True, False, False, False)
+        )
+
+        starter = DatabaseStarter(DatabaseStarterConfig())
+        starter._main_engine = engine  # type: ignore[assignment]
+
+        import asyncio
+
+        with pytest.raises(
+            UnsafeTemplateReleasePrivilegesError,
+            match="--reconcile-release-grants mkobi_app",
+        ):
+            asyncio.run(starter._verify_role_privileges())
+
+    def test_missing_release_catalog_select_privilege_fails_closed(self, monkeypatch):
+        """The runtime role must retain SELECT on the release catalog."""
+        _pin_configured_env_role(monkeypatch, "mkobi_app")
+        engine = _PrivilegeProbeEngine(
+            row=(False, True, False, False, False, False, False)
+        )
+
+        starter = DatabaseStarter(DatabaseStarterConfig())
+        starter._main_engine = engine  # type: ignore[assignment]
+
+        import asyncio
+
+        with pytest.raises(UnsafeTemplateReleasePrivilegesError, match="SELECT"):
+            asyncio.run(starter._verify_role_privileges())
+
+    def test_absent_catalog_table_is_not_checked(self, monkeypatch):
+        """A pre-release schema has no catalog privileges to enforce yet."""
+        _pin_configured_env_role(monkeypatch, "mkobi_app")
+        engine = _PrivilegeProbeEngine(row=(False, False, None, None, None, None, None))
+
+        starter = DatabaseStarter(DatabaseStarterConfig())
+        starter._main_engine = engine  # type: ignore[assignment]
+
+        import asyncio
+
+        asyncio.run(starter._verify_role_privileges())
 
 
 class TestGetAlembicRevisionNamesFault:

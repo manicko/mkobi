@@ -34,6 +34,7 @@ from alembic import command
 from mkobi.config import get_config
 from mkobi.dashboard_packages.registry import package_available
 from mkobi.db import (
+    starter as starter_module,
     template_cutover_preflight as preflight,
     template_release_projection as projection,
 )
@@ -47,8 +48,19 @@ _REVISION_FILE = (
     / "versions"
     / "000000000014_add_dashboard_template_release_projection.py"
 )
+_RELEASE_GRANTS_ARTEFACT = (
+    Path(__file__).resolve().parents[2]
+    / "docker"
+    / "init-scripts"
+    / "shared"
+    / "app-role-grants.sql"
+)
 _PREVIOUS_HEAD = "000000000013"
 _SUBJECT_REVISION = "000000000014"
+_HEAD_REVISION = "000000000015"
+_CATALOG = "public.dashboard_template_releases"
+_CATALOG_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
+_PROTECTED_PRIVILEGES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE")
 
 _VERSION = text("SELECT version_num FROM alembic_version ORDER BY 1")
 _RELATIONS = text(
@@ -102,6 +114,9 @@ _ROW_TABLES = (
 class ScratchDatabase:
     maker: async_sessionmaker[AsyncSession]
     engine: AsyncEngine
+    admin_maker: async_sessionmaker[AsyncSession]
+    admin_engine: AsyncEngine
+    admin_url: str
     migration: Config
 
 
@@ -162,11 +177,24 @@ async def _managed_database(
     await starter.recreate_test_database()
     engine = create_async_engine(url)
     maker = async_sessionmaker(engine, expire_on_commit=False)
+    admin_engine = create_async_engine(admin_url)
+    admin_maker = async_sessionmaker(admin_engine, expire_on_commit=False)
+    # The migration/release principal is the role that runs Alembic (the
+    # configured admin principal in deployment), not the runtime application
+    # role. Migrations therefore keep relation ownership and admission authority.
     migration = Config("alembic.ini")
-    migration.set_main_option("sqlalchemy.url", url)
+    migration.set_main_option("sqlalchemy.url", admin_url)
     try:
-        yield ScratchDatabase(maker=maker, engine=engine, migration=migration)
+        yield ScratchDatabase(
+            maker=maker,
+            engine=engine,
+            admin_maker=admin_maker,
+            admin_engine=admin_engine,
+            admin_url=admin_url,
+            migration=migration,
+        )
     finally:
+        await admin_engine.dispose()
         await engine.dispose()
         await starter.drop_test_database()
 
@@ -409,10 +437,290 @@ async def _expect_refusal(
     return str(excinfo.value)
 
 
+def _runtime_role() -> str:
+    """Return the configured application runtime role."""
+    return get_config().database.user
+
+
+def _quote_role(role: str) -> str:
+    """Quote a role identifier for the live test SQL."""
+    return '"' + role.replace('"', '""') + '"'
+
+
+async def _catalog_privileges(engine: AsyncEngine) -> dict[str, bool]:
+    """Read the current user's real privileges on the release catalog."""
+    columns = ", ".join(
+        f"has_table_privilege(current_user, '{_CATALOG}', '{privilege}')"
+        for privilege in _CATALOG_PRIVILEGES
+    )
+    async with engine.connect() as connection:
+        row = (await connection.execute(text(f"SELECT {columns}"))).one()
+    return dict(zip(_CATALOG_PRIVILEGES, (bool(value) for value in row), strict=True))
+
+
+async def _artefact_release_block(runtime_role: str) -> str:
+    """Return the canonical artefact's guarded release-catalog grant block."""
+    source = _RELEASE_GRANTS_ARTEFACT.read_text(encoding="utf-8")
+    start = source.index("DO $release_catalog$")
+    end = source.index("$release_catalog$;", start) + len("$release_catalog$;")
+    return source[start:end].replace("mkobi_app", _quote_role(runtime_role))
+
+
+async def _apply_artefact_release_block(engine: AsyncEngine, runtime_role: str) -> None:
+    """Execute the canonical artefact's guarded release-catalog block."""
+    block = await _artefact_release_block(runtime_role)
+    async with engine.begin() as connection:
+        await connection.execute(text(block))
+
+
+async def _reconcile_release_grants(scratch: ScratchDatabase) -> None:
+    """Run the starter's deployment reconciliation entry point."""
+    reconcile = getattr(starter_module, "reconcile_template_release_privileges", None)
+    assert reconcile is not None, "starter reconciliation entry point is missing"
+    await reconcile(scratch.admin_url, _runtime_role())
+
+
+async def _guc_insert_error(
+    engine: AsyncEngine, insert_sql: str, params: dict[str, Any]
+) -> tuple[BaseException, str | None]:
+    """Attempt the old session-GUC bypass and report its refusal."""
+    with pytest.raises(Exception) as excinfo:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "SELECT set_config('mkobi.template_release_authority', "
+                    "'migration', true)"
+                )
+            )
+            await connection.execute(text(insert_sql), params)
+    return excinfo.value, _sqlstate(excinfo.value)
+
+
+async def _application_writes_work_outside_catalog(engine: AsyncEngine) -> None:
+    """Prove the runtime role keeps ordinary DML on non-catalog tables."""
+    layout_id = uuid4()
+    await _execute(
+        engine,
+        "INSERT INTO layouts (id, name, definition) "
+        "VALUES (:id, 'list499_layout', '{}'::jsonb)",
+        {"id": layout_id},
+    )
+    await _execute(
+        engine,
+        "UPDATE layouts SET name = 'list499_updated' WHERE id = :id",
+        {"id": layout_id},
+    )
+    assert (
+        await _scalar(
+            engine,
+            "SELECT name FROM layouts WHERE id = :id",
+            {"id": layout_id},
+        )
+        == "list499_updated"
+    )
+    await _execute(engine, "DELETE FROM layouts WHERE id = :id", {"id": layout_id})
+    assert (
+        await _scalar(
+            engine,
+            "SELECT count(*) FROM layouts WHERE id = :id",
+            {"id": layout_id},
+        )
+        == 0
+    )
+
+
+async def _assert_runtime_catalog_denied(scratch: ScratchDatabase) -> None:
+    """Assert the runtime role has SELECT only and every write is denied."""
+    runtime_role = _runtime_role()
+    privileges = await _catalog_privileges(scratch.engine)
+    assert privileges == {
+        "SELECT": True,
+        "INSERT": False,
+        "UPDATE": False,
+        "DELETE": False,
+        "TRUNCATE": False,
+    }, privileges
+    async with scratch.engine.connect() as connection:
+        row = (
+            await connection.execute(
+                text(
+                    "SELECT id, version FROM dashboard_template_releases "
+                    "WHERE package_key = 'theiss'"
+                )
+            )
+        ).one()
+    release_id, version = row[0], row[1]
+    before_count = await _scalar(
+        scratch.engine, "SELECT count(*) FROM dashboard_template_releases"
+    )
+    probe_id = uuid4()
+    insert_sql = (
+        "INSERT INTO dashboard_template_releases ("
+        "id, package_key, schema_version, version, processor_key, "
+        "processor_version, release_digest, definition"
+        ") VALUES ("
+        ":id, 'probe499', 1, '1.0.0', 'probe499_v1', 1, :digest, '{}'::jsonb)"
+    )
+    insert_params = {"id": probe_id, "digest": uuid4().hex.ljust(64, "0")}
+    for statement, params in (
+        (insert_sql, insert_params),
+        (
+            "UPDATE dashboard_template_releases SET version = '9.9.9' WHERE id = :id",
+            {"id": release_id},
+        ),
+        ("DELETE FROM dashboard_template_releases WHERE id = :id", {"id": release_id}),
+        ("TRUNCATE dashboard_template_releases", {}),
+    ):
+        error, state = await _expect_sql_error(scratch.engine, statement, params)
+        assert state == "42501", (statement, state, error)
+        assert "permission denied" in str(error).lower(), (statement, error)
+    guc_error, guc_state = await _guc_insert_error(
+        scratch.engine, insert_sql, insert_params
+    )
+    assert guc_state == "42501", guc_error
+    assert "permission denied" in str(guc_error).lower(), guc_error
+    assert (
+        await _scalar(
+            scratch.engine, "SELECT count(*) FROM dashboard_template_releases"
+        )
+        == before_count
+    )
+    assert (
+        await _scalar(
+            scratch.engine,
+            "SELECT version FROM dashboard_template_releases WHERE id = :id",
+            {"id": release_id},
+        )
+        == version
+    )
+    assert runtime_role
+    await _application_writes_work_outside_catalog(scratch.engine)
+
+
+async def _assert_owner_guard_and_immutability(scratch: ScratchDatabase) -> None:
+    """Prove migration-principal admission and the existing immutability rules."""
+    runtime_role = _runtime_role()
+    owner = await _scalar(
+        scratch.admin_engine,
+        "SELECT relowner::regrole::text FROM pg_class "
+        "WHERE oid = 'public.dashboard_template_releases'::regclass",
+    )
+    admin_user = await _scalar(scratch.admin_engine, "SELECT current_user")
+    assert owner == admin_user
+    assert owner != runtime_role
+    is_member = await _scalar(
+        scratch.admin_engine,
+        "SELECT pg_has_role(:role, "
+        "(SELECT relowner FROM pg_class "
+        "WHERE oid = 'public.dashboard_template_releases'::regclass), 'MEMBER')",
+        {"role": runtime_role},
+    )
+    assert is_member is False
+    function_body = await _scalar(
+        scratch.admin_engine,
+        "SELECT pg_get_functiondef("
+        "'mkobi_dashboard_template_release_guard()'::regprocedure)",
+    )
+    assert "pg_has_role" in function_body
+    assert "template_release_authority" not in function_body
+    assert "current_setting" not in function_body.lower()
+
+    release_id = await _scalar(
+        scratch.engine,
+        "SELECT id FROM dashboard_template_releases WHERE package_key = 'theiss'",
+    )
+    assert release_id is not None
+    probe_id = uuid4()
+    insert_sql = (
+        "INSERT INTO dashboard_template_releases ("
+        "id, package_key, schema_version, version, processor_key, "
+        "processor_version, release_digest, definition"
+        ") VALUES ("
+        ":id, 'owner_probe499', 1, '1.0.0', 'owner_probe499_v1', 1, "
+        ":digest, '{}'::jsonb)"
+    )
+    params = {"id": probe_id, "digest": uuid4().hex.ljust(64, "0")}
+    await _execute(scratch.admin_engine, insert_sql, params)
+    assert (
+        await _scalar(
+            scratch.engine,
+            "SELECT count(*) FROM dashboard_template_releases WHERE id = :id",
+            {"id": probe_id},
+        )
+        == 1
+    )
+    for statement, statement_params in (
+        (
+            "UPDATE dashboard_template_releases SET version = '9.9.9' WHERE id = :id",
+            {"id": release_id},
+        ),
+        (
+            "DELETE FROM dashboard_template_releases WHERE id = :id",
+            {"id": release_id},
+        ),
+        (
+            "UPDATE dashboard_template_releases SET version = '9.9.9' WHERE id = :id",
+            {"id": probe_id},
+        ),
+        (
+            "DELETE FROM dashboard_template_releases WHERE id = :id",
+            {"id": probe_id},
+        ),
+    ):
+        error, state = await _expect_sql_error(
+            scratch.admin_engine, statement, statement_params
+        )
+        assert state == "42501", (statement, state, error)
+        assert "immutable" in str(error)
+    direct_truncate_error, direct_truncate_state = await _expect_sql_error(
+        scratch.admin_engine, "TRUNCATE dashboard_template_releases"
+    )
+    assert direct_truncate_state == "0A000", direct_truncate_error
+    truncate_error, truncate_state = await _expect_sql_error(
+        scratch.admin_engine, "TRUNCATE dashboard_template_releases CASCADE"
+    )
+    assert truncate_state == "42501", truncate_error
+    assert "immutable" in str(truncate_error)
+
+    # Even when the runtime role temporarily receives DML, the owner-based guard
+    # still refuses its self-asserted session-GUC admission.
+    quoted_runtime = _quote_role(runtime_role)
+    async with scratch.admin_engine.begin() as connection:
+        await connection.execute(
+            text(
+                f"GRANT INSERT, UPDATE, DELETE, TRUNCATE ON TABLE {_CATALOG} "
+                f"TO {quoted_runtime}"
+            )
+        )
+    guc_params = {"id": uuid4(), "digest": uuid4().hex.ljust(64, "0")}
+    guc_error, guc_state = await _guc_insert_error(
+        scratch.engine, insert_sql, guc_params
+    )
+    assert guc_state == "42501", guc_error
+    assert "admitted only by the versioned migration authority" in str(guc_error)
+    assert (
+        await _scalar(
+            scratch.engine,
+            "SELECT count(*) FROM dashboard_template_releases WHERE id = :id",
+            {"id": guc_params["id"]},
+        )
+        == 0
+    )
+    # Re-reconcile to restore the read-only catalog after the probe grant.
+    await _reconcile_release_grants(scratch)
+    assert await _catalog_privileges(scratch.engine) == {
+        "SELECT": True,
+        "INSERT": False,
+        "UPDATE": False,
+        "DELETE": False,
+        "TRUNCATE": False,
+    }
+
+
 async def test_fresh_install_projects_every_registered_release_and_required_fk():
     async with _managed_database("base") as scratch:
         await _upgrade(scratch.migration, "head")
-        assert await _version(scratch.engine) == (_SUBJECT_REVISION,)
+        assert await _version(scratch.engine) == (_HEAD_REVISION,)
         expected = projection.registered_release_rows()
         assert {row["package_key"] for row in expected} == {"theiss", "demo"}
         # Every tier installs the same repository projection; Demo's scope is
@@ -491,7 +799,7 @@ async def test_empty_current_schema_upgrade_installs_projection_without_mutation
             "VALUES ('shared_keep', '{}'::jsonb)",
         )
         await _upgrade(scratch.migration, "head")
-        assert await _version(scratch.engine) == (_SUBJECT_REVISION,)
+        assert await _version(scratch.engine) == (_HEAD_REVISION,)
         assert await _scalar(scratch.engine, "SELECT count(*) FROM dashboards") == 0
         assert (
             await _scalar(
@@ -544,7 +852,7 @@ async def test_attested_disposable_is_replaced_and_globals_survive(
             "head",
             entries=(f"attested_dashboard_id={dashboard_id}",),
         )
-        assert await _version(scratch.engine) == (_SUBJECT_REVISION,)
+        assert await _version(scratch.engine) == (_HEAD_REVISION,)
         assert await _scalar(scratch.engine, "SELECT count(*) FROM dashboards") == 0
         for table in (
             "graphs",
@@ -777,7 +1085,7 @@ async def test_legacy_queue_delivery_fence(state: str, blocked: bool, monkeypatc
             assert await _fingerprint(scratch.engine) == before
         else:
             await _upgrade(scratch.migration, "head")
-            assert await _version(scratch.engine) == (_SUBJECT_REVISION,)
+            assert await _version(scratch.engine) == (_HEAD_REVISION,)
         assert calls == [(f"legacy-upload-{log_id}", str(log_id), "")]
 
 
@@ -818,7 +1126,7 @@ async def test_batch_queue_delivery_fence(state: str, blocked: bool, monkeypatch
             assert await _fingerprint(scratch.engine) == before
         else:
             await _upgrade(scratch.migration, "head")
-            assert await _version(scratch.engine) == (_SUBJECT_REVISION,)
+            assert await _version(scratch.engine) == (_HEAD_REVISION,)
         assert calls == [(batch_id, 1, job_id)]
 
 
@@ -934,99 +1242,82 @@ async def test_direct_sql_dashboard_reference_guards():
 async def test_release_rows_are_immutable_and_admitted_only_by_migration_authority():
     async with _managed_database("base") as scratch:
         await _upgrade(scratch.migration, "head")
-        release_id = await _scalar(
-            scratch.engine,
-            "SELECT id FROM dashboard_template_releases WHERE package_key = 'theiss'",
-        )
-        assert release_id is not None
-        direct_truncate_error, direct_truncate_state = await _expect_sql_error(
-            scratch.engine, "TRUNCATE dashboard_template_releases"
-        )
-        assert direct_truncate_state == "0A000"
-        assert "dashboard_template_releases" in str(direct_truncate_error)
-        truncate_error, truncate_state = await _expect_sql_error(
-            scratch.engine, "TRUNCATE dashboard_template_releases CASCADE"
-        )
-        assert truncate_state == "42501"
-        assert "immutable" in str(truncate_error)
-        await _execute(
-            scratch.engine,
-            "INSERT INTO dashboards (name, template_release_id) "
-            "VALUES ('references_release', :rid)",
-            {"rid": release_id},
-        )
-        for statement, params in (
-            (
-                "UPDATE dashboard_template_releases SET version = '9.9.9' "
-                "WHERE id = :rid",
-                {"rid": release_id},
-            ),
-            (
-                "UPDATE dashboard_template_releases SET definition = '{}'::jsonb "
-                "WHERE id = :rid",
-                {"rid": release_id},
-            ),
-            (
-                "UPDATE dashboard_template_releases SET release_digest = "
-                "repeat('a', 64) WHERE id = :rid",
-                {"rid": release_id},
-            ),
-            (
-                "DELETE FROM dashboard_template_releases WHERE id = :rid",
-                {"rid": release_id},
-            ),
-        ):
-            error, state = await _expect_sql_error(scratch.engine, statement, params)
-            assert state == "42501", (statement, error)
-            assert "immutable" in str(error)
-        referenced_truncate_error, referenced_truncate_state = await _expect_sql_error(
-            scratch.engine, "TRUNCATE dashboard_template_releases CASCADE"
-        )
-        assert referenced_truncate_state == "42501"
-        assert "immutable" in str(referenced_truncate_error)
-        assert await _scalar(
-            scratch.engine,
-            "SELECT count(*) FROM dashboard_template_releases",
-        ) == len(projection.registered_release_rows())
-        assert await _scalar(scratch.engine, "SELECT count(*) FROM dashboards") == 1
+        assert await _version(scratch.engine) == (_HEAD_REVISION,)
+        await _reconcile_release_grants(scratch)
+        await _assert_runtime_catalog_denied(scratch)
+        await _assert_owner_guard_and_immutability(scratch)
 
-        new_id = uuid4()
-        insert_sql = (
-            "INSERT INTO dashboard_template_releases ("
-            "id, package_key, schema_version, version, processor_key, "
-            "processor_version, release_digest, definition"
-            ") VALUES ("
-            ":id, 'probe', 1, '1.0.0', 'probe_v1', 1, :digest, '{}'::jsonb)"
-        )
-        params = {"id": new_id, "digest": "b" * 64}
-        error, state = await _expect_sql_error(scratch.engine, insert_sql, params)
-        assert state == "42501"
-        assert "admitted only by the versioned migration authority" in str(error)
 
-        async with scratch.engine.begin() as connection:
+async def test_fresh_install_reconciles_runtime_role_read_only_release_catalog():
+    async with _managed_database("head") as scratch:
+        assert await _version(scratch.engine) == (_HEAD_REVISION,)
+        await _assert_runtime_catalog_denied(scratch)
+        await _assert_owner_guard_and_immutability(scratch)
+        await _apply_artefact_release_block(scratch.admin_engine, _runtime_role())
+        await _apply_artefact_release_block(scratch.admin_engine, _runtime_role())
+        await _assert_runtime_catalog_denied(scratch)
+
+
+async def test_upgrade_from_pre_release_revision_gains_read_only_catalog_grants():
+    async with _managed_database(_PREVIOUS_HEAD) as scratch:
+        runtime_role = _runtime_role()
+        # The artefact is safely a no-op before revision 000000000014 creates
+        # the catalog table.
+        await _apply_artefact_release_block(scratch.admin_engine, runtime_role)
+        await _upgrade(scratch.migration, "head")
+        assert await _version(scratch.engine) == (_HEAD_REVISION,)
+        # The restricted grants arrive through reconciliation after migration;
+        # re-applying them is idempotent and preserves SELECT.
+        await _reconcile_release_grants(scratch)
+        await _reconcile_release_grants(scratch)
+        await _apply_artefact_release_block(scratch.admin_engine, runtime_role)
+        await _assert_runtime_catalog_denied(scratch)
+        await _assert_owner_guard_and_immutability(scratch)
+
+
+async def test_existing_release_revision_database_gains_owner_guard_and_grants():
+    async with _managed_database(_SUBJECT_REVISION) as scratch:
+        runtime_role = _runtime_role()
+        assert await _version(scratch.engine) == (_SUBJECT_REVISION,)
+        # Reproduce an already-installed database carrying the previous
+        # session-GUC guard and broad runtime DML grants.
+        legacy_guard_sql = """
+        CREATE OR REPLACE FUNCTION mkobi_dashboard_template_release_guard()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF TG_OP = 'INSERT' THEN
+                IF coalesce(
+                    current_setting('mkobi.template_release_authority', true), ''
+                ) <> 'migration' THEN
+                    RAISE EXCEPTION
+                        'dashboard_template_releases rows are admitted only by the versioned migration authority'
+                        USING ERRCODE = '42501';
+                END IF;
+                RETURN NEW;
+            END IF;
+            RAISE EXCEPTION 'dashboard_template_releases rows are immutable'
+                USING ERRCODE = '42501';
+        END;
+        $$
+        """
+        quoted_runtime = _quote_role(runtime_role)
+        async with scratch.admin_engine.begin() as connection:
+            await connection.execute(text(legacy_guard_sql))
             await connection.execute(
                 text(
-                    "SELECT set_config('mkobi.template_release_authority', "
-                    "'migration', true)"
+                    f"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE {_CATALOG} "
+                    f"TO {quoted_runtime}"
                 )
             )
-            await connection.execute(text(insert_sql), params)
-            await connection.execute(
-                text("SELECT set_config('mkobi.template_release_authority', '', true)")
-            )
-        assert (
-            await _scalar(
-                scratch.engine,
-                "SELECT count(*) FROM dashboard_template_releases WHERE id = :id",
-                {"id": new_id},
-            )
-            == 1
-        )
-        async with scratch.engine.connect() as connection:
-            setting = await connection.scalar(
-                text("SELECT current_setting('mkobi.template_release_authority', true)")
-            )
-        assert setting in (None, "")
+        assert (await _catalog_privileges(scratch.engine))["INSERT"] is True
+
+        await _upgrade(scratch.migration, "head")
+        assert await _version(scratch.engine) == (_HEAD_REVISION,)
+        await _reconcile_release_grants(scratch)
+        await _reconcile_release_grants(scratch)
+        await _apply_artefact_release_block(scratch.admin_engine, runtime_role)
+        await _assert_runtime_catalog_denied(scratch)
+        await _assert_owner_guard_and_immutability(scratch)
 
 
 async def test_repository_requires_release_and_rejects_generic_release_edit():
@@ -1081,7 +1372,7 @@ async def test_downgrade_refuses_with_dashboard_and_restores_empty_parent():
     async with _managed_database(_PREVIOUS_HEAD) as scratch:
         parent = await _fingerprint(scratch.engine)
         await _upgrade(scratch.migration, "head")
-        assert await _version(scratch.engine) == (_SUBJECT_REVISION,)
+        assert await _version(scratch.engine) == (_HEAD_REVISION,)
         await _downgrade(scratch.migration, _PREVIOUS_HEAD)
         assert await _version(scratch.engine) == (_PREVIOUS_HEAD,)
         assert await _fingerprint(scratch.engine) == parent
@@ -1125,6 +1416,8 @@ async def test_offline_sql_renders_without_preflight_or_broker():
     assert "INSERT INTO dashboard_template_releases" in rendered
     assert "fk_dashboards_template_release_id" in rendered
     assert "attested_dashboard_id" not in rendered
+    assert "template_release_authority" not in rendered
+    assert "set_config" not in rendered
 
     downgrade_config = Config("alembic.ini")
     downgrade_config.set_main_option("sqlalchemy.url", unreachable)

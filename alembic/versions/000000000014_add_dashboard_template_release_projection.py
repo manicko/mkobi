@@ -3,9 +3,10 @@
 The revision projects every validated release from the reviewed repository
 registry into ``dashboard_template_releases`` (deterministic UUIDv5 identity,
 complete release digest and validated definition snapshot), installs the
-trigger guards that admit rows only under the transaction-local migration
-authority, and adds ``dashboards.template_release_id`` as a required foreign key
-with ``ON DELETE RESTRICT``.
+trigger guards that admit rows only from the relation owner (the migration
+authority) and refuse updates/deletes/truncate, and adds
+``dashboards.template_release_id`` as a required foreign key with
+``ON DELETE RESTRICT``.
 
 The online upgrade runs the fail-closed cutover preflight before any DDL or DML:
 an empty database is allowed, exactly one retained dashboard is allowed only
@@ -45,7 +46,6 @@ _EXISTING_RELEASES = text(
     "WHERE id = :id OR release_digest = :release_digest "
     "OR (package_key = :package_key AND version = :version)"
 )
-_SET_AUTHORITY = text("SELECT set_config(:setting, :value, true)")
 
 
 def upgrade() -> None:
@@ -66,11 +66,7 @@ def upgrade() -> None:
         op.execute(statement)
 
     rows = projection.registered_release_rows()
-    _set_authority(bind, projection.RELEASE_AUTHORITY_VALUE)
-    try:
-        _install_releases(bind, rows)
-    finally:
-        _set_authority(bind, "")
+    _install_releases(bind, rows)
 
     if dashboard_to_delete is not None:
         deleted = bind.execute(
@@ -119,31 +115,10 @@ def _render_offline_upgrade() -> None:
     """Render the DDL and release literals; offline output is not a deploy path."""
     for statement in projection.RELEASE_TABLE_DDL:
         op.execute(statement)
-    op.execute(
-        _SET_AUTHORITY.bindparams(
-            setting=projection.RELEASE_AUTHORITY_SETTING,
-            value=projection.RELEASE_AUTHORITY_VALUE,
-        )
-    )
     for row in projection.registered_release_rows():
         op.execute(projection.release_insert_sql(row))
-    op.execute(
-        _SET_AUTHORITY.bindparams(
-            setting=projection.RELEASE_AUTHORITY_SETTING, value=""
-        )
-    )
     for statement in projection.DASHBOARD_RELEASE_DDL:
         op.execute(statement)
-
-
-def _set_authority(bind: Any, value: str) -> None:
-    bind.execute(
-        _SET_AUTHORITY,
-        {
-            "setting": projection.RELEASE_AUTHORITY_SETTING,
-            "value": value,
-        },
-    )
 
 
 def _install_releases(bind: Any, rows: Sequence[Mapping[str, Any]]) -> None:

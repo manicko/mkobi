@@ -18,7 +18,7 @@ import re
 import sys
 import uuid
 from datetime import datetime, timedelta
-from typing import cast
+from typing import Any, cast
 from urllib.parse import urlparse, urlunparse
 
 from alembic.config import Config
@@ -44,6 +44,18 @@ from mkobi.models.enums import EnvironmentEnum, ProcessingStatus, UserRole
 from mkobi.utils.validators import canonical_email
 
 logger = logging.getLogger(__name__)
+
+# The runtime role may read the admission-controlled template release catalog
+# but must never mutate it; inserts are admitted only to the migration/release
+# principal that owns the relation (or is a member of its owner role).
+RELEASE_CATALOG_TABLE = "public.dashboard_template_releases"
+RELEASE_CATALOG_READ_PRIVILEGE = "SELECT"
+RELEASE_CATALOG_PROTECTED_PRIVILEGES: tuple[str, ...] = (
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "TRUNCATE",
+)
 
 # The 90-day processing-log purge runs once from startup, not on the reconciler
 # tick (D6). It is chunked so one long DELETE cannot hold a lock on a large
@@ -93,6 +105,85 @@ class UnsafeTestDatabaseRecreationError(Exception):
     Raised when destructive recreation is requested outside the test tier or
     against a name that does not match the test-database naming convention.
     """
+
+
+class UnsafeTemplateReleasePrivilegesError(Exception):
+    """Refusal to serve while the runtime role can mutate the release catalog.
+
+    Raised during startup verification when the configured application role
+    holds a write privilege on ``dashboard_template_releases`` or lacks its
+    required read privilege.
+    """
+
+
+def release_catalog_reconcile_sql(runtime_role: str) -> str:
+    """Return idempotent, guarded SQL that restores read-only release grants.
+
+    The statement is a no-op before the release table exists and safe to re-run
+    after migrations, restores or bootstrap re-applications. The role name is a
+    configured identifier, quoted once for the identifier and escaped for the
+    dynamic ``EXECUTE`` literal.
+    """
+    quoted_role = '"' + runtime_role.replace('"', '""') + '"'
+    role_literal = quoted_role.replace("'", "''")
+    revoke_privileges = ", ".join(RELEASE_CATALOG_PROTECTED_PRIVILEGES)
+    return (
+        "DO $release_catalog$\n"
+        "BEGIN\n"
+        f"    IF to_regclass('{RELEASE_CATALOG_TABLE}') IS NOT NULL THEN\n"
+        f"        EXECUTE 'REVOKE {revoke_privileges} ON TABLE "
+        f"{RELEASE_CATALOG_TABLE} FROM {role_literal}';\n"
+        f"        EXECUTE 'GRANT {RELEASE_CATALOG_READ_PRIVILEGE} ON TABLE "
+        f"{RELEASE_CATALOG_TABLE} TO {role_literal}';\n"
+        "    END IF;\n"
+        "END\n"
+        "$release_catalog$"
+    )
+
+
+async def reconcile_template_release_privileges(
+    admin_database_url: str,
+    runtime_role: str,
+) -> None:
+    """Reconcile the runtime role's release-catalog grants under the admin role.
+
+    Must run against the database as the migration/release principal (the role
+    that owns ``dashboard_template_releases``). Re-running is idempotent and is
+    the migration/release path's remedy for fresh, upgraded, restored and
+    already-migrated databases alike.
+    """
+    if not admin_database_url:
+        raise ValueError(
+            "Admin database URL is required to reconcile release catalog grants"
+        )
+    if not runtime_role:
+        raise ValueError("Runtime role name is required to reconcile release grants")
+    engine = create_async_engine(admin_database_url, isolation_level="AUTOCOMMIT")
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text(release_catalog_reconcile_sql(runtime_role)))
+    finally:
+        await engine.dispose()
+
+
+_PRIVILEGE_PROBE_SQL = text(
+    "SELECT "
+    "(SELECT rolcreatedb FROM pg_roles WHERE rolname = :role), "
+    f"to_regclass('{RELEASE_CATALOG_TABLE}') IS NOT NULL, "
+    "CASE WHEN "
+    f"to_regclass('{RELEASE_CATALOG_TABLE}') IS NOT NULL "
+    "AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :role) "
+    f"THEN has_table_privilege(:role, '{RELEASE_CATALOG_TABLE}', "
+    f"'{RELEASE_CATALOG_READ_PRIVILEGE}') END, "
+    + ", ".join(
+        "CASE WHEN "
+        f"to_regclass('{RELEASE_CATALOG_TABLE}') IS NOT NULL "
+        "AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :role) "
+        f"THEN has_table_privilege(:role, '{RELEASE_CATALOG_TABLE}', "
+        f"'{privilege}') END"
+        for privilege in RELEASE_CATALOG_PROTECTED_PRIVILEGES
+    )
+)
 
 
 def assert_safe_test_database_name(db_name: str | None) -> None:
@@ -529,7 +620,13 @@ class DatabaseStarter:
                     # held: the migration's own advisory lock is a different key
                     # (MIGRATION_ADVISORY_LOCK_KEY), so without this the winner's
                     # terminate sweep could kill the loser's unguarded migration.
-                    await self._apply_migrations(test_url)
+                    # The migration/release principal is the admin role, matching
+                    # deployment: relation ownership and release admission belong
+                    # to that principal, never to the runtime application role.
+                    await self._apply_migrations(test_admin_url)
+                    await reconcile_template_release_privileges(
+                        test_admin_url, app_role
+                    )
                 finally:
                     await release_test_database_recreate_lock(conn, str(db_name))
 
@@ -816,35 +913,75 @@ class DatabaseStarter:
         Defense-in-depth for least-privilege. The configured application role
         name is the single home for the name checked here; it is passed as a
         bound parameter so it can never be read from a drifted literal. The
-        probe is also fail-open on a missing role: an absent role yields no row
-        and previously reported 'clean' by staying silent, which is exactly the
-        condition a mis-provisioned deployment produces, so it is warned on.
+        probe is fail-open only on a probe failure; an absent role warns (an
+        absent role is a mis-provisioned deployment). When the release catalog
+        exists, the runtime role must be able to read it and must not hold any
+        write privilege: the check is fail-closed so the application never
+        serves traffic with an unreconciled catalog grant set.
         """
         assert self._main_engine is not None
         app_role = get_config().database.user
+        row: Any = None
         try:
             async with self._main_engine.connect() as conn:
-                result = await conn.execute(
-                    text("SELECT rolcreatedb FROM pg_roles WHERE rolname = :role"),
-                    {"role": app_role},
-                )
+                result = await conn.execute(_PRIVILEGE_PROBE_SQL, {"role": app_role})
                 row = result.fetchone()
-                if row is None:
-                    logger.warning(
-                        "Application role '%s' is absent from pg_roles - "
-                        "least-privilege could not be verified. "
-                        "Provision the role before serving traffic.",
-                        app_role,
-                    )
-                elif row[0]:
-                    logger.warning(
-                        "%s has CREATEDB privilege - violates least-privilege. "
-                        "Run: ALTER ROLE %s NOCREATEDB;",
-                        app_role,
-                        app_role,
-                    )
         except Exception as e:
             logger.debug("Could not verify role privileges: %s", e)
+            return
+        if row is None:
+            logger.warning(
+                "Application role '%s' is absent from pg_roles - "
+                "least-privilege could not be verified. "
+                "Provision the role before serving traffic.",
+                app_role,
+            )
+            return
+        if row[0] is None:
+            logger.warning(
+                "Application role '%s' is absent from pg_roles - "
+                "least-privilege could not be verified. "
+                "Provision the role before serving traffic.",
+                app_role,
+            )
+            return
+        if row[0]:
+            logger.warning(
+                "%s has CREATEDB privilege - violates least-privilege. "
+                "Run: ALTER ROLE %s NOCREATEDB;",
+                app_role,
+                app_role,
+            )
+        if len(row) < 2 + 1 + len(RELEASE_CATALOG_PROTECTED_PRIVILEGES):
+            return
+        catalog_exists = bool(row[1])
+        if not catalog_exists:
+            return
+        catalog_privileges = dict(
+            zip(
+                (RELEASE_CATALOG_READ_PRIVILEGE, *RELEASE_CATALOG_PROTECTED_PRIVILEGES),
+                (bool(value) for value in row[2:]),
+                strict=True,
+            )
+        )
+        missing = [
+            privilege
+            for privilege, granted in catalog_privileges.items()
+            if privilege == RELEASE_CATALOG_READ_PRIVILEGE and not granted
+        ]
+        writable = [
+            privilege
+            for privilege in RELEASE_CATALOG_PROTECTED_PRIVILEGES
+            if catalog_privileges[privilege]
+        ]
+        if missing or writable:
+            raise UnsafeTemplateReleasePrivilegesError(
+                f"Application role '{app_role}' privileges on "
+                f"{RELEASE_CATALOG_TABLE} violate the read-only release catalog: "
+                f"missing={missing}, writable={writable}. Re-run the "
+                "migration/release reconciliation before serving traffic: "
+                f"python -m mkobi.db.starter --reconcile-release-grants {app_role}"
+            )
 
     async def cleanup_old_logs(self) -> None:
         """Clean up old processing logs based on retention policy.
@@ -906,14 +1043,35 @@ class DatabaseStarter:
         logger.info("Database engines disposed")
 
 
+async def _reconcile_release_grants_cli(runtime_role: str) -> None:
+    """Run the release-catalog grant reconciliation against the configured DB."""
+    config = get_config()
+    admin_database_url = config.DATABASE_URL
+    if not admin_database_url:
+        raise ValueError("DATABASE_URL is required for --reconcile-release-grants")
+    await reconcile_template_release_privileges(admin_database_url, runtime_role)
+
+
 def main() -> None:
-    """Entry point for recreating test database via CLI."""
+    """Entry point for database recreation and release grant reconciliation."""
     if "--recreate-test-db" in sys.argv:
         starter = DatabaseStarter()
 
         asyncio.run(starter.recreate_test_database())
+    elif "--reconcile-release-grants" in sys.argv:
+        index = sys.argv.index("--reconcile-release-grants")
+        if index + 1 >= len(sys.argv) or not sys.argv[index + 1].strip():
+            logger.error(
+                "Usage: python -m mkobi.db.starter --reconcile-release-grants "
+                "<runtime-role>"
+            )
+            raise SystemExit(2)
+        asyncio.run(_reconcile_release_grants_cli(sys.argv[index + 1]))
     else:
-        logger.error("Usage: python -m mkobi.db.starter --recreate-test-db")
+        logger.error(
+            "Usage: python -m mkobi.db.starter --recreate-test-db | "
+            "--reconcile-release-grants <runtime-role>"
+        )
 
 
 if __name__ == "__main__":

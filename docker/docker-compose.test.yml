@@ -108,7 +108,9 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
       target: test
-    command: ["alembic", "upgrade", "head"]
+    # Apply migrations as the migration/release principal and reconcile the
+    # runtime role's read-only release-catalog grants in place.
+    command: ["sh", "-c", "alembic upgrade head && python -m mkobi.db.starter --reconcile-release-grants mkobi_app"]
     environment:
       ENV: test
       HOME: /tmp

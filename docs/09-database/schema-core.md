@@ -207,9 +207,9 @@ CREATE TABLE dashboard_template_releases (
 
 - `uq_dashboard_template_releases_digest` makes a content-addressed release row single.
 - `uq_dashboard_template_releases_package_version` prevents silently changing the digest under one immutable `(package_key, version)`.
-- `trg_dashboard_template_release_guard` (on `INSERT OR UPDATE OR DELETE`) admits `INSERT` only while the transaction-local `mkobi.template_release_authority` setting is `'migration'`, and refuses every `UPDATE`/`DELETE` with SQLSTATE `42501`.
+- `trg_dashboard_template_release_guard` (on `INSERT OR UPDATE OR DELETE`) admits `INSERT` only when the effective user is the relation owner role or a member of it (`pg_has_role(current_user, relowner, 'MEMBER')`, the migration/release authority), and refuses every `UPDATE`/`DELETE` with SQLSTATE `42501`.
 - `trg_dashboard_template_release_no_truncate` refuses `TRUNCATE` with SQLSTATE `42501`.
-- The trigger pair is the chosen guard because shared database grants give `mkobi_app` DML on all tables and role DDL is cluster-global and outside Alembic.
+- The runtime application role (`mkobi_app`) holds `SELECT` only on `dashboard_template_releases`: the shared grant artefact, cluster-globals export, test-tier recreation path and migration/release reconciliation revoke `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` and re-grant `SELECT` idempotently. Role and grant DDL stays outside Alembic; revision `000000000015` carries only the owner-guard function replacement for databases already at `000000000014`.
 
 **Indexes:**
 - `dashboard_template_releases_pkey` - `PRIMARY KEY` index on `id`

@@ -819,19 +819,25 @@ Operator sequence for one coordinated deployment:
    one dashboard refuses with no bypass. Name, seed shape and previous Generic or
    Managed mode are never identity.
 3. **Run the migration online once** (offline `--sql` renders only and performs no
-   preflight or broker check):
+   preflight or broker check). The migrate service command applies migrations
+   and then reconciles the runtime role's release-catalog grants; the attested
+   form runs that same sequence inside the service:
    ```bash
-   # Empty database (no attestation needed):
+   # Empty database (no attestation needed, service default command):
    docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production \
-     run --rm migrate alembic upgrade head
+     run --rm migrate
 
    # Exactly one retained disposable dashboard, operator-attested out of band:
    docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production \
-     run --rm migrate alembic -x attested_dashboard_id=<exact-uuid> upgrade head
+     run --rm migrate sh -c \
+     "alembic -x attested_dashboard_id=<exact-uuid> upgrade head && python -m mkobi.db.starter --reconcile-release-grants mkobi_app"
    ```
    The migration deletes only the attested dashboard id; global Filter/Layout and
    other global rows survive, and no backfill or Generic compatibility route
    exists. Every allowed path leaves zero dashboards after the cutover.
+   Re-applying `docker/init-scripts/shared/app-role-grants.sql` or restoring the
+   cluster-globals export is also idempotent: the guarded release block preserves
+   `SELECT` and refuses runtime DML on the catalog.
 4. **Deploy API and worker from the same revision** with no mixed-version window.
    Package apply binds the trusted release from the first dashboard INSERT; the
    retired `POST /dashboards/` creation path is no longer registered (the
@@ -856,10 +862,10 @@ The application uses a dedicated database role (`mkobi_app`) with limited privil
 
 | Role | Purpose | Privileges |
 | --- | --- | --- |
-| `postgres` | Migrations (DDL) | Superuser |
-| `mkobi_app` | Runtime operations | `CONNECT`, `SELECT`, `INSERT`, `UPDATE`, `DELETE` on tables; `USAGE` on sequences |
+| `postgres` | Migrations and release reconciliation (DDL/DCL) | Superuser |
+| `mkobi_app` | Runtime operations | `CONNECT`, `SELECT`, `INSERT`, `UPDATE`, `DELETE` on application tables; `SELECT` only on `dashboard_template_releases`; `USAGE` on sequences |
 
-This follows the least-privilege principle: any SQL injection or application bug is limited to the `mkobi_app` role's permissions and cannot execute superuser operations. The `postgres` role is used only for migrations that require DDL.
+This follows the least-privilege principle: any SQL injection or application bug is limited to the `mkobi_app` role's permissions and cannot execute superuser operations. The `postgres` role is used only for migrations that require DDL and for the idempotent release-catalog grant reconciliation. The migrate service runs `alembic upgrade head && python -m mkobi.db.starter --reconcile-release-grants mkobi_app`, so fresh, upgraded, restored and already-migrated databases all give the runtime role `SELECT` and deny `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` on the release catalog before the application starts; startup fails closed if that reconciliation has not happened. The same guarded block appears after the broad grants in `docker/init-scripts/shared/app-role-grants.sql` and in `Makefile.ps1`'s `Export-ClusterGlobals`, and is a no-op before revision `000000000014` creates the table.
 
 The role is created via an initialization SQL script mounted to `/docker-entrypoint-initdb.d/` in the PostgreSQL container. The application's `DATABASE__USER` and `DATABASE__PASSWORD` point to the `mkobi_app` role.
 

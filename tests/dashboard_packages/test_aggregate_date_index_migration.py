@@ -187,10 +187,10 @@ async def scratch_database() -> Any:
 
     starter._apply_migrations = migrate_parent
     await starter.recreate_test_database()
-    engine = create_async_engine(url)
+    engine = create_async_engine(admin_url)
     maker = async_sessionmaker(engine, expire_on_commit=False)
     migration = Config("alembic.ini")
-    migration.set_main_option("sqlalchemy.url", url)
+    migration.set_main_option("sqlalchemy.url", admin_url)
     try:
         yield maker, engine, migration
     finally:

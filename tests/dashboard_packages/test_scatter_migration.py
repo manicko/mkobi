@@ -148,7 +148,7 @@ async def _managed_database(start_revision: str) -> AsyncIterator[ScratchDatabas
     engine = create_async_engine(url)
     maker = async_sessionmaker(engine, expire_on_commit=False)
     migration = Config("alembic.ini")
-    migration.set_main_option("sqlalchemy.url", url)
+    migration.set_main_option("sqlalchemy.url", admin_url)
     try:
         yield ScratchDatabase(maker=maker, engine=engine, migration=migration)
     finally:

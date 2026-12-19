@@ -76,3 +76,24 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO mkobi_app;
 -- Default privileges for objects created in the future (PostgreSQL 14+).
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mkobi_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE ON SEQUENCES TO mkobi_app;
+
+-- -----------------------------------------------------------------------------
+-- Release catalog is read-only for the runtime role
+-- -----------------------------------------------------------------------------
+-- The default privileges above also cover the migration-created
+-- dashboard_template_releases catalog, and the broad GRANT ON ALL TABLES covers
+-- it after a restore or a re-run. The runtime role reads the trusted releases
+-- but never admits or mutates them: only the migration/release principal (the
+-- relation owner) may insert, and update/delete/truncate are always refused.
+--
+-- The table is created by a later migration, so on a fresh volume init this
+-- block is a no-op; the migration/release path reconciles it after migrations.
+-- Re-running this block is idempotent and preserves SELECT.
+DO $release_catalog$
+BEGIN
+    IF to_regclass('public.dashboard_template_releases') IS NOT NULL THEN
+        EXECUTE 'REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.dashboard_template_releases FROM mkobi_app';
+        EXECUTE 'GRANT SELECT ON TABLE public.dashboard_template_releases TO mkobi_app';
+    END IF;
+END
+$release_catalog$;

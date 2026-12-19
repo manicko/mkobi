@@ -188,7 +188,7 @@ async def _managed_database(start_revision: str) -> AsyncIterator[ScratchDatabas
     engine = create_async_engine(url)
     maker = async_sessionmaker(engine, expire_on_commit=False)
     migration = Config("alembic.ini")
-    migration.set_main_option("sqlalchemy.url", url)
+    migration.set_main_option("sqlalchemy.url", admin_url)
     try:
         yield ScratchDatabase(maker=maker, engine=engine, migration=migration)
     finally:
@@ -388,7 +388,7 @@ async def test_upgrade_and_downgrade_preserve_existing_dashboard_graph_and_acces
     maker = async_sessionmaker(engine, expire_on_commit=False)
     actor, dashboard_id, graph_id = uuid4(), uuid4(), uuid4()
     migration = Config("alembic.ini")
-    migration.set_main_option("sqlalchemy.url", url)
+    migration.set_main_option("sqlalchemy.url", admin_url)
     try:
         await starter.recreate_test_database()
         async with maker() as db:
