@@ -115,3 +115,18 @@ and are not redefined here. It inherits `PERF-01`'s environment rule verbatim fr
 govern every before/after, and a re-pin records why it moved. Nothing here redefines what a published
 row means - the row set, its completeness and its additive semantics are product contracts owned
 outside this track.
+
+### PERF-03
+
+Architecture & Production Readiness qualifies the shared Managed platform and every registered template after the
+cutover. The scope and evidence obligations are in [OBJ-032](../../.ai/objectives.yaml); the registry owns its
+acceptance claims and state. [Plan 111](../../.ai/plans/111-architecture-production-readiness.md) describes the
+coordinated audit, matched capacity campaign, evidence-selected corrections and independent qualification.
+The existing TRR-02 completeness and capacity obligations remain in their owning objectives and task 362.
+
+### PERF-04
+
+Continuous Architecture & Performance Assurance establishes persistent architecture, code quality, performance
+regression, capacity and operational controls. The scope and criteria are in [OBJ-033](../../.ai/objectives.yaml);
+the registry owns acceptance and state. [Plan 112](../../.ai/plans/112-continuous-architecture-performance-assurance.md)
+coordinates delivery using the qualified PERF-03 reference and the existing shared template and interaction standards.
