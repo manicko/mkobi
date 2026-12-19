@@ -77,7 +77,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 1 | 414 blocked - prerequisite 413 is cancelled and never satisfies a dependent |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
-| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 2 | 486 in progress; next member 494 - Independently verify the Managed-only dashboard cutover |
+| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 1 | Acceptance gate: all 13 member(s) of 486 are delivered; the integrated acceptance is pending |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
@@ -98,7 +98,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | active 1 | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 0 / 0 / 0 | Acceptance gate: no open task; 26 delivered task(s) await acceptance |
-| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | active 1 | 2 / 0 / 0 | 486 in progress; next member 494 - Independently verify the Managed-only dashboard cutover |
+| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | active 1 | 1 / 0 / 0 | Acceptance gate: all 13 member(s) of 486 are delivered; the integrated acceptance is pending |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 2 / 1 / 1 | 316 - Verify Theiss weekly label density and geometry |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 0 / 0 | 382 waits on 486 integrated acceptance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | active 2 | 0 / 0 / 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
@@ -322,27 +322,14 @@ flowchart TD
     b_486["486 · batch · in_progress · tech-lead"]
     m_MD_01["MD-01 · Managed-only dashboard templates · planned"]
     o_OBJ_027["OBJ-027 · active"]
-    t_494["494 · pending · verification"]
-    b_486 ==> t_494
     m_MD_01 --> o_OBJ_027
     o_OBJ_027 --> b_486
     classDef batch fill:#cffafe,stroke:#0891b2,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class b_486 batch
     class m_MD_01 milestone
     class o_OBJ_027 objective
-    class t_494 task
-```
-
-#### Batch 486 internal order
-
-```mermaid
-flowchart LR
-    t_494["494 · pending · verification"]
-    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class t_494 task
 ```
 
 ### TRR-02 · Theiss dashboard follow-ups

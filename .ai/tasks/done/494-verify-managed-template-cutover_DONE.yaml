@@ -1,0 +1,143 @@
+id: '494'
+title: "Independently verify the Managed-only dashboard cutover"
+type: verification
+status: done
+priority: high
+risk: medium
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: Codex
+verification_owner: Codex
+batch_parent: '486'
+depends_on:
+  - "493"
+  - "499"
+  - "500"
+  - "501"
+  - "502"
+  - "503"
+verifies:
+  - "488"
+  - "489"
+  - "490"
+  - "491"
+  - "492"
+  - "493"
+  - "499"
+  - "500"
+  - "501"
+  - "502"
+  - "503"
+source_reference: .ai/plans/109-managed-dashboard-template-cutover.md
+source_section: "Acceptance and evidence"
+source_findings:
+  - "TRR-R10"
+  - "TRR-R13"
+  - "TRR-R14"
+  - "TRR-R15"
+  - "VI-486-E494-01"
+  - "VI-486-quality-02"
+  - "VI-486-D-01"
+  - "VI-486-D-02"
+  - "VI-486-gate382-03"
+  - "VI-486-gate382-04"
+description: "Independently assess the combined outcome at one attributed revision. Verify implementation, architecture, negative cases and documented behavior with a short representative run."
+acceptance_criteria:
+  - "C1: Registered releases load in an actual installed artifact, and a generated package has a reproducible reviewed registration route."
+  - "C2: Demonstrate one valid Managed import/query through each package, and verify exact dates, warning copy and both operator actions through typed APIs and a bounded rendered sample."
+  - "C3: Confirm fresh/upgrade DB enforcement and fail-closed disposable cutover. Exercise generated API contract, authorization and rendered Admin creation. There is no unbound create or Generic fallback."
+  - "C4: Mandatory CI rejects one deliberate compliance failure and accepts the baseline. Map every verdict to evidence and return any defect to its owning task."
+  - "Independently replay C1–C4 after the correction members finish. Attribute the mandatory built-wheel check, both deployed role paths, revision-pinned projection, date-only source contract, and real Demo plus Theiss draft/apply behavior to the same pin. Preserve the bounded rendered Admin and date-warning sample."
+
+acceptance_evidence:
+  - ".ai/tasks/validation/494-managed-template-cutover.md with a revision, executed commands and a C1–C4 decision."
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_resource_contracts.py tests/dashboard_packages/test_package_provisioning_api.py tests/dashboard_packages/test_agent_parity_scenarios.py"
+  - ".\\Makefile.ps1 check"
+documentation_impact:
+  no_impact_reason: "Verification records evidence. Member tasks own authoring and operator documentation."
+verification_steps:
+  - "Pin the reviewed revision, inspect production paths and migrations, repeat the bounded callable/API and installed wheel controls, and check one Admin creation and one date-overlap warning in a browser."
+pass_criteria:
+  - "All OBJ-027 criteria hold on the same pinned revision and failure modes are independently exercised."
+failure_action: Return verified findings to the member that owns the defect and keep the batch open.
+
+amendments:
+  - actor: planner
+    date: 2026-12-19
+    field: depends_on, verifies, source_findings and acceptance_criteria
+    rationale: ".ai/tasks/validation/486-implementation-validation.md at 373f4d335437d429f5bd3f55bbe7aeb992d55d79 invalidates prior integrated evidence. Preserve original C1–C4 and require current evidence from correction members."
+closure:
+  state: done
+  closed_by: validator
+  closed_at: 2026-12-19
+  revision: 537c345129a333c055f8c43c1163df4369741ce3
+  evidence:
+    - >-
+      Durable report: .ai/tasks/validation/494-managed-template-cutover.md.
+      Independent Validator pinned revision 537c345129a333c055f8c43c1163df4369741ce3
+      (clean tree; reviewed range 3aae34fb..537c3451) and accepted all
+      criteria C1-C4 with no blocking finding, mapping each verdict to
+      executed evidence. The report authorizes parent batch 486 integrated
+      acceptance while recording the bounded unrun limits below.
+    - >-
+      Mandatory built-wheel compliance and failure control at the pin:
+      .\Makefile.ps1 template-compliance -> exit 0, 156 passed in 129.07s
+      (including test_built_wheel_isolated_imports_and_resources and
+      test_built_wheel_missing_installed_resource_fails_same_probe).
+      .\Makefile.ps1 template-compliance --negative-control missing-resource
+      -> exit 1, 8 failed and 148 passed, first failure
+      tests/dashboard_packages/test_template_compliance.py:434 with
+      FileNotFoundError for '.../built-wheel0/site-packages/mkobi/dashboard_packages/demo/metrics.json'.
+      CI inspection confirms the existing Template compliance step with
+      if: always() and read-only permissions; commit 3e548f57 touches no
+      workflow file.
+    - >-
+      Focused backend and migration evidence: .\Makefile.ps1 test-select
+      tests/dashboard_packages/test_resource_contracts.py
+      tests/dashboard_packages/test_package_provisioning_api.py
+      tests/dashboard_packages/test_agent_parity_scenarios.py -> exit 0, 124
+      passed in 83.26s; .\Makefile.ps1 test-select
+      tests/dashboard_packages/test_template_release_migration.py
+      tests/dashboard_packages/test_batch_date_overlap.py
+      tests/test_app_role_grants_artefact.py tests/test_starter.py -> exit 0,
+      147 passed in 116.32s. Disposable worktree stack migrate service
+      upgraded 000000014 -> 000000015 and reconciled mkobi_app; alembic check
+      reported no new operations and .\Makefile.ps1 migration-check exited 0.
+      Live PostgreSQL 19 probes: catalog owner postgres; mkobi_app SELECT
+      only (INSERT/UPDATE/DELETE/TRUNCATE denied 42501, including with GUC
+      set), migration-owner INSERT succeeded and UPDATE/DELETE raised
+      immutable 42501; rows remained demo:1.0.0 and theiss:2.0.0.
+    - >-
+      Frontend, contract and rendered component evidence:
+      .\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx
+      managedDashboardInteractionContract.test.tsx -> exit 0, 2 files and
+      151 tests passed (real Demo binding draft zero chart/plot, Apply once
+      after validity, stale/reset fences, context_slots, Theiss regressions).
+      .\Makefile.ps1 fe-test-fast DashboardManagement.test.tsx
+      dashboardPackageApi.test.ts DashboardPackagePicker.test.tsx
+      dashboardCreation.test.ts BatchProgress.test.tsx
+      ManagedBatchUploadModal.test.tsx -> exit 0, 6 files and 144 tests passed
+      (Admin required-template creation/refusal/retry and date-warning copy
+      with Append anyway/Cancel upload). .\Makefile.ps1 test-select
+      tests/test_openapi.py -> 29 passed; apiDtoContract/contract projection
+      -> 15 passed; npm --prefix frontend run check reported generated API
+      contract current.
+    - >-
+      Quality gates, lock and documentation: .\Makefile.ps1 lint (All checks
+      passed, 407 files formatted), .\Makefile.ps1 typecheck (no issues in 166
+      source files), .\Makefile.ps1 fe-lint (clean), npm --prefix frontend run
+      build (succeeded), .\Makefile.ps1 roadmap-check (0 fail, 51 pre-existing
+      warnings) and uv lock --check --offline (75 packages) all exited 0;
+      setuptools/wheel dev pins are consistent. docs/90-adr/adr-009 and
+      docs/06-backend/testing.md record the built-wheel gate and B2 boundary.
+    - >-
+      Unfilled bounds recorded by the Validator and not claimed as passed:
+      full aggregate .\Makefile.ps1 check, full fe-test, full backend test-all
+      and hosted CI execution were not run in the bounded verification window;
+      actual agent-browser/Plotly visual layout sample was unrun and rendered
+      evidence is Vitest/jsdom only; operator wheelhouse B2 remains blocked on
+      its inputs. Recorded non-blocking warnings cover the unrun browser visual
+      sample, migrate-service literal mkobi_app coupling for custom runtime
+      roles, and the shared guard-function constant for future forward
+      revisions. No required fixes or member rework were returned.
