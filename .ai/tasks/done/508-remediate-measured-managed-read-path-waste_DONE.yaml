@@ -1,0 +1,175 @@
+id: '508'
+title: Remediate measured Managed read-path waste
+type: bugfix
+status: done
+priority: high
+risk: high
+roadmap_milestone: PERF-03
+objective: OBJ-032
+executor: DeepSeek
+depends_on:
+- '506'
+- '507'
+source_reference: .ai/plans/111-architecture-production-readiness.md
+source_section: Evidence-selected read correction
+source_findings:
+- A-365-G03-CENSUS
+- A-365-G05-CENSUS
+- A-365-DEAD-HELPERS
+description: Select the smallest confirmed Managed read correction using actual query shapes and diagnostic costs;
+  this does not authorize full 10x testing. In particular evaluate 365 G03/G05 redundant census and unused census
+  helpers, not G04/G11's distinct exactness predicates. Reuse existing query/repository contracts. Implement only
+  a reviewed, evidence-supported bounded change; if the evidence calls for a different or additional change, the
+  coordinator replans before implementation.
+batch_parent: '505'
+files:
+- path: src/mkobi/services/dashboard_query_service.py
+  targets:
+  - type: contract
+    name: G03 comparable-YTD and G05 duration profile read dispatch, _census_coverage
+- path: src/mkobi/db/repositories/dashboard_query_repo.py
+  targets:
+  - type: contract
+    name: comparable_ytd_census, comparable_ytd_totals, scope_census_with_missing and segment shape
+- path: tests/dashboard_packages/test_dashboard_query_coverage.py
+  targets:
+  - type: contract
+    name: Exactness and refusal per chart family
+acceptance_criteria:
+- Before changing code, compare keep/current, fused census/derived scope, and other supported alternative with result
+  equivalence and measured cost; document rejected candidates. No arbitrary index/storage/runtime rewrite.
+- If justified, eliminate duplicate computation while preserving null/zero, comparable windows, missing dimensions,
+  exact counts, output_limit all families, transaction/generation fences, APIs and export semantics. Remove dead
+  helpers only with exhaustive evidence and no dynamic use.
+- Add deterministic count/shape tests with negative controls and matched before/after timings at unchanged envelope.
+  Demonstrate benefits on affected charts and no regression of unaffected chart, options or refusal paths. If no
+  justified correction, report the measured residual. A focused timing improvement never establishes the 10x target
+  or clears 362.
+acceptance_evidence:
+- Reviewed research decision, focused parity tests, statement counts/plans and same-envelope before/after comparison.
+tests_to_run:
+- .\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_coverage.py tests/dashboard_packages/test_dashboard_query_options.py
+  tests/test_aggregate_row_caps.py
+documentation_impact:
+  affected:
+  - path: docs/06-backend/architecture.md
+    action: Reflect the delivered read computation boundary.
+  - path: docs/02-dashboards/dashboards-managed-query-api.md
+    action: Record any changed implementation contract; preserve public semantics.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-20
+  revision: e607fafdf41c6c773372becdf0384a90721aad7e
+  evidence:
+    - >-
+      Implementation commit e607fafdf41c6c773372becdf0384a90721aad7e
+      implements approved Option A for A-365-G03-CENSUS, A-365-G05-CENSUS and
+      A-365-DEAD-HELPERS: comparable_ytd_totals carries full-relation window
+      census projections for G03 complete and refusal arms (removing the
+      comparable_ytd_census call, method and interface declaration);
+      _profile_scope and _all_profile_chart_years derive G05 census and
+      missing-dimension facts from segments[0].scope with the bounded _census
+      fallback for empty/all-null scopes (removing scope_census_by_year and
+      group_missing_dimension_facts_by_year from the G05 branch); dead helpers
+      _census_coverage, _missing_segment_facts, group_missing_dimension_facts,
+      group_missing_dimension_facts_by_year, _group_missing_dimension_facts_query
+      and scope_census_with_missing (plus interface declaration in
+      src/mkobi/interfaces/repository_interfaces.py) removed with grep/AST
+      zero-caller and no dynamic/export proof. comparable_ytd_bounds,
+      scope_census, scope_census_by_year, graph_is_covered and
+      _measure_coverage remain unchanged.
+    - >-
+      Failing-before evidence against pre-change source f40d1c81 (logs under
+      .ai/tmp/508): coverage log SHA-256
+      efa7ae658e3414633764b48d04125b490708eba7740c856b0490344960d13eb5
+      8 failed (G03 fused complete/refusal and legacy shape tests, dead-helper
+      absence, G05 derived reduction/missing/empty/all-null and census survival
+      tests); calculations log SHA-256
+      747259005f93805d6538049ec5d161adfa9f9c5160c4ed3d30b9513db987e2cc G03
+      branch failed because the census read was not the fused carrier and 10
+      other cases passed; structure log SHA-256
+      3d2d81ec43c3db27490fc653ed72ccd2b6c29c6a0877b1004158bded6e664150 G05
+      all-years 7->5 and 14->12 failed while the G11 census negative control
+      passed; comparable-ytd log SHA-256
+      a8c586566771cc3e04cc6d6e6963f02b20280f80060f5b8597ada7f98019ec02 2
+      old-rule tests failed (4 reads and 2 month reductions before the
+      correction).
+    - >-
+      Required evidence: .\Makefile.ps1 test-select
+      tests/dashboard_packages/test_dashboard_query_coverage.py
+      tests/dashboard_packages/test_dashboard_query_options.py
+      tests/test_aggregate_row_caps.py -> exit 0, 118 passed in 38.17s (log
+      .ai/tmp/508/required-tests.log SHA-256
+      3a08e04868e19e763e4b9ab0f4e45dc66053eac8225f5fff54f808ec5019bc2b).
+      Related selection .\Makefile.ps1 test-select
+      tests/dashboard_packages/test_dashboard_query_comparable_ytd.py
+      tests/dashboard_packages/test_dashboard_query_calculations.py
+      tests/dashboard_packages/test_dashboard_query_structure.py
+      tests/dashboard_packages/test_dashboard_query_date_bound.py
+      tests/dashboard_packages/test_dashboard_query_observed_range.py
+      tests/dashboard_packages/test_dashboard_query_entity_scope.py
+      tests/dashboard_packages/test_dashboard_query_generic_plan.py
+      tests/dashboard_packages/test_dashboard_query_snapshot.py
+      tests/dashboard_packages/test_dashboard_query_api.py
+      tests/test_aggregated_read_path.py (actual path; task record's
+      dashboard_packages path is stale) -> exit 0, 320 passed, 1 skipped in
+      114.53s (log .ai/tmp/508/related-tests.log SHA-256
+      f259a0d2c3f2d2d74bb46bd8daff856543cd6ab90e13e955db6fbae3005faa36).
+      Benchmark .\Makefile.ps1 test-select
+      tests/dashboard_packages/test_managed_options_latency_benchmark.py -s ->
+      exit 0, 2 passed in 35.55s, unchanged 4-statement options contract (log
+      .ai/tmp/508/options-benchmark.log SHA-256
+      b6a802be99cbd82f537eef5de0175b2e76aa914f5a1f7770f88ce38f42cb834c).
+      .\Makefile.ps1 lint -> exit 0, All checks passed and 407 files already
+      formatted (log .ai/tmp/508/lint.log SHA-256
+      4460901cd55f198f6e34c0fe1e9ff1c908cb1ddb65d22defca7f4908b64d85c2).
+      .\Makefile.ps1 typecheck -> exit 0, Success no issues found in 166
+      source files (log .ai/tmp/508/typecheck.log SHA-256
+      3d217bab33e88f38072d13d515a05b99d5e8e5c76f01a241d36243791e4e27f0).
+    - >-
+      Matched bounded before/after measurement at unchanged envelope: same
+      scratch script .ai/tmp/508/measure_read_path.py SHA-256
+      2840bf381aebe2e646557fc3de8958babc22dd011e2bd9b5ce284a68bce4e2ae, same
+      bounded 23,040-row synthetic fixture recipe SHA-256
+      1bcc56ad5fcb97c486f2c581096fb00da88a69a250ccb31f99a072f84f2104eb and
+      40-row literal reference fixture recipe SHA-256
+      043a5a44e6ae52e828fe5b4b2753ad5cd0ce139a65886b181c777ccb41702ed9;
+      test-app container PostgreSQL 19.0 shared_buffers 128MB work_mem 4MB;
+      production read defaults max_rows_per_graph 2000, max_rows_total 20000,
+      timeout 30, teardown grace 3.0; before arm loaded pre-change source
+      f40d1c81 via isolated source override (module files proven in ENV), after
+      arm current candidate; warmups 3 (refusals 2), samples 15 per chart / 10
+      full and options / 5 refusals; logs measure-before.log SHA-256
+      f248b1ef738cd10095ae2cc1fb6157c4b04f9f3314cd54378f7d451e48169f37 and
+      measure-after.log SHA-256
+      444bb36e7887d5abb19e51b640cd12baa99300df429d0c527fe2de31cdff3caa;
+      comparison .ai/tmp/508/compare-summary.json SHA-256
+      937854e7f9fc47f441951b57d3af41e0242124e074d7f392e6b8d3ff2098b433.
+      Statement-level bounded-fixture evidence only, not capacity or 10x.
+      Observed: G03 8->7 statements (aggregated reads 4->3; rowcounts
+      [1,8,1,1]->[1,8,1] complete and [1,2,1,1]->[1,2,1] refusal); G05 complete
+      10->8 (6->4; rowcounts [3,20,4,1,4,1]->[3,20,4,1]); G05 refusal unchanged
+      7/3; full dashboard 26->23 statements (22->19 aggregated reads, 197
+      returned rows, identical serialized bytes); options full and search
+      unchanged 8 statements / 4 aggregated reads (3 vocabulary + 1 bounds);
+      unaffected G01/G02/G04/G06-G11 aggregated read counts and rowcounts
+      unchanged. All 19 case responses and reference fixture outputs/refusals
+      match canonical response SHA-256 before/after (only per-activation
+      generation dashboard UUID normalized); EXPLAIN (ANALYZE, BUFFERS) plans
+      and buffers recorded for G03/G05 complete and refusal in logs; no
+      client-latency or capacity claim derived from the small fixture.
+    - >-
+      Scope and honesty record: only approved Option A corrections and
+      dead-helper removals were implemented; rejected alternatives
+      (request-interval bounds derivation, merging bounds into totals, reviving
+      scope_census_with_missing, G05 from duration_family_totals, partial
+      missing-only fix) were not implemented. No index, storage, runtime,
+      schema, migration, cap, timeout, precision, output_limit or envelope
+      change; public API/export/coverage/refusal semantics preserved; no docs
+      files edited by implementor (docs-specialist owns the two affected docs);
+      no other batch-505 member, 512, 362, objective or milestone status
+      touched; scratch/logs only under .ai/tmp/508; disposable databases
+      bidb_test_meas... created and dropped with none left; no secrets or
+      private data printed; no 10x/30s claim and 362 remains blocked unchanged;
+      closure commit re-renders docs/ROADMAP.md and re-pins LIVE_REGION_SHA256.
