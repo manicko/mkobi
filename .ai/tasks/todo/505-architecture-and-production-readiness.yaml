@@ -103,6 +103,13 @@ batch_context:
       .ai/tasks/validation/486-batch-acceptance.md); the satisfied blocked_by 486 gate is removed.
       The coordinated Tech Lead dispatches the first member 506; 512 follows only after 505
       integrated acceptance.'
+  - revision: 4d143fc4fbe7951c6c28a3c26d30a46f2dea241c
+    note: 'EXTEND after 506/507/508 evidence: add focused members 523 (A-506-SEGMENT-PROBE-DEAD dead segment-key probe
+      removal) and 524 (P5 / A-506-MERGE-REPEAT additive merge write-path local Python dedup); 509 remains the bounded
+      handoff/disposition record depending on 523 and 524 and 511 independently verifies them. A-506-OVERLAP-REPEAT / TRR-R15
+      remains a pending Product Owner decision via 519; A-506-REBUILD-OPTIONS is retained by Tech Lead disposition as
+      a bounded compatibility contract; A-506-LEGACY-RETENTION is verified_no_change. No 362, 512, cap/envelope or
+      PO-decision change.'
   - revision: 3ad7a53da208251202dbda439c1fca8369a49e1d
     note: >-
       PO clarification 2026-12-20 (REPLAN PERF-03/PERF-04); 519 decision recorded at 6057cdde in

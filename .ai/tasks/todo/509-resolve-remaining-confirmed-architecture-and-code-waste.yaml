@@ -11,11 +11,17 @@ depends_on:
 - '506'
 - '507'
 - '508'
+- '523'
+- '524'
 source_reference: .ai/plans/111-architecture-production-readiness.md
 source_section: Evidence-selected platform cleanup
 source_findings:
 - P5
 - TRR-R15
+- A-506-SEGMENT-PROBE-DEAD
+- A-506-OVERLAP-REPEAT
+- A-506-MERGE-REPEAT
+- A-506-REBUILD-OPTIONS
 description: 'Review the census and measured hotspots outside 508, including 451/452 APPEND repeated work, long-lived
   dead code and duplicate business logic. Only correct concrete verified defects under reviewed scope. This is a
   bounded remediation handoff: the Tech Lead uses EXTEND to create focused members with exact paths, symbols, tests
@@ -51,3 +57,15 @@ documentation_impact:
     action: Update only boundaries actually changed by accepted corrections.
   - path: docs/07-frontend/architecture.md
     action: Update only if a confirmed shared frontend boundary changes.
+amendments:
+- actor: planner
+  date: '2026-12-20'
+  field: scope_and_acceptance
+  rationale: 'EXTEND from 506/507/508 evidence at HEAD 4d143fc4: the confirmed corrections are authored as focused
+    batch-505 members 523 (A-506-SEGMENT-PROBE-DEAD dead segment-key probe removal) and 524 (P5 / A-506-MERGE-REPEAT
+    additive merge write-path local Python dedup). 509 remains the bounded handoff/disposition record and now depends
+    on 523 and 524 so the residual dispositions are recorded after the focused slices. A-506-OVERLAP-REPEAT / TRR-R15
+    stays a pending Product Owner decision via existing 519; A-506-REBUILD-OPTIONS is retained as a bounded compatibility
+    contract by Tech Lead disposition (owner tech-lead; re-entry when the legacy effective-filter read path retires,
+    review by 2027-01-15); A-506-LEGACY-RETENTION is verified_no_change per ADR-009 and guard tests. The original description,
+    criteria, source_findings and placeholder files are preserved unchanged.'

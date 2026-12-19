@@ -122,7 +122,9 @@ its PO disposition. Never lower caps or truncate output to make a run green.
 | 506 | DeepSeek audit | - | Independent evidence (architecture and call-site census). |
 | 507 | DeepSeek research | 506 | Risk containment: diagnostic cost and environment selection before edits. |
 | 508 | DeepSeek implementor | 506, 507 | Risk containment: managed read correction with separate exactness oracle. |
-| 509 | DeepSeek implementor | 506, 507, 508 | Serialize overlapping targets; other slices via EXTEND after proof. |
+| 523 | DeepSeek implementor | 506 | Independent reviewability and risk containment: dead segment-probe removal has its own call-site/absence oracle and is disjoint from the live merge write path. |
+| 524 | DeepSeek implementor | 506, 507 | Independent reviewability and risk containment: local Python dedup of the live additive merge path with parity/negative-control and matched before/after evidence. |
+| 509 | DeepSeek implementor | 506, 507, 508, 523, 524 | Bounded handoff/disposition record after focused slices 523 and 524; serialize overlapping targets and close on named residual dispositions. |
 | 519 | Codex research | 508, 509 | Independent PO decision preparation after remedies; no full run without PO approval. |
 | 520 | DeepSeek implementor | 519 | Risk containment: approved Actions qualification workflow; bounded smoke only. |
 | 521 | DeepSeek operational | 520 | Independent read-only evidence/credential oracle and playbook. |
@@ -136,8 +138,8 @@ report each observed and unmeasured axis, reject invalid/missing evidence and at
 Only the measured, approved operating envelope qualifies. 362 retains its own original product pass criteria;
 its completion is not implied by 511. The parent is the only external entry point. The Tech Lead releases 505 after 486 integrated acceptance; 512 follows only after 505 integrated acceptance.
 
-Objective documentation obligations: backend/frontend architecture (confirmed boundaries), backend testing
-(reference and protocol), deployment (qualified operating envelope and explicit limitations), agent verification playbook (read-only Actions evidence and PO trigger). New normative
+Objective documentation obligations: backend/frontend architecture (confirmed boundaries), processing API (retired APPEND
+key-probe surface), backend testing (reference and protocol), deployment (qualified operating envelope and explicit limitations), agent verification playbook (read-only Actions evidence and PO trigger). New normative
 decisions require a decision-register row before acceptance. Evidence and reports remain under the existing
 retention mechanism; durable reference fixture is not a transient .ai/tmp artifact.
 
@@ -150,6 +152,8 @@ flowchart LR
     A["506 · DeepSeek · pending"]
     R["507 · DeepSeek · pending"]
     I["508 · DeepSeek · pending"]
+    X["523 · DeepSeek · pending"]
+    Y["524 · DeepSeek · pending"]
     J["509 · DeepSeek · pending"]
     P["519 · Codex · pending"]
     PO["PO approval · pending decision"]
@@ -163,9 +167,14 @@ flowchart LR
     A --> R
     A --> I
     R --> I
+    A --> X
+    A --> Y
+    R --> Y
     A --> J
     R --> J
     I --> J
+    X --> J
+    Y --> J
     I --> P
     J --> P
     PO -.-> P
@@ -188,7 +197,20 @@ The graph labels were generated at planning time, not live status authority.
 - 365 10x/OI-3/V-9: 507 diagnostic and proposed matrix; 519 explicit pending PO decision; 510 only authorized
   qualification; 362 unchanged substantive criteria, blocked pending new decision and evidence.
 - 451/452 repeat work: 506/507 recheck and 509 or scoped new member after evidence; no blanket SQL/Polars rewrite.
+- 506 A-506-SEGMENT-PROBE-DEAD: new task 523 removes the dead segment-key probe surface with call-site/absence proof; live date-only stages and fences stay.
+- 506 P5 / A-506-MERGE-REPEAT: new task 524 implements bounded local Python dedup in the merge write path with parity, negative controls and matched before/after measurement; no blanket SQL/Polars rewrite.
+- 506 A-506-OVERLAP-REPEAT / TRR-R15: pending Product Owner decision via existing 519 on authorizing a confirmed-attempt reuse change with an explicit identity fence or accepting the current bounded repeat; no implementation is authored against it.
+- 506 A-506-REBUILD-OPTIONS: Tech Lead disposition (2026-12-20) retains rebuild_options and its dashboard_filter_values write as a bounded compatibility contract because the mandatory max_filter_dim_values cardinality refusal and retained legacy effective-filter readers still bind; bounded deferral owner tech-lead, re-entry when the legacy effective-filter read path retires, review by 2027-01-15; no removal slice.
+- 506 A-506-LEGACY-RETENTION: verified_no_change per ADR-009 and guard tests at e800e260 (relevant source unchanged at 4d143fc4); no work authored.
+- 508 closed A-365-G03-CENSUS, A-365-G05-CENSUS and A-365-DEAD-HELPERS (commit e607fafd, closure 4d143fc4); not duplicated. Options access path remains 382/504 DAI-01.
 - PO-CI-20261219: 520 and 521 separate workflow execution and evidence retrieval; 510 references actual runs.
 - Existing 504 and 382: retain current owners; no duplicate task. 486 is an external prerequisite.
 - Before dispatch the Tech Lead addresses shared-file conflicts, records the approved decision and every material
   finding's disposition, and follows the existing research verdict/independent gate contract.
+
+### Planning handoff — EXTEND 2026-12-20 (observed HEAD 4d143fc4)
+
+- Pending operation/target: none open; EXTEND authored focused batch-505 members 523 and 524, and 509 remains the bounded handoff/disposition record depending on both.
+- Pending decision: A-506-OVERLAP-REPEAT / TRR-R15 — owner Product Owner, routed through existing task 519 (Codex prepares the brief); question is whether to authorize a confirmed-attempt date-statement reuse/skip only under the advisory lock with a proven binding/definition/prepared-input identity fence and unchanged revision/digest fences, or accept the current two bounded statements; it unblocks an optional follow-up optimization task and the 451/452 residual wording, and nothing is dispatched against it until answered.
+- Bounded deferral: A-506-REBUILD-OPTIONS — owner tech-lead; rebuild_options and its dashboard_filter_values write stay as a compatibility contract; re-entry when the legacy effective-filter read path retires; review by 2027-01-15.
+- Exact next actions: dispatch 523 and 524 (disjoint production/test file sets; 524 uses the 507 protocol for matched before/after measurement); then 509 closes the handoff/disposition record citing 523/524 evidence; then 519 obtains the PO decision. 510 and 362 stay blocked pending 519; 512 stays blocked pending independent 505 acceptance. No 10x/30 s claim, no cap/timeout/envelope change and no change to 362's criteria.

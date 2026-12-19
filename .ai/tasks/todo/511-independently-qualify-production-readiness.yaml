@@ -58,7 +58,14 @@ verifies:
 - '510'
 - '520'
 - '521'
+- '523'
+- '524'
 amendments:
+- actor: planner
+  date: '2026-12-20'
+  field: verifies
+  rationale: EXTEND added focused batch-505 members 523 and 524; independent Codex verification now covers them alongside
+    the existing members.
 - actor: planner
   date: '2026-12-20'
   field: scope_and_acceptance

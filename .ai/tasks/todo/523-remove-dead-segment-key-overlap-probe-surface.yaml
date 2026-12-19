@@ -1,0 +1,102 @@
+id: '523'
+title: Remove the dead segment-key overlap probe surface
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PERF-03
+objective: OBJ-032
+executor: DeepSeek
+depends_on:
+- '506'
+source_reference: .ai/research/506-architecture-census.md
+source_section: '3.2 Publication / 5 Material findings (A-506-SEGMENT-PROBE-DEAD)'
+source_findings:
+- A-506-SEGMENT-PROBE-DEAD
+description: 'Remove the superseded segment-key overlap probe surface that has zero production callers after the date-only
+  APPEND route: the repository methods and helpers, the IAggregatedDataRepository declaration, the unused detect_append_overlap
+  parameters and the superseded tests. Keep the live stored_period_bounds and represented_dates_in_range date-only path,
+  confirmation/revision/digest fences, accessibility and capacity limits unchanged. Revalidated at HEAD 4d143fc4 from the
+  506 census: segment_key_overlap, _segment_overlap_temp_table, _segment_overlap_chunked, _overlap_chunks, _overlap_incoming_relation,
+  _overlap_recordset, _overlap_counts_statement, GraphKeyOverlap, OVERLAP_SHAPES, OVERLAP_ROWS_PER_STATEMENT and represented_dates_for_graph
+  have zero production callers; only superseded tests still reference them. No blanket refactor and no measured-throughput
+  claim.'
+batch_parent: '505'
+files:
+- path: src/mkobi/db/repositories/aggregated_data_repo.py
+  targets:
+  - type: contract
+    name: Retired segment-key probe surface (segment_key_overlap, _segment_overlap_temp_table, _segment_overlap_chunked,
+      _overlap_chunks, _overlap_incoming_relation, _overlap_recordset, _overlap_counts_statement, _IncomingRecord,
+      GraphKeyOverlap, OVERLAP_SHAPES, OVERLAP_ROWS_PER_STATEMENT, _OVERLAP_TEMP_TABLE, represented_dates_for_graph);
+      keep stored_period_bounds and represented_dates_in_range
+- path: src/mkobi/interfaces/repository_interfaces.py
+  targets:
+  - type: contract
+    name: IAggregatedDataRepository.represented_dates_for_graph declaration; keep stored_period_bounds and represented_dates_in_range
+- path: src/mkobi/workers/ingestion_batch_worker.py
+  targets:
+  - type: contract
+    name: detect_append_overlap signature (unused staging and chunk_rows parameters) and its call in publish_prepared;
+      keep date stages, on_chunk inter-stage renewal and policy/confirmation/revision/digest fences
+- path: tests/dashboard_packages/test_batch_date_overlap.py
+  targets:
+  - type: contract
+    name: overlap_spies and date-mode overlap tests; remove spies and fields for deleted methods, keep the two-statement/no-probe
+      SQL assertions, lease-renewal and fence tests
+- path: tests/dashboard_packages/test_batch_publication.py
+  targets:
+  - type: contract
+    name: test_segment_overlap_counts_per_graph_and_missing_coverage, test_represented_dates_query_is_graph_scoped_and_uncapped,
+      segment-shape benchmark helpers and the test_overlap_check_plan_and_cost date-mode gate
+acceptance_criteria:
+- Revalidate at the implementation revision that every listed repository symbol and the represented_dates_for_graph interface
+  declaration have zero production and test callers beyond the superseded tests, and no dynamic/reflection/string/export
+  use; record the call-site proof. Remove the dead repository symbols and any helper made dead solely by their removal,
+  and remove the interface declaration. Keep stored_period_bounds, represented_dates_in_range, bulk_insert and every other
+  live repository behavior unchanged.
+- Remove the unused staging and chunk_rows parameters from detect_append_overlap and from its call in publish_prepared.
+  Keep the date_only policy resolution, empty-incoming no-SQL behavior, stage-one stored_period_bounds, stage-two represented_dates_in_range
+  bounded to the stored/incoming intersection, the single inter-stage on_chunk renewal, report fields and digest, overlap_confirmation_required
+  narrowing and the confirmation/revision/digest fences. effective_chunk_rows stays for store_prepared. Update the direct
+  worker.detect_append_overlap test call to the new signature. No new or changed SQL shapes are introduced.
+- >-
+  Retarget or remove the superseded tests: remove direct tests of deleted methods and helpers used only by the retired
+  segment-shape measurements; remove spy attributes/assertions for deleted methods in test_batch_date_overlap.py while
+  keeping the no-probe SQL assertion, two-statement count, lease-renewal and fence tests. Keep test_overlap_check_plan_and_cost's
+  pre-registered OVERLAP_MAX_WRITE_SHARE and OVERLAP_MAX_SECONDS, base-graph seeding depth and date-mode EXPLAIN/plan/cost
+  assertions intact; remove only the retired key-probe shape comparisons and helpers used solely by them. Add a deterministic
+  absence test with a negative control naming the removed attributes and proving the live date repository methods and
+  overlap route remain present.
+- >-
+  Change no production semantics: the date-only bounds + represented-date-range path, confirmation/revision/digest fences,
+  accessibility, capacity limits, max_filter_dim_values cardinality refusal, budgets, locks, leases, schema and indexes
+  stay as they are. Add no future full_key policy implementation (it remains refused at admission). Make no measured-throughput
+  or 10x/30 s claim.
+- Update docs/03-processing/processing-api.md so the date-only section no longer claims the removed methods remain; keep
+  report fields, digest, reserved policy wording and decision-register/ADR references truthful. Do not edit ADRs or the
+  decision register.
+acceptance_evidence:
+- Call-site AST/grep proof at the implementation revision showing zero callers and no dynamic use before removal; reviewable
+  targeted diff; absence test with negative control; required test logs; concise statement that date-mode SQL, fences,
+  limits and schema are unchanged.
+tests_to_run:
+- .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_date_overlap.py tests/dashboard_packages/test_batch_publication.py
+  tests/dashboard_packages/test_batch_stage_timing.py
+- .\Makefile.ps1 test-fast
+- .\Makefile.ps1 template-compliance
+- .\Makefile.ps1 lint
+- .\Makefile.ps1 typecheck
+out_of_scope:
+- 'A-506-OVERLAP-REPEAT / TRR-R15: confirmed-attempt date-statement skip or reuse is a pending Product Owner decision
+  via task 519; no change here.'
+- 'A-506-REBUILD-OPTIONS: rebuild_options and its dashboard_filter_values write are retained by Tech Lead disposition;
+  no removal here.'
+- 'A-506-MERGE-REPEAT / P5: merge write-path local dedup is task 524.'
+- '508-closed read-path findings, 382/504 DAI-01 options access path, 514 PERF-04 guard promotion, 519/520/521/510/511,
+  362, frontend changes, and any schema/migration/index/storage/budget/timeout/envelope change.'
+documentation_impact:
+  affected:
+  - path: docs/03-processing/processing-api.md
+    action: State the live date-only path and remove the retained key-probe repository method wording without changing
+      report, digest or reserved-policy semantics.
