@@ -1,0 +1,78 @@
+id: '486'
+title: "Deliver Managed-only Dashboard Template Packages"
+type: batch
+status: done
+priority: high
+risk: high
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: tech-lead
+depends_on: []
+source_reference: .ai/plans/109-managed-dashboard-template-cutover.md
+source_section: "Approved delivery"
+source_findings:
+  - "TRR-R10"
+  - "TRR-R13"
+  - "TRR-R14"
+  - "TRR-R15"
+description: "Coordinate one direct Managed-only cutover from the approved ADR-009. Admit the reviewed package contract, shift creation to release-backed provisioning, retire Generic product entry points, and independently accept the resulting combined behavior."
+acceptance_criteria:
+  - "C1: The shared validator and reviewed registry prove a scaffolded package and every eligible release in source and the actual wheel."
+  - "C2: A distinct managed demo provides deterministic synthetic data. Theiss retains its managed behavior and shows exact-date risk with cancel and acknowledged continuation."
+  - "C3: Every newly persisted dashboard has a trusted release at first write. An empty database or the exact approved disposable fixture can cut over to the demo. Any other retained dashboard stops the cutover before mutation. Blank creation disappears from API and Admin."
+  - "C4: The existing required CI checks template compliance. Codex independently validates the pinned result with bounded representative evidence."
+acceptance_evidence:
+  - "494 integrated validation report mapping C1–C4 to the pinned release, database, API and rendered evidence."
+tests_to_run: []
+documentation_impact:
+  affected:
+    - path: docs/90-adr/adr-009-dashboard-template-package.md
+      action: "Record package authoring, registry admission and release obligations."
+    - path: docs/11-guides/create-dashboard.md
+      action: "Explain the required template selection and new demo data path."
+    - path: docs/07-frontend/upload-ui.md
+      action: "Record date-mode APPEND decisions and copy."
+batch_context:
+  objectives:
+    - "OBJ-027"
+  acceptance_criteria:
+    - "C1: The shared validator and reviewed registry prove a scaffolded package and every eligible release in source and the actual wheel."
+    - "C2: A distinct managed demo provides deterministic synthetic data. Theiss retains its managed behavior and shows exact-date risk with cancel and acknowledged continuation."
+    - "C3: Every newly persisted dashboard has a trusted release at first write. An empty database or the exact approved disposable fixture can cut over to the demo. Any other retained dashboard stops the cutover before mutation. Blank creation disappears from API and Admin."
+    - "C4: The existing required CI checks template compliance. Codex independently validates the pinned result with bounded representative evidence."
+  constraints:
+    - "Use the existing Managed lifecycle, PostgreSQL, CLI and CI. One coordinated cutover; replace only the known disposable seed. Fail closed on other unbound data."
+    - "No Generic compatibility layer, source-row store, per-row Theiss registry, or aggregate-state redesign. Independent read-only audits do not gate delivery."
+  findings:
+    - "ADR-009 audit at 3bd0457ce87c66e4e59e57b23ccee48c3d790c21: trusted Theiss package exists; release-bound creation, scaffold and common CI compliance are missing."
+  decisions:
+    - "TRR-R10, TRR-R13, TRR-R14 and TRR-R15."
+  expected_evidence:
+    - "494 integrated validation report mapping C1–C4 to the pinned release, database, API and rendered evidence."
+  updates:
+    - revision: 373f4d335437d429f5bd3f55bbe7aeb992d55d79
+      note: "Independent report .ai/tasks/validation/486-implementation-validation.md requires 499–503 inside this batch. Rejudge original C1–C4 via 494 after role, snapshot, period, Demo interaction and built-wheel corrections. 382 is external and does not gate 486 or 494."
+closure:
+  state: done
+  closed_by: validator
+  closed_at: 2026-12-19
+  revision: 427e5d13577de209650062d014e73b085e74223f
+  evidence:
+    - >-
+      AC1: C1 accepted at 537c345129a333c055f8c43c1163df4369741ce3 (HEAD 427e5d13 differs only by 494 closure bookkeeping): template-compliance exit 0 (156 passed, including built-wheel isolated import/resources and missing-resource probes); --negative-control missing-resource exit 1 (8 failed, 148 passed, FileNotFoundError demo/metrics.json at test_template_compliance.py:434); scaffold/registry/parity selection 124 passed; uv lock --check --offline exit 0; registry admission confirms Theiss 2.0.0 date_only e327c7ed and Demo 1.0.0 date_only e7493f41 with pyproject wildcard/pins. Report .ai/tasks/validation/494-managed-template-cutover.md C1.
+    - >-
+      AC2: C2 accepted at 537c345129a333c055f8c43c1163df4369741ce3: Theiss parity and Demo fixture publication/query of both charts in 124 passed; disjoint, intersect-without-common-date, exact-date warning/digest/revision/Cancel-unchanged/Append-confirmed tests in 147 passed; rendered date-warning copy Append anyway/Cancel upload in 144 passed; real Demo binding draft zero chart reads/plot renders, Apply applied-only once after validity and stale/reset fences plus Theiss regressions in 151 passed; shared period-source helpers verified at HEAD; actual browser visual sample unrun (bounded). Report .ai/tasks/validation/494-managed-template-cutover.md C2.
+    - >-
+      AC3: C3 accepted at 537c345129a333c055f8c43c1163df4369741ce3: fresh/upgrade/existing-014 real-role and immutable release tests in 147/165 passed selections; migrate service upgraded 000000000014->000000000015 and reconciled mkobi_app, alembic check/migration-check exit 0; live PostgreSQL 19 probes owner postgres, runtime mkobi_app SELECT only (INSERT/UPDATE/DELETE/TRUNCATE 42501 including GUC set), owner INSERT allowed, UPDATE/DELETE immutable 42501, rows demo:1.0.0 and theiss:2.0.0; fail-closed disposable preflight/refusals; OpenAPI current (test_openapi 29 passed, npm run check); retired Generic routes 404/405 and no unbound create/callable (provisioning API 36 passed); rendered Admin template-only creation/refusal/retry in 144 passed. Report .ai/tasks/validation/494-managed-template-cutover.md C3.
+    - >-
+      AC4: C4 accepted at 537c345129a333c055f8c43c1163df4369741ce3: mandatory template-compliance baseline exit 0 (156 passed) and deliberate negative control exit 1 (8 failed, 148 passed, attributable installed demo/metrics.json FileNotFoundError at test_template_compliance.py:434); existing ci-backend-tests Template compliance step (if: always(), pwsh -NoProfile -File ./Makefile.ps1 template-compliance) with permissions contents: read preserved; task 494 independent Codex report maps C1-C4 to bounded evidence; fresh Validator at HEAD confirmed the CI step, roadmap check exit 0/0 fail/51 pre-existing warnings, render pin match (test_roadmap_render.py 41 passed, test_check_task_move.py 49 passed) and clean closure-helper simulation. Report .ai/tasks/validation/494-managed-template-cutover.md C4.
+    - >-
+      Batch membership: all 13 members 487-494 and 499-503 are in .ai/tasks/done/ with status done and complete closure blocks (closed_by, closed_at, revision, evidence); none is open in todo and none is cancelled; check_task_move closure_findings returns [] for every member. Research member 487 disposed go-with-changes with residual items and report .ai/research/487-template-cutover-preflight.md present.
+    - >-
+      Acceptance independence: parent 486 executor is tech-lead; closure closed_by is validator; verifying member 494 executor is Codex, distinct from DeepSeek implementor members; the fresh independent Validator report accepts all four criteria and records no required fixes.
+    - >-
+      Documentation obligations satisfied per the acceptance report: ADR-009 authoring/admission/release, authority, frozen projection, period-source contract, built-wheel compliance and B2 boundary; create-dashboard required template selection and Demo data path; upload-ui date-warning copy; frontend architecture Demo rationale; schema/deployment/testing records; roadmap render and pin match.
+    - >-
+      Durable integrated acceptance report: .ai/tasks/validation/486-batch-acceptance.md at revision 427e5d13577de209650062d014e73b085e74223f records ACCEPTED WITH ADVISORIES, accepts C1-C4 at behavior pin 537c345129a333c055f8c43c1163df4369741ce3, records no blocking finding and authorizes closure with closed_by validator.
+    - >-
+      Advisories and bounds: full aggregate Makefile.ps1 check, full fe-test and backend test-all, hosted CI execution and an actual agent-browser/Plotly visual sample were unrun (bounded evidence); operator wheelhouse B2 remains blocked; R5 advisory remains; R6/task 414, gate 382 and task 504 are outside this gate; compose literal mkobi_app role coupling and shared guard-function constant are non-blocking notices. Task 505 remains to be unblocked after this closure.
