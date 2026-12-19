@@ -3,7 +3,7 @@ import { Alert, Box, Button, CircularProgress, FormControl, InputLabel, MenuItem
 import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import type { DashboardDetail } from '../../../../shared/types/api.types'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
-import { ErrorCode, OptionContextSlot } from '../../../../shared/types/enums'
+import { ErrorCode, OptionContextSlot, PackageControlKind } from '../../../../shared/types/enums'
 import { AuthSessionSupersededError, subscribeToken } from '../../../../shared/auth/tokenStore'
 import {
   DEFAULT_OPTION_PAGE_LIMIT,
@@ -37,8 +37,6 @@ import {
   type ManagedGenerationRefresh,
   type ManagedQueryFailure,
   type ManagedV2QueryRequest,
-  type ManagedV2RequestAuthority,
-  type UseManagedDashboardQueryParams,
 } from '../../api/managedDashboardApi'
 import {
   dashboardApi, dashboardDetailCacheWrite, dashboardDetailQueryKey, ownsDashboardAuthority,
@@ -51,6 +49,8 @@ import {
   isManagedV2,
   audienceSelectionValidity,
   invalidSelectionValues,
+  invalidValuesByControl,
+  normalizeManagedContext,
   normalizeManagedV2Context,
   normalizeManagedV2Ids,
   ManagedRequestSlot,
@@ -60,6 +60,7 @@ import {
   useManagedV2DashboardControls,
   type ManagedControlSelections,
   type ManagedControlValue,
+  type ManagedDashboardControls,
   type ManagedV2ControlEvidence,
   type ManagedV2QueryContext,
 } from '../../model/managedDashboardState'
@@ -228,25 +229,41 @@ function sameChartSelection(market: ManagedV2QueryRequest, structure: ManagedV2Q
  * Keeps accepted controls mounted while the current chart region changes state.
  * Access and compatibility failures withhold both controls and charts.
  */
+interface ManagedDraftOptionGate {
+  readonly pending: boolean
+  readonly invalidAudience: boolean
+  readonly invalidValues: boolean
+}
+
 function ManagedBody({
   query,
   controlMetadata,
+  metadataLoading,
   filters,
   charts,
   layout,
   controls,
+  invalidByControl,
   optionPages,
   optionActions,
+  optionGate,
+  audienceRejected,
+  apply,
   onChange,
 }: {
   query: Pick<ReturnType<typeof useManagedDashboardQuery>, 'data' | 'failure' | 'isLoading' | 'isFetching'>
   controlMetadata: DashboardPackageQueryResponse | undefined
+  metadataLoading: boolean
   filters: ReturnType<typeof declaredControls>
   charts: PackageChartDefinition[]
   layout: ManagedDashboardLayoutProps['layout'] | null
-  controls: ReturnType<typeof useManagedDashboardControls>
+  controls: ManagedDashboardControls
+  invalidByControl: Record<string, string[]>
   optionPages: Record<string, OptionPage>
   optionActions: ManagedOptionActions
+  optionGate: ManagedDraftOptionGate
+  audienceRejected: boolean
+  apply: ManagedApplyAction
   onChange: (controlId: string, value: ManagedControlValue) => void
 }) {
   const failure = query.failure
@@ -265,15 +282,22 @@ function ManagedBody({
     ? observedRangeFrom(controlMetadata)
     : { start: null, end: null }
   const measureCatalog = controlMetadata?.context.measures.catalog ?? []
-  const showCharts = !failure && !query.isFetching && controls.requestEnabled && !!response?.charts.length
+  const loading = query.isLoading || query.isFetching
+  const showCharts = !failure && !loading && !!response?.charts.length
   const chartResults = new Map(
     (showCharts ? response?.charts ?? [] : []).map((result) => [result.chart_id, result]),
   )
+  const audienceControl = filters.find(
+    (filter) => resolveRequestSlot(filter) === ManagedRequestSlot.AUDIENCE,
+  )
+  const draftAudience = audienceControl ? controls.draft[audienceControl.id] : null
+  const audienceSelected = !audienceControl ||
+    (typeof draftAudience === 'string' && draftAudience.length > 0)
 
   let chartState: ReactNode = null
   if (failure) {
     chartState = <Alert severity="error">{MANAGED_QUERY_FAILED_MESSAGE}</Alert>
-  } else if (query.isLoading || query.isFetching) {
+  } else if (loading || (metadataLoading && !controlMetadata)) {
     chartState = (
       <Stack sx={{ alignItems: 'center', p: 4 }}>
         <CircularProgress />
@@ -282,14 +306,14 @@ function ManagedBody({
         </Typography>
       </Stack>
     )
-  } else if (!showCharts) {
-    chartState = (
-      <Alert severity="info">
-        {controls.requestEnabled && response
-          ? MANAGED_EMPTY_DATA_MESSAGE
-          : MANAGED_AUDIENCE_REQUIRED_MESSAGE}
-      </Alert>
-    )
+  } else if (audienceRejected) {
+    chartState = <Alert severity="warning">{MANAGED_INVALID_AUDIENCE_MESSAGE}</Alert>
+  } else if (!audienceSelected) {
+    chartState = <Alert severity="info">{MANAGED_AUDIENCE_REQUIRED_MESSAGE}</Alert>
+  } else if (controls.restorePending || optionGate.pending) {
+    chartState = <Alert severity="info">{MANAGED_VALIDITY_PENDING_MESSAGE}</Alert>
+  } else if (!showCharts && response) {
+    chartState = <Alert severity="info">{MANAGED_EMPTY_DATA_MESSAGE}</Alert>
   }
 
   return (
@@ -298,12 +322,13 @@ function ManagedBody({
         <ManagedDashboardFilters
           filters={filters}
           topFilterIds={layout?.top_filter_ids ?? []}
-          selections={controls.selections}
+          selections={controls.draft}
           onChange={onChange}
           optionPages={optionPages}
-          invalidByControl={controls.invalidByControl}
+          invalidByControl={invalidByControl}
           measureCatalog={measureCatalog}
           observedRange={observedRange}
+          apply={apply}
           {...optionActions}
         />
       )}
@@ -313,10 +338,10 @@ function ManagedBody({
           layout={layout}
           charts={charts}
           filters={filters}
-          selections={controls.selections}
+          selections={controls.draft}
           onChange={onChange}
           optionPages={optionPages}
-          invalidByControl={controls.invalidByControl}
+          invalidByControl={invalidByControl}
           measureCatalog={measureCatalog}
           observedRange={observedRange}
           renderChart={(chart) => {
@@ -379,17 +404,43 @@ function ManagedV1DashboardView({
   )
   const charts = useMemo(() => binding?.snapshot?.charts ?? [], [binding])
   const layout = binding?.snapshot?.layout ?? null
+  const fallbackMeasure = binding?.snapshot?.metrics?.default ?? null
+  const resetEpoch = dashboard.config.package_data_state?.reset_epoch ?? 0
 
   const controls = useManagedDashboardControls({
     dashboardId,
     filters,
     fingerprint: generationFingerprint,
-    fallbackMeasure: binding?.snapshot?.metrics?.default ?? null,
+    resetEpoch,
   })
+  const {
+    draft,
+    applied,
+    restorePending,
+    apply: applyControls,
+    settleRestore,
+    discard,
+    applyValidity,
+  } = controls
+  const draftRef = useRef(draft)
+  // eslint-disable-next-line react-hooks/refs -- async completion must see the latest rendered draft
+  draftRef.current = draft
+
+  const draftContext = useMemo(
+    () => normalizeManagedContext(filters, draft, fallbackMeasure),
+    [filters, draft, fallbackMeasure],
+  )
+  const appliedContext = useMemo(
+    () => normalizeManagedContext(filters, applied, fallbackMeasure),
+    [filters, applied, fallbackMeasure],
+  )
+  const draftContextRef = useRef(draftContext)
+  // eslint-disable-next-line react-hooks/refs -- evidence acceptance must see the latest rendered context
+  draftContextRef.current = draftContext
 
   // C3: refresh the dashboard detail and re-derive the binding/state identity.
   // Returning null means the binding is gone or the refetch failed, which the
-  // hook surfaces as an explicit generation-conflict state.
+  // host surfaces as an explicit generation-conflict state.
   const refreshGeneration = useCallback(async (): Promise<ManagedGenerationRefresh | null> => {
     if (!authority || !ownsDashboardAuthority(queryClient, authority)) return null
     try {
@@ -416,35 +467,6 @@ function ManagedV1DashboardView({
     }
   }, [queryClient, dashboardId, authority])
 
-  // One option-page read per supported non-number control, so a control can
-  // offer its alternatives before any chart is requested.
-  const optionPageRequests = useMemo<QueryOptionControl[]>(
-    () =>
-      filters
-        .filter((filter) => isSupportedControl(filter) && filter.kind !== 'number')
-        .map((filter) => ({
-          control_id: filter.id,
-          offset: 0,
-          limit: DEFAULT_OPTION_PAGE_LIMIT,
-        })),
-    [filters],
-  )
-
-  const requestOptions: UseManagedDashboardQueryParams = {
-    dashboardId,
-    generationFingerprint,
-    expectedGeneration,
-    context: controls.context,
-    request: {
-      chart_ids: controls.requestEnabled ? null : [],
-      options: optionPageRequests,
-    },
-    enabled: !blankFingerprint,
-    refreshGeneration,
-  }
-
-  const query = useManagedDashboardQuery(requestOptions)
-
   // The query cache excludes publication/reset identity. Never reuse its data
   // after that identity changes, even if the definition fingerprint is stable.
   const metadataIdentity = binding && expectedGeneration ? managedGenerationSignature({
@@ -455,54 +477,318 @@ function ManagedV1DashboardView({
     data_contract_fingerprint: binding.data_contract_fingerprint,
     ...expectedGeneration,
   }) : ''
-  const returnedGeneration = query.data?.generation
-  const responseIdentity = returnedGeneration && managedGenerationSignature(returnedGeneration)
-  const currentResponse = responseIdentity === metadataIdentity ? query.data : undefined
-  const [acceptedControls, setAcceptedControls] = useState<{
+  const metadataIdentityRef = useRef(metadataIdentity)
+  // eslint-disable-next-line react-hooks/refs -- evidence acceptance must see the latest generation identity
+  metadataIdentityRef.current = metadataIdentity
+
+  const optionScope = useMemo<ManagedOptionEvidenceScope>(() => ({
+    dashboardId,
+    actorId: authority?.actorId ?? '',
+    sessionRevision: authority?.sessionRevision ?? 0,
+    generationId: metadataIdentity,
+    authorityTag: 'managed-v1-option-context',
+  }), [dashboardId, authority?.actorId, authority?.sessionRevision, metadataIdentity])
+
+  const audienceControl = useMemo(
+    () => filters.find((control) => resolveRequestSlot(control) === ManagedRequestSlot.AUDIENCE) ?? null,
+    [filters],
+  )
+  const optionControlIds = useMemo(
+    () => filters
+      .filter((filter) => isSupportedControl(filter) && filter.kind !== PackageControlKind.NUMBER)
+      .map((filter) => filter.id),
+    [filters],
+  )
+
+  const [optionDeclarations, setOptionDeclarations] = useState<{
     identity: string
+    byControl: Readonly<Record<string, ManagedOptionDeclaration>>
+  } | null>(null)
+  const currentDeclarations = optionDeclarations?.identity === metadataIdentity
+    ? optionDeclarations.byControl
+    : null
+  const [optionEvidence, setOptionEvidence] = useState<Record<string, ManagedOptionEvidence>>({})
+  const currentEvidence = useMemo(() => {
+    const visible: Record<string, ManagedOptionEvidence> = {}
+    for (const [controlId, record] of Object.entries(optionEvidence)) {
+      if (record.generationId === metadataIdentity) visible[controlId] = record
+    }
+    return visible
+  }, [metadataIdentity, optionEvidence])
+  const [acceptedEvidenceMetadata, setAcceptedEvidenceMetadata] = useState<{
+    identity: string
+    requestId: string
     data: DashboardPackageQueryResponse
   } | null>(null)
-  /* eslint-disable react-hooks/set-state-in-effect -- retain accepted control metadata across request states */
-  useEffect(() => {
-    if (currentResponse && !query.failure) {
-      setAcceptedControls({ identity: metadataIdentity, data: currentResponse })
+  const evidenceMetadata = acceptedEvidenceMetadata?.identity === metadataIdentity
+    ? acceptedEvidenceMetadata.data
+    : undefined
+  const [hostProblem, setHostProblem] = useState<{
+    identity: string
+    failure: ManagedQueryFailure
+  } | null>(null)
+  const currentHostProblem = hostProblem?.identity === metadataIdentity ? hostProblem.failure : null
+  const [applyNotice, setApplyNotice] = useState<string | null>(null)
+  const [audienceRejected, setAudienceRejected] = useState(false)
+
+  const optionAuthorities = useMemo(() => {
+    const byControl = new Map<string, ManagedOptionAuthority>()
+    for (const controlId of optionControlIds) {
+      byControl.set(controlId, optionAuthority(
+        optionScope,
+        controlProjectionFor(draftContext, currentDeclarations, controlId),
+        draft,
+        controlId,
+        controlId === audienceControl?.id,
+      ))
     }
-  }, [currentResponse, query.failure, metadataIdentity])
+    return byControl
+  }, [audienceControl, draft, draftContext, currentDeclarations, optionControlIds, optionScope])
+
+  const staleOptionControls = useMemo(
+    () => optionControlIds.filter(
+      (controlId) => currentEvidence[controlId]?.authority !== optionAuthorities.get(controlId)?.authority,
+    ),
+    [currentEvidence, optionAuthorities, optionControlIds],
+  )
+  const contextStaleOptionControls = useMemo(
+    () => optionControlIds.filter(
+      (controlId) => currentEvidence[controlId]?.contextAuthority !==
+        optionAuthorities.get(controlId)?.contextAuthority,
+    ),
+    [currentEvidence, optionAuthorities, optionControlIds],
+  )
+
+  const draftContextSignature = managedDashboardContextSignature(draftContext)
+  const optionIdentity = `${metadataIdentity}:${draftContextSignature}`
+  const evidenceRequestId = JSON.stringify([metadataIdentity, draftContextSignature, staleOptionControls])
+  const evidenceRequestIdRef = useRef(evidenceRequestId)
+  // eslint-disable-next-line react-hooks/refs -- async answer admission compares the latest request id
+  evidenceRequestIdRef.current = evidenceRequestId
+  const evidenceConflict = currentHostProblem?.kind === 'generation_conflict'
+
+  const optionEvidenceQuery = useManagedOptionPage({
+    dashboardId,
+    generationFingerprint,
+    expectedGeneration,
+    context: draftContext,
+    controlIds: staleOptionControls,
+    offset: 0,
+    limit: DEFAULT_OPTION_PAGE_LIMIT,
+    enabled: !blankFingerprint && staleOptionControls.length > 0 && !evidenceConflict,
+    refreshGeneration,
+  })
+  const evidenceQueryFailure = optionEvidenceQuery.failure
+  const metadataLoading = optionEvidenceQuery.isLoading || optionEvidenceQuery.isFetching
+
+  const acceptOptionEvidence = useCallback((
+    identity: string,
+    requested: readonly string[],
+    context: ManagedQueryContextInput,
+    selections: ManagedControlSelections,
+    pages: readonly OptionPage[],
+    declarations: Readonly<Record<string, ManagedOptionDeclaration>>,
+  ) => {
+    setOptionDeclarations((previous) => {
+      if (previous?.identity === identity) {
+        const previousIds = Object.keys(previous.byControl)
+        const declarationIds = Object.keys(declarations)
+        if (previousIds.length === declarationIds.length && declarationIds.every((controlId) => {
+          const known = previous.byControl[controlId]
+          const next = declarations[controlId]
+          if (known === next) return true
+          return Array.isArray(known) && Array.isArray(next) &&
+            known.length === next.length &&
+            known.every((slot, index) => slot === next[index])
+        })) {
+          return previous
+        }
+      }
+      return { identity, byControl: declarations }
+    })
+    const requestedIds = new Set(requested)
+    setOptionEvidence((previous) => {
+      const next: Record<string, ManagedOptionEvidence> = { ...previous }
+      let changed = false
+      for (const page of pages) {
+        if (!requestedIds.has(page.control_id)) continue
+        const declaration = declarations[page.control_id] ?? null
+        const projection = controlContextProjection(context, declaration)
+        const authority = optionAuthority(
+          optionScope,
+          projection,
+          selections,
+          page.control_id,
+          page.control_id === audienceControl?.id,
+        )
+        const existing = next[page.control_id]
+        if (existing !== undefined && existing.authority === authority.authority && existing.page === page) {
+          continue
+        }
+        next[page.control_id] = {
+          controlId: page.control_id,
+          projection,
+          contextAuthority: authority.contextAuthority,
+          authority: authority.authority,
+          generationId: identity,
+          window: { offset: 0, limit: DEFAULT_OPTION_PAGE_LIMIT, search: '' },
+          page,
+        }
+        changed = true
+      }
+      return changed ? next : previous
+    })
+  }, [audienceControl, optionScope])
+
+  // One scoped options-only answer establishes the records for the draft it
+  // was requested for. A stale request id, a superseded generation or a reset
+  // never writes evidence or replaces a displayed page.
+  useEffect(() => {
+    const data = optionEvidenceQuery.data
+    if (!data || staleOptionControls.length === 0) return
+    if (evidenceRequestIdRef.current !== evidenceRequestId) return
+    const identity = metadataIdentityRef.current
+    if (!identity) return
+    if (managedGenerationSignature(data.generation) !== identity) {
+      setHostProblem({
+        identity,
+        failure: {
+          kind: 'generation_conflict',
+          status: 409,
+          code: ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT,
+          message: MANAGED_GENERATION_CONFLICT_MESSAGE,
+        },
+      })
+      return
+    }
+    setHostProblem((previous) => previous?.identity === identity ? null : previous)
+    acceptOptionEvidence(
+      identity,
+      staleOptionControls,
+      draftContextRef.current,
+      draftRef.current,
+      data.options,
+      optionDeclarationsFrom(data.context.controls),
+    )
+    setAcceptedEvidenceMetadata((previous) => (
+      previous?.identity === identity &&
+      previous.requestId === evidenceRequestId &&
+      previous.data === data
+        ? previous
+        : { identity, requestId: evidenceRequestId, data }
+    ))
+  }, [acceptOptionEvidence, evidenceRequestId, optionEvidenceQuery.data, staleOptionControls])
+
+  const freshOptionEvidence = useMemo(
+    () => optionControlIds
+      .map((controlId) => currentEvidence[controlId])
+      .filter((record): record is ManagedOptionEvidence => record !== undefined)
+      .filter((record) => record.authority === optionAuthorities.get(record.controlId)?.authority),
+    [currentEvidence, optionAuthorities, optionControlIds],
+  )
+
+  useEffect(() => {
+    if (freshOptionEvidence.length === 0) return
+    applyValidity(
+      freshOptionEvidence.map((record) => record.page),
+      (current) => freshOptionEvidence.every((record) => optionAuthority(
+        optionScope,
+        record.projection,
+        current,
+        record.controlId,
+        record.controlId === audienceControl?.id,
+      ).authority === record.authority),
+      freshOptionEvidence.map(({ controlId, authority: recordAuthority, generationId: recordGeneration }) => ({
+        controlId, authority: recordAuthority, generationId: recordGeneration,
+      })),
+    )
+  }, [applyValidity, audienceControl, freshOptionEvidence, optionScope])
+
+  const optionGate = useMemo(() => {
+    const freshPages = freshOptionEvidence.map((record) => record.page)
+    const audienceValidity = audienceSelectionValidity(filters, draft, freshPages)
+    const affectedSelected = contextStaleOptionControls.some(
+      (controlId) => controlHasSelection(draft[controlId]),
+    )
+    return {
+      pending: audienceValidity === null || affectedSelected,
+      invalidAudience: audienceValidity === false,
+      invalidValues: invalidSelectionValues(filters, draft, freshPages).length > 0,
+    }
+  }, [contextStaleOptionControls, draft, filters, freshOptionEvidence])
+
+  // Options-first restore: the saved audience reaches `applied` only after its
+  // own fresh record reports it valid.
+  /* eslint-disable react-hooks/set-state-in-effect -- restore settlement updates the visible rejection state */
+  useEffect(() => {
+    if (!restorePending || optionGate.pending) return
+    const freshPages = freshOptionEvidence.map((record) => record.page)
+    const validity = audienceSelectionValidity(filters, draft, freshPages)
+    if (validity === null) return
+    if (!validity) {
+      setAudienceRejected(true)
+      settleRestore(false)
+      return
+    }
+    if (optionGate.invalidValues) return
+    setAudienceRejected(false)
+    settleRestore(true)
+  }, [draft, filters, freshOptionEvidence, optionGate, restorePending, settleRestore])
   /* eslint-enable react-hooks/set-state-in-effect */
-  const controlMetadata = currentResponse && !query.failure
-    ? currentResponse
-    : acceptedControls?.identity === metadataIdentity ? acceptedControls.data : undefined
+
+  const appliedAudience = appliedContext.audience
+  const chartReadEnabled = !audienceControl ||
+    (typeof appliedAudience === 'string' && appliedAudience.length > 0)
+  const chartQuery = useManagedDashboardQuery({
+    dashboardId,
+    generationFingerprint,
+    expectedGeneration,
+    context: appliedContext,
+    request: {
+      chart_ids: chartReadEnabled ? null : [],
+      options: [],
+    },
+    enabled: !blankFingerprint && chartReadEnabled,
+    refreshGeneration,
+  })
+  const returnedGeneration = chartQuery.data?.generation
+  const responseIdentity = returnedGeneration && managedGenerationSignature(returnedGeneration)
+  const currentChartResponse = responseIdentity === metadataIdentity ? chartQuery.data : undefined
+  const chartFailure: ManagedQueryFailure | null = chartQuery.failure ?? (
+    chartQuery.data && !currentChartResponse
+      ? {
+        kind: 'generation_conflict',
+        status: 409,
+        code: ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT,
+        message: MANAGED_GENERATION_CONFLICT_MESSAGE,
+      }
+      : null
+  )
+  const failure = chartFailure ?? currentHostProblem ?? evidenceQueryFailure
+  const terminalFailure = failure?.kind === 'forbidden' ||
+    failure?.kind === 'data_incompatible' ||
+    failure?.kind === 'generation_conflict'
   const currentQuery = {
-    ...query,
-    data: currentResponse,
-    failure: query.failure ?? (query.data && !currentResponse ? {
-      kind: 'generation_conflict' as const,
-      status: 409,
-      code: ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT,
-      message: MANAGED_GENERATION_CONFLICT_MESSAGE,
-    } : null),
+    ...chartQuery,
+    data: currentChartResponse,
+    failure,
   }
+  const controlMetadata = currentChartResponse ?? evidenceMetadata
+  const invalidByControl = useMemo(
+    () => invalidValuesByControl(freshOptionEvidence.map((record) => record.page)),
+    [freshOptionEvidence],
+  )
 
-  // Revalidate restored selections against the complete option relation once a
-  // response arrives; a superseded page never drops a valid saved value.
-  const { applyValidity } = controls
-  useEffect(() => {
-    if (currentResponse && !query.failure) {
-      applyValidity(currentResponse.options)
-    }
-  }, [currentResponse, query.failure, applyValidity])
-
-  const contextSignature = managedDashboardContextSignature(controls.context)
-  const optionIdentity = `${metadataIdentity}:${contextSignature}`
-  const terminalFailure = currentQuery.failure?.kind === 'forbidden' ||
-    currentQuery.failure?.kind === 'data_incompatible' || currentQuery.failure?.kind === 'generation_conflict'
   const operationRef = useRef<ManagedOptionOperation | null>(null)
   const operationCounter = useRef(0)
   const latestOptionIdentity = useRef(optionIdentity)
   // eslint-disable-next-line react-hooks/refs -- async completion must see the latest rendered identity before effect cleanup
   latestOptionIdentity.current = terminalFailure ? '' : optionIdentity
   const [activeOperation, setActiveOperation] = useState<ManagedOptionOperation | null>(null)
-  const [candidatePages, setCandidatePages] = useState<{ identity: string; pages: Record<string, OptionPage> }>({ identity: '', pages: {} })
+  const [candidatePages, setCandidatePages] = useState<{
+    identity: string
+    pages: Record<string, OptionPage>
+  }>({ identity: '', pages: {} })
   const [optionFailures, setOptionFailures] = useState<{
     identity: string
     errors: Record<string, { kind: ManagedOptionOperation['kind']; offset: number; message: string }>
@@ -513,7 +799,7 @@ function ManagedV1DashboardView({
     operationRef.current = null
     setActiveOperation(null)
   }, [])
-  /* eslint-disable react-hooks/set-state-in-effect -- option work and pages belong to one dashboard/context/generation */
+  /* eslint-disable react-hooks/set-state-in-effect -- option work and failures belong to one dashboard/context/generation */
   useEffect(() => {
     cancelOptionOperation()
     setOptionFailures({ identity: optionIdentity, errors: {} })
@@ -521,15 +807,49 @@ function ManagedV1DashboardView({
       operationRef.current?.controller.abort()
       operationRef.current = null
     }
-  }, [optionIdentity, terminalFailure, cancelOptionOperation])
-  useEffect(() => {
-    if (!currentResponse || query.failure) return
-    setCandidatePages({
-      identity: optionIdentity,
-      pages: Object.fromEntries(currentResponse.options.map((page) => [page.control_id, page])),
-    })
-  }, [currentResponse, query.failure, optionIdentity])
+  }, [cancelOptionOperation, optionIdentity, terminalFailure])
   /* eslint-enable react-hooks/set-state-in-effect */
+
+  const evidencePages = useMemo<Record<string, OptionPage>>(
+    () => Object.fromEntries(
+      Object.entries(currentEvidence).map(([controlId, record]) => [controlId, record.page]),
+    ),
+    [currentEvidence],
+  )
+  const overlayPages = useMemo<Record<string, OptionPage>>(
+    () => (candidatePages.identity === optionIdentity ? candidatePages.pages : {}),
+    [candidatePages, optionIdentity],
+  )
+  const optionPages = useMemo<Record<string, OptionPage>>(() => {
+    const pages: Record<string, OptionPage> = {}
+    const ids = new Set([...Object.keys(evidencePages), ...Object.keys(overlayPages)])
+    for (const controlId of ids) {
+      const page = overlayPages[controlId] ?? evidencePages[controlId]
+      if (!page) continue
+      const values = new Map(page.values.map((value) => [value.value, value]))
+      const selection = draft[controlId]
+      const selected = Array.isArray(selection)
+        ? selection
+        : typeof selection === 'string' || typeof selection === 'number' ? [String(selection)] : []
+      for (const valid of page.validity?.valid ?? []) {
+        if (selected.includes(valid) && !values.has(valid)) {
+          values.set(valid, { value: valid, label: valid })
+        }
+      }
+      pages[controlId] = { ...page, values: [...values.values()] }
+    }
+    return pages
+  }, [draft, evidencePages, overlayPages])
+  const optionPagesRef = useRef<Record<string, OptionPage>>({})
+  // eslint-disable-next-line react-hooks/refs -- load-more completion merges the latest rendered page
+  optionPagesRef.current = optionPages
+  const hasMoreOptions = useMemo(() => {
+    const more: Record<string, boolean> = {}
+    for (const page of Object.values(optionPages)) {
+      more[page.control_id] = page.offset + page.limit < page.total_count
+    }
+    return more
+  }, [optionPages])
 
   const isCurrentOperation = useCallback((operation: ManagedOptionOperation) =>
     operationRef.current === operation && !operation.controller.signal.aborted &&
@@ -546,29 +866,19 @@ function ManagedV1DashboardView({
     setActiveOperation(null)
   }, [isCurrentOperation])
 
-  const pagesForContext = candidatePages.identity === optionIdentity ? candidatePages.pages :
-    Object.fromEntries((controlMetadata?.options ?? []).map((page) => [page.control_id, page]))
-  const optionPages: Record<string, OptionPage> = {}
-  const hasMoreOptions: Record<string, boolean> = {}
-  for (const page of Object.values(pagesForContext)) {
-    const values = new Map(page.values.map((value) => [value.value, value]))
-    const selection = controls.selections[page.control_id]
-    const selected = Array.isArray(selection) ? selection : typeof selection === 'string' || typeof selection === 'number' ? [String(selection)] : []
-    for (const valid of page.validity?.valid ?? []) {
-      if (selected.includes(valid) && !values.has(valid)) values.set(valid, { value: valid, label: valid })
-    }
-    optionPages[page.control_id] = { ...page, values: [...values.values()] }
-    hasMoreOptions[page.control_id] = page.offset + page.limit < page.total_count
-  }
-
-  const pageOperation = activeOperation?.kind === 'load_more' && activeOperation.identity === optionIdentity ? activeOperation : null
+  const pageOperation = activeOperation?.kind === 'load_more' &&
+    activeOperation.identity === optionIdentity ? activeOperation : null
   const optionPageQuery = useManagedOptionPage({
-    dashboardId, generationFingerprint, expectedGeneration,
-    context: pageOperation?.context ?? controls.context,
+    dashboardId,
+    generationFingerprint,
+    expectedGeneration,
+    context: pageOperation?.context ?? draftContext,
     controlIds: pageOperation ? [pageOperation.controlId] : [],
-    offset: pageOperation?.offset ?? 0, limit: DEFAULT_OPTION_PAGE_LIMIT,
+    offset: pageOperation?.offset ?? 0,
+    limit: DEFAULT_OPTION_PAGE_LIMIT,
     enabled: !!pageOperation && !terminalFailure,
-    signal: pageOperation?.controller.signal, operationId: pageOperation?.id,
+    signal: pageOperation?.controller.signal,
+    operationId: pageOperation?.id,
     refreshGeneration,
   })
   /* eslint-disable react-hooks/set-state-in-effect -- commit a completed options-only page without requerying charts */
@@ -588,25 +898,33 @@ function ManagedV1DashboardView({
     }
     setCandidatePages((previous) => {
       const pages = previous.identity === pageOperation.identity ? previous.pages : {}
-      const prior = pages[page.control_id]
+      const prior = pages[page.control_id] ?? optionPagesRef.current[page.control_id]
       const values = new Map((prior?.values ?? []).map((value) => [value.value, value]))
       for (const value of page.values) values.set(value.value, value)
-      return { identity: pageOperation.identity, pages: { ...pages, [page.control_id]: { ...page, values: [...values.values()] } } }
+      return {
+        identity: pageOperation.identity,
+        pages: { ...pages, [page.control_id]: { ...page, values: [...values.values()] } },
+      }
     })
     finishOptionOperation(pageOperation)
-  }, [pageOperation, optionPageQuery.data, optionPageQuery.error, optionPageQuery.isFetching, isCurrentOperation, finishOptionOperation])
+  }, [finishOptionOperation, isCurrentOperation, optionPageQuery.data, optionPageQuery.error,
+    optionPageQuery.isFetching, pageOperation])
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const startOptionOperation = (controlId: string, kind: ManagedOptionOperation['kind'], offset = 0) => {
-    if (operationRef.current || !currentResponse || query.isFetching || currentQuery.failure) return
+    if (operationRef.current || !controlMetadata || terminalFailure || optionEvidenceQuery.isFetching) return
     const operation: ManagedOptionOperation = {
-      id: ++operationCounter.current, controlId, kind, offset,
-      identity: optionIdentity, metadataIdentity,
+      id: ++operationCounter.current,
+      controlId,
+      kind,
+      offset,
+      identity: optionIdentity,
+      metadataIdentity,
       context: {
-        ...controls.context,
-        advertisers: [...(controls.context.advertisers ?? [])],
-        display_brands: [...(controls.context.display_brands ?? [])],
-        date_interval: controls.context.date_interval ? { ...controls.context.date_interval } : null,
+        ...draftContext,
+        advertisers: [...(draftContext.advertisers ?? [])],
+        display_brands: [...(draftContext.display_brands ?? [])],
+        date_interval: draftContext.date_interval ? { ...draftContext.date_interval } : null,
       },
       controller: new AbortController(),
     }
@@ -618,12 +936,14 @@ function ManagedV1DashboardView({
       return { identity: optionIdentity, errors }
     })
     if (kind === 'load_more') return
-    const selection = controls.selections[controlId]
+    const selection = draft[controlId]
     const selected = Array.isArray(selection) ? [...selection] : []
     void (async () => {
       try {
         const result = await enumerateAllOptionValues(dashboardId, operation.context, controlId, {
-          generationFingerprint, expectedGeneration, signal: operation.controller.signal,
+          generationFingerprint,
+          expectedGeneration,
+          signal: operation.controller.signal,
           hooks: { refreshGeneration },
         })
         if (!isCurrentOperation(operation)) return
@@ -631,7 +951,8 @@ function ManagedV1DashboardView({
           ...result.values,
           ...result.validSelectedValues.filter((value) => selected.includes(value)),
         ])].sort()
-        if (!result.complete || !result.generation || managedGenerationSignature(result.generation) !== operation.metadataIdentity) {
+        if (!result.complete || !result.generation ||
+          managedGenerationSignature(result.generation) !== operation.metadataIdentity) {
           finishOptionOperation(operation, MANAGED_SELECT_ALL_FAILED_MESSAGE)
         } else if (union.length > MAX_SELECTION_VALUES) {
           finishOptionOperation(operation, `Selection exceeds ${MAX_SELECTION_VALUES} values. Choose fewer values.`)
@@ -644,15 +965,19 @@ function ManagedV1DashboardView({
       }
     })()
   }
+
   const handleSelectionChange = (controlId: string, value: ManagedControlValue) => {
     cancelOptionOperation()
+    setApplyNotice(null)
+    if (audienceControl && controlId === audienceControl.id) setAudienceRejected(false)
     controls.setSelection(controlId, value)
   }
+
   const errors = optionFailures.identity === optionIdentity ? optionFailures.errors : {}
   const optionActions: ManagedOptionActions = {
     onSelectAll: (controlId) => startOptionOperation(controlId, 'select_all'),
     onLoadMore: (controlId) => {
-      const page = pagesForContext[controlId]
+      const page = optionPages[controlId]
       if (page) startOptionOperation(controlId, 'load_more', page.offset + page.limit)
     },
     onRetryOptions: (controlId) => {
@@ -662,24 +987,49 @@ function ManagedV1DashboardView({
     hasMoreOptions,
     optionErrors: Object.fromEntries(Object.entries(errors).map(([id, error]) => [id, error.message])),
     busyControlId: activeOperation?.identity === optionIdentity ? activeOperation.controlId : null,
-    optionActionsDisabled: !currentResponse || query.isFetching || !!currentQuery.failure,
+    optionActionsDisabled: !controlMetadata || optionEvidenceQuery.isFetching ||
+      chartQuery.isFetching || !!failure,
   }
+
+  const onApply = useCallback(() => {
+    cancelOptionOperation()
+    setApplyNotice(managedApplyOutcomeNotice(applyControls()))
+  }, [applyControls, cancelOptionOperation])
+  const onDiscard = useCallback(() => {
+    cancelOptionOperation()
+    setApplyNotice(null)
+    discard()
+  }, [cancelOptionOperation, discard])
+  const draftAudience = audienceControl ? draft[audienceControl.id] : null
+  const audienceSelected = !audienceControl ||
+    (typeof draftAudience === 'string' && draftAudience.length > 0)
+  const applyAction: ManagedApplyAction = useMemo(() => ({
+    dirty: controls.dirty,
+    disabled: !audienceSelected || optionGate.pending ||
+      optionGate.invalidAudience || optionGate.invalidValues,
+    pending: optionGate.pending,
+    notice: applyNotice,
+    onApply,
+    onDiscard,
+  }), [applyNotice, audienceSelected, controls.dirty, onApply, onDiscard, optionGate])
 
   const dataStatus = dashboard.config.package_data_state?.status ?? null
 
   const result: ManagedDashboardQueryResult = {
-    generation: currentResponse?.generation ?? null,
-    coverage: currentResponse?.coverage ?? null,
-    status: currentQuery.failure
+    generation: currentChartResponse?.generation ?? null,
+    coverage: currentChartResponse?.coverage ?? null,
+    status: failure
       ? ManagedDashboardQueryLifecycle.ERROR
-      : query.isLoading || query.isFetching
+      : chartQuery.isLoading || chartQuery.isFetching
         ? ManagedDashboardQueryLifecycle.LOADING
-        : currentResponse
-          ? currentResponse.charts.length === 0
+        : currentChartResponse
+          ? currentChartResponse.charts.length === 0
             ? ManagedDashboardQueryLifecycle.EMPTY
             : ManagedDashboardQueryLifecycle.READY
-          : ManagedDashboardQueryLifecycle.IDLE,
-    failureKind: currentQuery.failure,
+          : controlMetadata
+            ? ManagedDashboardQueryLifecycle.EMPTY
+            : ManagedDashboardQueryLifecycle.IDLE,
+    failureKind: failure,
   }
 
   // A V1 binding shares the seam, but a data write only exists for V2 hosts:
@@ -710,12 +1060,17 @@ function ManagedV1DashboardView({
         <ManagedBody
           query={currentQuery}
           controlMetadata={controlMetadata}
+          metadataLoading={metadataLoading}
           filters={filters}
           charts={charts}
           layout={layout}
           controls={controls}
+          invalidByControl={invalidByControl}
           optionPages={optionPages}
           optionActions={optionActions}
+          optionGate={optionGate}
+          audienceRejected={audienceRejected}
+          apply={applyAction}
           onChange={handleSelectionChange}
         />
       )}
@@ -780,13 +1135,15 @@ type ManagedOptionDeclaration = readonly OptionContextSlot[] | null
 const OPTION_SLOT_UNKNOWN = Symbol('unknown-option-slot')
 
 /**
- * The every-slot projection the fail-safe uses.
+ * The every-slot projections the fail-safe uses, per request shape.
  *
- * The V2 request slots, in one canonical order. When a declaration is absent or
- * unknown, any context change invalidates the control: slow but correct, never
- * stale authority.
+ * The entity-scope V2 slots keep their shipped order. The non-entity V1 shape
+ * carries the legacy request fields (`category`, `advertisers`, `display_brands`)
+ * and has no entity scope. When a declaration is absent or names a slot the
+ * request shape cannot express, every slot of that shape is treated as read:
+ * slow but correct, never stale authority.
  */
-const FAIL_SAFE_OPTION_SLOTS: readonly OptionContextSlot[] = [
+const FAIL_SAFE_OPTION_SLOTS_V2: readonly OptionContextSlot[] = [
   OptionContextSlot.AUDIENCE,
   OptionContextSlot.CATEGORY_IDS,
   OptionContextSlot.DATE_INTERVAL,
@@ -796,17 +1153,36 @@ const FAIL_SAFE_OPTION_SLOTS: readonly OptionContextSlot[] = [
   OptionContextSlot.PROFILE_YEAR,
 ]
 
-/** The request-context fields a published slot can be projected onto. */
+const FAIL_SAFE_OPTION_SLOTS_V1: readonly OptionContextSlot[] = [
+  OptionContextSlot.AUDIENCE,
+  OptionContextSlot.CATEGORY,
+  OptionContextSlot.ADVERTISERS,
+  OptionContextSlot.DISPLAY_BRANDS,
+  OptionContextSlot.DATE_INTERVAL,
+  OptionContextSlot.MEASURE,
+  OptionContextSlot.PROFILE_YEAR,
+]
+
+/** The request-context fields either managed request shape can project. */
 interface ManagedOptionSlotContext {
   readonly measure?: string | null
   readonly audience?: string | null
+  readonly category?: string | null
+  readonly advertisers?: readonly string[] | null
+  readonly display_brands?: readonly string[] | null
   readonly date_interval?: { readonly start: string; readonly end: string } | null
   readonly profile_year?: number | null
+  readonly active_week_threshold?: number | null
   readonly entity_scope?: {
     readonly dimension_mode?: string
     readonly category_ids?: readonly string[]
     readonly entity_ids?: readonly string[]
   } | null
+}
+
+/** The fail-safe slot order for one request context shape. */
+function failSafeOptionSlots(context: ManagedOptionSlotContext): readonly OptionContextSlot[] {
+  return 'entity_scope' in context ? FAIL_SAFE_OPTION_SLOTS_V2 : FAIL_SAFE_OPTION_SLOTS_V1
 }
 
 /** One slot's value in the request context, or {@link OPTION_SLOT_UNKNOWN}. */
@@ -817,23 +1193,37 @@ function optionSlotValue(
   switch (slot) {
     case OptionContextSlot.AUDIENCE:
       return context.audience ?? null
+    case OptionContextSlot.CATEGORY:
+      return 'category' in context ? context.category ?? null : OPTION_SLOT_UNKNOWN
     case OptionContextSlot.CATEGORY_IDS:
-      return JSON.stringify(normalizeManagedV2Ids(context.entity_scope?.category_ids ?? []))
+      return context.entity_scope
+        ? JSON.stringify(normalizeManagedV2Ids(context.entity_scope.category_ids ?? []))
+        : OPTION_SLOT_UNKNOWN
+    case OptionContextSlot.ADVERTISERS:
+      return 'advertisers' in context
+        ? JSON.stringify(normalizeManagedV2Ids(context.advertisers ?? []))
+        : OPTION_SLOT_UNKNOWN
+    case OptionContextSlot.DISPLAY_BRANDS:
+      return 'display_brands' in context
+        ? JSON.stringify(normalizeManagedV2Ids(context.display_brands ?? []))
+        : OPTION_SLOT_UNKNOWN
     case OptionContextSlot.DATE_INTERVAL:
       return context.date_interval
         ? JSON.stringify([context.date_interval.start, context.date_interval.end])
         : null
     case OptionContextSlot.DIMENSION_MODE:
-      return context.entity_scope?.dimension_mode ?? null
+      return context.entity_scope ? context.entity_scope.dimension_mode ?? null : OPTION_SLOT_UNKNOWN
     case OptionContextSlot.ENTITY_IDS:
-      return JSON.stringify(normalizeManagedV2Ids(context.entity_scope?.entity_ids ?? []))
+      return context.entity_scope
+        ? JSON.stringify(normalizeManagedV2Ids(context.entity_scope.entity_ids ?? []))
+        : OPTION_SLOT_UNKNOWN
     case OptionContextSlot.MEASURE:
       return context.measure ?? null
     case OptionContextSlot.PROFILE_YEAR:
       return context.profile_year == null ? null : String(context.profile_year)
     default:
-      // A declared slot this request shape cannot express (a V1-only field):
-      // the declaration is unknown here, never an optimistic "no dependency".
+      // A declared slot this request shape cannot express: the declaration is
+      // unknown here, never an optimistic "no dependency".
       return OPTION_SLOT_UNKNOWN
   }
 }
@@ -844,14 +1234,16 @@ function optionSlotValue(
  * Exactly the published slots, so two drafts that differ only outside them
  * produce the same projection and reuse the established evidence (task 374).
  * An absent declaration, or one naming a slot this request shape cannot
- * express, projects every slot.
+ * express, projects every slot of that shape.
  */
 function controlContextProjection(
   context: ManagedOptionSlotContext,
   declaration: ManagedOptionDeclaration,
 ): string {
   if (declaration === null) {
-    return JSON.stringify(FAIL_SAFE_OPTION_SLOTS.map((slot) => [slot, optionSlotValue(context, slot)]))
+    return JSON.stringify(
+      failSafeOptionSlots(context).map((slot) => [slot, optionSlotValue(context, slot)]),
+    )
   }
   const slots = [...declaration].sort()
   const values = slots.map((slot) => optionSlotValue(context, slot))
@@ -874,6 +1266,15 @@ function controlSelectionIdentity(
   return JSON.stringify(value ?? null)
 }
 
+/** The authority scope every per-control option evidence identity binds. */
+interface ManagedOptionEvidenceScope {
+  readonly dashboardId: string
+  readonly actorId: string
+  readonly sessionRevision: number
+  readonly generationId: string
+  readonly authorityTag: 'managed-v2-option-context' | 'managed-v1-option-context'
+}
+
 /**
  * The declared-slot context authority of one control (task 374).
  *
@@ -882,17 +1283,16 @@ function controlSelectionIdentity(
  * under the current declared context and is reusable evidence.
  */
 function optionContextAuthority(
-  dashboardId: string,
-  authority: ManagedV2RequestAuthority,
+  scope: ManagedOptionEvidenceScope,
   projection: string,
   controlId: string,
 ): string {
   return JSON.stringify([
-    'managed-v2-option-context',
-    dashboardId,
-    authority.actorId,
-    authority.sessionRevision,
-    managedGenerationSignature(authority.generation),
+    scope.authorityTag,
+    scope.dashboardId,
+    scope.actorId,
+    scope.sessionRevision,
+    scope.generationId,
     controlId,
     projection,
   ])
@@ -914,20 +1314,19 @@ interface ManagedOptionAuthority {
  * The required audience also names its own selected value in the evidence
  * authority: the options-first rule validates that exact value, so a new audience
  * selection is not established until its page answers again. Every other
- * control's own selection is display-only — its own option context excludes it by
- * construction — so it does not stale the evidence and does not block Apply. The
+ * control's own selection is display-only - its own option context excludes it by
+ * construction - so it does not stale the evidence and does not block Apply. The
  * display identity always carries the own selection, because a data-derived
  * control's candidate list excludes it.
  */
 function optionAuthority(
-  dashboardId: string,
-  authority: ManagedV2RequestAuthority,
+  scope: ManagedOptionEvidenceScope,
   projection: string,
   selections: ManagedControlSelections,
   controlId: string,
   requiresOwnValue: boolean,
 ): ManagedOptionAuthority {
-  const contextAuthority = optionContextAuthority(dashboardId, authority, projection, controlId)
+  const contextAuthority = optionContextAuthority(scope, projection, controlId)
   const ownValue = JSON.stringify([contextAuthority, controlSelectionIdentity(selections, controlId)])
   return {
     contextAuthority,
@@ -938,7 +1337,7 @@ function optionAuthority(
 
 /** The declared context projection of one control from one draft context. */
 function controlProjectionFor(
-  context: ManagedV2QueryContext,
+  context: ManagedOptionSlotContext,
   declarations: Readonly<Record<string, ManagedOptionDeclaration>> | null,
   controlId: string,
 ): string {
@@ -1213,6 +1612,13 @@ function ManagedV2DashboardView({
   const generation = useMemo(() => buildManagedGeneration(dashboardId, binding, dataState), [dashboardId, binding, dataState])
   const generationId = managedGenerationSignature(generation)
   const scopedAuthority = useMemo(() => ({ ...authority, generation }), [authority, generation])
+  const optionScope = useMemo<ManagedOptionEvidenceScope>(() => ({
+    dashboardId,
+    actorId: authority.actorId,
+    sessionRevision: authority.sessionRevision,
+    generationId,
+    authorityTag: 'managed-v2-option-context',
+  }), [dashboardId, authority.actorId, authority.sessionRevision, generationId])
   const expectedGeneration = useMemo(() => buildExpectedGeneration(binding, dataState), [binding, dataState])
   const savedScope = { actorId: authority.actorId, sessionRevision: authority.sessionRevision, dashboardId }
   const controls = useManagedV2DashboardControls(
@@ -1553,8 +1959,7 @@ function ManagedV2DashboardView({
     const byControl = new Map<string, ManagedOptionAuthority>()
     for (const controlId of optionControlIds) {
       byControl.set(controlId, optionAuthority(
-        dashboardId,
-        scopedAuthority,
+        optionScope,
         controlProjectionFor(draftContext, currentDeclarations, controlId),
         draft,
         controlId,
@@ -1562,7 +1967,7 @@ function ManagedV2DashboardView({
       ))
     }
     return byControl
-  }, [optionControlIds, dashboardId, scopedAuthority, draftContext, currentDeclarations, draft, audienceControl])
+  }, [optionControlIds, optionScope, draftContext, currentDeclarations, draft, audienceControl])
   const optionAuthoritiesRef = useRef(optionAuthorities)
   optionAuthoritiesRef.current = optionAuthorities
   /** The controls whose record does not answer the current draft, in declared order. */
@@ -1818,8 +2223,7 @@ function ManagedV2DashboardView({
         const declaration = declarations[page.control_id] ?? null
         const projection = controlContextProjection(request, declaration)
         const authority = optionAuthority(
-          dashboardId,
-          scopedAuthority,
+          optionScope,
           projection,
           selections,
           page.control_id,
@@ -1840,7 +2244,7 @@ function ManagedV2DashboardView({
       }
       return changed ? next : previous
     })
-  }, [generationId, dashboardId, scopedAuthority, audienceControl])
+  }, [generationId, optionScope, audienceControl])
 
   // One scoped answer becomes authority for its own controls: the first mount's
   // read writes every record, an edit's scoped read writes the controls it asked
@@ -1870,8 +2274,7 @@ function ManagedV2DashboardView({
     applyValidity(
       freshOptionEvidence.map((record) => record.page),
       (current) => freshOptionEvidence.every((record) => optionAuthority(
-        dashboardId,
-        scopedAuthority,
+        optionScope,
         record.projection,
         current,
         record.controlId,
@@ -1881,7 +2284,7 @@ function ManagedV2DashboardView({
         controlId, authority: recordAuthority, generationId: recordGeneration,
       })),
     )
-  }, [freshOptionEvidence, applyValidity, dashboardId, scopedAuthority, queryClient, authority, audienceControl])
+  }, [freshOptionEvidence, applyValidity, optionScope, queryClient, authority, audienceControl])
 
   // Options-first restore: the saved audience reaches `applied` only after its own
   // fresh record reports it valid. A missing or invalid one clears the selector
@@ -2548,7 +2951,9 @@ function ManagedV2DashboardView({
 
 export function ManagedDashboardView(props: ManagedDashboardViewProps) {
   const binding = props.dashboard.config.package_binding
-  if (!binding || !isManagedV2(binding)) return <ManagedV1DashboardView {...props} />
+  if (!binding || !isManagedV2(binding)) {
+    return <ManagedV1DashboardView key={`${props.dashboardId}:${binding?.fingerprint ?? ''}`} {...props} />
+  }
   if (!props.authority) return <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
   const key = JSON.stringify([props.dashboardId, props.authority.actorId, props.authority.sessionRevision])
   return <ManagedV2DashboardView key={key} {...props} authority={props.authority} />

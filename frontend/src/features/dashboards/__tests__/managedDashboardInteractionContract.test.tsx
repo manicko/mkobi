@@ -877,3 +877,370 @@ describe('managed dashboard interaction contract (task 377)', () => {
       .toBe(true)
   }, INTERACTION_TIMEOUT_MS)
 })
+
+const NON_ENTITY_DASHBOARD_ID = 'non-entity-contract-dashboard'
+const NON_ENTITY_AUDIENCE = 'Audience A'
+const NON_ENTITY_CATEGORY_A = 'Category A'
+const NON_ENTITY_CATEGORY_B = 'Category B'
+const NON_ENTITY_VIEWS = 'Views by brand'
+const NON_ENTITY_SHARE = 'Views share'
+
+/** The minimal non-entity package: three controls and two calendar-year charts. */
+function nonEntityDashboard(): DashboardDetail {
+  return {
+    id: NON_ENTITY_DASHBOARD_ID,
+    name: 'Non-entity Contract Dashboard',
+    description: null,
+    config: {
+      graph_types: [],
+      package_binding: {
+        package_key: 'contract-non-entity',
+        schema_version: 1,
+        version: '1.0.0',
+        processor_key: 'contract-non-entity',
+        processor_version: 1,
+        fingerprint: 'contract-non-entity-fingerprint',
+        data_contract_fingerprint: 'contract-non-entity-data-fingerprint',
+        definition_revision: 1,
+        runtime_ids: {},
+        snapshot: {
+          manifest: {
+            key: 'contract-non-entity',
+            schema_version: 1,
+            version: '1.0.0',
+            title: 'Non-entity Contract Fixture',
+            processor: 'contract-non-entity',
+            processor_version: 1,
+            required_capabilities: ['measure_selection'],
+            files: {
+              processing: 'processing', metrics: 'metrics', charts: 'charts', filters: 'filters', layout: 'layout',
+            },
+          },
+          processing: {
+            delimiter: ',', encoding: 'utf-8', decimal_separator: '.', date_format: '%Y-%m-%d',
+            fields: [], derived_fields: [], base_grain: ['date', 'audience', 'brand'],
+            eligibility_field: 'eligible', eligibility_value: 'yes', channel_suffix: '',
+            unknown_prime_values: [], unknown_prime_label: 'Unknown',
+            ratings_are_supplied_sums: true, multiply_ratings_by_quantity: false, preserve_zero_duration: true,
+          },
+          metrics: {
+            default: 'views',
+            duration_scale_seconds: 30,
+            duration_families: [],
+            measures: [
+              { id: 'views', label: 'Views', field: 'views', family: 'ordinary', standardized: false, reduction: 'sum' },
+              { id: 'reactions', label: 'Reactions', field: 'reactions', family: 'ordinary', standardized: false, reduction: 'sum' },
+            ],
+          },
+          charts: [
+            {
+              id: 'views-by-brand', code: 'G01', title: NON_ENTITY_VIEWS, kind: 'grouped_bar',
+              orientation: 'v', period: 'calendar_year', dimensions: ['date', 'audience', 'brand'],
+              measure_ids: ['views', 'reactions'], denominator: 'none', segment_labels: 'absolute',
+            },
+            {
+              id: 'views-share', code: 'G02', title: NON_ENTITY_SHARE, kind: 'share_bar',
+              orientation: 'v', period: 'calendar_year', dimensions: ['date', 'audience', 'brand'],
+              measure_ids: ['views', 'reactions'], denominator: 'eligible_year', segment_labels: 'percent',
+            },
+          ],
+          filters: [
+            {
+              id: 'audience', label: 'Audience', kind: 'select', binding: 'row', field: 'audience',
+              scope: 'global', required: true, default_policy: 'require_choice',
+              chart_ids: ['views-by-brand', 'views-share'],
+            },
+            {
+              id: 'category', label: 'Category', kind: 'select', binding: 'row', field: 'category',
+              scope: 'global', default_policy: 'all', chart_ids: ['views-by-brand', 'views-share'],
+            },
+            {
+              id: 'rating', label: 'Rating type', kind: 'select', binding: 'measure',
+              scope: 'global', chart_ids: [], default: 'views',
+            },
+          ],
+          layout: {
+            top_filter_ids: ['audience', 'category', 'rating'],
+            sections: [{ id: 'main', chart_ids: ['views-by-brand', 'views-share'], filter_ids: [] }],
+            stack_on_narrow_screens: true,
+          },
+        },
+      },
+      package_data_state: { published_revision: 1, reset_epoch: 0, status: 'compatible' },
+    },
+    permission: 'view',
+    layout_id: null,
+    layout: null,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  }
+}
+
+const NON_ENTITY_CONTEXT_SLOTS: Readonly<Record<string, readonly OptionContextSlot[]>> = {
+  audience: ['category', 'advertisers', 'date_interval'],
+  category: ['audience', 'advertisers', 'date_interval'],
+  rating: [],
+}
+
+/** One non-entity response, echoing the selection and the V1 slot declarations. */
+function nonEntityResponse(
+  request: DashboardPackageQueryRequest,
+  dashboard: DashboardDetail,
+): DashboardPackageQueryResponse {
+  const binding = dashboard.config.package_binding!
+  const selected: Record<string, string[]> = {
+    audience: request.audience ? [request.audience] : [],
+    category: request.category ? [request.category] : [],
+    rating: request.measure ? [request.measure] : [],
+  }
+  const candidates: Record<string, readonly string[]> = {
+    audience: [NON_ENTITY_AUDIENCE, 'Audience B'],
+    category: [NON_ENTITY_CATEGORY_A, NON_ENTITY_CATEGORY_B],
+    rating: ['views', 'reactions'],
+  }
+  const options: OptionPage[] = (request.options ?? []).map((window) => {
+    const pool = candidates[window.control_id] ?? []
+    const offset = window.offset ?? 0
+    const limit = window.limit ?? 100
+    const own = selected[window.control_id] ?? []
+    return {
+      control_id: window.control_id,
+      total_count: pool.length,
+      offset,
+      limit,
+      values: pool.filter((value) => !own.includes(value))
+        .slice(offset, offset + limit)
+        .map((value) => ({ value, label: value })),
+      validity: {
+        control_id: window.control_id,
+        valid: own.filter((value) => pool.includes(value)),
+        invalid: own.filter((value) => !pool.includes(value)),
+      },
+    }
+  })
+  const definitions = request.chart_ids == null
+    ? binding.snapshot.charts
+    : binding.snapshot.charts.filter((chart) => request.chart_ids!.includes(chart.id))
+  const charts: ChartResult[] = definitions.map((definition) => ({
+    chart_id: definition.id,
+    status: 'complete',
+    scope: {
+      audience: request.audience ?? null,
+      category: request.category ?? null,
+      advertisers: [],
+      date_start: '2026-01-01',
+      date_end: '2026-01-31',
+      profile_year: null,
+      iso_year: null,
+      iso_week_start: null,
+      iso_week_end: null,
+      current_partial_week: false,
+      active_week_threshold: null,
+      weekly_periods: [],
+      prior_date_start: '2025-01-01',
+      prior_date_end: '2025-01-31',
+      prior_reason: null,
+    },
+    groups: [{ kind: 'brand', id: 'brand:contract', value: 'Contract', label: 'Contract' }],
+    rows: [{
+      key: { year: 2026, group: 'brand:contract' },
+      values: { value: { value: request.measure === 'reactions' ? 7 : 42, reason: null } },
+    }],
+    comparisons: [],
+    annotations: [],
+    scatter_points: [],
+    scatter_summaries: [],
+    true_row_count: 1,
+    returned_row_count: 1,
+    unavailable_reason: null,
+  }))
+  const measures = binding.snapshot.metrics.measures
+  const selectedMeasure = measures.find((measure) => measure.id === (request.measure ?? 'views')) ?? measures[0]
+  return {
+    generation: buildManagedGeneration(dashboard.id, binding, dashboard.config.package_data_state),
+    context: {
+      measures: {
+        selected: selectedMeasure.id,
+        selected_label: selectedMeasure.label,
+        family: selectedMeasure.family,
+        standardized: selectedMeasure.standardized,
+        catalog: measures.map((measure) => ({
+          id: measure.id, label: measure.label,
+          family: measure.family, standardized: measure.standardized,
+        })),
+      },
+      controls: binding.snapshot.filters.map((filter) => ({
+        control_id: filter.id,
+        label: filter.label,
+        kind: filter.kind,
+        scope: filter.scope,
+        binding: filter.binding,
+        default_policy: filter.default_policy ?? null,
+        default: filter.default ?? null,
+        multiple: filter.multiple ?? false,
+        required: filter.required ?? false,
+        context_slots: [...(NON_ENTITY_CONTEXT_SLOTS[filter.id] ?? [])],
+      })),
+      business_timezone: 'Europe/Podgorica',
+      reference_date: '2026-01-31',
+    },
+    charts,
+    options,
+    coverage: {
+      coverage: 'observed_only',
+      observed_start: '2026-01-01',
+      observed_end: '2026-01-31',
+      observed_date_count: 3,
+      observed_gaps: false,
+    },
+    total_returned_rows: charts.reduce((sum, chart) => sum + chart.returned_row_count, 0),
+    output_limit_reached: false,
+  }
+}
+
+function renderNonEntity(dashboard: DashboardDetail = nonEntityDashboard()) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const authority = { actorId: ACTOR_ID, sessionRevision }
+  client.setQueryData(authIdentityQueryKey(sessionRevision), { id: ACTOR_ID })
+  clients.push(client)
+  const result = render(
+    <QueryClientProvider client={client}>
+      <ManagedDashboardView dashboardId={dashboard.id} dashboard={dashboard} authority={authority} />
+    </QueryClientProvider>,
+  )
+  return { ...result, client, authority, dashboard }
+}
+
+/**
+ * Task 502 extends the shared interaction contract to the non-entity host the
+ * actual Demo binding routes through. Its draft edits stay local until Apply,
+ * its option evidence follows the published V1 `context_slots`, and a stale
+ * answer establishes neither validity nor a displayed page.
+ */
+describe('managed dashboard interaction contract - non-entity templates (task 502)', () => {
+  const nonEntityChartReads = (from = 0): DashboardPackageQueryRequest[] => post.mock.calls.slice(from)
+    .map(([, body]) => body)
+    .filter((body) => body.chart_ids === null || (body.chart_ids?.length ?? 0) > 0)
+
+  it('stages draft edits, skips a static control edit and applies one chart read', async () => {
+    const dashboard = nonEntityDashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: nonEntityResponse(request, dashboard) }))
+    renderNonEntity(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    const initialOptions = optionReads()
+    expect(initialOptions).toHaveLength(1)
+    expect(requestedControls(initialOptions[0])).toEqual(['audience', 'category', 'rating'])
+    expect(nonEntityChartReads()).toEqual([])
+    expect(readPlotRenderCount()).toBe(0)
+
+    await pick('Audience', NON_ENTITY_AUDIENCE)
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    const audienceReads = optionReads(1)
+    expect(audienceReads).toHaveLength(1)
+    // The audience's own value and the control whose declaration names the
+    // audience slot are the complete revalidation set.
+    expect(requestedControls(audienceReads[0])).toEqual(['audience', 'category'])
+    expect(audienceReads[0].chart_ids).toEqual([])
+    expect(audienceReads[0]).not.toHaveProperty('entity_scope')
+    expect(nonEntityChartReads()).toEqual([])
+    expect(readPlotRenderCount()).toBe(0)
+
+    const callsBeforeMeasure = post.mock.calls.length
+    await pick('Rating type', 'Reactions')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    // The measure control declares no context slots: its draft edit issues no
+    // evidence read and no chart read at all.
+    expect(post.mock.calls.length).toBe(callsBeforeMeasure)
+    expect(nonEntityChartReads()).toEqual([])
+    expect(readPlotRenderCount()).toBe(0)
+
+    await apply()
+    await waitFor(() => expect(nonEntityChartReads()).toHaveLength(1))
+    const [chart] = nonEntityChartReads()
+    expect(chart).toMatchObject({
+      chart_ids: null,
+      measure: 'reactions',
+      audience: NON_ENTITY_AUDIENCE,
+      category: null,
+      options: [],
+    })
+    expect(chart).not.toHaveProperty('entity_scope')
+    await screen.findByTestId('managed-chart-card-views-by-brand')
+    await screen.findByTestId('managed-chart-card-views-share')
+    await waitFor(() => expect(readPlotRenderCount()).toBe(2))
+  }, INTERACTION_TIMEOUT_MS)
+
+  it('revalidates only declared dependents and fences a superseded non-entity answer', async () => {
+    const dashboard = nonEntityDashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: nonEntityResponse(request, dashboard) }))
+    renderNonEntity(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await pick('Audience', NON_ENTITY_AUDIENCE)
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await apply()
+    await screen.findByTestId('managed-chart-card-views-by-brand')
+    await screen.findByTestId('managed-chart-card-views-share')
+    await waitFor(() => expect(readPlotRenderCount()).toBe(2))
+
+    const held: Array<{
+      readonly request: DashboardPackageQueryRequest
+      resolve: (value: { data: DashboardPackageQueryResponse }) => void
+    }> = []
+    post.mockImplementation((_url, request) => {
+      if (request.chart_ids?.length === 0 && (request.options?.length ?? 0) > 0) {
+        return new Promise((resolve) => { held.push({ request, resolve }) })
+      }
+      return Promise.resolve({ data: nonEntityResponse(request, dashboard) })
+    })
+    const chartsBefore = nonEntityChartReads().length
+    const rendersBefore = readPlotRenderCount()
+
+    await pick('Category', NON_ENTITY_CATEGORY_A)
+    await waitFor(() => expect(held).toHaveLength(1))
+    expect(requestedControls(held[0].request)).toEqual(['audience'])
+    expect(held[0].request.category).toBe(NON_ENTITY_CATEGORY_A)
+    expect(nonEntityChartReads().length).toBe(chartsBefore)
+    expect(readPlotRenderCount()).toBe(rendersBefore)
+    expect(screen.getByTestId('managed-apply')).toBeDisabled()
+    expect(screen.getByTestId('managed-apply-pending')).toBeInTheDocument()
+
+    await pick('Category', NON_ENTITY_CATEGORY_B)
+    await waitFor(() => expect(held).toHaveLength(2))
+    expect(requestedControls(held[1].request)).toEqual(['audience'])
+    const stale = nonEntityResponse(held[0].request, dashboard)
+    stale.options = stale.options.map((page) => page.control_id === 'audience'
+      ? {
+        ...page,
+        values: [{ value: 'Sentinel', label: 'Sentinel' }],
+        validity: { control_id: 'audience', valid: [], invalid: [NON_ENTITY_AUDIENCE] },
+      }
+      : page)
+    await act(async () => {
+      held[0].resolve({ data: stale })
+      await Promise.resolve()
+    })
+    expect(screen.getByTestId('managed-apply')).toBeDisabled()
+    expect(screen.getByTestId('managed-apply-pending')).toBeInTheDocument()
+    expect(nonEntityChartReads().length).toBe(chartsBefore)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Audience' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Audience' })
+    expect(within(listbox).queryByRole('option', { name: 'Sentinel' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+
+    await act(async () => {
+      held[1].resolve({ data: nonEntityResponse(held[1].request, dashboard) })
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await apply()
+    await waitFor(() => expect(nonEntityChartReads().length).toBe(chartsBefore + 1))
+    expect(nonEntityChartReads().at(-1)).toMatchObject({
+      chart_ids: null,
+      audience: NON_ENTITY_AUDIENCE,
+      category: NON_ENTITY_CATEGORY_B,
+      options: [],
+    })
+    await waitFor(() => expect(readPlotRenderCount()).toBe(rendersBefore + 2))
+  }, INTERACTION_TIMEOUT_MS)
+})

@@ -5,8 +5,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Data } from 'plotly.js'
-import type { DashboardDetail, PackageChartDefinition } from '../../../shared/types/api.types'
-import type { ChartResult, DashboardPackageQueryRequest, DashboardPackageQueryResponse, OptionControl } from '../../../shared/types/managedDashboard.types'
+import type { DashboardDetail, DashboardPackageDefinition, PackageChartDefinition } from '../../../shared/types/api.types'
+import type { ChartResult, DashboardPackageQueryRequest, DashboardPackageQueryResponse, OptionControl, OptionPage } from '../../../shared/types/managedDashboard.types'
 import { ErrorCode, type OptionContextSlot } from '../../../shared/types/enums'
 import { authIdentityQueryKey } from '../../../shared/auth/identity'
 import { revokeLocalAuthenticatedSession } from '../../../shared/auth/actions'
@@ -148,6 +148,61 @@ function makeDashboard(): DashboardDetail {
   }
 }
 
+const V1_OPTION_CANDIDATES: Readonly<Record<string, readonly string[]>> = {
+  audience: ['Adults 18+', 'Adults 25+'],
+  category: ['Retail', 'Empty', 'Broken'],
+  measure: ['rating', 'rating_30'],
+  rating: ['rating', 'rating_30'],
+}
+
+const V1_OPTION_CONTROLS: readonly OptionControl[] = [
+  {
+    control_id: 'audience', label: 'Audience', kind: 'select', scope: 'global', binding: 'row',
+    default_policy: 'require_choice', default: null, multiple: false, required: true,
+    context_slots: ['category', 'advertisers', 'date_interval'],
+  },
+  {
+    control_id: 'category', label: 'Category', kind: 'select', scope: 'global', binding: 'row',
+    default_policy: 'all', default: null, multiple: false, required: false,
+    context_slots: ['audience', 'advertisers', 'date_interval'],
+  },
+  {
+    control_id: 'brands', label: 'Display brands', kind: 'multiselect', scope: 'chart', binding: 'display_group',
+    default_policy: null, default: ['saved'], multiple: true, required: false,
+    context_slots: ['audience', 'category', 'advertisers', 'date_interval'],
+  },
+  {
+    control_id: 'period', label: 'Period', kind: 'date_interval', scope: 'global', binding: 'row',
+    default_policy: 'loaded_range', default: null, multiple: false, required: false,
+    context_slots: ['audience', 'category', 'advertisers'],
+  },
+  {
+    control_id: 'measure', label: 'Rating type', kind: 'select', scope: 'global', binding: 'measure',
+    default_policy: null, default: 'rating', multiple: false, required: false,
+    context_slots: [],
+  },
+  {
+    control_id: 'rating', label: 'Rating type', kind: 'select', scope: 'global', binding: 'measure',
+    default_policy: null, default: 'rating', multiple: false, required: false,
+    context_slots: [],
+  },
+  {
+    control_id: 'profile', label: 'Profile year', kind: 'segmented', scope: 'profile', binding: 'row',
+    default_policy: 'latest_year', default: null, multiple: false, required: false,
+    context_slots: ['audience', 'category', 'advertisers', 'date_interval'],
+  },
+]
+
+function selectedFixtureValues(request: DashboardPackageQueryRequest): Record<string, string[]> {
+  return {
+    audience: request.audience ? [request.audience] : [],
+    category: request.category ? [request.category] : [],
+    measure: request.measure ? [request.measure] : [],
+    rating: request.measure ? [request.measure] : [],
+    brands: [...(request.display_brands ?? [])],
+  }
+}
+
 function makeResponse(request: DashboardPackageQueryRequest = {}): DashboardPackageQueryResponse {
   const result: ChartResult = {
     chart_id: 'annual', status: 'complete',
@@ -163,6 +218,36 @@ function makeResponse(request: DashboardPackageQueryRequest = {}): DashboardPack
     comparisons: [], annotations: [], scatter_points: [], scatter_summaries: [],
     true_row_count: 1, returned_row_count: 1, unavailable_reason: null,
   }
+  const selected = selectedFixtureValues(request)
+  const options: OptionPage[] = (request.options ?? []).flatMap((window) => {
+    if (window.control_id === 'brands') return []
+    const pool = V1_OPTION_CANDIDATES[window.control_id]
+    const own = selected[window.control_id] ?? []
+    const offset = window.offset ?? 0
+    const limit = window.limit ?? 100
+    if (!pool) {
+      return [{
+        control_id: window.control_id,
+        total_count: 0,
+        offset,
+        limit,
+        values: [],
+        validity: { control_id: window.control_id, valid: own, invalid: [] },
+      }]
+    }
+    return [{
+      control_id: window.control_id,
+      total_count: pool.length,
+      offset,
+      limit,
+      values: pool.slice(offset, offset + limit).map((value) => ({ value, label: value })),
+      validity: {
+        control_id: window.control_id,
+        valid: own.filter((value) => pool.includes(value)),
+        invalid: own.filter((value) => !pool.includes(value)),
+      },
+    }]
+  })
   return {
     generation: {
       dashboard_id: 'managed-1', package_key: 'fixture', schema_version: 1, version: '1.0.0',
@@ -174,15 +259,11 @@ function makeResponse(request: DashboardPackageQueryRequest = {}): DashboardPack
         selected: 'rating', selected_label: 'Rating', family: 'ordinary', standardized: false,
         catalog: [{ id: 'rating', label: 'Rating', family: 'ordinary', standardized: false }],
       },
-      controls: [], business_timezone: 'Europe/Podgorica', reference_date: '2026-01-31',
+      controls: [...V1_OPTION_CONTROLS],
+      business_timezone: 'Europe/Podgorica', reference_date: '2026-01-31',
     },
     charts: request.audience && request.chart_ids?.length !== 0 ? [result] : [],
-    options: [
-      { control_id: 'audience', total_count: 2, offset: 0, limit: 100, validity: null,
-        values: [{ value: 'Adults 18+', label: 'Adults 18+' }, { value: 'Adults 25+', label: 'Adults 25+' }] },
-      { control_id: 'category', total_count: 3, offset: 0, limit: 100, validity: null,
-        values: [{ value: 'Retail', label: 'Retail' }, { value: 'Empty', label: 'Empty' }, { value: 'Broken', label: 'Broken' }] },
-    ],
+    options,
     coverage: { coverage: 'observed_only', observed_start: '2026-01-01', observed_end: '2026-01-31', observed_date_count: 3, observed_gaps: true },
     total_returned_rows: request.audience ? 1 : 0, output_limit_reached: false,
   }
@@ -392,6 +473,20 @@ async function expectChart() {
   expect(screen.getByTestId('plotly-values')).toHaveTextContent('[[1379]]')
 }
 
+/** Wait for established draft validity, Apply and the resulting chart. */
+async function applyForChart() {
+  await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+  await applyFilters()
+  await expectChart()
+}
+
+/** Apply and wait for the chart card state without assuming its returned rows. */
+async function applyToReady() {
+  await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+  await applyFilters()
+  expect(await screen.findByText('Ready')).toBeInTheDocument()
+}
+
 const brandCandidates = [
   ...Array.from({ length: 205 }, (_, index) => `brand-${String(index).padStart(3, '0')}`),
   '__select_all__', '__clear_all__',
@@ -458,11 +553,12 @@ function pagedSelectionResponse(
   request: DashboardPackageQueryRequest,
 ): DashboardPackageQueryResponse {
   const response = makeResponse(request)
+  const control = request.options?.find((option) => option.control_id === 'brands')
+  if (!control) return response
   const selected = request.display_brands ?? []
   const candidates = inventory.filter((value) => !selected.includes(value))
-  const control = request.options?.find((option) => option.control_id === 'brands')
-  const offset = control?.offset ?? 0
-  const limit = control?.limit ?? 100
+  const offset = control.offset ?? 0
+  const limit = control.limit ?? 100
   return { ...response, options: [
     ...response.options,
     {
@@ -510,14 +606,18 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     const user = userEvent.setup()
     post.mockImplementation((_url, request) => {
       const response = selectionResponse(request)
-      const page = response.options.find((option) => option.control_id === 'brands')!
-      const candidates = ['brand-000', 'brand-001'].filter((value) => !(request.display_brands ?? []).includes(value))
-      page.values = candidates.map((value) => ({ value, label: `Label ${value}` }))
-      page.total_count = candidates.length
+      const page = response.options.find((option) => option.control_id === 'brands')
+      if (page) {
+        const candidates = ['brand-000', 'brand-001'].filter((value) => !(request.display_brands ?? []).includes(value))
+        page.values = candidates.map((value) => ({ value, label: `Label ${value}` }))
+        page.total_count = candidates.length
+      }
       return Promise.resolve({ data: response })
     })
     renderView(makeBrandsDashboard())
     await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     await expectChart()
     await user.tab()
     expect(screen.getByRole('combobox', { name: 'Category' })).toHaveFocus()
@@ -529,24 +629,30 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     await user.keyboard('{Home}')
     expect(screen.getByRole('option', { name: 'Label brand-000' })).toHaveFocus()
     await user.keyboard('{Enter}')
-    await waitFor(() => expect(storedBrands()).toEqual(['saved', 'brand-000']))
-    expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['brand-000', 'saved'])
-    await screen.findByRole('option', { name: 'brand-000' })
+    // The edit stays in the draft: no storage write and no chart request yet.
+    expect(storedBrands()).toEqual(['saved'])
     expect(screen.getByRole('listbox')).toContainElement(document.activeElement as HTMLElement)
+    await screen.findByRole('option', { name: 'Label brand-000' })
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
+    await applyFilters()
+    await waitFor(() => expect(storedBrands()).toEqual(['saved', 'brand-000']))
+    expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['brand-000', 'saved'])
     await expectChart()
+    trigger.focus()
     await user.keyboard('{ArrowDown}')
-    expect(screen.getByRole('option', { name: 'brand-000' })).toHaveFocus()
+    expect(screen.getByRole('option', { name: 'Label brand-000' })).toHaveFocus()
     await user.keyboard('{Enter}')
-    await waitFor(() => expect(storedBrands()).toEqual(['saved']))
-    expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['saved'])
+    expect(storedBrands()).toEqual(['saved', 'brand-000'])
     await screen.findByRole('option', { name: 'Label brand-000' })
     expect(screen.getByRole('listbox')).toContainElement(document.activeElement as HTMLElement)
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
+    await applyFilters()
+    await waitFor(() => expect(storedBrands()).toEqual(['saved']))
+    expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['saved'])
     await expectChart()
   }, CONTENDED_INTERACTION_TIMEOUT_MS)
 
@@ -554,8 +660,11 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     const user = userEvent.setup()
     renderView(makeBrandsDashboard())
     await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     await expectChart()
-    const chartReads = post.mock.calls.filter((call) => call[1].chart_ids === null).length
+    const chartReads = () => post.mock.calls.filter((call) => call[1].chart_ids === null).length
+    const initialChartReads = chartReads()
     /** The paging reads actually issued, in order, as their option controls. */
     const pagingReads = () =>
       post.mock.calls
@@ -576,11 +685,15 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
       { control_id: 'brands', offset: 100, limit: 100 },
       { control_id: 'brands', offset: 200, limit: 100 },
     ])
-    expect(post.mock.calls.filter((call) => call[1].chart_ids === null)).toHaveLength(chartReads)
+    expect(chartReads()).toBe(initialChartReads)
     await toggleBrand('Label brand-204')
+    // The draft edit persists nothing and schedules no chart read.
+    expect(storedBrands()).toEqual(['saved'])
+    expect(chartReads()).toBe(initialChartReads)
+    await applyFilters()
     await expectChart()
-    // The settled selection is the persisted union, and the paging requests are
-    // unaffected by the selection change.
+    // The applied union is persisted, and the paging requests are unaffected
+    // by the selection change.
     await waitFor(() => expect(storedBrands()).toContain('brand-204'))
     expect(storedBrands()).toContain('saved')
     expect(pagingReads()).toEqual([
@@ -588,6 +701,8 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
       { control_id: 'brands', offset: 200, limit: 100 },
     ])
     await toggleBrand('saved')
+    expect(chartReads()).toBe(initialChartReads + 1)
+    await applyFilters()
     await expectChart()
     // The off-page saved value is removed; the late candidate is the only
     // remaining selection.
@@ -599,23 +714,33 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     const user = userEvent.setup()
     renderView(makeBrandsDashboard())
     await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     await expectChart()
     await user.click(screen.getByRole('button', { name: 'Select all' }))
     const expected = ['saved', ...brandCandidates].sort()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled())
+    // Select all stages the union in the draft; Apply persists and requests it.
+    expect(storedBrands()).toEqual(['saved'])
+    await applyFilters()
     await waitFor(() => expect(storedBrands()).toEqual(expected))
     await expectChart()
     expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(expected)
-    const enumerations = post.mock.calls.filter((call) => call[1].chart_ids?.length === 0 && call[1].options?.[0].limit === 200)
+    const enumerations = post.mock.calls.filter((call) => call[1].chart_ids?.length === 0 && call[1].options?.[0]?.limit === 200)
     expect(enumerations.map((call) => call[1].options![0].offset)).toEqual([0, 200])
     screen.getByRole('button', { name: 'Select all' }).focus()
     await user.keyboard('{Enter}')
     await waitFor(() => expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled())
     expect(storedBrands()).toEqual(expected)
     await toggleBrand('saved')
+    expect(storedBrands()).toEqual(expected)
+    await applyFilters()
     await waitFor(() => expect(storedBrands()).toEqual(brandCandidates.slice().sort()))
     await expectChart()
     screen.getByRole('button', { name: 'Clear' }).focus()
     await user.keyboard('{Enter}')
+    expect(storedBrands()).toEqual(brandCandidates.slice().sort())
+    await applyFilters()
     await waitFor(() => expect(storedBrands()).toEqual([]))
     await expectChart()
     expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual([])
@@ -629,18 +754,22 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     const inventory = smallBrandCandidates.slice()
     post.mockImplementation((_url, request) => {
       const response = pagedSelectionResponse(inventory, request)
-      const page = response.options.find((option) => option.control_id === 'brands')!
-      page.values = [{ value, label: value }, ...page.values.filter((option) => option.value !== value)]
+      const page = response.options.find((option) => option.control_id === 'brands')
+      if (page) page.values = [{ value, label: value }, ...page.values.filter((option) => option.value !== value)]
       return Promise.resolve({ data: response })
     })
     renderView(makeBrandsDashboard())
     await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     await expectChart()
     await toggleBrand(value)
+    expect(storedBrands()).toEqual(['saved'])
+    await applyFilters()
     await expectChart()
     expect(storedBrands()).toEqual(['saved', value])
     expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['saved', value].sort())
-    expect(post.mock.calls.some((call) => call[1].options?.[0].limit === 200)).toBe(false)
+    expect(post.mock.calls.some((call) => call[1].options?.[0]?.limit === 200)).toBe(false)
     expect(inventory).toEqual(smallBrandCandidates.slice())
   })
 
@@ -656,6 +785,8 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     })
     renderView(makeBrandsDashboard())
     await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     await expectChart()
     const label = kind === 'select_all' ? 'Select all' : 'Load more'
     await user.click(screen.getByRole('button', { name: label }))
@@ -666,8 +797,11 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     fail = false
     await user.click(retry)
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument())
-    if (kind === 'select_all') await waitFor(() => expect(storedBrands()).toEqual(['saved', ...brandCandidates].sort()))
-    else {
+    if (kind === 'select_all') {
+      await waitFor(() => expect(screen.getByRole('button', { name: label })).toBeEnabled())
+      await applyFilters()
+      await waitFor(() => expect(storedBrands()).toEqual(['saved', ...brandCandidates].sort()))
+    } else {
       const listbox = await openListbox('Display brands')
       expect(within(listbox).getByRole('option', { name: 'Label brand-199' })).toBeInTheDocument()
       await user.keyboard('{Escape}')
@@ -680,7 +814,7 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     let pendingRequest!: DashboardPackageQueryRequest
     let signal: AbortSignal | undefined
     post.mockImplementation((_url, request, config) => {
-      if (request.options?.[0].limit === 200) {
+      if (request.options?.[0]?.limit === 200) {
         pendingRequest = request
         signal = config.signal
         return new Promise((done) => { resolve = done })
@@ -689,15 +823,20 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     })
     renderView(makeBrandsDashboard())
     await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     await expectChart()
     await user.click(screen.getByRole('button', { name: 'Select all' }))
     await waitFor(() => expect(signal).toBeDefined())
     await user.click(screen.getByRole('button', { name: 'Clear' }))
-    await expectChart()
     expect(signal?.aborted).toBe(true)
     act(() => { resolve({ data: pagedSelectionResponse(smallBrandCandidates, pendingRequest) }) })
-    await waitFor(() => expect(storedBrands()).toEqual([]))
+    await act(async () => { await Promise.resolve() })
+    // The draft is cleared but nothing is persisted until Apply.
+    expect(storedBrands()).toEqual(['saved'])
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+    await applyFilters()
+    await waitFor(() => expect(storedBrands()).toEqual([]))
   })
 
   it.each(['select_all', 'load_more'] as const)('cancels deferred %s when a filter replaces the context', { timeout: CONTENDED_INTERACTION_TIMEOUT_MS }, async (kind) => {
@@ -716,16 +855,21 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     })
     renderView(makeBrandsDashboard())
     await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     await expectChart()
     await user.click(screen.getByRole('button', { name: kind === 'select_all' ? 'Select all' : 'Load more' }))
     await waitFor(() => expect(signal).toBeDefined())
     await choose('Category', 'Retail')
-    await expectChart()
     expect(signal?.aborted).toBe(true)
     act(() => { resolve({ data: selectionResponse(pendingRequest) }) })
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled())
+    await act(async () => { await Promise.resolve() })
     expect(storedBrands()).toEqual(['saved'])
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
+    await expectChart()
+    expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ category: 'Retail', chart_ids: null })
     await user.click(await screen.findByRole('combobox', { name: 'Display brands' }))
     const listbox = await screen.findByRole('listbox', { name: 'Display brands' })
     expect(within(listbox).queryByRole('option', { name: 'Label brand-199' })).not.toBeInTheDocument()
@@ -742,7 +886,7 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     post.mockImplementation((_url, request, config) => {
       const response = pagedSelectionResponse(smallBrandCandidates, request)
       if (change === 'first_publication') response.generation.published_revision = null
-      if (request.options?.[0].limit === 200) {
+      if (request.options?.[0]?.limit === 200) {
         pendingRequest = request
         signal = config.signal
         return new Promise((done) => { resolve = done })
@@ -751,6 +895,8 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     })
     const view = renderView(dashboard)
     await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     await expectChart()
     await user.click(screen.getByRole('button', { name: 'Select all' }))
     await waitFor(() => expect(signal).toBeDefined())
@@ -764,7 +910,12 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     }
     expect(signal?.aborted).toBe(true)
     act(() => { resolve({ data: pagedSelectionResponse(smallBrandCandidates, pendingRequest) }) })
-    await waitFor(() => expect(storedBrands()).toEqual(['saved']))
+    await act(async () => { await Promise.resolve() })
+    if (change === 'reset') {
+      expect(sessionStorage.getItem(managedSelectionsStorageKey('managed-1'))).toBeNull()
+    } else {
+      await waitFor(() => expect(storedBrands()).toEqual(['saved']))
+    }
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
 
@@ -772,13 +923,15 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     const user = userEvent.setup()
     const pending: { request: DashboardPackageQueryRequest; signal?: AbortSignal; resolve: (value: { data: DashboardPackageQueryResponse }) => void }[] = []
     post.mockImplementation((_url, request, config) => {
-      if (request.options?.[0].limit === 200 && request.options[0].offset === 0) {
+      if (request.options?.[0]?.limit === 200 && request.options[0].offset === 0) {
         return new Promise((resolve) => { pending.push({ request, signal: config.signal, resolve }) })
       }
       return Promise.resolve({ data: pagedSelectionResponse(smallBrandCandidates, request) })
     })
     renderView(makeBrandsDashboard())
     await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     await expectChart()
     await user.click(screen.getByRole('button', { name: 'Select all' }))
     await waitFor(() => expect(pending).toHaveLength(1))
@@ -791,6 +944,9 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     expect(screen.getByRole('button', { name: 'Select all' })).toBeDisabled()
     expect(pending[1].signal?.aborted).toBe(false)
     act(() => { pending[1].resolve({ data: pagedSelectionResponse(smallBrandCandidates, pending[1].request) }) })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled())
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     await waitFor(() => expect(storedBrands()).toEqual(smallBrandCandidates.slice().sort()))
   })
 
@@ -809,6 +965,8 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     })
     renderView(makeBrandsDashboard())
     await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     await expectChart()
     const chartReads = post.mock.calls.filter((call) => call[1].chart_ids === null).length
     await user.click(screen.getByRole('button', { name: 'Select all' }))
@@ -847,14 +1005,19 @@ describe('ManagedDashboardView audience and recovery integration', () => {
     await user.keyboard('{ArrowDown}')
     expect(screen.getByRole('option', { name: 'Rating' })).toHaveFocus()
     await user.keyboard('{ArrowDown}{Enter}')
-    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toEqual({ ...discovery, measure: 'rating_30' }))
+    // The measure edit stays local: no request and no chart read before Apply.
+    expect(post.mock.calls.at(-1)?.[1]).toEqual(discovery)
     expect(selector).toHaveTextContent('Standardized rating')
     expect(selector).toHaveFocus()
     await choose('Audience', 'Adults 18+')
-    await expectChart()
+    await applyForChart()
+    const chartRequests = post.mock.calls.map((call) => call[1])
+      .filter((request) => request.chart_ids === null)
+    expect(chartRequests.at(-1)).toEqual({
+      ...discovery, chart_ids: null, measure: 'rating_30', audience: 'Adults 18+', options: [],
+    })
     expect(post.mock.calls.at(-1)?.[0]).toBe('/dashboards/managed-1/package-query')
-    expect(post.mock.calls.at(-1)?.[1]).toEqual({ ...discovery, measure: 'rating_30', audience: 'Adults 18+', chart_ids: null })
-    expect(JSON.parse(sessionStorage.getItem(managedSelectionsStorageKey('managed-1'))!)).toMatchObject({ selections: { measure: 'rating_30' } })
+
   })
 
   it('tabs to named period slider endpoints and debounces a complete civil interval into the host payload', async () => {
@@ -865,7 +1028,7 @@ describe('ManagedDashboardView audience and recovery integration', () => {
     snapshot.layout.top_filter_ids.push('period')
     renderView(dashboard)
     await choose('Audience', 'Adults 18+')
-    await expectChart()
+    await applyForChart()
     const before = post.mock.calls.at(-1)![1]
     const start = screen.getByRole('slider', { name: 'Period start' })
     const end = screen.getByRole('slider', { name: 'Period end' })
@@ -879,11 +1042,21 @@ describe('ManagedDashboardView audience and recovery integration', () => {
     await user.tab()
     expect(end).toHaveFocus()
     await user.keyboard('{ArrowLeft}')
+    // The debounced commit reaches the draft and refreshes option evidence;
+    // only Apply dispatches the chart read.
+    await waitFor(() => expect(post.mock.calls.some(([, request]) =>
+      request.chart_ids?.length === 0 &&
+      request.date_interval?.start === '2026-01-02' &&
+      request.date_interval?.end === '2026-01-30')).toBe(true))
+    expect(start).toHaveAttribute('aria-valuetext', '2026-01-02')
+    expect(end).toHaveAttribute('aria-valuetext', '2026-01-30')
+    expect(JSON.parse(sessionStorage.getItem(managedSelectionsStorageKey('managed-1')) ?? '{}')).not.toMatchObject({
+      selections: { period: { start: '2026-01-02', end: '2026-01-30' } },
+    })
+    await applyForChart()
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toEqual({
       ...before, date_interval: { start: '2026-01-02', end: '2026-01-30' },
     }))
-    expect(start).toHaveAttribute('aria-valuetext', '2026-01-02')
-    expect(end).toHaveAttribute('aria-valuetext', '2026-01-30')
     expect(JSON.parse(sessionStorage.getItem(managedSelectionsStorageKey('managed-1'))!)).toMatchObject({
       selections: { period: { start: '2026-01-02', end: '2026-01-30' } },
     })
@@ -907,12 +1080,15 @@ describe('ManagedDashboardView audience and recovery integration', () => {
     })
     renderView(dashboard)
     await choose('Audience', 'Adults 18+')
+    await applyToReady()
     expect(await screen.findByText('Current ISO period: 2025-12-29 to 2026-01-18')).toBeVisible()
     expect(screen.getByText('Prior ISO period: 2024-12-30 to 2025-01-19')).toBeVisible()
     expect(screen.getByText('ISO scope: 2026 ISO W1–W3 (current partial week: no)')).toBeVisible()
     expect(screen.getByText('Reference: 2026-01-18 (Europe/Podgorica)')).toBeVisible()
     expect(screen.queryByText(/Profile year/)).not.toBeInTheDocument()
-    expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ audience: 'Adults 18+', chart_ids: null })
+    expect(post.mock.calls.at(-1)?.[1]).toMatchObject({
+      audience: 'Adults 18+', chart_ids: null, options: [],
+    })
   })
 
   it('presents supplied weekly clipping and full prior week dates through an expandable host card', async () => {
@@ -932,6 +1108,7 @@ describe('ManagedDashboardView audience and recovery integration', () => {
     })
     renderView(dashboard)
     await choose('Audience', 'Adults 18+')
+    await applyToReady()
     await user.click(await screen.findByText('Weekly comparison periods (1)'))
     expect(screen.getByRole('listitem')).toHaveTextContent('Full week: 2026-01-05 to 2026-01-11; Effective current: 2026-01-05 to 2026-01-06; Current partial week: yes; Prior full week: 2025-01-06 to 2025-01-12')
     expect(screen.getByRole('listitem')).toBeVisible()
@@ -942,8 +1119,9 @@ describe('ManagedDashboardView audience and recovery integration', () => {
     expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Audience' })).toBeInTheDocument()
     expect(screen.queryByTestId('managed-chart-card-annual')).not.toBeInTheDocument()
+    const discovery = post.mock.calls[0][1]
     expect(post).toHaveBeenCalledTimes(1)
-    expect(post.mock.calls[0][1]).toEqual({
+    expect(discovery).toEqual({
       chart_ids: [], measure: 'rating', audience: null, category: null,
       advertisers: [], display_brands: [], date_interval: null, profile_year: null,
       active_week_threshold: null,
@@ -951,9 +1129,17 @@ describe('ManagedDashboardView audience and recovery integration', () => {
       expected_generation: { published_revision: 3, reset_epoch: 2, definition_revision: 7, fingerprint: 'fp-abc' },
     })
     await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    expect(post.mock.calls[1][1]).toMatchObject({
+      chart_ids: [], audience: 'Adults 18+', measure: 'rating',
+    })
+    expect(screen.queryByTestId('managed-chart-card-annual')).not.toBeInTheDocument()
+    await applyFilters()
     await expectChart()
-    expect(post.mock.calls[1][0]).toBe('/dashboards/managed-1/package-query')
-    expect(post.mock.calls[1][1]).toEqual({ ...post.mock.calls[0][1], chart_ids: null, audience: 'Adults 18+' })
+    expect(post.mock.calls.at(-1)?.[0]).toBe('/dashboards/managed-1/package-query')
+    expect(post.mock.calls.at(-1)?.[1]).toMatchObject({
+      audience: 'Adults 18+', measure: 'rating', chart_ids: null, options: [],
+    })
     expect(screen.getByText('Audience: Adults 18+')).toBeInTheDocument()
     expect(JSON.parse(sessionStorage.getItem(managedSelectionsStorageKey('managed-1'))!)).toMatchObject({ selections: { audience: 'Adults 18+' } })
   })
@@ -961,68 +1147,84 @@ describe('ManagedDashboardView audience and recovery integration', () => {
   it('clears the audience back to options-only guidance with a usable selector', async () => {
     renderView()
     await choose('Audience', 'Adults 18+')
-    await expectChart()
+    await applyForChart()
+    const chartReads = post.mock.calls.filter((call) => call[1].chart_ids === null).length
     await choose('Audience', 'All')
     await waitFor(() => expect(screen.getByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument())
-    expect(screen.queryByTestId('managed-chart-card-annual')).not.toBeInTheDocument()
+    expect(screen.getByTestId('managed-apply')).toBeDisabled()
+    expect(screen.getByTestId('managed-chart-card-annual')).toBeInTheDocument()
+    expect(post.mock.calls.filter((call) => call[1].chart_ids === null)).toHaveLength(chartReads)
     expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ audience: null, chart_ids: [] })
     await choose('Audience', 'Adults 25+')
-    await expectChart()
+    await applyForChart()
     expect(screen.getByText('Audience: Adults 25+')).toBeInTheDocument()
   })
 
   it('preserves mounted controls through loading and displays only the new audience result', async () => {
     let resolve!: (value: { data: DashboardPackageQueryResponse }) => void
     const pending = new Promise<{ data: DashboardPackageQueryResponse }>((done) => { resolve = done })
-    post.mockImplementation(async (_url, request) => request.audience === 'Adults 25+' ? pending : { data: makeResponse(request) })
+    post.mockImplementation(async (_url, request) =>
+      request.audience === 'Adults 25+' && request.chart_ids === null ? pending : { data: makeResponse(request) })
     renderView()
     await choose('Audience', 'Adults 18+')
-    await expectChart()
+    await applyForChart()
     const audience = screen.getByRole('combobox', { name: 'Audience' })
     const category = screen.getByRole('combobox', { name: 'Category' })
     await choose('Audience', 'Adults 25+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     expect(screen.getByText(MANAGED_LOADING_MESSAGE)).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Audience' })).toBe(audience)
     expect(screen.getByRole('combobox', { name: 'Category' })).toBe(category)
     expect(screen.queryByTestId('managed-chart-card-annual')).not.toBeInTheDocument()
-    act(() => { resolve({ data: makeResponse({ audience: 'Adults 25+' }) }) })
+    act(() => { resolve({ data: makeResponse({ audience: 'Adults 25+', chart_ids: null }) }) })
     await expectChart()
     expect(screen.getByText('Audience: Adults 25+')).toBeInTheDocument()
     expect(screen.queryByText('Audience: Adults 18+')).not.toBeInTheDocument()
   })
 
   it('recovers from an empty result by changing the section filter', async () => {
-    post.mockImplementation((_url, request) => Promise.resolve({ data: { ...makeResponse(request), ...(request.category === 'Empty' ? { charts: [] } : {}) } }))
+    post.mockImplementation((_url, request) => Promise.resolve({ data: { ...makeResponse(request), ...(request.category === 'Empty' && request.chart_ids === null ? { charts: [] } : {}) } }))
     renderView()
     await choose('Audience', 'Adults 18+')
-    await expectChart()
+    await applyForChart()
     const category = screen.getByRole('combobox', { name: 'Category' })
     await choose('Category', 'Empty')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     expect(await screen.findByText(MANAGED_EMPTY_DATA_MESSAGE)).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Category' })).toBe(category)
     expect(screen.queryByTestId('managed-chart-card-annual')).not.toBeInTheDocument()
     await choose('Category', 'Retail')
-    await expectChart()
-    expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ category: 'Retail', audience: 'Adults 18+', chart_ids: null })
+    await applyForChart()
+    expect(post.mock.calls.at(-1)?.[1]).toMatchObject({
+      category: 'Retail', audience: 'Adults 18+', chart_ids: null, options: [],
+    })
   })
 
   it.each([422, 503, 500])('retains usable accepted controls after a %i failure and recovers by changing a filter', async (status) => {
     post.mockImplementation((_url, request) => {
-      if (request.category === 'Broken') return Promise.reject(apiError(status, ErrorCode.VALIDATION_ERROR))
+      if (request.category === 'Broken' && request.chart_ids === null) {
+        return Promise.reject(apiError(status, ErrorCode.VALIDATION_ERROR))
+      }
       return Promise.resolve({ data: makeResponse(request) })
     })
     renderView()
     await choose('Audience', 'Adults 18+')
-    await expectChart()
+    await applyForChart()
     const category = screen.getByRole('combobox', { name: 'Category' })
     await choose('Category', 'Broken')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
     expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Category' })).toBe(category)
     expect(screen.queryByTestId('managed-chart-card-annual')).not.toBeInTheDocument()
     await choose('Category', 'Retail')
-    await expectChart()
+    await applyForChart()
     expect(screen.queryByText(MANAGED_QUERY_FAILED_MESSAGE)).not.toBeInTheDocument()
-    expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ category: 'Retail' })
+    expect(post.mock.calls.at(-1)?.[1]).toMatchObject({
+      category: 'Retail', chart_ids: null, options: [],
+    })
   })
 
   it.each([
@@ -1037,7 +1239,7 @@ describe('ManagedDashboardView audience and recovery integration', () => {
     })
     renderView()
     await choose('Audience', 'Adults 18+')
-    await expectChart()
+    await applyForChart()
     await choose('Category', 'Broken')
     expect(await screen.findByText(message)).toBeInTheDocument()
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
@@ -1069,7 +1271,7 @@ describe('ManagedDashboardView audience and recovery integration', () => {
   it.each([{ published_revision: 4, reset_epoch: 2 }, { published_revision: 3, reset_epoch: 3 }])('discards retained controls and cached charts after a same-fingerprint generation change %j', async (state) => {
     const view = renderView()
     await choose('Audience', 'Adults 18+')
-    await expectChart()
+    await applyForChart()
     const dashboard = makeDashboard()
     dashboard.config.package_data_state = { ...state, status: 'compatible' }
     view.rerenderDashboard(dashboard)
@@ -1081,7 +1283,7 @@ describe('ManagedDashboardView audience and recovery integration', () => {
   it('does not carry accepted option metadata into another dashboard after navigation', async () => {
     const view = renderView()
     await choose('Audience', 'Adults 18+')
-    await expectChart()
+    await applyForChart()
     post.mockRejectedValue(apiError(503, ErrorCode.INTERNAL_ERROR))
     view.rerenderDashboard({ ...makeDashboard(), id: 'managed-2' })
     expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
@@ -1105,7 +1307,7 @@ describe('ManagedDashboardView audience and recovery integration', () => {
     ))
     expect(await screen.findByRole('button', { name: 'Managed Dashboard: empty' })).toBeInTheDocument()
     await choose('Audience', 'Adults 18+')
-    await expectChart()
+    await applyForChart()
     const action = screen.getByRole('button', { name: 'Managed Dashboard: ready' })
     expect(action).toHaveAttribute('data-fingerprint', 'fp-abc')
     expect(action).toHaveAttribute('data-status', 'compatible')
@@ -4235,4 +4437,424 @@ describe('ManagedDashboardView declared filter dependencies (task 374)', () => {
     expect(screen.getByTestId('managed-apply')).toBeDisabled()
     expect(chartBodies(baseline)).toEqual([])
   })
+})
+
+/** The shipped Demo release snapshot (task 489), mirrored from its resources. */
+function makeDemoDashboard(): DashboardDetail {
+  const processing = {
+    delimiter: ',',
+    encoding: 'utf-8',
+    decimal_separator: '.',
+    date_format: '%Y-%m-%d',
+    fields: [
+      { source: 'Date', field: 'date', parser: 'date', required: true },
+      { source: 'Audience', field: 'audience', parser: 'text', required: true },
+      { source: 'Brand', field: 'brand', parser: 'text', required: true },
+      { source: 'Views', field: 'views', parser: 'decimal', required: true },
+      { source: 'Reactions', field: 'reactions', parser: 'decimal', required: true },
+    ],
+    derived_fields: [],
+    base_grain: ['date', 'audience', 'brand'],
+    eligibility_field: null,
+    eligibility_value: null,
+    channel_suffix: null,
+    unknown_prime_values: null,
+    unknown_prime_label: null,
+    ratings_are_supplied_sums: null,
+    multiply_ratings_by_quantity: null,
+    preserve_zero_duration: null,
+  } as unknown as DashboardPackageDefinition['processing']
+  return {
+    id: 'demo-dashboard',
+    name: 'Demo',
+    description: null,
+    config: {
+      graph_types: [],
+      package_binding: {
+        package_key: 'demo',
+        schema_version: 1,
+        version: '1.0.0',
+        processor_key: 'demo_v1',
+        processor_version: 2,
+        fingerprint: 'demo-fp',
+        data_contract_fingerprint: 'demo-contract-fp',
+        definition_revision: 1,
+        runtime_ids: {},
+        snapshot: {
+          manifest: {
+            key: 'demo',
+            schema_version: 1,
+            version: '1.0.0',
+            title: 'Demo',
+            processor: 'demo_v1',
+            processor_version: 2,
+            required_capabilities: ['measure_selection'],
+            files: {
+              processing: 'processing.json',
+              metrics: 'metrics.json',
+              charts: 'charts.json',
+              filters: 'filters.json',
+              layout: 'layout.json',
+            },
+          },
+          processing,
+          metrics: {
+            default: 'views',
+            duration_scale_seconds: null,
+            duration_families: [],
+            measures: [
+              { id: 'views', label: 'Views', field: 'views', family: 'ordinary', standardized: false, reduction: 'sum' },
+              { id: 'reactions', label: 'Reactions', field: 'reactions', family: 'ordinary', standardized: false, reduction: 'sum' },
+            ],
+          } as unknown as DashboardPackageDefinition['metrics'],
+          charts: [
+            {
+              id: 'views-by-brand', code: 'G01', title: 'Views by brand', kind: 'grouped_bar',
+              orientation: 'v', period: 'calendar_year', dimensions: ['date', 'audience', 'brand'],
+              measure_ids: ['views', 'reactions'], denominator: 'none', segment_labels: 'absolute',
+            },
+            {
+              id: 'views-share', code: 'G02', title: 'Views share', kind: 'share_bar',
+              orientation: 'v', period: 'calendar_year', dimensions: ['date', 'audience', 'brand'],
+              measure_ids: ['views', 'reactions'], denominator: 'eligible_year', segment_labels: 'percent',
+            },
+          ],
+          filters: [
+            {
+              id: 'audience', label: 'Audience', kind: 'select', binding: 'row', field: 'audience',
+              scope: 'global', required: true, default_policy: 'require_choice',
+              chart_ids: ['views-by-brand', 'views-share'],
+            },
+          ],
+          layout: {
+            top_filter_ids: ['audience'],
+            sections: [{ id: 'main', chart_ids: ['views-by-brand', 'views-share'], filter_ids: [] }],
+            stack_on_narrow_screens: true,
+          },
+        },
+      },
+      package_data_state: { published_revision: 1, reset_epoch: 1, status: 'compatible' },
+    },
+    permission: 'view',
+    layout_id: null,
+    layout: null,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  }
+}
+
+const DEMO_AUDIENCES: readonly string[] = ['Adults 18+', 'Adults 25+']
+const DEMO_CONTEXT_SLOTS = ['category', 'advertisers', 'date_interval'] as const
+
+/** One Demo package response, echoing the request and its V1 option declarations. */
+function makeDemoResponse(
+  request: DashboardPackageQueryRequest,
+  dashboard: DashboardDetail,
+): DashboardPackageQueryResponse {
+  const binding = dashboard.config.package_binding!
+  const selectedAudience = request.audience ? [request.audience] : []
+  const options: OptionPage[] = (request.options ?? []).map((window) => {
+    const candidates = window.control_id === 'audience' ? [...DEMO_AUDIENCES] : []
+    const offset = window.offset ?? 0
+    const limit = window.limit ?? 100
+    return {
+      control_id: window.control_id,
+      total_count: candidates.length,
+      offset,
+      limit,
+      values: candidates
+        .filter((value) => !selectedAudience.includes(value))
+        .slice(offset, offset + limit)
+        .map((value) => ({ value, label: value })),
+      validity: {
+        control_id: window.control_id,
+        valid: window.control_id === 'audience'
+          ? selectedAudience.filter((value) => candidates.includes(value))
+          : [],
+        invalid: window.control_id === 'audience'
+          ? selectedAudience.filter((value) => !candidates.includes(value))
+          : [],
+      },
+    }
+  })
+  const definitions = request.chart_ids == null
+    ? binding.snapshot.charts
+    : binding.snapshot.charts.filter((definition) => request.chart_ids!.includes(definition.id))
+  const charts: ChartResult[] = definitions.map((definition) => ({
+    chart_id: definition.id,
+    status: 'complete',
+    scope: {
+      audience: request.audience ?? null,
+      category: null,
+      advertisers: [],
+      date_start: '2026-01-01',
+      date_end: '2026-01-31',
+      profile_year: null,
+      iso_year: null,
+      iso_week_start: null,
+      iso_week_end: null,
+      current_partial_week: false,
+      active_week_threshold: null,
+      weekly_periods: [],
+      prior_date_start: '2025-01-01',
+      prior_date_end: '2025-01-31',
+      prior_reason: null,
+    },
+    groups: [{ kind: 'brand', id: 'brand:Acme', value: 'Acme', label: 'Acme' }],
+    rows: [{
+      key: { year: 2026, group: 'brand:Acme' },
+      values: { value: { value: 1379, reason: null } },
+    }],
+    comparisons: [],
+    annotations: [],
+    scatter_points: [],
+    scatter_summaries: [],
+    true_row_count: 1,
+    returned_row_count: 1,
+    unavailable_reason: null,
+  }))
+  const measureId = request.measure ?? binding.snapshot.metrics.default
+  const measures = binding.snapshot.metrics.measures
+  const selectedMeasure = measures.find((measure) => measure.id === measureId) ?? measures[0]
+  return {
+    generation: buildManagedGeneration(dashboard.id, binding, dashboard.config.package_data_state),
+    context: {
+      measures: {
+        selected: selectedMeasure.id,
+        selected_label: selectedMeasure.label,
+        family: selectedMeasure.family,
+        standardized: selectedMeasure.standardized,
+        catalog: measures.map((measure) => ({
+          id: measure.id, label: measure.label,
+          family: measure.family, standardized: measure.standardized,
+        })),
+      },
+      controls: [{
+        control_id: 'audience',
+        label: 'Audience',
+        kind: 'select',
+        scope: 'global',
+        binding: 'row',
+        default_policy: 'require_choice',
+        default: null,
+        multiple: false,
+        required: true,
+        context_slots: [...DEMO_CONTEXT_SLOTS],
+      }],
+      business_timezone: 'Europe/Podgorica',
+      reference_date: '2026-01-31',
+    },
+    charts,
+    options,
+    coverage: {
+      coverage: 'observed_only',
+      observed_start: '2026-01-01',
+      observed_end: '2026-01-31',
+      observed_date_count: 3,
+      observed_gaps: false,
+    },
+    total_returned_rows: charts.reduce((sum, chart) => sum + chart.returned_row_count, 0),
+    output_limit_reached: false,
+  }
+}
+
+/**
+ * Task 502: the actual Demo binding is non-entity (measure_selection only) and
+ * routes through the repaired shared draft/applied host. Draft edits stay
+ * local, Apply follows established per-control evidence, and stale/reset work
+ * is fenced exactly as the entity-scope host already does.
+ */
+describe('ManagedDashboardView non-entity Demo binding (task 502)', () => {
+  const chartReads = (from = 0): DashboardPackageQueryRequest[] => post.mock.calls.slice(from)
+    .map(([, request]) => request)
+    .filter((request) => request.chart_ids === null || (request.chart_ids?.length ?? 0) > 0)
+  const optionReads = (from = 0): DashboardPackageQueryRequest[] => post.mock.calls.slice(from)
+    .map(([, request]) => request)
+    .filter((request) => request.chart_ids?.length === 0)
+
+  function renderDemo(dashboard = makeDemoDashboard()) {
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeDemoResponse(request, dashboard) }))
+    return renderView(dashboard)
+  }
+
+  it('negative control: a Demo draft edit issues no chart read, reconstructs no figure and draws no plot before Apply', async () => {
+    const dashboard = makeDemoDashboard()
+    const binding = dashboard.config.package_binding!
+    expect(binding.snapshot.manifest.required_capabilities).toEqual(['measure_selection'])
+    expect(binding.snapshot.manifest.required_capabilities).not.toContain('entity_scope_v2')
+    renderDemo(dashboard)
+    expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
+    const initialReads = optionReads()
+    expect(initialReads).toHaveLength(1)
+    expect(initialReads[0]).toMatchObject({
+      chart_ids: [],
+      measure: 'views',
+      audience: null,
+      options: [{ control_id: 'audience', offset: 0, limit: 100 }],
+    })
+    expect(initialReads[0]).not.toHaveProperty('entity_scope')
+    expect(screen.getByTestId('managed-apply')).toBeDisabled()
+
+    await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    expect(optionReads()).toHaveLength(2)
+    expect(optionReads()[1]).toMatchObject({
+      chart_ids: [],
+      audience: 'Adults 18+',
+      measure: 'views',
+      options: [{ control_id: 'audience', offset: 0, limit: 100 }],
+    })
+    expect(chartReads()).toEqual([])
+    expect(plotRenders.count).toBe(0)
+    expect(screen.queryByTestId('managed-chart-card-views-by-brand')).not.toBeInTheDocument()
+    // A draft edit never writes the saved record.
+    expect(sessionStorage.getItem(managedSelectionsStorageKey(dashboard.id))).toBeNull()
+
+    await applyFilters()
+    const brandCard = await screen.findByTestId('managed-chart-card-views-by-brand')
+    await screen.findByTestId('managed-chart-card-views-share')
+    await waitFor(() => expect(plotRenders.count).toBe(2))
+    const applied = chartReads()
+    expect(applied).toHaveLength(1)
+    expect(applied[0]).toMatchObject({
+      chart_ids: null,
+      measure: 'views',
+      audience: 'Adults 18+',
+      category: null,
+      advertisers: [],
+      display_brands: [],
+      options: [],
+    })
+    expect(applied[0]).not.toHaveProperty('entity_scope')
+    const plot = within(brandCard).getByTestId('plotly-values')
+    expect(plot).toHaveTextContent('[[1379]]')
+    expect(JSON.parse(sessionStorage.getItem(managedSelectionsStorageKey(dashboard.id))!))
+      .toMatchObject({ selections: { audience: 'Adults 18+' } })
+
+    const rendersAfterApply = plotRenders.count
+    await choose('Audience', 'Adults 25+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    expect(chartReads()).toHaveLength(1)
+    expect(plotRenders.count).toBe(rendersAfterApply)
+    expect(within(brandCard).getByTestId('plotly-values')).toBe(plot)
+    expect(JSON.parse(sessionStorage.getItem(managedSelectionsStorageKey(dashboard.id))!))
+      .toMatchObject({ selections: { audience: 'Adults 18+' } })
+
+    await applyFilters()
+    await waitFor(() => expect(chartReads()).toHaveLength(2))
+    expect(chartReads()[1]).toMatchObject({
+      chart_ids: null,
+      audience: 'Adults 25+',
+      options: [],
+    })
+    await waitFor(() => expect(plotRenders.count).toBe(rendersAfterApply + 2))
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
+
+  it('fences a superseded Demo option answer and issues one applied-only chart read', async () => {
+    const dashboard = makeDemoDashboard()
+    renderDemo(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    const held: Array<{
+      readonly request: DashboardPackageQueryRequest
+      resolve: (value: { data: DashboardPackageQueryResponse }) => void
+    }> = []
+    post.mockImplementation((_url, request) => {
+      if (request.chart_ids?.length === 0 && (request.options?.length ?? 0) > 0) {
+        return new Promise((resolve) => { held.push({ request, resolve }) })
+      }
+      return Promise.resolve({ data: makeDemoResponse(request, dashboard) })
+    })
+
+    await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(held).toHaveLength(1))
+    await choose('Audience', 'Adults 25+')
+    await waitFor(() => expect(held).toHaveLength(2))
+    const stale = makeDemoResponse(held[0].request, dashboard)
+    stale.options = stale.options.map((page) => ({
+      ...page,
+      values: [{ value: 'Sentinel', label: 'Sentinel' }, ...page.values],
+    }))
+    await act(async () => {
+      held[0].resolve({ data: stale })
+      await Promise.resolve()
+    })
+    expect(screen.getByTestId('managed-apply')).toBeDisabled()
+    expect(screen.getByTestId('managed-apply-pending')).toBeInTheDocument()
+    expect(chartReads()).toEqual([])
+    expect(plotRenders.count).toBe(0)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Audience' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Audience' })
+    expect(within(listbox).queryByRole('option', { name: 'Sentinel' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+
+    await act(async () => {
+      held[1].resolve({ data: makeDemoResponse(held[1].request, dashboard) })
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    expect(screen.queryByTestId('managed-apply-pending')).not.toBeInTheDocument()
+    await applyFilters()
+    await waitFor(() => expect(chartReads()).toHaveLength(1))
+    expect(chartReads()[0]).toMatchObject({
+      chart_ids: null,
+      audience: 'Adults 25+',
+      options: [],
+    })
+    await screen.findByTestId('managed-chart-card-views-by-brand')
+    await applyFilters()
+    expect(chartReads()).toHaveLength(1)
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
+
+  it('fences in-flight Demo chart work across a reset epoch and does not restore the old selection', async () => {
+    const dashboard = makeDemoDashboard()
+    const view = renderDemo(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
+    await screen.findByTestId('managed-chart-card-views-by-brand')
+    await waitFor(() => expect(plotRenders.count).toBe(2))
+    expect(sessionStorage.getItem(managedSelectionsStorageKey(dashboard.id))).not.toBeNull()
+
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    let holdCharts = false
+    post.mockImplementation((_url, request) => {
+      if (holdCharts && (request.chart_ids === null || (request.chart_ids?.length ?? 0) > 0)) {
+        return held.promise
+      }
+      return Promise.resolve({ data: makeDemoResponse(request, dashboard) })
+    })
+    await choose('Audience', 'Adults 25+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    holdCharts = true
+    await applyFilters()
+    await waitFor(() => expect(chartReads()).toHaveLength(2))
+    const staleRequest = post.mock.calls.at(-1)![1]
+
+    const reset = makeDemoDashboard()
+    reset.config.package_data_state = { ...reset.config.package_data_state!, reset_epoch: 2 }
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeDemoResponse(request, reset) }))
+    view.rerenderDashboard(reset)
+    expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
+    await screen.findByRole('combobox', { name: 'Audience' })
+    expect(screen.queryByTestId('managed-chart-card-views-by-brand')).not.toBeInTheDocument()
+    expect(sessionStorage.getItem(managedSelectionsStorageKey(dashboard.id))).toBeNull()
+
+    await act(async () => {
+      held.resolve({ data: makeDemoResponse(staleRequest, dashboard) })
+      await Promise.resolve()
+    })
+    expect(screen.queryByTestId('managed-chart-card-views-by-brand')).not.toBeInTheDocument()
+    expect(chartReads()).toHaveLength(2)
+
+    await choose('Audience', 'Adults 25+')
+    await waitFor(() => expect(screen.getByTestId('managed-apply')).toBeEnabled())
+    await applyFilters()
+    await waitFor(() => expect(chartReads()).toHaveLength(3))
+    expect(chartReads()[2].expected_generation).toMatchObject({ reset_epoch: 2 })
+    await screen.findByTestId('managed-chart-card-views-by-brand')
+    await screen.findByTestId('managed-chart-card-views-share')
+    await waitFor(() => expect(plotRenders.count).toBe(4))
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
 })

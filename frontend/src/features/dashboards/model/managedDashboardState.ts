@@ -647,15 +647,23 @@ export function revalidateSelections(
       continue
     }
     const slot = resolveRequestSlot(filter)
-    if (slot === ManagedRequestSlot.ADVERTISERS || slot === ManagedRequestSlot.DISPLAY_BRANDS) {
-      const current = asStringArray(next[filter.id])
-      const validSet = new Set(validity.valid)
-      const kept = current.filter((value) => validSet.has(value))
-      const dropped = current.filter((value) => !validSet.has(value))
-      if (dropped.length > 0) {
-        next[filter.id] = kept
-        removed[filter.id] = dropped
-      }
+    if (slot !== ManagedRequestSlot.ADVERTISERS && slot !== ManagedRequestSlot.DISPLAY_BRANDS) {
+      continue
+    }
+    const current = asStringArray(next[filter.id])
+    // Reuse evidence only for the selection it actually reported: an own edit
+    // can move the draft beyond the accepted page's complete-relation report
+    // before a scoped re-read answers, and that unknown value is never pruned.
+    const reported = new Set([...validity.valid, ...validity.invalid])
+    if (reported.size !== current.length ||
+        current.some((value) => !reported.has(value))) {
+      continue
+    }
+    const invalid = new Set(validity.invalid)
+    const dropped = current.filter((value) => invalid.has(value))
+    if (dropped.length > 0) {
+      next[filter.id] = current.filter((value) => !invalid.has(value))
+      removed[filter.id] = dropped
     }
   }
 
@@ -1056,18 +1064,30 @@ export interface UseManagedDashboardControlsParams {
   fingerprint: string
   /** Pre-resolved defaults, if the caller already read them from a response. */
   fallbackMeasure?: string | null
+  /** The published data reset epoch; a change discards saved non-entity controls. */
+  resetEpoch?: number
 }
 
-/** The controlled surface the managed filters and view consume. */
+/** The controlled surface the non-entity filters and host consume. */
 export interface ManagedDashboardControls {
-  selections: ManagedControlSelections
+  /** What the controls render and edit; never an input to a chart request. */
+  draft: ManagedControlSelections
+  /** What requests, persistence and presentation use; moves only on Apply. */
+  applied: ManagedControlSelections
+  /** Whether the draft differs from the applied selection. */
+  dirty: boolean
+  /** Whether a restored audience is awaiting authoritative validity. */
+  restorePending: boolean
   setSelection: (controlId: string, value: ManagedControlValue) => void
+  apply: () => ManagedV2ApplyOutcome
+  settleRestore: (accepted: boolean) => void
+  discard: () => void
+  applyValidity: (
+    pages: readonly OptionPage[],
+    accepts: (selections: ManagedControlSelections) => boolean,
+    evidence?: readonly ManagedV2ControlEvidence[],
+  ) => void
   resetAll: () => void
-  invalidByControl: Record<string, string[]>
-  applyValidity: (pages: readonly OptionPage[]) => void
-  audienceReady: boolean
-  requestEnabled: boolean
-  context: ManagedQueryContextInput
 }
 
 /**
@@ -1276,6 +1296,227 @@ interface ManagedV2RecordedValidity {
   evidence: readonly ManagedV2ControlEvidence[]
 }
 
+/** Adaptations one capability shape hands the shared draft/applied engine. */
+interface ManagedDraftControlsEngineParams {
+  filters: readonly PackageFilterDefinition[]
+  /** Whether the declared vocabulary and transitions are the entity-scope V2 shape. */
+  entityScopeV2: boolean
+  resetEpoch: number
+  /** Restore the initial selections for a freshly mounted host. */
+  restoreSelections: () => ManagedControlSelections
+  /** Build the declared defaults when a reset discards saved controls. */
+  defaultSelections: () => ManagedControlSelections
+  /** Apply one draft selection change for this capability shape. */
+  transitionSelection: (
+    selections: ManagedControlSelections,
+    controlId: string,
+    value: ManagedControlValue,
+  ) => ManagedControlSelections
+  /** Persist one accepted applied selection. */
+  persistSelections: (selections: ManagedControlSelections) => void
+  /** Remove this dashboard's saved selection record. */
+  clearPersistedSelections: () => void
+}
+
+/**
+ * Shared draft/applied control-state engine for every managed host shape.
+ *
+ * The non-entity and entity-scope hooks differ only in their declared
+ * vocabulary, transition rules and persistence record. The interaction rules
+ * are shared here: draft edits never move `applied`; Apply promotes only a draft
+ * with a recorded authoritative validity snapshot; a saved audience is a draft
+ * until its own evidence accepts it; and a reset epoch discards saved, draft and
+ * applied controls together.
+ */
+function useManagedDraftControls(
+  params: ManagedDraftControlsEngineParams,
+): ManagedV2DashboardControls {
+  const {
+    filters,
+    entityScopeV2,
+    resetEpoch,
+    restoreSelections,
+    defaultSelections,
+    transitionSelection,
+    persistSelections,
+    clearPersistedSelections,
+  } = params
+  const epochRef = useRef(resetEpoch)
+  const [state, setState] = useState<ManagedV2ControlSnapshot>(() => {
+    const restored = restoreSelections()
+    return {
+      draft: restored,
+      applied: withoutAudience(filters, restored),
+      pendingRestore: audienceChosen(filters, restored),
+    }
+  })
+  const stateRef = useRef(state)
+  /* eslint-disable-next-line react-hooks/refs -- latest-value ref mirrors the rendered state */
+  stateRef.current = state
+  const validityRef = useRef<ManagedV2RecordedValidity | null>(null)
+
+  const update = useCallback((next: ManagedV2ControlSnapshot) => {
+    stateRef.current = next
+    setState(next)
+  }, [])
+
+  const setSelection = useCallback((controlId: string, value: ManagedControlValue) => {
+    const current = stateRef.current
+    const draft = transitionSelection(current.draft, controlId, value)
+    if (draft === current.draft) return
+    // An explicit audience choice takes over from a pending restore; it still
+    // reaches `applied` only through Apply.
+    const audience = findAudienceControl(filters)
+    const pendingRestore = audience && audience.id === controlId ? false : current.pendingRestore
+    update({ draft, applied: current.applied, pendingRestore: !!pendingRestore })
+  }, [filters, transitionSelection, update])
+
+  const apply = useCallback((): ManagedV2ApplyOutcome => {
+    const current = stateRef.current
+    if (sameSelections(current.draft, current.applied)) return 'unchanged'
+    const recorded = validityRef.current
+    if (!recorded || !sameSelections(recorded.draft, current.draft)) return 'pending_validity'
+    const audience = findAudienceControl(filters)
+    if (audience) {
+      const value = recorded.draft[audience.id]
+      if (typeof value !== 'string' || value.length === 0) return 'missing_selection'
+      const validity = audienceSelectionValidity(filters, recorded.draft, recorded.pages)
+      if (validity === null) return 'pending_validity'
+      if (!validity) return 'invalid_selection'
+    }
+    // A value the snapshot still reports invalid is never dispatched: the caller
+    // waits for the revalidation of the pruned context instead.
+    if (invalidSelectionValues(filters, recorded.draft, recorded.pages).length > 0) return 'invalid_selection'
+    persistSelections(recorded.draft)
+    update({ draft: recorded.draft, applied: recorded.draft, pendingRestore: false })
+    return 'applied'
+  }, [filters, persistSelections, update])
+
+  const yearControl = filters.find(
+    (filter) => resolveRequestSlot(filter, entityScopeV2) === ManagedRequestSlot.PROFILE_YEAR,
+  )
+  const commitProfileYear = useCallback((value: ManagedControlValue) => {
+    const current = stateRef.current
+    // A year committed while a restore is pending would be overwritten by, and
+    // would let a dirty main-filter edit reach `applied` with, the whole-draft
+    // promotion in `settleRestore`. The charts are disabled during the restore,
+    // so such a commit has no visible effect; reject it instead.
+    if (current.pendingRestore) return
+    if (!yearControl) return
+    const appliedValue = current.applied[yearControl.id]
+    // `null` is a legal transition ("no explicit year"); only a non-null value
+    // that already equals the applied year, or an unset re-selection, is a no-op.
+    const unchanged = value === null ? appliedValue == null : value === appliedValue
+    if (unchanged) return
+    // The civil-year transition validates the shape and returns the same
+    // selection for an illegal value, so an out-of-range edit is refused.
+    const applied = transitionSelection(current.applied, yearControl.id, value)
+    if (applied === current.applied) return
+    // The draft keeps its dirty main values and only this slot follows the
+    // applied year, so the year leaves the dirty diff.
+    const draft = transitionSelection(current.draft, yearControl.id, value)
+    update({ draft, applied, pendingRestore: false })
+    // No Apply follows, so persist now; only with an applied audience, so a
+    // commit before the first Apply cannot overwrite a valid record with a null
+    // audience (the structure read is disabled then, so no key is dispatched).
+    if (audienceChosen(filters, applied)) {
+      persistSelections(applied)
+    }
+  }, [filters, persistSelections, transitionSelection, update, yearControl])
+
+  const settleRestore = useCallback((accepted: boolean) => {
+    const current = stateRef.current
+    if (!current.pendingRestore) return
+    if (!accepted) {
+      update({ draft: withoutAudience(filters, current.draft), applied: current.applied, pendingRestore: false })
+      return
+    }
+    const recorded = validityRef.current
+    if (!recorded) return
+    // Restore acceptance carries the same guards as an explicit Apply: the
+    // recorded snapshot must describe the exact draft being promoted, and that
+    // draft must still pass the authoritative audience and value checks. The
+    // model, not only its caller, owns the "audience only via acceptance" rule.
+    if (!sameSelections(recorded.draft, current.draft)) return
+    const audience = findAudienceControl(filters)
+    if (audience) {
+      const value = recorded.draft[audience.id]
+      if (typeof value !== 'string' || value.length === 0) return
+      if (audienceSelectionValidity(filters, recorded.draft, recorded.pages) !== true) return
+    }
+    if (invalidSelectionValues(filters, recorded.draft, recorded.pages).length > 0) return
+    persistSelections(recorded.draft)
+    update({ draft: recorded.draft, applied: recorded.draft, pendingRestore: false })
+  }, [filters, persistSelections, update])
+
+  const discard = useCallback(() => {
+    const current = stateRef.current
+    validityRef.current = null
+    update({ draft: current.applied, applied: current.applied, pendingRestore: false })
+  }, [update])
+
+  const applyValidity = useCallback((
+    pages: readonly OptionPage[],
+    accepts: (selections: ManagedControlSelections) => boolean,
+    evidence: readonly ManagedV2ControlEvidence[] = [],
+  ) => {
+    const current = stateRef.current
+    if (!accepts(current.draft)) return
+    const next = revalidateSelections(filters, current.draft, pages, entityScopeV2)
+    // The typed record names the exact evidence it was established from: one
+    // entry per control, carrying that control's own context identity and the
+    // data generation/authority it was produced under (task 373).
+    validityRef.current = { draft: next.selections, pages, evidence }
+    if (!Object.keys(next.removed).length) return
+    // A pruned year leaves `applied` in the same update, or the structure read
+    // would keep asking for a year the accepted page reported invalid. The stored
+    // record is rewritten with the cleared year when an audience is applied, so a
+    // reload does not restore the invalid year and repeat the prune.
+    const pruneAppliedYear = !!yearControl && yearControl.id in next.removed
+    const applied = pruneAppliedYear ? { ...current.applied, [yearControl.id]: null } : current.applied
+    update({ draft: next.selections, applied, pendingRestore: current.pendingRestore })
+    if (pruneAppliedYear && audienceChosen(filters, applied)) {
+      persistSelections(applied)
+    }
+  }, [entityScopeV2, filters, persistSelections, update, yearControl])
+
+  const resetAll = useCallback(() => {
+    clearPersistedSelections()
+    validityRef.current = null
+    const defaults = defaultSelections()
+    update({ draft: defaults, applied: withoutAudience(filters, defaults), pendingRestore: false })
+  }, [clearPersistedSelections, defaultSelections, filters, update])
+
+  // A changed reset epoch starts from declared defaults: stale values, validity
+  // and the saved record from the previous scope are discarded before the host
+  // builds its next request. Same-epoch publications keep the committed
+  // controls and revalidate them against live options.
+  useEffect(() => {
+    if (epochRef.current === resetEpoch) return
+    epochRef.current = resetEpoch
+    // Clearing removes the exact saved key; a logout also clears the whole
+    // authenticated namespace.
+    clearPersistedSelections()
+    validityRef.current = null
+    const defaults = defaultSelections()
+    update({ draft: defaults, applied: withoutAudience(filters, defaults), pendingRestore: false })
+  }, [resetEpoch, clearPersistedSelections, defaultSelections, filters, update])
+
+  return {
+    draft: state.draft,
+    applied: state.applied,
+    dirty: !sameSelections(state.draft, state.applied),
+    restorePending: state.pendingRestore,
+    setSelection,
+    apply,
+    commitProfileYear,
+    settleRestore,
+    discard,
+    applyValidity,
+    resetAll,
+  }
+}
+
 /**
  * Own the typed V2 control state for one actor and dashboard.
  *
@@ -1312,201 +1553,56 @@ export function useManagedV2DashboardControls(
   const { actorId, dashboardId, sessionRevision } = scope
   const resetEpoch = dataState?.reset_epoch ?? 0
   const filters = binding.snapshot.filters
-  const epochRef = useRef(resetEpoch)
   const savedScope = useMemo<ManagedV2SavedControlScope>(
     () => ({ actorId, sessionRevision, dashboardId, fingerprint: binding.fingerprint, resetEpoch }),
     [actorId, sessionRevision, dashboardId, binding.fingerprint, resetEpoch],
   )
-  const [state, setState] = useState<ManagedV2ControlSnapshot>(() => {
-    const restored = restoreManagedV2Selections(storage, binding, dataState, savedScope, {}, sessionRevision).selections
-    return {
-      draft: restored,
-      applied: withoutAudience(filters, restored),
-      pendingRestore: audienceChosen(filters, restored),
-    }
+  const restoreSelections = useCallback(
+    () => restoreManagedV2Selections(storage, binding, dataState, savedScope, {}, sessionRevision).selections,
+    [storage, binding, dataState, savedScope, sessionRevision],
+  )
+  const defaultSelections = useCallback(() => buildInitialSelections(filters, true), [filters])
+  const transitionSelection = useCallback(
+    (selections: ManagedControlSelections, controlId: string, value: ManagedControlValue) =>
+      transitionManagedV2Selection(binding, selections, controlId, value),
+    [binding],
+  )
+  const persistSelections = useCallback((selections: ManagedControlSelections) => {
+    writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(filters, selections))
+  }, [storage, savedScope, filters])
+  const clearSelections = useCallback(() => {
+    clearManagedV2Selections(storage, actorId, dashboardId)
+  }, [storage, actorId, dashboardId])
+  return useManagedDraftControls({
+    filters,
+    entityScopeV2: true,
+    resetEpoch,
+    restoreSelections,
+    defaultSelections,
+    transitionSelection,
+    persistSelections,
+    clearPersistedSelections: clearSelections,
   })
-  const stateRef = useRef(state)
-  /* eslint-disable-next-line react-hooks/refs -- latest-value ref mirrors the rendered state */
-  stateRef.current = state
-  const validityRef = useRef<ManagedV2RecordedValidity | null>(null)
-
-  const update = useCallback((next: ManagedV2ControlSnapshot) => {
-    stateRef.current = next
-    setState(next)
-  }, [])
-
-  const setSelection = useCallback((controlId: string, value: ManagedControlValue) => {
-    const current = stateRef.current
-    const draft = transitionManagedV2Selection(binding, current.draft, controlId, value)
-    if (draft === current.draft) return
-    // An explicit audience choice takes over from a pending restore; it still
-    // reaches `applied` only through Apply.
-    const audience = findAudienceControl(filters)
-    const pendingRestore = audience && audience.id === controlId ? false : current.pendingRestore
-    update({ draft, applied: current.applied, pendingRestore: !!pendingRestore })
-  }, [binding, filters, update])
-
-  const apply = useCallback((): ManagedV2ApplyOutcome => {
-    const current = stateRef.current
-    if (sameSelections(current.draft, current.applied)) return 'unchanged'
-    const recorded = validityRef.current
-    if (!recorded || !sameSelections(recorded.draft, current.draft)) return 'pending_validity'
-    const audience = findAudienceControl(filters)
-    if (audience) {
-      const value = recorded.draft[audience.id]
-      if (typeof value !== 'string' || value.length === 0) return 'missing_selection'
-      const validity = audienceSelectionValidity(filters, recorded.draft, recorded.pages)
-      if (validity === null) return 'pending_validity'
-      if (!validity) return 'invalid_selection'
-    }
-    // A value the snapshot still reports invalid is never dispatched: the caller
-    // waits for the revalidation of the pruned context instead.
-    if (invalidSelectionValues(filters, recorded.draft, recorded.pages).length > 0) return 'invalid_selection'
-    writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(filters, recorded.draft))
-    update({ draft: recorded.draft, applied: recorded.draft, pendingRestore: false })
-    return 'applied'
-  }, [filters, savedScope, storage, update])
-
-  const commitProfileYear = useCallback((value: ManagedControlValue) => {
-    const current = stateRef.current
-    // A year committed while a restore is pending would be overwritten by, and
-    // would let a dirty main-filter edit reach `applied` with, the whole-draft
-    // promotion in `settleRestore`. The charts are disabled during the restore,
-    // so such a commit has no visible effect; reject it instead.
-    if (current.pendingRestore) return
-    const yearControl = filters.find((filter) => resolveRequestSlot(filter, true) === ManagedRequestSlot.PROFILE_YEAR)
-    if (!yearControl) return
-    const appliedValue = current.applied[yearControl.id]
-    // `null` is a legal transition ("no explicit year"); only a non-null value
-    // that already equals the applied year, or an unset re-selection, is a no-op.
-    const unchanged = value === null ? appliedValue == null : value === appliedValue
-    if (unchanged) return
-    // The civil-year transition validates the shape and returns the same
-    // selection for an illegal value, so an out-of-range edit is refused.
-    const applied = transitionManagedV2Selection(binding, current.applied, yearControl.id, value)
-    if (applied === current.applied) return
-    // The draft keeps its dirty main values and only this slot follows the
-    // applied year, so the year leaves the dirty diff.
-    const draft = transitionManagedV2Selection(binding, current.draft, yearControl.id, value)
-    update({ draft, applied, pendingRestore: false })
-    // No Apply follows, so persist now; only with an applied audience, so a
-    // commit before the first Apply cannot overwrite a valid record with a null
-    // audience (the structure read is disabled then, so no key is dispatched).
-    if (audienceChosen(filters, applied)) {
-      writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(filters, applied))
-    }
-  }, [binding, filters, savedScope, storage, update])
-
-  const settleRestore = useCallback((accepted: boolean) => {
-    const current = stateRef.current
-    if (!current.pendingRestore) return
-    if (!accepted) {
-      update({ draft: withoutAudience(filters, current.draft), applied: current.applied, pendingRestore: false })
-      return
-    }
-    const recorded = validityRef.current
-    if (!recorded) return
-    // Restore acceptance carries the same guards as an explicit Apply: the
-    // recorded snapshot must describe the exact draft being promoted, and that
-    // draft must still pass the authoritative audience and value checks. The
-    // model, not only its caller, owns the "audience only via acceptance" rule.
-    if (!sameSelections(recorded.draft, current.draft)) return
-    const audience = findAudienceControl(filters)
-    if (audience) {
-      const value = recorded.draft[audience.id]
-      if (typeof value !== 'string' || value.length === 0) return
-      if (audienceSelectionValidity(filters, recorded.draft, recorded.pages) !== true) return
-    }
-    if (invalidSelectionValues(filters, recorded.draft, recorded.pages).length > 0) return
-    writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(filters, recorded.draft))
-    update({ draft: recorded.draft, applied: recorded.draft, pendingRestore: false })
-  }, [filters, savedScope, storage, update])
-
-  const discard = useCallback(() => {
-    const current = stateRef.current
-    validityRef.current = null
-    update({ draft: current.applied, applied: current.applied, pendingRestore: false })
-  }, [update])
-
-  const applyValidity = useCallback((
-    pages: readonly OptionPage[],
-    accepts: (selections: ManagedControlSelections) => boolean,
-    evidence: readonly ManagedV2ControlEvidence[] = [],
-  ) => {
-    const current = stateRef.current
-    if (!accepts(current.draft)) return
-    const next = revalidateSelections(filters, current.draft, pages, true)
-    // The typed record names the exact evidence it was established from: one
-    // entry per control, carrying that control's own context identity and the
-    // data generation/authority it was produced under (task 373).
-    validityRef.current = { draft: next.selections, pages, evidence }
-    if (!Object.keys(next.removed).length) return
-    // A pruned year leaves `applied` in the same update, or the structure read
-    // would keep asking for a year the accepted page reported invalid. The stored
-    // record is rewritten with the cleared year when an audience is applied, so a
-    // reload does not restore the invalid year and repeat the prune.
-    const yearControl = filters.find((filter) => resolveRequestSlot(filter, true) === ManagedRequestSlot.PROFILE_YEAR)
-    const pruneAppliedYear = !!yearControl && yearControl.id in next.removed
-    const applied = pruneAppliedYear ? { ...current.applied, [yearControl.id]: null } : current.applied
-    update({ draft: next.selections, applied, pendingRestore: current.pendingRestore })
-    if (pruneAppliedYear && audienceChosen(filters, applied)) {
-      writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(filters, applied))
-    }
-  }, [filters, savedScope, storage, update])
-
-  const resetAll = useCallback(() => {
-    clearManagedV2Selections(storage, actorId, dashboardId)
-    validityRef.current = null
-    const defaults = buildInitialSelections(filters, true)
-    update({ draft: defaults, applied: withoutAudience(filters, defaults), pendingRestore: false })
-  }, [storage, actorId, dashboardId, filters, update])
-
-  // A changed reset epoch or definition identity starts from declared defaults:
-  // stale values, validity and the saved record from the previous scope are
-  // discarded before the host builds its next request. Same-epoch publications
-  // keep the committed controls and revalidate them against live options.
-  useEffect(() => {
-    if (epochRef.current === resetEpoch) return
-    epochRef.current = resetEpoch
-    // `clearManagedV2Selections` removes the exact key; a logout also clears
-    // the whole authenticated namespace.
-    clearManagedV2Selections(storage, actorId, dashboardId)
-    validityRef.current = null
-    const defaults = buildInitialSelections(filters, true)
-    update({ draft: defaults, applied: withoutAudience(filters, defaults), pendingRestore: false })
-  }, [resetEpoch, storage, actorId, dashboardId, filters, update])
-
-  return {
-    draft: state.draft,
-    applied: state.applied,
-    dirty: !sameSelections(state.draft, state.applied),
-    restorePending: state.pendingRestore,
-    setSelection,
-    apply,
-    commitProfileYear,
-    settleRestore,
-    discard,
-    applyValidity,
-    resetAll,
-  }
 }
 
 /**
- * Own the typed control state for one managed dashboard.
+ * Own the shared draft/applied typed control state for one non-entity managed
+ * dashboard.
  *
- * State is isolated by dashboard id: a changed id discards the previous
- * selections and restores only values stored for the new id and its current
- * definition fingerprint. Continuous controls debounce their commit so a drag
- * or keystroke emits one request; {@link ManagedDashboardControls.resetAll}
- * cancels any pending commit and clears stored values, so a late timer can never
- * restore a stale selection.
+ * The engine above keeps the same rules as the entity-scope host: `draft` is
+ * what controls edit and `applied` is the only input to chart requests and
+ * persistence. A draft edit never writes storage; Apply promotes a draft only
+ * after its per-control evidence is accepted, and a saved required audience is
+ * restored as a draft until its evidence settles. Reset clears both selections
+ * and the legacy saved record. Continuous controls debounce their draft commit;
+ * {@link ManagedDashboardControls.resetAll} cancels any pending timer so a late
+ * edit can never reach a reset state.
  */
 export function useManagedDashboardControls(
   params: UseManagedDashboardControlsParams,
 ): ManagedDashboardControls {
-  const { dashboardId, filters, fingerprint, fallbackMeasure } = params
-
-  const initial = useMemo<ManagedControlSelections>(() => {
+  const { dashboardId, filters, fingerprint, resetEpoch = 0 } = params
+  const restoreSelections = useCallback((): ManagedControlSelections => {
     const defaults = buildInitialSelections(filters)
     const restored = loadStoredSelections(dashboardId, fingerprint)
     if (!restored) {
@@ -1520,103 +1616,112 @@ export function useManagedDashboardControls(
       }
     }
     return merged
-    // The signature of the declared controls is what must reset the state.
   }, [dashboardId, fingerprint, filters])
+  const defaultSelections = useCallback(
+    () => buildInitialSelections(filters),
+    [filters],
+  )
+  const transitionSelection = useCallback((
+    selections: ManagedControlSelections,
+    controlId: string,
+    value: ManagedControlValue,
+  ): ManagedControlSelections => ({ ...selections, [controlId]: value }), [])
+  const persist = useCallback((selections: ManagedControlSelections) => {
+    const saved: ManagedControlSelections = {}
+    for (const filter of declaredControls(filters)) {
+      if (isSupportedControl(filter) && filter.id in selections) {
+        saved[filter.id] = selections[filter.id]
+      }
+    }
+    persistSelections(dashboardId, fingerprint, saved)
+  }, [dashboardId, fingerprint, filters])
+  const clear = useCallback(() => clearStoredSelections(dashboardId), [dashboardId])
 
-  const [selections, setSelections] = useState<ManagedControlSelections>(initial)
-  const [invalidByControl, setInvalidByControl] = useState<Record<string, string[]>>({})
+  const engine = useManagedDraftControls({
+    filters,
+    entityScopeV2: false,
+    resetEpoch,
+    restoreSelections,
+    defaultSelections,
+    transitionSelection,
+    persistSelections: persist,
+    clearPersistedSelections: clear,
+  })
+  const {
+    setSelection: commitSelection,
+    apply: applyEngine,
+    discard: discardEngine,
+    resetAll: resetEngine,
+    settleRestore,
+    applyValidity,
+  } = engine
 
-  // The last committed selections, so debounced handlers can compose without
-  // reading a stale closure identically to the direct handlers.
-  const selectionsRef = useRef(selections)
-  // eslint-disable-next-line react-hooks/refs -- latest-value ref mirrors the rendered state
-  selectionsRef.current = selections
-
+  // Continuous controls debounce their draft commit; an edit never reaches
+  // `applied` or a chart request until an explicit Apply.
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
+  const pendingRef = useRef<{ controlId: string; value: ManagedControlValue } | null>(null)
   const cancelPending = useCallback(() => {
     if (debounceRef.current !== null) {
       clearTimeout(debounceRef.current)
       debounceRef.current = null
     }
+    pendingRef.current = null
   }, [])
+  const flushPending = useCallback(() => {
+    if (debounceRef.current !== null) {
+      clearTimeout(debounceRef.current)
+      debounceRef.current = null
+    }
+    const pending = pendingRef.current
+    pendingRef.current = null
+    if (pending) commitSelection(pending.controlId, pending.value)
+  }, [commitSelection])
 
-  // A dashboard or definition change discards the previous state entirely.
-  /* eslint-disable react-hooks/set-state-in-effect -- resetting derived state on a new definition is the intended behavior */
-  useEffect(() => {
-    setSelections(initial)
-    // Bail out to the existing empty map so an unchanged definition does not
-    // trigger a needless re-render (and therefore a duplicate query call).
-    setInvalidByControl((prev) => (Object.keys(prev).length === 0 ? prev : {}))
-    cancelPending()
-  }, [initial, cancelPending])
-  /* eslint-enable react-hooks/set-state-in-effect */
-
-  const commit = useCallback(
-    (controlId: string, value: ManagedControlValue) => {
-      setSelections((prev) => {
-        const next = { ...prev, [controlId]: value }
-        selectionsRef.current = next
-        persistSelections(dashboardId, fingerprint, next)
-        return next
-      })
-    },
-    [dashboardId, fingerprint],
-  )
-
-  const setSelection = useCallback(
-    (controlId: string, value: ManagedControlValue) => {
-      const filter = declaredControls(filters).find((item) => item.id === controlId)
-      if (filter && (filter.kind === PackageControlKind.DATE_INTERVAL || filter.kind === PackageControlKind.NUMBER)) {
-        // Continuous controls debounce; the pending value is exactly the one
-        // committed, never an intermediate draft.
-        cancelPending()
-        debounceRef.current = setTimeout(() => {
-          debounceRef.current = null
-          commit(controlId, value)
-        }, MANAGED_CONTROL_DEBOUNCE_MS)
-        return
-      }
+  const setSelection = useCallback((controlId: string, value: ManagedControlValue) => {
+    const filter = declaredControls(filters).find((item) => item.id === controlId)
+    if (filter && (filter.kind === PackageControlKind.DATE_INTERVAL || filter.kind === PackageControlKind.NUMBER)) {
       cancelPending()
-      commit(controlId, value)
-    },
-    [commit, cancelPending, filters],
-  )
+      pendingRef.current = { controlId, value }
+      debounceRef.current = setTimeout(() => {
+        debounceRef.current = null
+        const pending = pendingRef.current
+        pendingRef.current = null
+        if (pending) commitSelection(pending.controlId, pending.value)
+      }, MANAGED_CONTROL_DEBOUNCE_MS)
+      return
+    }
+    cancelPending()
+    commitSelection(controlId, value)
+  }, [cancelPending, commitSelection, filters])
+
+  const apply = useCallback(() => {
+    flushPending()
+    return applyEngine()
+  }, [applyEngine, flushPending])
+
+  const discard = useCallback(() => {
+    cancelPending()
+    discardEngine()
+  }, [cancelPending, discardEngine])
 
   const resetAll = useCallback(() => {
     cancelPending()
-    clearStoredSelections(dashboardId)
-    const defaults = buildInitialSelections(filters)
-    selectionsRef.current = defaults
-    setSelections(defaults)
-    setInvalidByControl({})
-  }, [cancelPending, dashboardId, filters])
-
-  const applyValidity = useCallback(
-    (pages: readonly OptionPage[]) => {
-      setInvalidByControl(invalidValuesByControl(pages))
-    },
-    [],
-  )
-
-  const context = useMemo(
-    () => normalizeManagedContext(filters, selections, fallbackMeasure),
-    [filters, selections, fallbackMeasure],
-  )
-
-  const audienceReady = audienceChosen(filters, selections)
-  const requestEnabled = chartQueryEnabled(filters, selections)
+    resetEngine()
+  }, [cancelPending, resetEngine])
 
   useEffect(() => () => cancelPending(), [cancelPending])
+  useEffect(() => { cancelPending() }, [resetEpoch, cancelPending])
 
   return {
-    selections,
+    draft: engine.draft,
+    applied: engine.applied,
+    dirty: engine.dirty,
+    restorePending: engine.restorePending,
     setSelection,
-    resetAll,
-    invalidByControl,
+    apply,
+    settleRestore,
+    discard,
     applyValidity,
-    audienceReady,
-    requestEnabled,
-    context,
+    resetAll,
   }
 }

@@ -688,29 +688,36 @@ re-plots each chart exactly once, and a year switch sends zero requests and
 re-plots only the structure charts after the control paint boundary. Neither the
 probe nor the counter is in the production bundle.
 
-**Dependency declaration — current behaviour (tasks 371 and 374).** The backend
+**Dependency declaration — current behaviour (tasks 371, 374 and 502).** The backend
 publishes `context_slots` per option control: the request slots that control's
 own option context reads, derived from the executed read and typed by
-`OptionContextSlot`. The client builds its invalidation set only from that
-declaration (`contextStaleOptionControls` over `optionDeclarationsFrom`): an
-edit re-reads exactly the controls whose declared context moved, and every other
-control reuses its established evidence. When the declaration is absent or names
-a slot the request shape cannot express, `FAIL_SAFE_OPTION_SLOTS` treats every
-slot as read. The declaration rests on the backend's predicate-accurate
-option-context key (`_option_context_key`): an entity selection changes no
-vocabulary, and a dimension-mode change revalidates only the entity control,
-whose own value expression it shapes. Measured on the shipped
-Theiss package, an options-only read covering all seven controls is three
-vocabulary statements plus one bounds statement. The normative read contract is
-owned by
+`OptionContextSlot`. Both managed host shapes build their invalidation set only
+from that declaration (`contextStaleOptionControls` over
+`optionDeclarationsFrom`): an edit re-reads exactly the controls whose declared
+context moved, and every other control reuses its established evidence. The V2
+request shape projects the entity-scope slots; the non-entity V1 request shape
+projects its declared V1 slots (`category`, `advertisers`, `display_brands` and
+the shared slots) without inferring a dependency map. When the declaration is
+absent or names a slot the request shape cannot express, the fail-safe treats
+every slot of that shape as read. The declaration rests on the backend's
+predicate-accurate option-context key (`_option_context_key`): an entity
+selection changes no vocabulary, and a dimension-mode change revalidates only
+the entity control, whose own value expression it shapes. Measured on the
+shipped Theiss package, an options-only read covering all seven controls is
+three vocabulary statements plus one bounds statement. The normative read
+contract is owned by
 [Managed Dashboard Query API → Interaction and computation contract](../02-dashboards/dashboards-managed-query-api.md#interaction-and-computation-contract).
 
-**Per-control validity and evidence-based Apply — current behaviour (tasks 373 and
-374).** Each control keeps one typed record, `ManagedV2ControlEvidence`, naming
+**Per-control validity and evidence-based Apply — current behaviour (tasks 373,
+374 and 502).** Each control keeps one typed record, `ManagedV2ControlEvidence`, naming
 the projection of the request onto its own declared slots, the required
 audience's own selected value (every other control's own selection is
 display-only and never stales its evidence), the data generation and the
-actor/session/dashboard authority. A record is validity authority only while its
+actor/session/dashboard authority. Both managed host shapes share the same
+draft/applied state engine and the same validity gate: the non-entity V1 host
+uses `useManagedDraftControls` with its V1 transition and persistence adapter,
+while the entity-scope V2 host uses that engine through
+`useManagedV2DashboardControls`. A record is validity authority only while its
 authority equals the one the current
 draft produces; an accepted page whose authority moved still supplies values and
 labels and never establishes validity. Promotion requires a record for the exact
@@ -760,24 +767,40 @@ newer state or evidence. Its cases include the draft-edit guard, the
 declared-only entity, dimension-mode and category re-reads, both Apply outcomes,
 the rapid-edit guard, the zero-request year switch with the control painted
 before the structure-only plot render, the presented-year export capture and the
-fail-safe missing-declaration case. The option-read contract and benchmark
+fail-safe missing-declaration case. Task 502 extended the same suite with a
+minimal non-entity fixture and added actual Demo binding coverage in
+`ManagedDashboardView.test.tsx`: a draft audience edit dispatches no chart read
+and reconstructs no figure, Apply issues the applied-only read after established
+per-control validity, declared `context_slots` control the revalidation set, and
+stale answers and reset epochs stay fenced. The option-read contract and benchmark
 protection belongs to task 378. Protection is not compliance: task 382 owns the
 verdict.
 
-**Known gaps.** The standard binds every dashboard template that renders charts,
-not the Theiss dashboard alone. The task 375 compliance audit, judging the
-committed tree while tasks 369–374 were still in flight, found that neither the
-Managed V1 host nor the unmanaged dashboard view met the standard. The unmanaged
-dashboard view and its draft/applied surface were subsequently retired with the
-Generic dashboard paths: `DashboardView` is managed-only and fails closed for a
-binding-less row, so the unmanaged-surface residuals no longer describe a live
-product surface. The Managed V1 host keeps all three findings (`C11`–`C13`) as
-accepted escalations:
-no shipped package declares a V1 binding, though a retained pre-2.0.0 binding keeps
-routing to V1 until an operator re-applies (`R-A`), and the 082/088 acceptance
-stacks seed a frozen-V1 binding on purpose and stay test-only (`R-B`). Only the
-Theiss template exists to judge inheritance. Neither surface is claimed compliant,
-and task 382 owns every verdict.
+**Non-entity template host — current behaviour (task 502).** The actual Demo
+release is a shipped, non-entity package: its manifest declares
+`required_capabilities: ["measure_selection"]`, not `entity_scope_v2`, and it
+routes through the repaired `ManagedV1DashboardView`. That host now shares the
+draft/applied state engine, the per-control `context_slots` evidence projection
+and the evidence-based Apply gate with the entity-scope host; its chart request is
+built only from `applied` and retains the V1 request shape (no `entity_scope`
+field is added and Demo's manifest and resources are unchanged). Draft edits
+issue only scoped options-only reads for controls whose published declaration
+moved and never issue a chart read; Apply issues one chart read after validity is
+established. Theiss remains
+the entity-scope V2 path, including its profile-year commit and structure-year
+presentation rulings.
+
+**Known gaps.** The former `C11`-`C13` accepted escalations for the Managed V1
+host are closed by task 502: Demo is a registered, packaged non-entity release
+and participates in the shared interaction standard instead of being an
+unobserved exception. The unmanaged dashboard view and its draft/applied surface
+were retired with the Generic dashboard paths: `DashboardView` is managed-only
+and fails closed for a binding-less row, so the unmanaged-surface residuals no
+longer describe a live product surface. A retained pre-2.0.0 binding keeps
+routing to the repaired non-entity host until an operator re-applies, and the
+082/088 acceptance stacks seed a frozen-V1 binding on purpose and stay
+test-only. No rule in this subsection is claimed verified compliant; task 382
+owns every verdict.
 
 **Verified compliance.** No rule in this subsection is verified compliant.
 Verification task 382 owns the before/after evidence and the options-only latency
