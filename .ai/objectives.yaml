@@ -3042,9 +3042,10 @@ objectives:
   amendments: []
   continuation:
     kind: planned_stage
-    title: Dispatch readiness batch 505 after Managed-only cutover acceptance
+    title: 'Integrated acceptance of released readiness batch 505 (member 511 validation) and the
+      OBJ-032 outcome after dispatch'
     owner: tech-lead
-    trigger: "486"
+    trigger: "505"
 - id: OBJ-033
   statement: Continuous Architecture & Performance Assurance
   owner: tech-lead

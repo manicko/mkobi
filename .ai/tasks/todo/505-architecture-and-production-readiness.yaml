@@ -1,7 +1,7 @@
 id: '505'
 title: Architecture and Production Readiness
 type: batch
-status: blocked
+status: pending
 priority: high
 risk: high
 roadmap_milestone: PERF-03
@@ -98,7 +98,10 @@ batch_context:
     note: 'PO 2026-12-19: agents inherit GH_READ_TOKEN for read-only GitHub Actions evidence after PO push/dispatch.
       Add 520 conditional approved qualification workflow and 521 read-only evidence qualification before 510; full
       load remains subject to 519 decision.'
-blocked_by:
-- '486'
+  - revision: d2e26377d4c25891ec47937dc5c4b26c5655c3b3
+    note: 'Released pending after independent integrated acceptance of 486 (report
+      .ai/tasks/validation/486-batch-acceptance.md); the satisfied blocked_by 486 gate is removed.
+      The coordinated Tech Lead dispatches the first member 506; 512 follows only after 505
+      integrated acceptance.'
 unblocked: After independently accepted integrated closure of 486, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
