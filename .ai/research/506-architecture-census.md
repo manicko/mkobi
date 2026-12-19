@@ -11,7 +11,7 @@
 
 | Question | Verdict | Basis |
 | --- | --- | --- |
-| Task verdict (`research_verdict`) | **`go-with-changes`** | Census complete at the pinned revision. Architecture is sound where single-pass reductions, confirmation fences, template-package boundaries and draft isolation hold; material avoidable work and dead production paths remain and are disposed to existing owners (`508`, `509`, `514`, `507`/`519`) without creating duplicate tasks or authoring code here. |
+| Task verdict (`research_verdict`) | **`go`** | Census complete at the pinned revision; no requirement text is amended by this audit. Architecture is sound where single-pass reductions, confirmation fences, template-package boundaries and draft isolation hold; material avoidable work and dead production paths remain and are disposed to existing owners (`508`, `509`, `514`, `507`/`519`) without creating duplicate tasks or authoring code here. |
 | Read-path duplicate census | **Still present, unchanged in kind** | G03 runs `bounds + totals + census`; G05 runs `profile_segments + duration_family_totals + scope_census + group_missing_dimension_facts` even when `segments[0].scope` carries the census; G11 census is a separate exactness need; dead `_census_coverage` and `scope_census_with_missing` have zero callers. Witnesses pass at `e800e260`. Owned by `508`. |
 | APPEND path after task 490 | **Live date-only route; residual cleanup and repeat remain** | `detect_append_overlap` now runs only a two-stage bounds distinct-date check for declared `date_only`; no segment-key probe runs. The old segment-probe repository code and its tests remain with zero production callers. The confirmed attempt still repeats the two date statements before the revision/digest compare. Owner `509` (451/452 residuals); measurement belongs to `507`. |
 | Merge/write repeated work | **Partly delivered, partly residual** | Empty-map key-render skip (`4124e870`), probe skip for empty-at-start graphs (`24d1c64f`/373), and single model validation path (`2da579fe`) are live. Per matched row, `merge_additive_metrics` still validates/parses coverage twice per side, and non-empty-map chunks still copy every outer row. Owner `509`. |
@@ -282,4 +282,4 @@ Missing deterministic guards (candidates for 513/514):
 
 ## 9. Signature
 
-**Agent:** implementor (DeepSeek) — **Date:** 2026-12-19 — **Observed revision:** `e800e260802741fe6b3160829f79b30edeb87d37`; **research_verdict:** `go-with-changes`.
+**Agent:** implementor (DeepSeek) — **Date:** 2026-12-19 — **Observed revision:** `e800e260802741fe6b3160829f79b30edeb87d37`; **research_verdict:** `go` (audit complete; no requirement amendment; findings disposed to existing owners).

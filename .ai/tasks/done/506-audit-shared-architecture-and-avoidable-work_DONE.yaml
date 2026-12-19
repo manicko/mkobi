@@ -57,7 +57,7 @@ closure:
     - >-
       Read-only census report .ai/research/506-architecture-census.md created at
       revision e800e260802741fe6b3160829f79b30edeb87d37 (SHA-256
-      a18eee17664e05dc4a6127c51882e27ba9658a9c94f210cba36d204075570af4) with
+      a3351432a390ee799a207107a6338e5c958f3c44ca53be9e59197a42994474e8) with
       pinned registered-template inventory (Theiss 2.0.0 11 charts/8 stored graphs/7 controls,
       Demo 1.0.0 2 charts/1 stored graph/1 control), HTTP/worker/service/repository call graph,
       per-stage call sites, dependency direction, single-pass/query counts, data grain, locks,
@@ -93,7 +93,9 @@ closure:
       options p95 424.1 ms vs 200 ms target remains owned by 382/504 DAI-01; legacy
       route-less internals verified_no_change per ADR-009. No duplicate task was created,
       no code migrated, no 10x/30 s or current latency claim made, and 362 remains blocked
-      with unchanged criteria.
+      with unchanged criteria. Terminal verdict is go because the census is complete and
+      no requirement text or dependent task record is amended; material corrections are
+      carried by the named existing owners.
     - >-
       Scope and honesty record: no production source, tests, migrations, schema, budgets or
       locks were changed by task 506; git diff 3ad7a53d..HEAD over src, frontend and tests
@@ -101,7 +103,7 @@ closure:
       commit; explicit unmeasured axes (latency, EXPLAIN, RSS, storage, browser/render,
       export, hosted, queue, cache) are recorded in report section 6; scratch only under
       .ai/tmp/506; no secret or user data printed or stored.
-research_verdict: go-with-changes
+research_verdict: go
 residual_items:
   - id: A-365-G03-CENSUS
     disposition: reopen 508
