@@ -1,0 +1,87 @@
+id: '502'
+title: "Apply the shared draft workflow to non-entity templates"
+type: bugfix
+status: done
+priority: high
+risk: high
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: DeepSeek
+verification_owner: Codex
+batch_parent: '486'
+depends_on: []
+source_reference: .ai/tasks/validation/486-implementation-validation.md
+source_section: Findings at 373f4d335437d429f5bd3f55bbe7aeb992d55d79
+source_findings: ["VI-486-gate382-03", "VI-486-gate382-04"]
+description: "Task 489 proves Demo publishes through Managed services. Its real non-entity package binding still selects the immediate-query V1 behavior recorded by the audit. Task 376 covered the interaction standard. Correct the shared workflow for Demo without changing its declared capabilities."
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: contract
+        name: "V1 and V2 draft/applied interaction boundary"
+  - path: frontend/src/features/dashboards/model/managedDashboardState.ts
+    targets:
+      - type: contract
+        name: "managed context and applied selections"
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+    targets:
+      - type: contract
+        name: "Demo real binding and Theiss regression"
+acceptance_criteria:
+  - "With the actual Demo package binding, an audience draft edit issues no chart read, figure reconstruction or plot render. Apply issues an applied-only read once after established per-control validity; stale responses and resets stay fenced."
+  - "Use shared draft/applied controls and backend context_slots. Preserve Theiss interaction and profile-year rulings DIA-1–5. Do not declare entity-scope capability for Demo or infer dependencies in the client."
+  - "Provide negative control that fails if draft chart reads return and test applicable Demo/Theiss cases. Replace obsolete V1 documentation premise."
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx managedDashboardInteractionContract.test.tsx"
+documentation_impact:
+  affected:
+    - path: docs/07-frontend/architecture.md
+      action: "Describe current Demo participation and remove the obsolete assumption behind the V1 exception."
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-19
+  revision: 22243acc91d710803ce06c8922f0c7189c76ffb3
+  evidence:
+    - >-
+      Implementation commit 22243acc91d710803ce06c8922f0c7189c76ffb3 applies the shared draft/applied
+      interaction workflow to the non-entity managed template host.
+      useManagedV2DashboardControls and useManagedDashboardControls now share
+      useManagedDraftControls in managedDashboardState.ts; the repaired
+      ManagedV1DashboardView separates the options-only evidence read from the
+      applied chart read, consumes backend-published context_slots projections,
+      gates Apply on per-control validity and fences stale answers and reset
+      epochs. Demo keeps its shipped manifest and resources:
+      required_capabilities ["measure_selection"] with no entity_scope_v2, and
+      no entity_scope field is added to the V1 request shape.
+    - >-
+      Failing-before evidence recorded at .ai/tmp/502/failing-before.txt against
+      pre-fix revision 5a9742095922d10f51bc5c6b8bd81a9e18b1763e:
+      .\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx
+      managedDashboardInteractionContract.test.tsx -> 5 new tests failed
+      (actual Demo binding draft edit chart read, negative control, stale Demo
+      answer fencing, reset-epoch fence and non-entity contract), while the
+      existing suite passed.
+    - >-
+      Post-fix oracle command at implementation revision 22243acc:
+      .\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx
+      managedDashboardInteractionContract.test.tsx -> 2 files, 151 tests
+      passed. The focused suite covers the real Demo binding and Theiss
+      regressions, draft edits issuing zero chart reads/figure reconstructions/
+      plot renders, Apply issuing one applied-only read after established
+      validity, backend context_slots revalidation, stale responses and reset
+      fencing, and a negative control that fails if draft chart reads return.
+    - >-
+      Regression evidence: npm --prefix frontend run test --
+      --coverage.enabled=false managedV2DraftState.test.tsx
+      managedV2SelectionScope.test.ts ManagedDashboardFilters.test.tsx
+      managedDashboardApi.test.tsx -> 4 files, 155 tests passed. Frontend
+      style and typing: npm --prefix frontend run lint -> clean;
+      npx --prefix frontend tsc -b frontend -> clean;
+      npm --prefix frontend run build -> production build succeeded.
+    - >-
+      Documentation: docs/07-frontend/architecture.md describes the current
+      Demo non-entity host participation under the shared draft/applied engine
+      and backend context_slots, removes the obsolete "no shipped package
+      declares a V1 binding"/Theiss-only premise behind the V1 exception, and
+      preserves Theiss DIA-1-DIA-5 rulings.
