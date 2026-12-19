@@ -1380,7 +1380,7 @@ async def test_all_profile_years_chart_graph_missing_year_probes_once(
 async def test_all_profile_years_g05_duration_parity_per_year(
     raw_env: _QueryEnv,
 ) -> None:
-    """G05 keeps per-year annotations, census and missing facts in one pass each."""
+    """G05 keeps per-year annotations and derives census and missing per year."""
     rows_2025 = (
         _multi_row("2025-03-01", "A", ratings=(5, 2, 10, 4)),
         _multi_row("2025-04-01", "B", category="C2", ratings=(3, 1, 4, 2)),
@@ -1418,12 +1418,12 @@ async def test_all_profile_years_g05_duration_parity_per_year(
         annotation["dimensions"]["group"] for annotation in by_year[2026]["annotations"]
     }
     assert annotation_groups == {"brand:A", "brand:B"}
-    # profile_years, rank, segments, duration family, census, missing, coverage.
-    assert len(reads) == 7
+    # profile_years, rank, segments, duration family, observed_range coverage.
+    assert len(reads) == 5
     assert len([read for read in reads if "segment_total" in read.sql]) == 1
     assert len([read for read in reads if "joint_raw" in read.sql]) == 1
-    assert len([read for read in reads if "covered_facts" in read.sql]) == 1
-    assert len([read for read in reads if "rendered_segments" in read.sql]) == 1
+    assert len([read for read in reads if "covered_facts" in read.sql]) == 0
+    assert len([read for read in reads if "rendered_segments" in read.sql]) == 0
     assert all(read.limit() != 1 for read in reads)
 
 
@@ -1739,8 +1739,8 @@ async def test_all_profile_years_statement_count_is_constant_across_year_counts(
     assert response.status_code == 200, response.text
     assert response.json()["profile_years"] == [2026]
     # One profile_years, one per-year rank, one execution per chart reduction
-    # (G05 four, G06-G10 five, G11 two), and one observed_range coverage read.
-    assert len(reads_three) == len(reads_one) == 14
+    # (G05 two, G06-G10 five, G11 two), and one observed_range coverage read.
+    assert len(reads_three) == len(reads_one) == 12
     assert len(selects_three) == len(selects_one)
     assert len([read for read in reads_three if "count(DISTINCT" in read.sql]) == 1
     assert all(read.limit() != 1 for read in reads_three)
@@ -1983,6 +1983,11 @@ async def test_all_profile_years_scatter_missing_year_parity_and_single_probe(
         else:
             assert "metric_coverage" not in chart
     spy.assert_awaited_once()
-    # profile_years, rank, scatter reduction, census, one graph probe, coverage.
+    # profile_years, rank, scatter reduction, per-year census, one graph probe,
+    # coverage. G11 keeps its scope-local per-year census as the negative
+    # control; a year with no row uses the single graph probe and emits no
+    # group-missing statement.
     assert len(reads) == 6
+    assert len([read for read in reads if "covered_facts" in read.sql]) == 1
+    assert [read for read in reads if "rendered_segments" in read.sql] == []
     assert len([read for read in reads if read.limit() == 1]) == 1

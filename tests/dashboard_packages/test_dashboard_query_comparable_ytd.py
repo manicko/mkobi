@@ -89,15 +89,14 @@ async def test_ytd_uses_full_eligible_cutoff_and_compares_observed_leap_windows(
         )
     assert response.status_code == 200, response.text
     scope_env.rank_spy.assert_not_awaited()
-    # cutoff, the single totals statement that pages and counts, then audience
-    # coverage and the bounded source-fact census that states the chart's
-    # population in covered facts.
-    assert len(reads) == 4
-    assert all(g03_graph in read.parameters for read in reads[:3])
-    # One aggregate row: it reads the stored coverage counts, never chart rows.
-    census = next(read for read in reads if "eligible_facts" in read.parameters)
-    assert "__mkobi_coverage" in census.parameters
-    assert census.transferred_rows == 1
+    # cutoff, the single totals statement that pages, counts and carries the
+    # chart's source-fact census projections, then the request coverage range.
+    assert len(reads) == 3
+    assert all(g03_graph in read.parameters for read in reads)
+    totals = next(read for read in reads if "eligible_facts" in read.parameters)
+    assert "__mkobi_coverage" in totals.parameters
+    assert totals.transferred_rows == 8
+    assert [read for read in reads if "covered_facts" in read.sql] == []
 
     (chart,) = response.json()["charts"]
     assert chart["status"] == "complete"
@@ -240,15 +239,16 @@ async def test_ytd_refusal_keeps_exact_count_and_leaves_budget_for_later_chart(
     assert weekly["status"] == "complete" and weekly["returned_row_count"] == 5
     assert payload["total_returned_rows"] == 5
     # The comparable-window totals state the exact count in the one statement
-    # that pages them, bounded at ``budget + 1``; the bounded source-fact census
-    # keeps carrying no LIMIT, so the refused chart's count and its coverage stay
-    # exact.
+    # that pages them, bounded at ``budget + 1``, and carry the source-fact
+    # census projections; no separate census statement runs.
     reductions = [read for read in reads if "EXTRACT(month FROM" in read.sql]
-    assert len(reductions) == 2
-    totals = next(read for read in reductions if "count(*) over ()" in read.sql.lower())
+    assert len(reductions) == 1
+    totals = reductions[0]
+    assert "count(*) over ()" in totals.sql.lower()
     assert totals.limit() == 6
-    census = next(read for read in reductions if "eligible_facts" in read.parameters)
-    assert census.limit() is None
+    assert "eligible_facts" in totals.parameters
+    assert "__mkobi_coverage" in totals.parameters
+    assert [read for read in reads if "covered_facts" in read.sql] == []
 
 
 @pytest.mark.parametrize(

@@ -204,13 +204,13 @@ class SegmentScope:
 
     ``facts`` is the whole scope's source-fact population, read as every
     rendered segment's ``bucket_facts`` plus the null-segment row's; it is the
-    census the separate statement used to produce. ``covered_facts`` is the part
-    carried by covering buckets, ``store_covered`` whether any scope row states
-    coverage, and ``missing_facts`` the null-segment facts of the groups that
-    rendered no segment at all -- the same rule ``group_missing_dimension_facts``
-    states, but read from the one reduction. ``facts`` stays the whole scope, so
-    a group that placed some facts and left others without a segment keeps the
-    census exact even though its null row is not a dimension loss.
+    census the separate profile statement used to produce. ``covered_facts`` is
+    the part carried by covering buckets, ``store_covered`` whether any scope row
+    states coverage, and ``missing_facts`` the null-segment facts of the groups
+    that rendered no segment at all -- the missing-dimension rule read from the
+    one reduction instead of a separate statement. ``facts`` stays the whole
+    scope, so a group that placed some facts and left others without a segment
+    keeps the census exact even though its null row is not a dimension loss.
     ``observed_start`` and ``observed_end`` are the inclusive observed dates of
     the same scope-wide reduction (both ``None`` when the scope observed no row).
     """
@@ -990,13 +990,25 @@ class DashboardQueryRepository:
         budget: int,
         db: AsyncSession,
     ) -> tuple[
-        int, list[tuple[int, str, str | None, float | None, date, date]], ObservedBounds
+        int,
+        list[tuple[int, str, str | None, float | None, date, date]],
+        ObservedBounds,
+        int,
+        int,
+        bool,
     ]:
-        """Bound year/group totals with each year's observed bounds and exact count.
+        """Bound year/group totals with observed bounds, exact count and census.
 
         The statement also carries the scope-wide observed bounds of the displayed
         comparable window as window columns, so a refused comparable chart still
         states its cutoff facts from the execution that counted it.
+
+        The same grouped relation carries the comparable census as full-relation
+        window aggregates: the source-fact sum, the selected measure's observation
+        sum and the coverage state ride every bounded row, so a complete or
+        refused chart states its population without a second scan. The empty
+        grouped relation has no row to carry that state and falls back to the
+        bounded graph coverage probe.
         """
         window_scope = RowScope(
             audience=scope.audience,
@@ -1006,8 +1018,16 @@ class DashboardQueryRepository:
             date_end=cutoff,
             allowed_measures=scope.allowed_measures,
         )
+        _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
-            graph_id, dashboard_id, window_scope, finite_date_bounds=True
+            graph_id,
+            dashboard_id,
+            window_scope,
+            extra_columns={
+                "measure_observed": observed,
+                "fact_count": self._row_fact_count(),
+            },
+            finite_date_bounds=True,
         )
         year = extract("year", typed.c.typed_date)
         month = extract("month", typed.c.typed_date)
@@ -1018,6 +1038,9 @@ class DashboardQueryRepository:
                 typed.c.group_kind,
                 typed.c.group_value,
                 func.sum(typed.c.measure_value).label("total"),
+                func.sum(typed.c.fact_count).label("bucket_facts"),
+                func.sum(typed.c.measure_observed).label("observed_facts"),
+                func.bool_or(typed.c.row_covered).label("covered"),
                 func.min(typed.c.typed_date).label("first_day"),
                 func.max(typed.c.typed_date).label("last_day"),
             )
@@ -1044,11 +1067,23 @@ class DashboardQueryRepository:
             .label("observed_end"),
             func.min(grouped.c.first_day).over().label("scope_observed_start"),
             func.max(grouped.c.last_day).over().label("scope_observed_end"),
+            func.sum(grouped.c.bucket_facts).over().label("scope_facts"),
+            func.sum(grouped.c.observed_facts).over().label("scope_observed_facts"),
+            func.bool_or(grouped.c.covered).over().label("scope_covered"),
         ).order_by(grouped.c.year, grouped.c.group_kind, grouped.c.group_value)
         count, rows = await self._count_and_fetch(query, budget, db, keep_refused=True)
         bounds = _scope_bounds(rows)
+        if rows:
+            first = rows[0]._mapping
+            facts = int(first["scope_facts"] or 0)
+            observed_facts = int(first["scope_observed_facts"] or 0)
+            store_covered = bool(first["scope_covered"])
+        else:
+            facts = 0
+            observed_facts = 0
+            store_covered = await self._graph_is_covered(dashboard_id, graph_id, db)
         if count > budget:
-            return count, [], bounds
+            return count, [], bounds, facts, observed_facts, store_covered
         return (
             count,
             [
@@ -1063,68 +1098,10 @@ class DashboardQueryRepository:
                 for row in rows
             ],
             bounds,
+            facts,
+            observed_facts,
+            store_covered,
         )
-
-    async def comparable_ytd_census(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: RowScope,
-        first_year: int,
-        cutoff: date,
-        db: AsyncSession,
-    ) -> tuple[int, int, bool]:
-        """Source-fact census over the same comparable YTD window as the totals.
-
-        Returns ``(facts, observed, store_covered)`` where ``facts`` is the sum of
-        the stored ``eligible_facts`` and ``observed`` the sum of the stored
-        per-measure observation counts, both restricted to the same per-year
-        comparable cutoff predicate and emitted-market scope that
-        ``comparable_ytd_totals`` reduces. One bounded aggregate row, so the
-        chart's coverage stays correct when the row budget refuses the buckets.
-        """
-        window_scope = RowScope(
-            audience=scope.audience,
-            measure=scope.measure,
-            entity_scope=scope.entity_scope,
-            date_start=date(first_year, 1, 1),
-            date_end=cutoff,
-            allowed_measures=scope.allowed_measures,
-        )
-        _value, observed = self._measure_observation(scope.measure)
-        typed = self._filtered_relation(
-            graph_id,
-            dashboard_id,
-            window_scope,
-            extra_columns={
-                "measure_observed": observed,
-                "fact_count": self._row_fact_count(),
-            },
-            finite_date_bounds=True,
-        )
-        month = extract("month", typed.c.typed_date)
-        day = extract("day", typed.c.typed_date)
-        row = (
-            await db.execute(
-                select(
-                    func.sum(typed.c.fact_count).label("facts"),
-                    func.sum(typed.c.measure_observed).label("observed"),
-                    func.bool_or(typed.c.row_covered).label("covered"),
-                    func.count().label("rows"),
-                ).where(
-                    or_(
-                        month < cutoff.month,
-                        and_(month == cutoff.month, day <= cutoff.day),
-                    )
-                )
-            )
-        ).one()
-        covered_rows = (
-            bool(row.covered)
-            if int(row.rows or 0) > 0
-            else await self._graph_is_covered(dashboard_id, graph_id, db)
-        )
-        return int(row.facts or 0), int(row.observed or 0), covered_rows
 
     # --- Weekly comparison (G04) --------------------------------------------
 
@@ -1439,17 +1416,18 @@ class DashboardQueryRepository:
         The same reduction then states the whole scope's facts
         (``scope.facts``), the null-segment facts of the groups that rendered no
         segment (``scope.missing_facts``) and its own coverage state, which is why
-        G06-G10 no longer issue a separate census or missing-dimension statement.
-        The rendered total is counted with ``count(*) FILTER (WHERE segment IS NOT
-        NULL)`` so the retained row never states ``true_row_count``.
+        no profile chart (G05-G10) issues a separate census or missing-dimension
+        statement. The rendered total is counted with ``count(*) FILTER (WHERE
+        segment IS NOT NULL)`` so the retained row never states
+        ``true_row_count``.
 
         A row whose segment is missing (a blank numeric duration) is never folded
         in as a zero segment: when its group placed no fact it is a
         ``missing_dimension_fact``, and when the group placed some it stays in the
-        census only. G05 keeps its separate census and missing statements because
-        ``duration_family_totals`` is limit-bounded (see the service exception).
-        The returned ``ObservedBounds`` are the scope-wide inclusive observed
-        dates carried by the same reduction, including on a refused page.
+        census only. G05 keeps only its limit-bounded ``duration_family_totals``
+        read for the joint pair sums its averages state. The returned
+        ``ObservedBounds`` are the scope-wide inclusive observed dates carried by
+        the same reduction, including on a refused page.
         """
         scoped = self._profile_segments_relation(
             graph_id,
@@ -1583,108 +1561,6 @@ class DashboardQueryRepository:
                 ),
                 scope=_segment_scope(year_rows[0]),
             )
-        return result
-
-    def _group_missing_dimension_facts_query(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: RowScope,
-        segment_key: str,
-        *,
-        by_year: bool = False,
-        finite_date_bounds: bool = False,
-    ) -> Select[Any]:
-        if segment_key not in _PROFILE_SEGMENT_KEYS:
-            raise ValueError(f"Unsupported segment key: {segment_key}")
-        typed = self._filtered_relation(
-            graph_id,
-            dashboard_id,
-            scope,
-            extra_columns={
-                "segment": self._segment_value(segment_key),
-                "fact_count": self._row_fact_count(),
-            },
-            finite_date_bounds=finite_date_bounds,
-        )
-        segmented = func.count().filter(typed.c.segment.is_not(None))
-        columns: list[Any] = []
-        group_keys: list[Any] = []
-        if by_year:
-            year = self._calendar_year(typed.c.typed_date)
-            columns.append(year.label("year"))
-            group_keys.append(year)
-        columns.extend([
-            typed.c.group_kind.label("group_kind"),
-            typed.c.group_value.label("group_value"),
-            func.sum(
-                case(
-                    (typed.c.segment.is_(None), typed.c.fact_count),
-                    else_=literal(0),
-                ),
-            ).label("missing_facts"),
-            segmented.label("rendered_segments"),
-        ])
-        group_keys.extend([typed.c.group_kind, typed.c.group_value])
-        return select(*columns).group_by(*group_keys)
-
-    async def group_missing_dimension_facts(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: RowScope,
-        segment_key: str,
-        db: AsyncSession,
-    ) -> dict[tuple[str, str | None], int]:
-        """Source facts per display group that its segment dimension cannot place.
-
-        A group that renders at least one segment still renders the fact, because
-        the fact belongs to the group; only a group with no segment at all is
-        genuinely unable to place its facts, and those facts are reported here
-        instead of being read as a zero segment. The count is the same source
-        fact as every other coverage count.
-        """
-        rows = await db.execute(
-            self._group_missing_dimension_facts_query(
-                graph_id,
-                dashboard_id,
-                scope,
-                segment_key,
-                by_year=False,
-            )
-        )
-        return {
-            (r.group_kind, r.group_value): int(r.missing_facts or 0)
-            for r in rows
-            if int(r.missing_facts or 0) > 0 and int(r.rendered_segments) == 0
-        }
-
-    async def group_missing_dimension_facts_by_year(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: RowScope,
-        segment_key: str,
-        db: AsyncSession,
-    ) -> dict[int, dict[tuple[str, str | None], int]]:
-        """The missing-dimension facts of every calendar year in one execution."""
-        rows = await db.execute(
-            self._group_missing_dimension_facts_query(
-                graph_id,
-                dashboard_id,
-                scope,
-                segment_key,
-                by_year=True,
-                finite_date_bounds=scope.entity_scope is not None,
-            )
-        )
-        result: dict[int, dict[tuple[str, str | None], int]] = {}
-        for r in rows:
-            missing = int(r.missing_facts or 0)
-            if missing > 0 and int(r.rendered_segments) == 0:
-                result.setdefault(int(r.year), {})[(r.group_kind, r.group_value)] = (
-                    missing
-                )
         return result
 
     def _duration_family_relation(
@@ -2009,7 +1885,9 @@ class DashboardQueryRepository:
         their own reduction sums the same facts from its buckets (task 375), and
         they fall back to this statement only when the scope folded no bucket,
         because then no row is left to state the store's coverage. The profile
-        chart (G05) and the entity scatter (G11) still read their census here.
+        charts (G05-G10) derive their census from the segment reduction and fall
+        back here only when no segment rendered; the entity scatter (G11) still
+        reads its scope-local census here.
         """
         row = (
             await db.execute(
@@ -2075,80 +1953,6 @@ class DashboardQueryRepository:
             )
             for row in rows
         }
-
-    async def scope_census_with_missing(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: RowScope,
-        segment_key: str,
-        db: AsyncSession,
-    ) -> tuple[int, int, bool, int, int]:
-        """One grouped pass for a profile chart's census and missing-dimension facts.
-
-        Returns ``(facts, covered_facts, store_covered, missing_dimension_facts,
-        observed_facts)``. It reads the chart's filtered relation exactly once and
-        derives, per display group, the source-fact population, its covered part,
-        the facts the group's segment dimension cannot place, and the selected
-        measure's observation count. The census values replace the separate census
-        and missing-dimension scans: ``facts``/``covered_facts``/``observed_facts``
-        are summed over every group, and ``missing_dimension_facts`` keeps only a
-        group that has a missing segment and no rendered segment at all.
-        """
-        if segment_key not in _PROFILE_SEGMENT_KEYS:
-            raise ValueError(f"Unsupported segment key: {segment_key}")
-        _value, observed_expr = self._measure_observation(scope.measure)
-        typed = self._filtered_relation(
-            graph_id,
-            dashboard_id,
-            scope,
-            extra_columns={
-                "segment": self._segment_value(segment_key),
-                "fact_count": self._row_fact_count(),
-                "measure_observed": observed_expr,
-            },
-        )
-        rows = (
-            await db.execute(
-                select(
-                    typed.c.group_kind.label("group_kind"),
-                    typed.c.group_value.label("group_value"),
-                    func.sum(typed.c.fact_count).label("facts"),
-                    func.sum(
-                        case(
-                            (typed.c.row_covered, typed.c.fact_count), else_=literal(0)
-                        ),
-                    ).label("covered_facts"),
-                    func.sum(
-                        case(
-                            (typed.c.segment.is_(None), typed.c.fact_count),
-                            else_=literal(0),
-                        ),
-                    ).label("missing_facts"),
-                    func.sum(typed.c.measure_observed).label("observed_facts"),
-                    func
-                    .count()
-                    .filter(typed.c.segment.is_not(None))
-                    .label("rendered_segments"),
-                    func.count().label("rows"),
-                ).group_by(typed.c.group_kind, typed.c.group_value)
-            )
-        ).all()
-        facts = sum(int(r.facts or 0) for r in rows)
-        covered_facts = sum(int(r.covered_facts or 0) for r in rows)
-        observed_facts = sum(int(r.observed_facts or 0) for r in rows)
-        total_rows = sum(int(r.rows or 0) for r in rows)
-        missing = sum(
-            int(r.missing_facts or 0)
-            for r in rows
-            if int(r.missing_facts or 0) > 0 and int(r.rendered_segments or 0) == 0
-        )
-        store_covered = (
-            covered_facts > 0
-            if total_rows > 0
-            else await self._graph_is_covered(dashboard_id, graph_id, db)
-        )
-        return facts, covered_facts, store_covered, missing, observed_facts
 
     async def _graph_is_covered(
         self,

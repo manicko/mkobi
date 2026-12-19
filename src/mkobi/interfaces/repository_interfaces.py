@@ -994,17 +994,10 @@ class IDashboardQueryRepository(Protocol):
         int,
         list[tuple[int, str, str | None, float | None, date, date]],
         "ObservedBounds",
+        int,
+        int,
+        bool,
     ]: ...
-
-    async def comparable_ytd_census(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: "RowScope",
-        first_year: int,
-        cutoff: date,
-        db: AsyncSession,
-    ) -> tuple[int, int, bool]: ...
 
     async def weekly_current(
         self,
@@ -1086,24 +1079,6 @@ class IDashboardQueryRepository(Protocol):
         db: AsyncSession,
     ) -> list[int]: ...
 
-    async def group_missing_dimension_facts(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: "RowScope",
-        segment_key: str,
-        db: AsyncSession,
-    ) -> dict[tuple[str, str | None], int]: ...
-
-    async def group_missing_dimension_facts_by_year(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: "RowScope",
-        segment_key: str,
-        db: AsyncSession,
-    ) -> dict[int, dict[tuple[str, str | None], int]]: ...
-
     async def scope_census(
         self,
         graph_id: UUID,
@@ -1129,15 +1104,6 @@ class IDashboardQueryRepository(Protocol):
         dashboard_id: UUID,
         db: AsyncSession,
     ) -> bool: ...
-
-    async def scope_census_with_missing(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: "RowScope",
-        segment_key: str,
-        db: AsyncSession,
-    ) -> tuple[int, int, bool, int, int]: ...
 
     async def profile_scatter(
         self,

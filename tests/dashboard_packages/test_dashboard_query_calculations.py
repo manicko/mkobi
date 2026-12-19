@@ -1264,9 +1264,12 @@ async def test_refused_chart_counts_and_censuses_without_payload_fetch(
     windows = [read for read in reads if _carries_window_total(read.sql)]
     assert windows, [r.sql[:120] for r in reads]
     if code == "G03":
-        # The refused G03 states its exact population with one aggregate census.
-        census = next(read for read in reads if "eligible_facts" in read.parameters)
-        assert "__mkobi_coverage" in census.parameters
+        # The refused G03 states its exact population in its one totals
+        # reduction, which carries the census projections beside its count.
+        carrier = next(read for read in reads if "eligible_facts" in read.parameters)
+        assert "__mkobi_coverage" in carrier.parameters
+        assert _carries_window_total(carrier.sql)
+        assert [read for read in reads if "covered_facts" in read.sql] == []
     else:
         # Every other refused chart still states its observed range.
         assert any("min(" in read.sql and "max(" in read.sql for read in reads)
@@ -1362,6 +1365,10 @@ async def test_large_profile_refuses_exact_count_without_duration_fetch(
         raise AssertionError("Refusal must precede duration-family reads")
 
     monkeypatch.setattr(service.repo, "duration_family_totals", forbidden)
+    monkeypatch.setattr(service.repo, "scope_census", forbidden)
+    monkeypatch.setattr(
+        service.repo, "group_missing_dimension_facts", forbidden, raising=False
+    )
     with fx.capture_query_reads(maker) as reads:
         response = await _run(
             service,
@@ -1373,14 +1380,19 @@ async def test_large_profile_refuses_exact_count_without_duration_fetch(
     chart = _chart(result, response, "G05")
     assert chart.true_row_count == 63 and chart.returned_row_count == 0
     assert chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+    assert chart.metric_coverage is None
     # The chart reduction states its exact total beside the page in one
     # statement; the refusal transfers ``budget + 1`` rows and discards them, and
-    # every read stays within that bound. The forbidden duration-family read never
-    # follows.
+    # every read stays within that bound. The forbidden duration-family, census
+    # and missing-dimension reads never follow.
+    assert len([read for read in reads if "segment_total" in read.sql]) == 1
     reduction = next(read for read in reads if "segment_total" in read.sql)
     assert reduction.limit() == 11
     assert reduction.transferred_rows == 11
     assert all(read.transferred_rows <= 11 for read in reads), reads
+    assert [read for read in reads if "covered_facts" in read.sql] == []
+    assert [read for read in reads if "rendered_segments" in read.sql] == []
+    assert [read for read in reads if "joint_raw" in read.sql] == []
 
 
 @pytest.mark.parametrize("reverse", [False, True])

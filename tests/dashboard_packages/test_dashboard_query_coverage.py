@@ -1471,10 +1471,11 @@ def _census_statements(reads: list[fx.QueryRead]) -> list[fx.QueryRead]:
     """The chart-wide ``scope_census`` statement, and nothing else.
 
     ``covered_facts`` is a label only that statement carries: the reductions
-    select ``bucket_facts`` and a window total, the coverage-range read selects
-    ``min``/``max``/``count(DISTINCT ...)``, and the legacy predicates alias
-    their sums differently. The filter therefore cannot miss the census and
-    cannot match a reduction.
+    select ``bucket_facts`` and a window total (the fused comparable-YTD totals
+    carries its census projections under its own scope labels), the
+    coverage-range read selects ``min``/``max``/``count(DISTINCT ...)``, and the
+    legacy predicates alias their sums differently. The filter therefore cannot
+    miss the census and cannot match a reduction.
     """
     return [read for read in reads if "covered_facts" in read.sql]
 
@@ -1570,23 +1571,24 @@ async def test_the_empty_scope_keeps_the_bounded_coverage_probe(
     assert len(_coverage_probes(reads)) == 1
 
 
-async def test_the_census_statement_survives_for_the_families_that_need_it(
+async def test_the_census_statement_survives_for_the_family_that_needs_it(
     covered_env: _Covered,
 ):
-    """The filter still sees the census where it is read: G05 and G11.
+    """The filter still sees the census where it is read: G11 alone.
 
-    Both profile families state their census before their own coverage evidence,
-    so they keep exactly one census statement. Without them a filter that matched
-    nothing would look like a saving.
+    G05 derives its completeness from the segment reduction, so it executes no
+    separate ``scope_census`` statement. G11 keeps its scope-local census as the
+    negative control: without it a filter that matched nothing would look like a
+    saving.
     """
     await fx.seed_observed(
         covered_env.maker,
         covered_env.result,
         [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS],
     )
-    for code in ("G05", "G11"):
+    for code, expected in (("G05", 0), ("G11", 1)):
         _chart_result, reads = await _captured_chart(covered_env, code, budget=2_000)
-        assert len(_census_statements(reads)) == 1, code
+        assert len(_census_statements(reads)) == expected, code
 
 
 # --- The segment partition identity (task 376) -------------------------------
@@ -1749,26 +1751,247 @@ async def test_segment_charts_derive_the_census_in_one_reduction(
         assert "filter (where" in reduction.sql.lower(), code
 
 
-async def test_the_duration_census_exception_keeps_its_two_statements(
-    covered_env: _Covered,
+async def test_duration_profile_derives_its_census_in_two_chart_reductions(
+    covered_env: _Covered, monkeypatch: pytest.MonkeyPatch
 ):
-    """G05 keeps its census and its missing-dimension statement, stated as a rule.
+    """G05 keeps its segment and family reductions and no separate census read.
 
-    ``duration_family_totals`` is limit-bounded by the group budget, so a group
-    whose facts are all null-duration can be cut and a bucket sum would
-    under-state the population. G05 therefore cannot close its missing count
-    against a derived bucket set, and both statements remain.
+    ``duration_family_totals`` stays because its stored joint pair sums feed the
+    duration annotations and the joint observation count, but it is
+    limit-bounded by the group budget and is never the census carrier. The
+    profile segment reduction already carries the whole scope's facts, its
+    missing-dimension count and its coverage state, so G05 reads them exactly
+    as G06-G10 do.
     """
     await fx.seed_observed(
         covered_env.maker,
         covered_env.result,
         [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS],
     )
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("G05 must derive its census from the segment reduction")
+
+    monkeypatch.setattr(
+        covered_env.service, "_missing_segment_facts", forbidden, raising=False
+    )
+    monkeypatch.setattr(covered_env.service.repo, "scope_census", forbidden)
+    monkeypatch.setattr(
+        covered_env.service.repo,
+        "group_missing_dimension_facts",
+        forbidden,
+        raising=False,
+    )
     chart, reads = await _captured_chart(covered_env, "G05", budget=2_000)
     assert chart.status == DashboardQueryRowStatus.COMPLETE
-    assert len(_census_statements(reads)) == 1
-    assert len([read for read in reads if "rendered_segments" in read.sql]) == 1
+    # Two chart reductions: the segment page and the duration-family pair sums.
     assert len([read for read in reads if "segment_total" in read.sql]) == 1
+    assert len([read for read in reads if "joint_raw" in read.sql]) == 1
+    assert _census_statements(reads) == []
+    assert [read for read in reads if "rendered_segments" in read.sql] == []
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 3
+    assert coverage.applicable_facts == 3
+    assert coverage.measured_facts == 3
+    assert coverage.missing_dimension_facts == 0
+    assert coverage.measures["RtgPerSum"].observed == 3
+
+
+async def test_duration_profile_derives_missing_duration_facts_from_the_segment_scope(
+    covered_env: _Covered,
+):
+    """A blank duration stays a missing-dimension fact without a second read."""
+    rows = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(fx.CURRENT_ROWS[1]),
+        fx.observed_row(fx.CURRENT_ROWS[2], blank=True),
+    ]
+    await fx.seed_observed(covered_env.maker, covered_env.result, rows)
+    chart, reads = await _captured_chart(covered_env, "G05", budget=2_000)
+    assert chart.status == DashboardQueryRowStatus.COMPLETE
+    assert len([read for read in reads if "segment_total" in read.sql]) == 1
+    assert len([read for read in reads if "joint_raw" in read.sql]) == 1
+    assert _census_statements(reads) == []
+    assert [read for read in reads if "rendered_segments" in read.sql] == []
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 3
+    assert coverage.applicable_facts == 2
+    assert coverage.measured_facts == 2
+    assert coverage.missing_dimension_facts == 1
+    assert coverage.measures["RtgPerSum"].observed == 2
+
+
+async def test_duration_profile_empty_scope_keeps_the_bounded_probe(
+    covered_env: _Covered,
+):
+    """A G05 scope with no row falls back to the bounded census probe."""
+    await fx.seed_observed(
+        covered_env.maker,
+        covered_env.result,
+        [fx.observed_row(row) for row in fx.CURRENT_ROWS],
+    )
+    covered_env.service.max_rows_per_graph = covered_env.service.max_rows_total = 2_000
+    request = fx.scoped_request(
+        audience="Missing",
+        entity_scope=fx.entity_scope(entities=["A", "B"]),
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G05")],
+    )
+    with fx.capture_query_reads(covered_env.maker) as reads:
+        response = await covered_env.service.query(
+            covered_env.result.dashboard_id, request
+        )
+    chart = _chart(response, covered_env, "G05")
+    assert chart.status == DashboardQueryRowStatus.EMPTY
+    assert chart.true_row_count == 0
+    assert chart.metric_coverage is not None
+    assert len(_census_statements(reads)) == 1
+    assert len(_coverage_probes(reads)) == 1
+    assert [read for read in reads if "rendered_segments" in read.sql] == []
+    assert [read for read in reads if "joint_raw" in read.sql] == []
+
+
+async def test_duration_profile_all_null_scope_uses_the_bounded_census_fallback(
+    covered_env: _Covered,
+):
+    """A whole scope with null durations closes coverage by one census read."""
+    rows = [fx.observed_row(row, blank=True) for row in fx.CURRENT_ROWS]
+    await fx.seed_observed(covered_env.maker, covered_env.result, rows)
+    covered_env.service.max_rows_per_graph = covered_env.service.max_rows_total = 2_000
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE,
+        entity_scope=fx.entity_scope(entities=["A", "B"]),
+        profile_year=CURRENT_YEAR,
+        chart_ids=[covered_env.chart("G05")],
+    )
+    with fx.capture_query_reads(covered_env.maker) as reads:
+        response = await covered_env.service.query(
+            covered_env.result.dashboard_id, request
+        )
+    chart = _chart(response, covered_env, "G05")
+    assert chart.status == DashboardQueryRowStatus.EMPTY
+    assert chart.true_row_count == 0
+    assert chart.rows == []
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 3
+    assert coverage.applicable_facts == 0
+    assert coverage.measured_facts == 0
+    assert coverage.missing_dimension_facts == 3
+    assert coverage.measures["RtgPerSum"].observed == 0
+    assert coverage.unavailable_reason == DashboardQueryValueReason.NO_DATA
+    assert len(_census_statements(reads)) == 1
+    assert _coverage_probes(reads) == []
+    assert [read for read in reads if "rendered_segments" in read.sql] == []
+    assert [read for read in reads if "joint_raw" in read.sql] == []
+
+
+def _comparable_bounds_statements(reads: list[fx.QueryRead]) -> list[fx.QueryRead]:
+    """The comparable-YTD bounds scan: min/max dates, no distinct-date count."""
+    return [
+        read
+        for read in reads
+        if read.sql.lower().lstrip().startswith("select min(")
+        and "count(distinct" not in read.sql.lower()
+    ]
+
+
+async def test_comparable_ytd_fuses_its_census_into_the_totals_reduction(
+    covered_env: _Covered,
+):
+    """G03 runs bounds plus one totals reduction carrying its census projections.
+
+    The totals statement already scans the comparable window under the month/day
+    cutoff, so the scope's source facts, its selected-measure observations and
+    its coverage state ride the same execution as window aggregates. A complete
+    G03 chart therefore reads the bounds and that one reduction, with no
+    separate census statement; G11 keeps its census as the negative control
+    that the detector still sees one where it is read.
+    """
+    await fx.seed_observed(
+        covered_env.maker,
+        covered_env.result,
+        [fx.observed_row(row) for row in fx.CURRENT_ROWS + fx.PRIOR_ROWS],
+    )
+    complete, complete_reads = await _captured_chart(covered_env, "G03", budget=2_000)
+    assert complete.status == DashboardQueryRowStatus.COMPLETE
+    refused, refusal_reads = await _captured_chart(
+        covered_env, "G03", budget=complete.true_row_count - 1
+    )
+    assert refused.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+    assert refused.returned_row_count == 0
+    assert refused.metric_coverage == complete.metric_coverage
+    for reads in (complete_reads, refusal_reads):
+        # Bounds, the fused totals reduction, and the request's observed-range
+        # statement. No census statement exists in either arm.
+        assert len(_comparable_bounds_statements(reads)) == 1
+        (totals,) = _reduction_statements(reads)
+        assert "eligible_facts" in totals.parameters
+        assert "__mkobi_coverage" in totals.parameters
+        assert _census_statements(reads) == []
+        assert len(reads) == 3
+    # Negative control: G11 still carries exactly one scope_census statement.
+    _scatter, scatter_reads = await _captured_chart(covered_env, "G11", budget=2_000)
+    assert len(_census_statements(scatter_reads)) == 1
+
+
+async def test_comparable_ytd_fused_reduction_keeps_legacy_store_legacy(
+    covered_env: _Covered,
+):
+    """A legacy G03 store omits coverage and runs the same fused read count."""
+    await fx.seed_bases(covered_env.maker, covered_env.result)
+    chart, reads = await _captured_chart(covered_env, "G03", budget=2_000)
+    assert chart.status == DashboardQueryRowStatus.COMPLETE
+    assert chart.metric_coverage is None
+    assert len(_comparable_bounds_statements(reads)) == 1
+    (totals,) = _reduction_statements(reads)
+    assert "eligible_facts" in totals.parameters
+    assert "__mkobi_coverage" in totals.parameters
+    assert _census_statements(reads) == []
+    assert len(reads) == 3
+
+
+def test_dead_read_helpers_are_removed_and_live_helpers_remain():
+    """The dead census helpers are gone; the live fallback helpers stay.
+
+    Every removed symbol had zero callers and no dynamic or export use. The
+    live helpers are the negative controls: a guard that also matched them
+    would prove nothing about the removals.
+    """
+    import mkobi.db.repositories.dashboard_query_repo as repo_module
+    import mkobi.interfaces.repository_interfaces as interfaces
+    import mkobi.services.dashboard_query_service as service_module
+
+    service = service_module.DashboardQueryService
+    repository = repo_module.DashboardQueryRepository
+    interface = interfaces.IDashboardQueryRepository
+    for owner, name in (
+        (service_module, "_census_coverage"),
+        (service, "_missing_segment_facts"),
+        (repository, "comparable_ytd_census"),
+        (repository, "scope_census_with_missing"),
+        (repository, "group_missing_dimension_facts"),
+        (repository, "group_missing_dimension_facts_by_year"),
+        (repository, "_group_missing_dimension_facts_query"),
+        (interface, "comparable_ytd_census"),
+        (interface, "scope_census_with_missing"),
+        (interface, "group_missing_dimension_facts"),
+        (interface, "group_missing_dimension_facts_by_year"),
+    ):
+        assert not hasattr(owner, name), name
+    for owner, name in (
+        (service_module, "_census"),
+        (service_module, "_measure_coverage"),
+        (repository, "scope_census"),
+        (repository, "scope_census_by_year"),
+        (repository, "_graph_is_covered"),
+        (repository, "graph_is_covered"),
+        (interface, "scope_census"),
+        (interface, "scope_census_by_year"),
+    ):
+        assert hasattr(owner, name), name
 
 
 async def test_segment_family_empty_scope_keeps_the_bounded_probe(
@@ -1813,8 +2036,8 @@ async def test_segment_family_empty_scope_keeps_the_bounded_probe(
 # total (``count(*) OVER ()``) states both in one statement, so a chart executes
 # its reduction exactly once on the complete and on the refused arm, and a
 # refusal costs no second scan. The cap, the budget arithmetic and the refusal
-# payload are unchanged; only how the count is obtained moved. The census
-# statements tasks 375/376 own are separate reads and are not counted here.
+# payload are unchanged; only how the count is obtained moved. The surviving
+# census statements and bounded fallbacks are separate reads and are not counted here.
 
 #: The reachable reduction call sites and the chart code that exercises each.
 _REDUCTION_CALL_SITES = (

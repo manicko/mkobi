@@ -46,7 +46,6 @@ from mkobi.db.models.graphs import Graph
 from mkobi.db.repositories.dashboard_query_repo import (
     DashboardQueryRepository,
     FamilyRatio,
-    ObservedBounds,
     ObservedBucket,
     ObservedMeasure,
     OptionVocabularyRequest,
@@ -411,28 +410,6 @@ def _measure_coverage(
         ratio_observed_weeks=ratio_observed_weeks,
         measures={measure: MeasureCoverageValue(observed=count, available=count > 0)},
         unavailable_reason=(None if count > 0 else DashboardQueryValueReason.NO_DATA),
-    )
-
-
-def _census_coverage(
-    measure: str,
-    census: _ScopeCensus,
-    *,
-    missing_dimension_facts: int = 0,
-) -> MeasureCoverage | None:
-    """Coverage a refused chart states from its census alone.
-
-    The chart was refused before its bounded fetch, so it states the census
-    population and the facts its segment dimension could place, and no bucket.
-    The status guard keeps a refusal from ever being read as a completion.
-    """
-    applicable = max(census.facts - missing_dimension_facts, 0)
-    return _measure_coverage(
-        measure,
-        _ChartFacts((), census, observed_total=census.observed),
-        relevant_facts=applicable,
-        missing_dimension_facts=missing_dimension_facts,
-        measured_facts=applicable,
     )
 
 
@@ -1593,7 +1570,14 @@ class DashboardQueryService:
 
         first_year = (scope.date_start or earliest).year
         budget = min(self.max_rows_per_graph, remaining_budget)
-        count, totals, bounds = await self.repo.comparable_ytd_totals(
+        (
+            count,
+            totals,
+            bounds,
+            facts,
+            observed_facts,
+            store_covered,
+        ) = await self.repo.comparable_ytd_totals(
             graph_id,
             dashboard_id,
             scope,
@@ -1603,14 +1587,6 @@ class DashboardQueryService:
             db,
         )
         observed_range = self._chart_observed_range(bounds.start, bounds.end)
-        facts, observed_facts, store_covered = await self.repo.comparable_ytd_census(
-            graph_id,
-            dashboard_id,
-            scope,
-            first_year,
-            cutoff,
-            db,
-        )
         coverage = _measure_coverage(
             selected_measure,
             _ChartFacts(
@@ -2054,7 +2030,7 @@ class DashboardQueryService:
                 db,
             )
         census, missing = await self._profile_scope(
-            graph_id, dashboard_id, scope, chart, segments, db
+            graph_id, dashboard_id, scope, segments, db
         )
         if observed_range is None:
             observed_range = self._chart_observed_range(
@@ -2191,24 +2167,18 @@ class DashboardQueryService:
         graph_id: UUID,
         dashboard_id: UUID,
         scope: RowScope,
-        chart: PackageChartDefinition,
         segments: Sequence[SegmentShare],
         db: AsyncSession,
     ) -> tuple[_ScopeCensus, int]:
         """One profile chart's completeness census and its missing-dimension facts.
 
-        G06-G10 derive both from the segment reduction: the retained null-segment
-        row partitions the scope with the rendered segments, so ``scope.facts`` on
-        every rendered row is the whole scope's population and
-        ``scope.missing_facts`` is the null facts of the groups that placed no
-        segment. Neither a separate census nor ``group_missing_dimension_facts``
-        runs for them.
-
-        G05 is the stated exception, not an oversight: it keeps its own census and
-        its ``group_missing_dimension_facts`` statement because
-        ``duration_family_totals`` is limit-bounded by the group budget, so a
-        group whose facts are all null-duration can be cut and a bucket sum would
-        under-state the population.
+        Every profile chart (G05-G10) derives both from the segment reduction:
+        the retained null-segment row partitions the scope with the rendered
+        segments, so ``scope.facts`` on every rendered row is the whole scope's
+        population and ``scope.missing_facts`` is the null facts of the groups
+        that placed no segment. Neither a separate census nor a missing-dimension
+        statement runs for them; G05's limit-bounded ``duration_family_totals``
+        supplies only the joint pair sums its averages read.
 
         When the reduction rendered no segment (a whole scope of null segments, or
         an empty window) the retained row has no page row to carry the totals, so
@@ -2216,12 +2186,6 @@ class DashboardQueryService:
         weekly derivation does; every fact is then a missing-dimension fact
         because no segment was placed.
         """
-        if chart.show_duration_average:
-            census = await _census(self.repo, graph_id, dashboard_id, scope, db)
-            missing = await self._missing_segment_facts(
-                graph_id, dashboard_id, scope, chart, db
-            )
-            return census, missing
         derived = segments[0].scope if segments else None
         if derived is not None:
             return (
@@ -2234,36 +2198,6 @@ class DashboardQueryService:
             )
         census = await _census(self.repo, graph_id, dashboard_id, scope, db)
         return census, census.facts
-
-    async def _missing_segment_facts(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: RowScope,
-        chart: PackageChartDefinition,
-        db: AsyncSession,
-    ) -> int:
-        """Eligible facts this chart's segment dimension cannot place in a row.
-
-        A chart that groups by a dimension the retained base may not carry (a
-        blank numeric source cell becomes a missing duration) cannot render that
-        fact as a segment. The fact stays eligible for every other chart, so the
-        count is reported beside a reduced coverage instead of a zero segment.
-
-        This stays the G05 path only: its census comes from the limit-bounded
-        ``duration_family_totals``, so its missing count cannot be closed against a
-        bucket set that derivation does not have.
-        """
-        if chart.segment_field is None:
-            return 0
-        missing_by_group = await self.repo.group_missing_dimension_facts(
-            graph_id,
-            dashboard_id,
-            scope,
-            chart.segment_field,
-            db,
-        )
-        return sum(missing_by_group.values())
 
     @staticmethod
     def _profile_coverage(
@@ -2286,8 +2220,8 @@ class DashboardQueryService:
         All counts are **source facts**: the grouped case is the source facts
         whose segment was retained, the ungrouped case the scope census.
         ``missing`` is supplied by :meth:`_profile_scope`: derived from the
-        segment reduction for G06-G10 and read from ``group_missing_dimension_facts``
-        for G05.
+        segment reduction for every profile chart, with the bounded census
+        fallback treating every fact as missing when no segment rendered.
         """
         if chart.segment_field is None:
             return (
@@ -2489,8 +2423,6 @@ class DashboardQueryService:
             rank_segments=rank_segments,
         )
         families_by_year: dict[int, dict[tuple[str, str | None], FamilyRatio]] = {}
-        census_by_year: dict[int, tuple[int, int, bool, int, ObservedBounds]] = {}
-        missing_by_year: dict[int, int] = {}
         if chart.show_duration_average:
             # The G05 family statement runs once for every year with each year's
             # own group budget: the distinct groups on that year's returned
@@ -2523,19 +2455,6 @@ class DashboardQueryService:
                 group_budgets,
                 db,
             )
-            census_by_year = await self.repo.scope_census_by_year(
-                graph_id, dashboard_id, base_scope, db
-            )
-            missing_groups = await self.repo.group_missing_dimension_facts_by_year(
-                graph_id,
-                dashboard_id,
-                base_scope,
-                chart.segment_field,
-                db,
-            )
-            missing_by_year = {
-                year: sum(groups.values()) for year, groups in missing_groups.items()
-            }
         results: list[ChartResult] = []
         remaining = remaining_budget
         output_limit = False
@@ -2588,51 +2507,8 @@ class DashboardQueryService:
                 results.append(result)
                 continue
             census: _ScopeCensus
-            if chart.show_duration_average:
-                census_entry = census_by_year.get(year)
-                if census_entry is None:
-                    store_covered = await self._graph_covered_state(
-                        graph_covered, graph_id, dashboard_id, db
-                    )
-                    census = _ScopeCensus(
-                        facts=0,
-                        covered_facts=0,
-                        store_covered=store_covered,
-                        observed=0,
-                    )
-                else:
-                    (
-                        facts_y,
-                        covered_facts_y,
-                        store_covered_y,
-                        observed_y,
-                        bounds_y,
-                    ) = census_entry
-                    census = _ScopeCensus(
-                        facts=facts_y,
-                        covered_facts=covered_facts_y,
-                        store_covered=store_covered_y,
-                        observed=observed_y,
-                        observed_start=bounds_y.start,
-                        observed_end=bounds_y.end,
-                    )
-                missing = missing_by_year.get(year, 0)
-                families = families_by_year.get(year, {}) if segments else {}
-                if segments and segments[0].scope is not None:
-                    derived_scope = segments[0].scope
-                    observed_range = self._chart_observed_range(
-                        derived_scope.observed_start, derived_scope.observed_end
-                    )
-                elif data is not None and data.scope is not None:
-                    summary_scope = data.scope
-                    observed_range = self._chart_observed_range(
-                        summary_scope.observed_start, summary_scope.observed_end
-                    )
-                else:
-                    observed_range = self._chart_observed_range(
-                        census.observed_start, census.observed_end
-                    )
-            elif segments:
+            families: dict[tuple[str, str | None], FamilyRatio] = {}
+            if segments:
                 derived = segments[0].scope
                 if derived is None:
                     raise AppException(
@@ -2648,7 +2524,8 @@ class DashboardQueryService:
                     derived.observed_start, derived.observed_end
                 )
                 missing = derived.missing_facts
-                families = {}
+                if chart.show_duration_average:
+                    families = families_by_year.get(year, {})
             elif data is not None and data.scope is not None:
                 summary = data.scope
                 census = _ScopeCensus(
@@ -2660,7 +2537,6 @@ class DashboardQueryService:
                     summary.observed_start, summary.observed_end
                 )
                 missing = census.facts
-                families = {}
             else:
                 store_covered = await self._graph_covered_state(
                     graph_covered, graph_id, dashboard_id, db
@@ -2673,7 +2549,6 @@ class DashboardQueryService:
                 )
                 observed_range = self._chart_observed_range(None, None)
                 missing = 0
-                families = {}
             result, consumed = await self._profile_result(
                 definition,
                 chart,
