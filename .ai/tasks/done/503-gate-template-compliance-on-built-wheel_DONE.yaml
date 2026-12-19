@@ -1,0 +1,91 @@
+id: '503'
+title: "Verify the built wheel in mandatory template compliance"
+type: bugfix
+status: done
+priority: high
+risk: medium
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: DeepSeek
+verification_owner: Codex
+batch_parent: '486'
+depends_on: []
+source_reference: .ai/tasks/validation/486-implementation-validation.md
+source_section: Findings at 373f4d335437d429f5bd3f55bbe7aeb992d55d79
+source_findings: ["VI-486-D-01"]
+description: "Task 493 checked synthetic installation layout. An independent real wheel passed for Theiss and Demo, but its artifact was outside the mandatory local and PR command."
+files:
+  - path: Makefile.ps1
+    targets:
+      - type: contract
+        name: "Invoke-TemplateCompliance"
+  - path: tests/dashboard_packages/test_template_compliance.py
+    targets:
+      - type: contract
+        name: "installed distribution proof and one missing-resource control"
+  - path: .github/workflows/ci.yml
+    targets:
+      - type: contract
+        name: "existing template-compliance entry point"
+acceptance_criteria:
+  - "The existing mandatory command builds the real wheel once and validates Theiss and Demo from an isolated installed location. Verify the import origin and packaged resources independent of a source checkout."
+  - "One deliberate missing resource in an installed artifact fails the same compliance check, with an explicit diagnostic. Preserve the existing CI workflow and read-only permissions."
+  - "Keep the check bounded, use existing CI artifacts/tooling, and preserve the positive fixture coverage."
+tests_to_run:
+  - ".\\Makefile.ps1 template-compliance"
+documentation_impact:
+  affected:
+    - path: docs/90-adr/adr-009-dashboard-template-package.md
+      action: "Describe the real installed-artifact check and its required failure control."
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-19
+  revision: 3e548f573bddb2ab7fbdbd70cc21982e0b9a0e25
+  evidence:
+    - >-
+      Implementation commit 3e548f573bddb2ab7fbdbd70cc21982e0b9a0e25 makes the existing mandatory
+      template-compliance selection build the real mkobi wheel once per run
+      from a temporary copy using setuptools.build_meta, unpack it into an
+      isolated site-packages and probe Theiss and Demo from a -S isolated
+      interpreter whose import origin and every manifest-declared resource are
+      proven under the installed tree and absent from the source checkout.
+      setuptools>=61.0 and wheel>=0.37.1 are locked dev dependencies in
+      pyproject.toml/uv.lock so the test image builds offline; the existing CI
+      template-compliance step and read-only permissions are unchanged.
+    - >-
+      Failing-before evidence recorded at .ai/tmp/503/failing-before.txt
+      against pre-fix revision a305c74846094317dd695ee812284cfa749fdc64:
+      .\Makefile.ps1 test-select --no-cov
+      tests/dashboard_packages/test_template_compliance.py -k built_wheel ->
+      18 deselected, 2 errors: built_wheel_artifact failed with
+      ModuleNotFoundError: No module named 'setuptools' before implementation.
+    - >-
+      Mandatory positive command at implementation revision
+      .\Makefile.ps1 template-compliance -> 156 passed in 111.12s. The newly
+      added tests test_built_wheel_isolated_imports_and_resources and
+      test_built_wheel_missing_installed_resource_fails_same_probe passed while
+      all existing positive fixture coverage remained green.
+    - >-
+      Bounded installed-artifact failure control:
+      .\Makefile.ps1 template-compliance --negative-control missing-resource ->
+      exit 1 (8 failed, 148 passed). The installed probe test failed with
+      FileNotFoundError: [Errno 2] No such file or directory:
+      '.../built-wheel0/site-packages/mkobi/dashboard_packages/demo/metrics.json'
+      after the control removed Demo metrics.json from the extracted install;
+      the dedicated missing-resource copy test passed.
+    - >-
+      Focused built-wheel proof: .\Makefile.ps1 test-select --no-cov
+      tests/dashboard_packages/test_template_compliance.py -k built_wheel ->
+      2 passed, 18 deselected. Style and typing: .\Makefile.ps1 lint -> All
+      checks passed! and 407 files already formatted; .\Makefile.ps1 typecheck
+      -> Success: no issues found in 166 source files. .\Makefile.ps1
+      roadmap-check -> 0 fail, 51 pre-existing warnings; no tracked build/wheel
+      residue.
+    - >-
+      Documentation: docs/90-adr/adr-009-dashboard-template-package.md
+      records the real built-wheel check, isolated import-origin and resource
+      proof, bounded missing-resource failure control and mandatory entry point
+      while preserving the 499/500/501 sections; docs/06-backend/testing.md
+      distinguishes the offline locked-backend build from the operator-gated
+      wheelhouse B2 harness.
