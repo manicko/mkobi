@@ -560,12 +560,16 @@ Two instruments carry these criteria:
 compliance gate. It runs one fixed pytest selection in the `test-app` container with
 `--no-cov` (no long corpus replay): registry-admitted admission for every release,
 shared resource/declaration contracts, managed publication, query, options and
-date-mode overlap paths, and unbound-provisioning guards. The same command is the
-`Template compliance` step of the `ci-backend-tests` CI job, before
-`Backend test suite (test-all)`. The target builds and fetches no wheel and needs no
-network; real isolated-wheel evidence remains blocked on the operator wheelhouse
-inputs (`B2`) and is never claimed by this gate. `--negative-control <class>`
-injects a deliberate in-memory or temporary fault for `missing-resource`,
+date-mode overlap paths, and unbound-provisioning guards. The selected compliance
+module's session fixture builds the real project wheel once offline from a
+temporary copy and probes Theiss and Demo from an isolated installed location,
+including import origin, declared resources and a bounded missing-resource failure
+control; the lock supplies the build backend and no network or operator wheelhouse
+is needed. The same command is the `Template compliance` step of the
+`ci-backend-tests` CI job, before `Backend test suite (test-all)`. The
+operator-gated offline wheelhouse release harness remains blocked on the operator
+inputs (`B2`) and is separate from this gate. `--negative-control <class>` injects
+a deliberate in-memory or temporary fault for `missing-resource`,
 `malformed-resource`, `unsupported-capability`, `rejected-hook`,
 `forbidden-dependency` or `unbound-provisioning`: a control run exits `1`, an invalid
 argument prints the allowed classes and exits `2` before any Docker preflight, and

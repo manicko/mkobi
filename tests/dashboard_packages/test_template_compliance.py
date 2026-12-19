@@ -2,8 +2,11 @@
 
 This module is the registry-parameterized gate that the ``template-compliance``
 Makefile target runs alongside focused existing suites. Every test is bounded
-and uses tiny deterministic fixtures; the real isolated-wheel release check
-remains the operator-gated, explicitly deselected ``release`` check (B2).
+and uses tiny deterministic fixtures; one session fixture builds the real
+project wheel once from a temporary copy, unpacks it into an isolated
+``site-packages`` and probes both registered releases from that installed
+location. The operator-gated, explicitly deselected ``release`` harness remains
+separate (B2).
 
 The off-by-default ``compliance_control`` fixture reads
 ``MKOBI_TEMPLATE_COMPLIANCE_CONTROL`` (only passed into the container by
@@ -19,9 +22,14 @@ import gzip
 import json
 import os
 import re
+import shutil
+import subprocess
+import sys
+import sysconfig
 import tomllib
+import zipfile
 from collections import deque
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from importlib.resources import files as resource_files
 from pathlib import Path
 from typing import Any
@@ -198,8 +206,6 @@ def compliance_control(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     elif value == "forbidden-dependency":
         probe = tmp_path / "injected_forbidden_dependency.py"
         probe.write_text("import mkobi.api\n", encoding="utf-8")
-        import sys
-
         monkeypatch.setattr(
             sys.modules[__name__], "_EXTRA_DEPENDENCY_SCAN_PATHS", [probe]
         )
@@ -212,6 +218,265 @@ def compliance_control(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
             lambda *args, **kwargs: None,
             raising=False,
         )
+
+
+# ---------------------------------------------------------------------------
+# Built-wheel installed artifact proof (task 503)
+# ---------------------------------------------------------------------------
+
+_WHEEL_BUILD_SCRIPT = """\
+import sys
+
+for entry in reversed(sys.argv[1:-1]):
+    sys.path.insert(0, entry)
+from setuptools import build_meta
+
+print(build_meta.build_wheel(sys.argv[-1]))
+"""
+
+_INSTALLED_PROBE_SCRIPT = """\
+import json
+import sys
+from importlib.metadata import distribution
+from importlib.resources import files
+from pathlib import Path
+
+installed = Path(sys.argv[1]).resolve()
+source_root = Path(sys.argv[2]).resolve()
+extra_paths = [Path(value).resolve() for value in sys.argv[3:]]
+sys.path[:] = [str(installed), *(str(path) for path in extra_paths), *sys.path]
+
+for entry in sys.path:
+    candidate = Path(entry or ".").resolve()
+    if candidate == source_root or source_root in candidate.parents:
+        raise SystemExit(f"source checkout remains on sys.path: {candidate}")
+
+
+def under_installed(path):
+    resolved = Path(path).resolve()
+    if resolved != installed and installed not in resolved.parents:
+        raise SystemExit(f"path outside installed artifact: {resolved}")
+    return str(resolved)
+
+
+import mkobi
+from mkobi.dashboard_packages import registry
+
+distribution_root = under_installed(distribution("mkobi").locate_file(""))
+module_files = {
+    "mkobi": [under_installed(path) for path in mkobi.__path__],
+    "registry": under_installed(registry.__file__),
+}
+releases = {}
+for key in sorted(registry.trusted_packages()):
+    release = registry.load_package_release(key)
+    anchor = registry.trusted_packages()[key]
+    root = files(anchor.anchor)
+    resources = {"manifest.json": under_installed(root.joinpath("manifest.json"))}
+    for filename in sorted(release.manifest.files.model_dump().values()):
+        resources[filename] = under_installed(root.joinpath(filename))
+    releases[key] = {
+        "digest": release.digest,
+        "manifest_version": release.manifest.version,
+        "processor_key": release.processor_key,
+        "processor_version": release.processor_version,
+        "resources": resources,
+    }
+
+print(
+    json.dumps(
+        {
+            "distribution_root": distribution_root,
+            "module_files": module_files,
+            "releases": releases,
+        }
+    )
+)
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class BuiltWheelArtifact:
+    """One real project wheel and its isolated unpacked installation."""
+
+    wheel: Path
+    installed: Path
+
+
+def _site_packages() -> tuple[Path, ...]:
+    """Return the current environment's site-packages roots for the probes."""
+    paths = sysconfig.get_paths()
+    roots: list[Path] = []
+    for key in ("purelib", "platlib"):
+        value = paths.get(key)
+        if value:
+            root = Path(value).resolve()
+            if root not in roots:
+                roots.append(root)
+    return tuple(roots)
+
+
+def _isolated_env() -> dict[str, str]:
+    """Return a subprocess environment with package indexes and proxies off."""
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    env["PIP_NO_INDEX"] = "1"
+    env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    env["UV_OFFLINE"] = "1"
+    return env
+
+
+@pytest.fixture(scope="session")
+def built_wheel_artifact(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> BuiltWheelArtifact:
+    """Build the real wheel once from a temporary copy and unpack it isolated."""
+    project = tomllib.loads(
+        (REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    expected_name = (
+        f"{project['project']['name']}-{project['project']['version']}-py3-none-any.whl"
+    )
+    workspace = tmp_path_factory.mktemp("built-wheel")
+    source_copy = workspace / "source"
+    source_copy.mkdir()
+    shutil.copy2(REPOSITORY_ROOT / "pyproject.toml", source_copy / "pyproject.toml")
+    shutil.copy2(REPOSITORY_ROOT / "README.md", source_copy / "README.md")
+    shutil.copytree(
+        REPOSITORY_ROOT / "src",
+        source_copy / "src",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    wheel_dir = workspace / "wheel"
+    wheel_dir.mkdir()
+
+    command = [
+        sys.executable,
+        "-S",
+        "-B",
+        "-E",
+        "-c",
+        _WHEEL_BUILD_SCRIPT,
+        *(str(path) for path in _site_packages()),
+        str(wheel_dir),
+    ]
+    built = subprocess.run(
+        command,
+        cwd=source_copy,
+        env=_isolated_env(),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert built.returncode == 0, (
+        f"real wheel build failed (exit {built.returncode}):\n"
+        f"{built.stdout}\n{built.stderr}"
+    )
+    wheels = sorted(wheel_dir.glob("*.whl"))
+    assert [wheel.name for wheel in wheels] == [expected_name], (
+        built.stdout,
+        built.stderr,
+    )
+    wheel = wheels[0]
+    with zipfile.ZipFile(wheel) as archive:
+        members = frozenset(archive.namelist())
+        for key in REGISTERED_KEYS:
+            manifest_name = f"mkobi/dashboard_packages/{key}/manifest.json"
+            assert manifest_name in members
+            manifest = json.loads(archive.read(manifest_name).decode("utf-8"))
+            for filename in manifest["files"].values():
+                member = f"mkobi/dashboard_packages/{key}/{filename}"
+                assert member in members, f"wheel omits {member}"
+        installed = workspace / "site-packages"
+        installed.mkdir()
+        archive.extractall(installed)
+    if os.environ.get(CONTROL_ENV) == "missing-resource":
+        # The deliberate missing-resource control also removes this resource
+        # from the extracted install so the installed probe fails explicitly.
+        (installed / "mkobi/dashboard_packages/demo/metrics.json").unlink()
+    return BuiltWheelArtifact(wheel=wheel, installed=installed)
+
+
+def _run_installed_probe(
+    installed: Path,
+    cwd: Path,
+) -> subprocess.CompletedProcess[str]:
+    """Run the same installed-artifact load in an isolated interpreter."""
+    command = [
+        sys.executable,
+        "-S",
+        "-B",
+        "-E",
+        "-c",
+        _INSTALLED_PROBE_SCRIPT,
+        str(installed),
+        str((REPOSITORY_ROOT / "src").resolve()),
+        *(str(path) for path in _site_packages()),
+    ]
+    return subprocess.run(
+        command,
+        cwd=cwd,
+        env=_isolated_env(),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def test_built_wheel_isolated_imports_and_resources(
+    built_wheel_artifact: BuiltWheelArtifact,
+    tmp_path: Path,
+) -> None:
+    """The built wheel loads Theiss and Demo only from its isolated install."""
+    probe = _run_installed_probe(built_wheel_artifact.installed, tmp_path)
+    assert probe.returncode == 0, f"{probe.stdout}\n{probe.stderr}"
+    evidence = json.loads(probe.stdout)
+    installed = built_wheel_artifact.installed.resolve()
+    assert Path(evidence["distribution_root"]).is_relative_to(installed)
+    assert Path(evidence["module_files"]["registry"]).is_relative_to(installed)
+    assert evidence["module_files"]["mkobi"]
+    assert all(
+        Path(path).is_relative_to(installed)
+        for path in evidence["module_files"]["mkobi"]
+    )
+    assert set(evidence["releases"]) == set(REGISTERED_KEYS)
+    for key in REGISTERED_KEYS:
+        release = registry.load_package_release(key)
+        found = evidence["releases"][key]
+        assert found["digest"] == release.digest
+        assert found["manifest_version"] == release.manifest.version
+        assert found["processor_key"] == release.processor_key
+        assert found["processor_version"] == release.processor_version
+        assert set(found["resources"]) == {
+            "manifest.json",
+            *release.manifest.files.model_dump().values(),
+        }
+        assert all(
+            Path(path).is_relative_to(installed) for path in found["resources"].values()
+        )
+
+
+def test_built_wheel_missing_installed_resource_fails_same_probe(
+    built_wheel_artifact: BuiltWheelArtifact,
+    tmp_path: Path,
+) -> None:
+    """A declared resource missing from the installed artifact fails explicitly."""
+    damaged = tmp_path / "damaged-site-packages"
+    damaged.mkdir()
+    with zipfile.ZipFile(built_wheel_artifact.wheel) as archive:
+        archive.extractall(damaged)
+    missing = damaged / "mkobi" / "dashboard_packages" / "demo" / "metrics.json"
+    assert missing.is_file()
+    missing.unlink()
+
+    probe = _run_installed_probe(damaged, tmp_path)
+    diagnostic = f"{probe.stdout}\n{probe.stderr}"
+    assert probe.returncode != 0, diagnostic
+    assert "metrics.json" in diagnostic
+    assert "demo" in diagnostic
+    assert "FileNotFoundError" in diagnostic or "No such file" in diagnostic
 
 
 # ---------------------------------------------------------------------------

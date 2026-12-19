@@ -1779,7 +1779,10 @@ function Show-TemplateComplianceUsage {
 function Invoke-TemplateCompliance {
     # One mandatory, bounded compliance gate shared by the local command and the
     # existing PR backend job. Explicit paths/node IDs preserve the default
-    # `not release` deselection and need no new pytest marker or pyproject edit.
+    # `not release` deselection and need no new pytest marker. The selected
+    # compliance module's session fixture builds the real wheel once from a
+    # temporary copy and probes Theiss and Demo from the isolated install,
+    # including a missing-resource failure control; no wheelhouse or network.
     param([string[]] $Argv)
     $selection = @(
         'tests/dashboard_packages/test_template_compliance.py',
