@@ -77,7 +77,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 1 | 414 blocked - prerequisite 413 is cancelled and never satisfies a dependent |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
-| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 7 | 486 in progress; next member 499 - Enforce read-only application privileges on template releases |
+| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 6 | 486 in progress; next member 501 - Validate the shared date-only APPEND period source |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
@@ -98,7 +98,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [M03](roadmap/r-02-m03-release.md#m03) | blocked | maintainer | active 1 | 2 / 0 / 2 | Maintainer publishes the PR workflow, runs the hosted pilot, and supplies the registry and rollback inputs |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 0 / 0 / 0 | Acceptance gate: no open task; 26 delivered task(s) await acceptance |
-| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | active 1 | 7 / 0 / 0 | 486 in progress; next member 499 - Enforce read-only application privileges on template releases |
+| [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | active 1 | 6 / 0 / 0 | 486 in progress; next member 501 - Validate the shared date-only APPEND period source |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 2 / 1 / 1 | 316 - Verify Theiss weekly label density and geometry |
 | [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 0 / 0 | 382 waits on 486 integrated acceptance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | active 2 | 0 / 0 / 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
@@ -323,13 +323,11 @@ flowchart TD
     m_MD_01["MD-01 · Managed-only dashboard templates · planned"]
     o_OBJ_027["OBJ-027 · active"]
     t_494["494 · pending · verification"]
-    t_499["499 · pending · bugfix"]
     t_500["500 · pending · bugfix"]
     t_501["501 · pending · bugfix"]
     t_502["502 · pending · bugfix"]
     t_503["503 · pending · bugfix"]
     b_486 ==> t_494
-    b_486 ==> t_499
     b_486 ==> t_500
     b_486 ==> t_501
     b_486 ==> t_502
@@ -343,7 +341,7 @@ flowchart TD
     class b_486 batch
     class m_MD_01 milestone
     class o_OBJ_027 objective
-    class t_494,t_499,t_500,t_501,t_502,t_503 task
+    class t_494,t_500,t_501,t_502,t_503 task
 ```
 
 #### Batch 486 internal order
@@ -351,19 +349,16 @@ flowchart TD
 ```mermaid
 flowchart LR
     t_494["494 · pending · verification"]
-    t_499["499 · pending · bugfix"]
     t_500["500 · pending · bugfix"]
     t_501["501 · pending · bugfix"]
     t_502["502 · pending · bugfix"]
     t_503["503 · pending · bugfix"]
-    t_499 --> t_494
-    t_499 --> t_500
     t_500 --> t_494
     t_501 --> t_494
     t_502 --> t_494
     t_503 --> t_494
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class t_494,t_499,t_500,t_501,t_502,t_503 task
+    class t_494,t_500,t_501,t_502,t_503 task
 ```
 
 ### TRR-02 · Theiss dashboard follow-ups
@@ -760,7 +755,6 @@ flowchart LR
     t_435["435 · blocked · verification"]
     t_486["486 · in_progress · batch"]
     t_494["494 · pending · verification"]
-    t_499["499 · pending · bugfix"]
     t_500["500 · pending · bugfix"]
     t_501["501 · pending · bugfix"]
     t_502["502 · pending · bugfix"]
@@ -790,8 +784,6 @@ flowchart LR
     g_prerequisite_414_8 -.-> t_414
     t_210 --> t_252
     t_486 --> t_505
-    t_499 --> t_494
-    t_499 --> t_500
     t_500 --> t_494
     t_501 --> t_494
     t_502 --> t_382
@@ -826,7 +818,7 @@ flowchart LR
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_362_0,g_external_435_0,g_milestone_M03,g_prerequisite_414_8 blocker
-    class t_210,t_252,t_362,t_382,t_414,t_435,t_486,t_494,t_499,t_500,t_501,t_502,t_503,t_505,t_506,t_507,t_508,t_509,t_510,t_511,t_512,t_513,t_514,t_515,t_516,t_517,t_518,t_519,t_520,t_521,t_522 task
+    class t_210,t_252,t_362,t_382,t_414,t_435,t_486,t_494,t_500,t_501,t_502,t_503,t_505,t_506,t_507,t_508,t_509,t_510,t_511,t_512,t_513,t_514,t_515,t_516,t_517,t_518,t_519,t_520,t_521,t_522 task
 ```
 
 ## Legend

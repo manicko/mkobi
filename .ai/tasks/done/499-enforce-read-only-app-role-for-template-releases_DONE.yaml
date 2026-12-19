@@ -1,0 +1,92 @@
+id: '499'
+title: "Enforce read-only application privileges on template releases"
+type: bugfix
+status: done
+priority: high
+risk: high
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: DeepSeek
+verification_owner: Codex
+batch_parent: '486'
+depends_on: []
+source_reference: .ai/tasks/validation/486-implementation-validation.md
+source_section: Findings at 373f4d335437d429f5bd3f55bbe7aeb992d55d79
+source_findings: ["VI-486-quality-01", "VI-486-E494-01"]
+description: "Task 491 proved trigger convention, while the actual migrated database still grants runtime DML. Move enforcement to PostgreSQL privileges through the existing deployment and bootstrap ownership path."
+files:
+  - path: docker/init-scripts/shared/app-role-grants.sql
+    targets:
+      - type: contract
+        name: "current and default privileges"
+  - path: src/mkobi/db/template_release_projection.py
+    targets:
+      - type: contract
+        name: "release admission guard"
+  - path: tests/dashboard_packages/test_template_release_migration.py
+    targets:
+      - type: contract
+        name: "real deployment-role controls"
+  - path: src/mkobi/db/starter.py
+    targets:
+      - type: contract
+        name: "bootstrap grant reconciliation"
+acceptance_criteria:
+  - "Verify fresh install, upgrade from pre-000014, and an existing database already at 000014. Reapplying grants preserves SELECT and denies INSERT, UPDATE and DELETE to the actual runtime role on the catalog while normal application writes still work elsewhere."
+  - "Use an authoritative migration/release principal for admission. Session configuration is not authorization. Keep role and grant DDL out of Alembic. Reconcile already-installed grants in place before declaring the application safe."
+  - "Use a real deployment-equivalent role test against disposable PostgreSQL and prove the authorized release path and existing immutability rules still hold."
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_template_release_migration.py"
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_package_provisioning_api.py"
+documentation_impact:
+  affected:
+    - path: docs/90-adr/adr-009-dashboard-template-package.md
+      action: "Document actual runtime versus migration privileges and safe repeatable reconciliation."
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-19
+  revision: 38e9e5b84fcf86853b2ef5f8eeb7bd95836e70f2
+  evidence:
+    - >-
+      Implementation commit 38e9e5b84fcf86853b2ef5f8eeb7bd95836e70f2 enforces the
+      release catalog as read-only for the runtime role: relation-owner/member
+      admission guard replacing the session GUC, ACL reconciliation with SELECT
+      only and INSERT/UPDATE/DELETE/TRUNCATE denied, guard block in the shared
+      grant artefact and cluster-globals export, starter reconciliation and
+      fail-closed startup verification, admin-principal test-tier migrations,
+      compose migrate commands, forward function-only revision 000000000015,
+      and updated ADR-009/schema-core/deployment documentation.
+    - >-
+      Failing-before evidence recorded at .ai/tmp/499/failing-before.txt against
+      pre-fix revision 3aae34fbc59ffe9a8d770f7a00c142728c8eac5b:
+      .\Makefile.ps1 test-select tests/dashboard_packages/test_template_release_migration.py
+      tests/test_app_role_grants_artefact.py -> 16 failed, 43 passed.
+    - >-
+      Post-fix oracle commands at implementation revision 38e9e5b8:
+      .\Makefile.ps1 test-select tests/dashboard_packages/test_template_release_migration.py
+      tests/dashboard_packages/test_package_provisioning_api.py tests/test_starter.py
+      tests/test_app_role_grants_artefact.py -> 165 passed; the new real-role tests
+      cover fresh install, upgrade from pre-000014, an existing database already at
+      000014, idempotent grant reapplication, canonical artefact replay, GUC-bypass
+      denial, migration-principal admission, existing immutability rules and ordinary
+      application writes outside the catalog.
+    - >-
+      Supporting lanes at the same revision: .\Makefile.ps1 test-select tests/test_starter.py
+      tests/dashboard_packages/test_batch_migration.py tests/dashboard_packages/test_scatter_migration.py
+      tests/dashboard_packages/test_ingestion_paging_index_migration.py tests/dashboard_packages/test_aggregate_date_index_migration.py
+      tests/dashboard_packages/test_audience_index_migration.py tests/test_identity_migration.py
+      -> 112 passed; tests/test_config.py tests/test_makefile_backup_sets.py tests/test_migrator_logging.py
+      tests/dashboard_packages/test_package_lifecycle.py -> 489 passed, 16 skipped;
+      template release migration and role artefact files -> 59 passed; offline guard and
+      artefact lanes -> 12 passed.
+    - >-
+      Style and typing at implementation revision 38e9e5b8: .\Makefile.ps1 lint ->
+      All checks passed! and 407 files already formatted; .\Makefile.ps1 typecheck ->
+      Success: no issues found in 166 source files.
+    - >-
+      Documentation: docs/90-adr/adr-009-dashboard-template-package.md records actual
+      runtime SELECT-only versus migration/release ownership privileges, owner-based
+      admission, forward revision and idempotent reconciliation; docs/09-database/schema-core.md
+      and docs/10-deployment/deployment.md align the trigger, grant and migrate-service
+      contracts.
