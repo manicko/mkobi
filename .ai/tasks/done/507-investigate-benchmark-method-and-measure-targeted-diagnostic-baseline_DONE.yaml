@@ -1,0 +1,237 @@
+id: '507'
+title: Investigate benchmark method and measure targeted diagnostic baseline
+type: research
+status: done
+priority: high
+risk: high
+roadmap_milestone: PERF-03
+objective: OBJ-032
+executor: DeepSeek
+depends_on:
+- '506'
+source_reference: .ai/plans/111-architecture-production-readiness.md
+source_section: Capacity and reference protocol
+source_findings:
+- OI-3
+- V-9
+- A-365-10X-CAPACITY
+description: Define the bounded workload matrix and run only focused, safe diagnostic measurements needed to identify
+  and correct the observed hotspots, using existing load_profile, Theiss sizing, options benchmark and PERF-R rules
+  first. Compare production-parity configuration with prior profiles. Compare GitHub Actions hosted or dedicated
+  runners versus a controlled local environment for reproducibility, cost, isolation and actual production parity;
+  do not launch the full capacity campaign before 519.
+batch_parent: '505'
+files:
+- path: .ai/tools/load_profile.py
+  targets:
+  - type: contract
+    name: Callable load scenario and telemetry
+- path: tests/dashboard_packages/test_managed_options_latency_benchmark.py
+  targets:
+  - type: contract
+    name: Existing p95 options benchmark
+- path: tests/dashboard_packages/theiss_prepare_capacity.py
+  targets:
+  - type: contract
+    name: Existing fixture and sizing capabilities
+acceptance_criteria:
+- Preserve 10x/30 s full-dashboard requirement; separately scale stored rows/facts and realistic distinct dimensions/periods.
+  Prove fixture counts, shape, exact reference outputs and refusal expectations; do not use constant-cardinality
+  as real cardinality evidence.
+- 'Design the proposed final matrix: FRESH, APPEND (disjoint and controlled overlap/confirmation), full dashboard,
+  options/search, Apply, render, export; cold/warm cache, 1x/3x/10x, concurrent reads and upload, queue, repeated
+  APPEND, bounded sustained/spike workload. Execute only necessary bounded diagnostics, not the entire matrix or
+  a 10x qualification run. Record explicit resource/time limits, isolate and clean owned resources.'
+- For diagnostic samples capture relevant stage timings, throughput, SQL counts/EXPLAIN ANALYZE BUFFERS for contrasting
+  charts, rows read/returned and resource counters; design final p95, queue and client measurements. Use repeated
+  matched arms, warmups, recorded drift/spread, no deadline relaxation or unsupported extrapolation.
+- Record measured versus historical facts, explicit unavailable/inconclusive verdicts and quantified dominant costs.
+  Compare options and recommend only measured changes; all findings receive disposition; no production code edits.
+acceptance_evidence:
+- Pinned .ai/research/507-capacity-baseline.md with diagnostic measurements, SQL plans, reproducible CLI commands
+  and proposed final protocol/runner trade-offs for PO review.
+tests_to_run:
+- .\Makefile.ps1 test-select tests/dashboard_packages/test_managed_options_latency_benchmark.py -s
+documentation_impact:
+  no_impact_reason: Research only; final reusable manifest and operator guidance belong to 510.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-20
+  revision: ce7981068bf8aa186471d9b1ec3576e6bb6db399
+  evidence:
+    - >-
+      Pinned research report .ai/research/507-capacity-baseline.md created at
+      revision ce7981068bf8aa186471d9b1ec3576e6bb6db399 (SHA-256
+      01b8f5ee78b37e0ec955ceced8d8a4cdd25cf0c583674f91f1282e9ab12d8de1) with
+      verified source/tool premises, existing harness comparison, bounded
+      diagnostic measurements and exact commands, SQL counts and EXPLAIN
+      (ANALYZE, BUFFERS) plans, fixture counts/cardinality/exact reference
+      outputs/refusals, proposed final workload matrix and measurement protocol
+      for PO 519 review, runner trade-offs, quantified dominant costs, explicit
+      unmeasured axes, and residual dispositions for every source finding.
+    - >-
+      Required benchmark command .\Makefile.ps1 test-select
+      tests/dashboard_packages/test_managed_options_latency_benchmark.py -s
+      exited 0 with 2 passed in 36.53s (log .ai/tmp/507/options-benchmark.log
+      SHA-256 e9f3672e2afbcfd9545f44766b26e416e2b1b55b27276dce0a8a0cb3408c5b07)
+      at ce798106. Documented 269,892-row shape measured options-only p95
+      491.0 ms vs unchanged 200 ms target (miss), median 393.4 ms, min 334.2,
+      max 491.0, spread 156.8, n=15 after 3 warmups; instrumented run 334.2 ms
+      with vocabulary 287.0 ms (85.9%) and bounds 1.2 ms; 3 vocabulary groups +
+      1 bounds, 0 coverage; exact bounds [2024-01-01, 2026-12-05] and
+      idx_aggregated_data_dashboard_graph_date plan.
+    - >-
+      Bounded scratch diagnostic docker compose -p
+      mkobi-test-tidy-circuit-75ddb7cb -f docker/docker-compose.test.yml run
+      --rm --no-deps -e PYTHONDONTWRITEBYTECODE=1 -e COVERAGE_FILE=/tmp/.coverage
+      test-app python /app/.ai/tmp/507/diag_query_paths.py exited 0 at ce798106
+      (script SHA-256
+      1dafd9dd02edf5a67600b96bdf8347d1ab8e19d142e6af50d97b8553e1b20a22, log
+      SHA-256 c3fab7741d2cc43a3ff49d13072873176115fac7cde91577bf343fdab9ac6e46);
+      disposable database bidb_test_diagd556bbdd created and dropped with no
+      bidb_test_% database left. Proved 40-row literal reference fixture exact
+      outputs and refusal coverage rules; 23,040-row (8 graphs x 2,880) bounded
+      synthetic fixture with explicit distinct dimensions/periods/storage/index
+      counts; G01/G03/G05/G07/G11/full-dashboard/options/options-search/refusal
+      warm timings, SQL counts, transferred/returned rows and EXPLAIN
+      (ANALYZE, BUFFERS) plans; confirmed G03 4 aggregated reads and G05 6
+      aggregated reads including duplicate census/missing.
+    - >-
+      Scenario and honesty record: no production source, test, migration,
+      schema, configuration, budget, lock or deadline was changed; git diff
+      --name-only -- src tests frontend was empty before closure; no full
+      matrix, no 1x/3x/10x full-dashboard run, no 10x/30 s qualification, no
+      cold-cache, publication/FRESH/APPEND/queue/concurrency/soak, browser
+      render/export/Apply or hosted/dedicated runner measurement was performed;
+      historical 365/390/451/452/504 figures remain historical only; no secrets
+      or personal data printed/stored; scratch only under .ai/tmp/507; 362
+      remains blocked unchanged. Terminal verdict is go because bounded
+      diagnostics and protocol are complete and no requirement text or
+      dependent task record is amended; all material findings are disposed to
+      existing owners (508, 510, tech-lead via 382/504, Product Owner via 519).
+research_verdict: go
+residual_items:
+  - id: OI-3
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision request: dispose of the still-unmet 10x/30 s capacity programme
+      (OBJ-011; 362 remains blocked with unchanged criteria) and authorize or
+      decline the approved campaign/workload/target via existing task 519 after
+      corrections. What the answer unblocks: 519 environment/runner decision,
+      510 approved qualification scope and 362 continuation. Evidence: no 10x
+      or full-dashboard capacity run in 507; only bounded diagnostics and the
+      269,892-row options benchmark (p95 491.0 ms vs 200 ms target, miss).
+  - id: V-9
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Verified at ce798106: the documented options fixture has fixed distinct
+      cardinalities (1,070 days, 3 audiences, 9 categories, 59 brands, 2
+      segments) and a uniform distribution; the bounded chart diagnostic is
+      likewise bounded (2,880 rows/graph). Constant-cardinality scaling is not
+      used as realistic cardinality or 10x capacity evidence; the final matrix
+      separates row/fact volume from distinct dimension/period cardinality. No
+      code change.
+  - id: A-365-10X-CAPACITY
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Still unverified at ce798106: no 10x or 30 s full-dashboard measurement
+      exists in current evidence; historical 365 anchors (70.36 s best /
+      90.76 s median extended deadline; 503 in 3/3 at 30 s) are historical
+      only. Decision request: PO via existing 519 decides the capacity
+      programme, target/environment/runner and 362 continuation; what the
+      answer unblocks: 510 approved qualification and any 362 change. No
+      structural or constant-cardinality proof substitutes for measurement.
+  - id: A-507-OPTIONS-P95-MISS
+    disposition: pending_decision
+    owner: tech-lead
+    detail: >-
+      Decision request: existing 382/504 DAI-01 owner chooses aggregated_data
+      access-path migration (expression/composite indexes with literal JSON
+      keys) or materialized facet vocabulary vs bounded deferral; evidence at
+      ce798106: documented 269,892-row options-only read p95 491.0 ms vs
+      200 ms target (median 393.4, spread 156.8, n=15, 3 warmups; instrumented
+      334.2 ms; vocabulary 287.0 ms = 85.9%; bounds 1.2 ms) with two Seq Scans
+      (actual rows 30,044 and 10,700 at 3 loops; 14,997 shared-hit blocks each;
+      eligible_rows 90,132 and 32,100) and one Bitmap Heap Scan over
+      idx_aggregated_data_dashboard_graph_audience (eligible 14,980; 5,198
+      blocks). What the answer unblocks: a scoped change proposal and
+      re-measurement in 510; no duplicate task created.
+  - id: A-507-CHART-DUPLICATE-COSTS
+    disposition: reopen 508
+    owner: implementer
+    detail: >-
+      508 already owns G03/G05 duplicate census and dead helpers. Bounded
+      real-DB diagnostics at ce798106 confirm G03 executes 4 aggregated reads
+      (comparable_ytd_bounds 2.919 ms, comparable_ytd_totals 7.784 ms,
+      comparable_ytd_census 3.290 ms, observed_range 2.234 ms; sum 16.227 ms)
+      and G05 executes 6 (market_entity_rank, profile_segments 4.303,
+      duration_family_totals 3.825, scope_census 2.672,
+      group_missing_dimension_facts 3.008, observed_range; duplicate
+      census+missing 5.680 ms of 22.554 ms aggregated statement sum); G07 3,
+      G11 4; full dashboard 22 aggregated reads, 197 rows, 62,776 bytes. Exact
+      literal reference outputs/refusals passed. Preserve exactness/refusal
+      rules and 2000/20000 caps; measure before/after in 508/510.
+  - id: A-507-LOAD-PROFILE-LEGACY-ROUTES
+    disposition: reopen 510
+    owner: implementer
+    detail: >-
+      .ai/tools/load_profile.py drives four retired legacy route shapes
+      (/api/v1/layouts, /api/v1/upload/status/{task_id},
+      /api/v1/data/aggregated, /api/v1/upload/{dashboard_id}) that have no
+      included router in src/mkobi/app.py:517-523 and no route definition in
+      src/mkobi/api/routes (grep only comments); only managed_staging
+      capabilities matches a live route. Update or replace its workload and
+      managed-response parsing while preserving its sanitized metrics and typed
+      unavailable design before using it as a reference tool in 510.
+  - id: A-507-CONFIG-PARITY
+    disposition: reopen 510
+    owner: implementer
+    detail: >-
+      Production compose pins postgres:18-bookworm while the test stack
+      observed PostgreSQL 19.0; production app is 1 CPU / 1 GiB while
+      test-app is 1.5 GiB with no CPU cap (db 1 CPU/1 GiB, worker 0.5
+      CPU/512 MiB, redis 0.5/256 MiB match; read caps 2000/20000/30/3.0 and
+      8000<16383 matched). 510 reference must pin production-parity PG major
+      and container limits or record the measured delta as an accepted bound;
+      no production config change here.
+  - id: A-507-RUNNER-DECISION
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision request via 519: choose the benchmark environment/runner
+      (GitHub Actions hosted standard or larger/dedicated, self-hosted
+      dedicated, or exclusive controlled local), cost basis, trigger and
+      parity target; what the answer unblocks: 510 campaign and 520 workflow
+      scope/trigger. Evidence at ce798106: no hosted/dedicated run measured;
+      local host historical 26.8-33.0% burst loss and 9.25% bracket
+      disagreement; test stack PG19 vs production PG18; hosted per-minute
+      cost/fresh VM isolation versus dedicated/self-hosted pinning and local
+      exclusivity; no service was provisioned or launched.
+  - id: A-507-UNMEASURED-AXES
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision request via 519: authorize the proposed final matrix scope,
+      resource/time limits and campaign in 510; what the answer unblocks:
+      1x/3x/10x full-dashboard, FRESH/APPEND/repeated APPEND/queue/concurrency/
+      read-during-write/sustained/spike, cold cache, distinct dimension/period
+      growth, Apply/render/export browser and hosted/dedicated runner cells.
+      All are explicitly unavailable/unmeasured in 507; historical 390/451/452
+      figures are historical only; no claim is made until approved and run.
+  - id: A-507-FIXED-REQUEST-OVERHEAD
+    disposition: verified_no_change
+    owner: implementor
+    detail: >-
+      Verified at ce798106 on the 23,040-row bounded fixture: warm single-chart
+      client medians 50.886-74.974 ms are dominated by fixed per-request
+      overhead (7-10 SQL statements including auth/dashboard/graph/session;
+      aggregated-read sums 10.440-22.554 ms; full dashboard median 169.912 ms
+      with 74.006 ms aggregated sums); options search had one 144.648 ms
+      outlier (spread 94.031 ms). Evidence recorded in
+      .ai/research/507-capacity-baseline.md; no production change and no
+      latency/capacity claim; final protocol separates client/server/stage
+      costs at approved scales.
