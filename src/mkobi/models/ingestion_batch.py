@@ -703,11 +703,13 @@ class AggregateCoverage(BatchContract):
         return self
 
 
-def coverage_of(metrics: dict[str, Any]) -> AggregateCoverage | None:
+def coverage_of(metrics: Mapping[str, Any]) -> AggregateCoverage | None:
     """Return the stored coverage object of one aggregate, or ``None`` when legacy.
 
     A legacy row predates the reserved key and stays exactly readable: no count
-    is invented and no value is reinterpreted.
+    is invented and no value is reinterpreted. This is the one parse path: a
+    stored mapping is validated once through :class:`AggregateCoverage`, and a
+    caller reuses the parsed model instead of parsing the same row again.
     """
     stored = metrics.get(COVERAGE_KEY)
     if stored is None:
@@ -758,34 +760,35 @@ def _validate_measure_value(measure: str, value: Any, observed: int | None) -> N
         )
 
 
-def validate_additive_metrics(metrics: Mapping[str, Any]) -> None:
-    """Refuse one row whose stored values disagree with its coverage counts."""
-    coverage = coverage_of(dict(metrics))
+def _validate_measures_against_coverage(
+    metrics: Mapping[str, Any],
+    coverage: AggregateCoverage | None,
+) -> None:
+    """Refuse a stored measure value that disagrees with its coverage count."""
     for measure in _measure_keys(metrics):
         _validate_measure_value(
             measure, metrics.get(measure), _observed_of(coverage, measure)
         )
 
 
-def merge_additive_metrics(
+def validate_additive_metrics(metrics: Mapping[str, Any]) -> AggregateCoverage | None:
+    """Refuse one row whose stored values disagree with its coverage counts.
+
+    Returns the coverage model parsed once from ``metrics`` (``None`` for a
+    legacy row without the reserved key), so a caller that validates an
+    incoming row before merging reuses that parsed model for the merge instead
+    of parsing and validating the same document a second time.
+    """
+    coverage = coverage_of(metrics)
+    _validate_measures_against_coverage(metrics, coverage)
+    return coverage
+
+
+def _matching_measure_keys(
     existing: Mapping[str, Any],
     incoming: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Additively merge one stored managed aggregate with an incoming row.
-
-    The managed contract stores only additive primitives, so the merged row is
-    exact: measure values and their observation counts, pair joint counts and
-    their jointly observed sums, ``eligible_facts`` and the reserved coverage
-    object all combine by addition under the stated/unstated rule (a null count
-    on either side withholds the merged count). A derived value (share, average,
-    AWW, summary mean) is never stored, so none is ever summed.
-
-    Both rows must carry the same measure names; a differing key set means the
-    rows are not the same managed contract and is refused. When either side lacks
-    the coverage object entirely, the merged row omits it so the reader keeps
-    legacy value-only arithmetic. A malformed value/observation pair is refused
-    (see :func:`_validate_measure_value`).
-    """
+) -> set[str]:
+    """Refuse two rows of different measure shape and return the shared keys."""
     existing_keys = _measure_keys(existing)
     incoming_keys = _measure_keys(incoming)
     if existing_keys != incoming_keys:
@@ -793,13 +796,25 @@ def merge_additive_metrics(
             "Additive merge requires identical measure key sets: "
             f"{sorted(existing_keys)} != {sorted(incoming_keys)}"
         )
-    validate_additive_metrics(existing)
-    validate_additive_metrics(incoming)
-    existing_coverage = coverage_of(dict(existing))
-    incoming_coverage = coverage_of(dict(incoming))
+    return existing_keys
+
+
+def _combine_additive_metrics(
+    existing: Mapping[str, Any],
+    incoming: Mapping[str, Any],
+    measures: set[str],
+    existing_coverage: AggregateCoverage | None,
+    incoming_coverage: AggregateCoverage | None,
+) -> dict[str, Any]:
+    """Sum two validated rows' additive primitives with equal measure names.
+
+    Both sides are already validated and their coverage models already parsed,
+    so the observation sums reuse those models and the merged coverage document
+    is built from them without parsing either row again.
+    """
     merged: dict[str, Any] = {}
     observations: dict[str, int | None] = {}
-    for measure in sorted(existing_keys):
+    for measure in sorted(measures):
         observed = _stated_sum(
             _observed_of(existing_coverage, measure),
             _observed_of(incoming_coverage, measure),
@@ -821,6 +836,61 @@ def merge_additive_metrics(
         existing_coverage, incoming_coverage, observations
     )
     return merged
+
+
+def merge_additive_metrics(
+    existing: Mapping[str, Any],
+    incoming: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Additively merge one stored managed aggregate with an incoming row.
+
+    The managed contract stores only additive primitives, so the merged row is
+    exact: measure values and their observation counts, pair joint counts and
+    their jointly observed sums, ``eligible_facts`` and the reserved coverage
+    object all combine by addition under the stated/unstated rule (a null count
+    on either side withholds the merged count). A derived value (share, average,
+    AWW, summary mean) is never stored, so none is ever summed.
+
+    Both rows must carry the same measure names; a differing key set means the
+    rows are not the same managed contract and is refused. When either side lacks
+    the coverage object entirely, the merged row omits it so the reader keeps
+    legacy value-only arithmetic. A malformed value/observation pair is refused
+    (see :func:`_validate_measure_value`).
+
+    This public entry point validates both sides itself. Each side's coverage is
+    parsed once through :class:`AggregateCoverage` and that parsed model is
+    reused for the side's value validation and the merge, rather than parsed a
+    second time when the merge reads its counts.
+    """
+    measures = _matching_measure_keys(existing, incoming)
+    existing_coverage = validate_additive_metrics(existing)
+    incoming_coverage = validate_additive_metrics(incoming)
+    return _combine_additive_metrics(
+        existing, incoming, measures, existing_coverage, incoming_coverage
+    )
+
+
+def merge_validated_additive_metrics(
+    existing: Mapping[str, Any],
+    incoming: Mapping[str, Any],
+    incoming_coverage: AggregateCoverage | None,
+) -> dict[str, Any]:
+    """Merge one stored row with an incoming row that was already validated.
+
+    Write-path entry point for the storage chunk merge: every incoming row is
+    validated once before the store is probed, and the coverage model that
+    validation parsed is kept, so a matched key reuses it here instead of
+    parsing and validating the incoming document a second time. The stored row
+    is still validated here, because the store never checked it. The public
+    :func:`merge_additive_metrics` remains the entry point that validates both
+    sides for every other caller; every refusal arm, the legacy coverage
+    omission and the arithmetic are its.
+    """
+    measures = _matching_measure_keys(existing, incoming)
+    existing_coverage = validate_additive_metrics(existing)
+    return _combine_additive_metrics(
+        existing, incoming, measures, existing_coverage, incoming_coverage
+    )
 
 
 def _merge_coverage(

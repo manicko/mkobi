@@ -66,7 +66,7 @@ from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.models.enums import AggregateMergePolicy, ErrorCode, UploadMode
 from mkobi.models.ingestion_batch import (
     COVERAGE_KEY,
-    merge_additive_metrics,
+    merge_validated_additive_metrics,
     validate_additive_metrics,
 )
 from mkobi.utils.dimension_identity import render_dimension_scalar
@@ -879,25 +879,33 @@ class StorageManager:
         for start in range(0, len(aggregates), self.ROWS_PER_STATEMENT):
             chunk = aggregates[start : start + self.ROWS_PER_STATEMENT]
             if merge is AggregateMergePolicy.ADDITIVE:
-                chunk = await self._merge_additive_chunk(
+                chunk, canonical_dims = await self._merge_additive_chunk(
                     dashboard_id, chunk, graphs_empty_at_start=graphs_empty_at_start
                 )
+            else:
+                canonical_dims = [
+                    _canonicalize_dims(aggregate["dims"]) for aggregate in chunk
+                ]
 
-            # ``_merge_additive_chunk`` may return the caller's own rows uncopied;
-            # they are read below to build the document and are never mutated.
+            # ``_merge_additive_chunk`` may return the caller's own rows uncopied
+            # (the empty-map path and unmatched new keys) and returns one
+            # canonical dims document per row; the document below reuses that
+            # rendering instead of canonicalising every row a second time.
+            # Nothing here mutates a row.
             #
             # One bounded document per chunk. Graph ids are UUID strings and
-            # dims are canonicalised here, so the value PostgreSQL indexes is
-            # the value stored; metrics pass through unchanged (nested JSON,
-            # measure/coverage values, real nulls). Duplicate keys inside the
-            # document are preserved -- the store, not this loop, refuses them.
+            # dims are canonicalised once per row, so the value PostgreSQL
+            # indexes is the value stored; metrics pass through unchanged
+            # (nested JSON, measure/coverage values, real nulls). Duplicate keys
+            # inside the document are preserved -- the store, not this loop,
+            # refuses them.
             document = [
                 {
-                    "graph_id": str(agg["graph_id"]),
-                    "dims": _canonicalize_dims(agg["dims"]),
-                    "metrics": agg["metrics"],
+                    "graph_id": str(aggregate["graph_id"]),
+                    "dims": dims,
+                    "metrics": aggregate["metrics"],
                 }
-                for agg in chunk
+                for aggregate, dims in zip(chunk, canonical_dims, strict=True)
             ]
 
             # The bind types are load-bearing: they render ``$1::UUID`` and
@@ -962,19 +970,31 @@ class StorageManager:
         chunk: list[dict[str, Any]],
         *,
         graphs_empty_at_start: AbstractSet[UUID] = frozenset(),
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Combine one chunk's incoming rows with their stored rows, once per key.
 
         The stored ``metrics`` of the chunk's own ``(graph_id, dims)`` keys are
-        read in one statement per graph; each incoming row is validated, then
-        merged with its stored row when one exists. A brand-new key keeps its
-        incoming document unchanged. Duplicate keys inside the chunk are not
+        read in one statement per graph; each incoming row is validated once,
+        then merged with its stored row when one exists. A brand-new key keeps
+        its incoming document unchanged. Duplicate keys inside the chunk are not
         reduced here -- they still reach the UPSERT and are refused there.
+
+        Returns the rows to write and one canonical dims document per row. The
+        chunk renders each row's dims once: a probed row takes the rendering the
+        stored-row probe already made for its input document, and an
+        empty-at-start row has no stored row to look up but still needs one
+        rendering for the write document. Both the key lookup and the caller's
+        write document reuse those rendered dims instead of canonicalising the
+        same row again.
 
         Per-row ``validate_additive_metrics`` runs on every row regardless of the
         probe: it is store-independent and is the only write-time enforcement of
         the value-versus-count invariant for the *incoming* documents, so it is
-        never skipped alongside the probe.
+        never skipped alongside the probe. That call parses each row's coverage
+        once and returns the parsed model; a matched key passes it to
+        :func:`merge_validated_additive_metrics`, which validates the stored row
+        but reuses the already-validated incoming coverage instead of parsing and
+        validating the incoming document a second time.
 
         A graph in ``graphs_empty_at_start`` skips the stored-row probe: the
         managed publication proved, once inside the transaction that already holds
@@ -999,48 +1019,84 @@ class StorageManager:
         probe ran and matched nothing).
 
         **Non-mutation:** the returned rows may be the caller's own objects -- on
-        that empty-map path the chunk is returned uncopied -- so a consumer must
-        treat them as read-only. That is safe today because the single consumer,
-        :meth:`_write_set_based`, reads each row to build the document and never
-        mutates it.
+        the empty-map path the chunk is returned uncopied, and on a non-empty map
+        every unmatched new key is returned as the caller's own row while only a
+        matched key gets a new outer dict carrying its merged metrics -- so a
+        consumer must treat them as read-only. That is safe today because the
+        single consumer, :meth:`_write_set_based`, reads each row to build the
+        document and never mutates it. The returned canonical dims list is
+        read-only for the same reason.
         """
-        for aggregate in chunk:
-            validate_additive_metrics(aggregate["metrics"])
+        coverages = [
+            validate_additive_metrics(aggregate["metrics"]) for aggregate in chunk
+        ]
         probe = [
             aggregate
             for aggregate in chunk
             if aggregate["graph_id"] not in graphs_empty_at_start
         ]
-        existing = (
-            await self._existing_metrics_by_key(dashboard_id, probe) if probe else {}
-        )
-        if not existing:
-            return chunk
-        merged: list[dict[str, Any]] = []
-        for aggregate in chunk:
-            stored = existing.get(self._aggregate_key(aggregate))
-            metrics = (
-                aggregate["metrics"]
-                if stored is None
-                else merge_additive_metrics(stored, aggregate["metrics"])
+        existing: dict[tuple[UUID, str], dict[str, Any]]
+        probe_dims: list[dict[str, Any]]
+        if probe:
+            existing, probe_dims = await self._existing_metrics_by_key(
+                dashboard_id, probe
             )
-            merged.append({**aggregate, "metrics": metrics})
-        return merged
+        else:
+            existing, probe_dims = {}, []
+
+        # ``probe`` preserves chunk order, so its rendered dims align with the
+        # probed rows in ``chunk``; a skipped row is rendered here once instead
+        # of again in the key lookup and the write document.
+        canonical_dims: list[dict[str, Any]] = []
+        probe_index = 0
+        for aggregate in chunk:
+            if aggregate["graph_id"] in graphs_empty_at_start:
+                canonical_dims.append(_canonicalize_dims(aggregate["dims"]))
+            else:
+                canonical_dims.append(probe_dims[probe_index])
+                probe_index += 1
+        if not existing:
+            return chunk, canonical_dims
+        merged: list[dict[str, Any]] = []
+        for aggregate, dims, coverage in zip(
+            chunk, canonical_dims, coverages, strict=True
+        ):
+            stored = existing.get(self._aggregate_key(aggregate, dims))
+            if stored is None:
+                merged.append(aggregate)
+            else:
+                merged.append({
+                    **aggregate,
+                    "metrics": merge_validated_additive_metrics(
+                        stored, aggregate["metrics"], coverage
+                    ),
+                })
+        return merged, canonical_dims
 
     @staticmethod
-    def _aggregate_key(aggregate: dict[str, Any]) -> tuple[UUID, str]:
-        """The ``(graph_id, canonical dims)`` identity that pairs E and I."""
-        return (
-            aggregate["graph_id"],
-            json.dumps(_canonicalize_dims(aggregate["dims"]), sort_keys=True),
-        )
+    def _aggregate_key(
+        aggregate: dict[str, Any],
+        canonical_dims: dict[str, Any],
+    ) -> tuple[UUID, str]:
+        """The ``(graph_id, canonical dims)`` identity that pairs E and I.
+
+        ``canonical_dims`` is the row's dims already rendered once by the chunk,
+        so the lookup reuses that rendering instead of canonicalising the same
+        row again.
+        """
+        return (aggregate["graph_id"], json.dumps(canonical_dims, sort_keys=True))
 
     async def _existing_metrics_by_key(
         self,
         dashboard_id: UUID,
         aggregates: list[dict[str, Any]],
-    ) -> dict[tuple[UUID, str], dict[str, Any]]:
+    ) -> tuple[dict[tuple[UUID, str], dict[str, Any]], list[dict[str, Any]]]:
         """Read the stored ``metrics`` of the chunk's keys, one probe per key.
+
+        Returns the stored-metrics map and each input row's canonical dims in
+        input order. The probe document renders every probed row's dims once,
+        so the chunk reuses that rendering for its key lookup and write
+        document instead of canonicalising each row again.
 
         Each graph's keys are rendered to canonical ``(dims)::text`` by
         PostgreSQL (``jsonb_array_elements_text``) and joined through a
@@ -1050,11 +1106,14 @@ class StorageManager:
         the index prefix would scan the dashboard's whole relation.
         """
         existing: dict[tuple[UUID, str], dict[str, Any]] = {}
-        by_graph: dict[UUID, list[dict[str, Any]]] = {}
-        for aggregate in aggregates:
-            by_graph.setdefault(aggregate["graph_id"], []).append(aggregate)
-        for graph_id, group in by_graph.items():
-            dims_document = [_canonicalize_dims(item["dims"]) for item in group]
+        canonical_dims = [
+            _canonicalize_dims(aggregate["dims"]) for aggregate in aggregates
+        ]
+        by_graph: dict[UUID, list[int]] = {}
+        for index, aggregate in enumerate(aggregates):
+            by_graph.setdefault(aggregate["graph_id"], []).append(index)
+        for graph_id, indices in by_graph.items():
+            dims_document = [canonical_dims[index] for index in indices]
             dims_param = bindparam("existing_dims", type_=JSONB)
             key_rows = (
                 func
@@ -1082,7 +1141,7 @@ class StorageManager:
                         json.dumps(_canonicalize_dims(dims), sort_keys=True),
                     )
                 ] = metrics
-        return existing
+        return existing, canonical_dims
 
     async def _validate_graphs_exist(
         self,

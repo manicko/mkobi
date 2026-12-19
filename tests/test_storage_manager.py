@@ -15,6 +15,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mkobi.data.storage import manager as manager_module
 from mkobi.data.storage.manager import (
     MAX_CANONICAL_DIMS_BYTES,
     DimensionWidthExceededError,
@@ -25,6 +26,7 @@ from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
+from mkobi.models import ingestion_batch as contract
 from mkobi.models.enums import AggregateMergePolicy, ErrorCode, GraphType
 from mkobi.models.ingestion_batch import (
     COVERAGE_KEY,
@@ -80,6 +82,18 @@ def _managed_metrics(
         },
     )
     return {**values, COVERAGE_KEY: coverage.model_dump(mode="json")}
+
+
+def _additive_metrics(value: float) -> dict[str, object]:
+    """One managed row observing both measures on one eligible fact."""
+    return _managed_metrics(
+        {"RtgPerSum": value, "StandRtgPerSum": value},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 1},
+        eligible=1,
+        joint=1,
+        raw_sum=value,
+        standard_sum=value,
+    )
 
 
 def test_merge_additive_measure_values_and_observations_sum() -> None:
@@ -832,9 +846,9 @@ async def test_additive_write_skips_the_key_render_when_no_stored_rows_were_read
     renders: list[dict] = []
     original_key = StorageManager._aggregate_key
 
-    def counting_key(aggregate):
+    def counting_key(aggregate, *args, **kwargs):
         renders.append(aggregate)
-        return original_key(aggregate)
+        return original_key(aggregate, *args, **kwargs)
 
     monkeypatch.setattr(StorageManager, "_aggregate_key", staticmethod(counting_key))
 
@@ -931,9 +945,9 @@ async def test_additive_write_renders_the_key_and_merges_on_a_populated_graph(
     renders: list[dict] = []
     original_key = StorageManager._aggregate_key
 
-    def counting_key(aggregate):
+    def counting_key(aggregate, *args, **kwargs):
         renders.append(aggregate)
-        return original_key(aggregate)
+        return original_key(aggregate, *args, **kwargs)
 
     monkeypatch.setattr(StorageManager, "_aggregate_key", staticmethod(counting_key))
 
@@ -1116,6 +1130,572 @@ async def test_additive_validation_refuses_malformed_rows_before_the_guard(
             )
         )
     ) is None
+
+
+async def _create_additive_case(
+    async_db_session: AsyncSession, name: str
+) -> tuple[object, object]:
+    """Create one dashboard and one managed-merge graph for a dedup test."""
+    dashboard = await DashboardRepository().create(
+        db=async_db_session,
+        name=f"{name}_{uuid4().hex[:12]}",
+        description="task 524 additive chunk dedup",
+        template_release_id=THEISS_RELEASE_ID,
+    )
+    await async_db_session.commit()
+    graph = await GraphRepository().create(
+        db=async_db_session,
+        dashboard_id=dashboard.id,
+        name=f"{name}_graph_{uuid4().hex[:8]}",
+        type=GraphType.TABLE,
+        config={},
+        dimensions=["region"],
+        metrics=list(MEASURES),
+    )
+    await async_db_session.commit()
+    return dashboard, graph
+
+
+def _count_model_validates(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Record every ``AggregateCoverage.model_validate`` call through the model."""
+    calls: list[object] = []
+    original = AggregateCoverage.model_validate
+
+    def spy(cls, value, *args, **kwargs):
+        calls.append(value)
+        return original.__func__(cls, value, *args, **kwargs)
+
+    monkeypatch.setattr(AggregateCoverage, "model_validate", classmethod(spy))
+    return calls
+
+
+def _count_coverage_of(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Record every ``coverage_of`` call made by the contract module."""
+    calls: list[object] = []
+    original = contract.coverage_of
+
+    def spy(metrics):
+        calls.append(metrics)
+        return original(metrics)
+
+    monkeypatch.setattr(contract, "coverage_of", spy)
+    return calls
+
+
+def _count_validate_calls(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Record ``validate_additive_metrics`` calls on both import sites."""
+    calls: list[object] = []
+    original = manager_module.validate_additive_metrics
+
+    def spy(metrics):
+        calls.append(metrics)
+        return original(metrics)
+
+    monkeypatch.setattr(contract, "validate_additive_metrics", spy)
+    monkeypatch.setattr(manager_module, "validate_additive_metrics", spy)
+    return calls
+
+
+def _count_dim_renders(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Record every ``_canonicalize_dims`` call in the storage manager."""
+    calls: list[object] = []
+    original = manager_module._canonicalize_dims
+
+    def spy(data):
+        calls.append(data)
+        return original(data)
+
+    monkeypatch.setattr(manager_module, "_canonicalize_dims", spy)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_additive_chunk_parses_coverage_and_renders_dims_once_per_row(
+    manager: StorageManager, async_db_session: AsyncSession, monkeypatch
+):
+    """A matched merge parses coverage once per side and renders dims once per row.
+
+    The counts also prove the guard did not disable merging: matched keys
+    combine additively, an unmatched new key (here an observed-zero /
+    unobserved row) stores its incoming document verbatim, and every row's key
+    is still rendered once for the lookup.
+    """
+    dashboard, graph = await _create_additive_case(async_db_session, "dedup_populated")
+    seed = [
+        {
+            "graph_id": graph.id,
+            "dims": {"region": region},
+            "metrics": _additive_metrics(5.0),
+        }
+        for region in ("A", "B")
+    ]
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=seed,
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+        graphs_empty_at_start={graph.id},
+    )
+
+    zero_null = _managed_metrics(
+        {"RtgPerSum": 0.0, "StandRtgPerSum": None},
+        observed={"RtgPerSum": 1, "StandRtgPerSum": 0},
+        eligible=1,
+        joint=0,
+    )
+    incoming = [
+        {
+            "graph_id": graph.id,
+            "dims": {"region": "A"},
+            "metrics": _additive_metrics(7.0),
+        },
+        {
+            "graph_id": graph.id,
+            "dims": {"region": "B"},
+            "metrics": _additive_metrics(7.0),
+        },
+        {
+            "graph_id": graph.id,
+            "dims": {"region": "C"},
+            "metrics": zero_null,
+        },
+        {
+            "graph_id": graph.id,
+            "dims": {"region": "D"},
+            "metrics": _additive_metrics(7.0),
+        },
+    ]
+
+    parse_calls = _count_model_validates(monkeypatch)
+    coverage_calls = _count_coverage_of(monkeypatch)
+    validate_calls = _count_validate_calls(monkeypatch)
+    render_calls = _count_dim_renders(monkeypatch)
+    key_calls: list[tuple] = []
+    original_key = StorageManager._aggregate_key
+
+    def counting_key(*args, **kwargs):
+        key_calls.append(args)
+        return original_key(*args, **kwargs)
+
+    monkeypatch.setattr(StorageManager, "_aggregate_key", staticmethod(counting_key))
+    merged_results: list[object] = []
+    original_merge_chunk = StorageManager._merge_additive_chunk
+
+    async def capture_merge_chunk(self, dashboard_id, chunk, **kwargs):
+        result = await original_merge_chunk(self, dashboard_id, chunk, **kwargs)
+        merged_results.append(result)
+        return result
+
+    monkeypatch.setattr(StorageManager, "_merge_additive_chunk", capture_merge_chunk)
+
+    processed = await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=incoming,
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+    )
+    assert processed == 4
+    assert len(parse_calls) == 6
+    assert len(coverage_calls) == 6
+    assert len(validate_calls) == 6
+    assert len(render_calls) == 10
+    assert len(key_calls) == 4
+    assert len(merged_results) == 1
+    rows, canonical_dims = merged_results[0]
+    input_ids = {id(item) for item in incoming}
+    assert sum(1 for row in rows if id(row) not in input_ids) == 2
+    assert len(canonical_dims) == 4
+
+    result = await async_db_session.execute(
+        select(AggregatedData).where(
+            AggregatedData.dashboard_id == dashboard.id,
+            AggregatedData.graph_id == graph.id,
+        )
+    )
+    stored = {row.dims["region"]: row.metrics for row in result.scalars().all()}
+    assert set(stored) == {"A", "B", "C", "D"}
+    assert stored["A"] == merge_additive_metrics(
+        seed[0]["metrics"], incoming[0]["metrics"]
+    )
+    assert stored["B"] == merge_additive_metrics(
+        seed[1]["metrics"], incoming[1]["metrics"]
+    )
+    assert stored["A"]["RtgPerSum"] == 12.0
+    assert stored["A"][COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 2
+    assert stored["C"] == zero_null
+    assert stored["C"]["RtgPerSum"] == 0.0
+    assert stored["C"]["StandRtgPerSum"] is None
+    assert stored["C"][COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 1
+    assert stored["D"] == incoming[3]["metrics"]
+
+
+@pytest.mark.asyncio
+async def test_additive_chunk_reuses_canonical_dims_and_keeps_unmatched_rows_uncopied(
+    manager: StorageManager, async_db_session: AsyncSession
+):
+    """Canonical dims match the stored key and are returned for the document.
+
+    A matched row still gets its own outer dict (the stored metrics combine
+    into it without mutating the incoming row); an unmatched new row is
+    returned as the caller's own object, so the documented non-mutation
+    contract now covers that path as well.
+    """
+    dashboard, graph = await _create_additive_case(async_db_session, "dedup_chunk")
+    seed = [
+        {
+            "graph_id": graph.id,
+            "dims": {"region": "1"},
+            "metrics": _additive_metrics(5.0),
+        },
+        {
+            "graph_id": graph.id,
+            "dims": {"region": "B"},
+            "metrics": _additive_metrics(5.0),
+        },
+    ]
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=seed,
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+        graphs_empty_at_start={graph.id},
+    )
+
+    chunk = [
+        {
+            "graph_id": graph.id,
+            "dims": {"region": 1},
+            "metrics": _additive_metrics(7.0),
+        },
+        {
+            "graph_id": graph.id,
+            "dims": {"region": "B"},
+            "metrics": _additive_metrics(7.0),
+        },
+        {
+            "graph_id": graph.id,
+            "dims": {"region": 2},
+            "metrics": _additive_metrics(7.0),
+        },
+        {
+            "graph_id": graph.id,
+            "dims": {"region": "D"},
+            "metrics": _additive_metrics(7.0),
+        },
+    ]
+    rows, canonical_dims = await manager._merge_additive_chunk(dashboard.id, chunk)
+    assert len(rows) == 4
+    assert canonical_dims == [
+        {"region": "1"},
+        {"region": "B"},
+        {"region": "2"},
+        {"region": "D"},
+    ]
+    assert rows[0] is not chunk[0]
+    assert rows[1] is not chunk[1]
+    assert rows[2] is chunk[2]
+    assert rows[3] is chunk[3]
+    assert rows[0]["metrics"] == merge_additive_metrics(
+        seed[0]["metrics"], _additive_metrics(7.0)
+    )
+    assert rows[1]["metrics"] == merge_additive_metrics(
+        seed[1]["metrics"], _additive_metrics(7.0)
+    )
+    assert rows[2]["metrics"] == _additive_metrics(7.0)
+    assert rows[3]["metrics"] == _additive_metrics(7.0)
+    assert chunk[0]["metrics"] == _additive_metrics(7.0)
+    assert chunk[0]["dims"] == {"region": 1}
+
+
+@pytest.mark.asyncio
+async def test_additive_probed_empty_chunk_reuses_its_probe_dims(
+    manager: StorageManager, async_db_session: AsyncSession, monkeypatch
+):
+    """A probed-empty chunk parses coverage once and renders dims once per row.
+
+    The probe rendered the row's canonical dims for its input document, so the
+    document build reuses that rendering instead of canonicalising the row a
+    second time. The stored row still holds the incoming document verbatim.
+    """
+    dashboard, graph = await _create_additive_case(async_db_session, "dedup_empty")
+    parse_calls = _count_model_validates(monkeypatch)
+    coverage_calls = _count_coverage_of(monkeypatch)
+    render_calls = _count_dim_renders(monkeypatch)
+    probes: list[list] = []
+    original_probe = StorageManager._existing_metrics_by_key
+
+    async def spy_probe(self, dashboard_id, aggregates):
+        probes.append([item["graph_id"] for item in aggregates])
+        return await original_probe(self, dashboard_id, aggregates)
+
+    monkeypatch.setattr(StorageManager, "_existing_metrics_by_key", spy_probe)
+    incoming = _additive_metrics(5.0)
+
+    processed = await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[
+            {"graph_id": graph.id, "dims": {"region": "A"}, "metrics": incoming}
+        ],
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+    )
+    assert processed == 1
+    assert probes == [[graph.id]]
+    assert len(parse_calls) == 1
+    assert len(coverage_calls) == 1
+    assert len(render_calls) == 2
+    stored = await async_db_session.scalar(
+        select(AggregatedData).where(
+            AggregatedData.dashboard_id == dashboard.id,
+            AggregatedData.graph_id == graph.id,
+        )
+    )
+    assert stored is not None
+    assert stored.metrics == incoming
+
+
+@pytest.mark.asyncio
+async def test_additive_empty_at_start_chunk_still_validates_each_row(
+    manager: StorageManager, async_db_session: AsyncSession, monkeypatch
+):
+    """The probe skip never skips the per-row incoming validation.
+
+    Counts prove each incoming row is validated (and its coverage parsed) once
+    on the skip path, while no key is rendered and no stored row is copied.
+    """
+    dashboard, graph = await _create_additive_case(async_db_session, "dedup_fresh")
+    parse_calls = _count_model_validates(monkeypatch)
+    validate_calls = _count_validate_calls(monkeypatch)
+    key_calls: list[tuple] = []
+    original_key = StorageManager._aggregate_key
+
+    def counting_key(*args, **kwargs):
+        key_calls.append(args)
+        return original_key(*args, **kwargs)
+
+    monkeypatch.setattr(StorageManager, "_aggregate_key", staticmethod(counting_key))
+    probes: list[list] = []
+    original_probe = StorageManager._existing_metrics_by_key
+
+    async def spy_probe(self, dashboard_id, aggregates):
+        probes.append([item["graph_id"] for item in aggregates])
+        return await original_probe(self, dashboard_id, aggregates)
+
+    monkeypatch.setattr(StorageManager, "_existing_metrics_by_key", spy_probe)
+    rows = [
+        {
+            "graph_id": graph.id,
+            "dims": {"region": region},
+            "metrics": _additive_metrics(5.0),
+        }
+        for region in ("A", "B", "C")
+    ]
+    processed = await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=rows,
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+        graphs_empty_at_start={graph.id},
+    )
+    assert processed == 3
+    assert probes == []
+    assert key_calls == []
+    assert len(parse_calls) == 3
+    assert len(validate_calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_additive_chunk_omits_coverage_when_stored_side_is_legacy(
+    manager: StorageManager, async_db_session: AsyncSession
+):
+    """A legacy stored row merged with a managed incoming row omits coverage."""
+    dashboard, graph = await _create_additive_case(async_db_session, "dedup_legacy")
+    legacy = {"RtgPerSum": 5.0, "StandRtgPerSum": 2.0}
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[{"graph_id": graph.id, "dims": {"region": "A"}, "metrics": legacy}],
+        clear_old=False,
+    )
+    incoming = _managed_metrics(
+        {"RtgPerSum": 7.0, "StandRtgPerSum": 3.0},
+        observed={"RtgPerSum": 2, "StandRtgPerSum": 2},
+        eligible=2,
+        joint=1,
+        raw_sum=7.0,
+        standard_sum=3.0,
+    )
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[
+            {"graph_id": graph.id, "dims": {"region": "A"}, "metrics": incoming}
+        ],
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+    )
+    stored = await async_db_session.scalar(
+        select(AggregatedData).where(
+            AggregatedData.dashboard_id == dashboard.id,
+            AggregatedData.graph_id == graph.id,
+        )
+    )
+    assert stored is not None
+    assert stored.metrics == {"RtgPerSum": 12.0, "StandRtgPerSum": 5.0}
+    assert COVERAGE_KEY not in stored.metrics
+    assert stored.metrics == merge_additive_metrics(legacy, incoming)
+
+
+@pytest.mark.asyncio
+async def test_additive_chunk_refuses_measure_key_mismatch_before_write(
+    manager: StorageManager, async_db_session: AsyncSession, monkeypatch
+):
+    """A different measure key set is refused at the merge and the row stays."""
+    dashboard, graph = await _create_additive_case(async_db_session, "dedup_keys")
+    original = _additive_metrics(5.0)
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[
+            {"graph_id": graph.id, "dims": {"region": "A"}, "metrics": original}
+        ],
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+        graphs_empty_at_start={graph.id},
+    )
+    probes: list[list] = []
+    original_probe = StorageManager._existing_metrics_by_key
+
+    async def spy_probe(self, dashboard_id, aggregates):
+        probes.append([item["graph_id"] for item in aggregates])
+        return await original_probe(self, dashboard_id, aggregates)
+
+    monkeypatch.setattr(StorageManager, "_existing_metrics_by_key", spy_probe)
+    with pytest.raises(ValueError, match="identical measure key sets"):
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {
+                    "graph_id": graph.id,
+                    "dims": {"region": "A"},
+                    "metrics": {"RtgPerSum": 1.0},
+                }
+            ],
+            clear_old=False,
+            merge=AggregateMergePolicy.ADDITIVE,
+        )
+    assert probes == [[graph.id]]
+    stored = await async_db_session.scalar(
+        select(AggregatedData).where(
+            AggregatedData.dashboard_id == dashboard.id,
+            AggregatedData.graph_id == graph.id,
+        )
+    )
+    assert stored is not None
+    assert stored.metrics == original
+
+
+@pytest.mark.asyncio
+async def test_additive_chunk_refuses_malformed_incoming_before_probe_or_write(
+    manager: StorageManager, async_db_session: AsyncSession, monkeypatch
+):
+    """Malformed incoming is refused in the pre-loop before probe, document, upsert."""
+    dashboard, graph = await _create_additive_case(async_db_session, "dedup_malformed")
+    seed_metrics = _additive_metrics(5.0)
+    await manager.save_aggregates(
+        dashboard_id=dashboard.id,
+        aggregates=[
+            {"graph_id": graph.id, "dims": {"region": "A"}, "metrics": seed_metrics}
+        ],
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+        graphs_empty_at_start={graph.id},
+    )
+    probes: list[list] = []
+    original_probe = StorageManager._existing_metrics_by_key
+
+    async def spy_probe(self, dashboard_id, aggregates):
+        probes.append([item["graph_id"] for item in aggregates])
+        return await original_probe(self, dashboard_id, aggregates)
+
+    monkeypatch.setattr(StorageManager, "_existing_metrics_by_key", spy_probe)
+    malformed = {
+        "RtgPerSum": 1.0,
+        "StandRtgPerSum": 1.0,
+        COVERAGE_KEY: _coverage_document(
+            measures={
+                "RtgPerSum": {"observed": 0},
+                "StandRtgPerSum": {"observed": 1},
+            },
+            pairs={},
+        ),
+    }
+    with pytest.raises(ValueError, match="carries a value with zero observations"):
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {"graph_id": graph.id, "dims": {"region": "A"}, "metrics": malformed}
+            ],
+            clear_old=False,
+            merge=AggregateMergePolicy.ADDITIVE,
+        )
+    assert probes == []
+    stored = await async_db_session.scalar(
+        select(AggregatedData).where(
+            AggregatedData.dashboard_id == dashboard.id,
+            AggregatedData.graph_id == graph.id,
+        )
+    )
+    assert stored is not None
+    assert stored.metrics == seed_metrics
+
+
+@pytest.mark.asyncio
+async def test_additive_chunk_keeps_duplicate_keys_for_the_store_to_refuse(
+    manager: StorageManager, async_db_session: AsyncSession
+):
+    """Duplicate keys still reach the UPSERT and are refused there."""
+    dashboard, graph = await _create_additive_case(async_db_session, "dedup_dupe")
+    dashboard_id = dashboard.id
+    graph_id = graph.id
+    original = _additive_metrics(5.0)
+    await manager.save_aggregates(
+        dashboard_id=dashboard_id,
+        aggregates=[
+            {"graph_id": graph_id, "dims": {"region": "A"}, "metrics": original}
+        ],
+        clear_old=False,
+        merge=AggregateMergePolicy.ADDITIVE,
+        graphs_empty_at_start={graph_id},
+    )
+    await async_db_session.commit()
+    duplicate = [
+        {
+            "graph_id": graph_id,
+            "dims": {"region": "A"},
+            "metrics": _additive_metrics(7.0),
+        },
+        {
+            "graph_id": graph_id,
+            "dims": {"region": "A"},
+            "metrics": _additive_metrics(3.0),
+        },
+    ]
+    with pytest.raises(DBAPIError) as excinfo:
+        await manager.save_aggregates(
+            dashboard_id=dashboard_id,
+            aggregates=duplicate,
+            clear_old=False,
+            merge=AggregateMergePolicy.ADDITIVE,
+        )
+    assert isinstance(excinfo.value.orig.__cause__, CardinalityViolationError)
+    assert "cannot affect row a second time" in str(excinfo.value)
+    await async_db_session.rollback()
+    stored = await async_db_session.scalar(
+        select(AggregatedData).where(
+            AggregatedData.dashboard_id == dashboard_id,
+            AggregatedData.graph_id == graph_id,
+        )
+    )
+    assert stored is not None
+    assert stored.metrics == original
 
 
 @pytest.mark.asyncio

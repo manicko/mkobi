@@ -307,7 +307,9 @@ per measure with its `observed` count, and one `PairObservation` per raw/standar
 `coverage_of` reads it back from a stored document — returning `None` for a row written before the
 key existed, so a legacy row stays exactly readable and no count is invented for it.
 `validate_additive_metrics` is the store-boundary entry point that compares each stored value with
-the observation count accompanying it.
+the observation count accompanying it. It parses a row's coverage once through `coverage_of` and
+returns that `AggregateCoverage`, and `merge_additive_metrics` reuses the model parsed for each
+side instead of parsing either document a second time.
 
 Six invariants are enforced:
 
@@ -332,7 +334,12 @@ pure functions over plain data — `enforce_population_invariants` and `enforce_
 the model's validators call them, so the store's reach is `AggregateCoverage.model_validate`, a row
 is evaluated once at each point, and one error contract covers both. That is the only permitted
 shape of sharing, because the definition stays single; a second structural validator is not that
-shape, and the difference is precisely whether the model itself calls the extracted rule.
+shape, and the difference is precisely whether the model itself calls the extracted rule. Reusing
+a parsed model is not a second evaluation either: the additive chunk validates every incoming row
+once before the stored-row probe (the probe skip never removes that loop), keeps the coverage
+model that validation parsed, and its matched-key merge reuses it for the incoming side while
+still validating the stored row, which the store never checked. The public
+`merge_additive_metrics` still validates both sides itself.
 
 ### The rejected alternative, as a worked example
 
@@ -358,11 +365,20 @@ lookup cannot match, so the chunk is returned as it came in and no per-row key i
 
 ### The non-mutation contract
 
-That guard returns the caller's rows uncopied when there is nothing to merge with. This is a
+That guard returns the caller's rows uncopied when there is nothing to merge with, and on a
+non-empty map the same contract covers every unmatched new key: it is returned as the caller's own
+row, while only a matched key receives a new outer dict carrying its merged `metrics`. This is a
 contract of the method, not a remark about today's call site: a consumer must treat the returned
 rows as read-only and owns no copy of its own. The single consumer,
 `StorageManager._write_set_based`, builds the document from them and never mutates one. A consumer
 that mutated a returned row would be mutating the caller's objects.
+
+The chunk also renders each row's canonical `dims` once, reusing the rendering the stored-row probe
+already made for its input document, and returns those rendered dims beside the rows so the write
+document reuses them for both the key lookup and the document instead of canonicalising a row
+again. The write-surface rule itself is unchanged: `_canonicalize_dims` still runs at the write
+surface before the conflict target `((dims)::text)`, and the returned dims are read-only like the
+rows.
 
 ### Product-wide scope
 

@@ -430,3 +430,87 @@ def test_the_model_aggregates_every_bad_pair() -> None:
     assert "2 validation errors" in message
     assert "A pair without a joint observation has no pair sums" in message
     assert "A jointly observed pair states both of its sums" in message
+
+
+def _spy_model_validate(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Count every ``AggregateCoverage.model_validate`` call through the model."""
+    calls: list[Any] = []
+    original = AggregateCoverage.model_validate
+
+    def spy(cls, value, *args, **kwargs):
+        calls.append(value)
+        return original.__func__(cls, value, *args, **kwargs)
+
+    monkeypatch.setattr(AggregateCoverage, "model_validate", classmethod(spy))
+    return calls
+
+
+def test_merge_parses_each_side_once_through_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The public merge parses each side's coverage once and reuses it."""
+    calls = _spy_model_validate(monkeypatch)
+    existing = _metrics(_coverage(), {"RtgPerSum": 1.0, "StandRtgPerSum": 1.0})
+    incoming = _metrics(_coverage(), {"RtgPerSum": 2.0, "StandRtgPerSum": 3.0})
+    merged = contract.merge_additive_metrics(existing, incoming)
+    assert len(calls) == 2
+    assert merged["RtgPerSum"] == 3.0
+    assert merged["StandRtgPerSum"] == 4.0
+    # The merged coverage is built from the parsed models, not re-parsed.
+    assert len(calls) == 2
+    assert merged[COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] == 2
+
+
+def test_validate_returns_the_single_coverage_it_parsed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validation hands its parsed coverage back so a merge need not parse again."""
+    calls = _spy_model_validate(monkeypatch)
+    coverage = validate_additive_metrics(_metrics(_coverage()))
+    assert isinstance(coverage, AggregateCoverage)
+    assert coverage.eligible_facts == 2
+    assert coverage.measures["RtgPerSum"].observed == 1
+    assert len(calls) == 1
+    assert validate_additive_metrics(_metrics(with_coverage=False)) is None
+    assert len(calls) == 1
+
+
+def test_merge_checks_keys_before_parsing_and_validates_existing_before_incoming(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The public refusal arms keep their order while validating both sides."""
+    calls = _spy_model_validate(monkeypatch)
+    with pytest.raises(ValueError, match="identical measure key sets"):
+        contract.merge_additive_metrics(
+            _metrics(_coverage()),
+            {"RtgPerSum": 1.0},
+        )
+    assert calls == []
+
+    malformed_existing = _metrics(
+        _coverage(
+            measures={
+                "RtgPerSum": {"observed": 0},
+                "StandRtgPerSum": {"observed": 1},
+            },
+            pairs={},
+        ),
+        {"RtgPerSum": 1.0, "StandRtgPerSum": 1.0},
+    )
+    with pytest.raises(ValueError, match="carries a value with zero observations"):
+        contract.merge_additive_metrics(malformed_existing, _metrics(_coverage()))
+    assert len(calls) == 1
+
+    malformed_incoming = _metrics(
+        _coverage(
+            measures={
+                "RtgPerSum": {"observed": 0},
+                "StandRtgPerSum": {"observed": 1},
+            },
+            pairs={},
+        ),
+        {"RtgPerSum": 1.0, "StandRtgPerSum": 1.0},
+    )
+    with pytest.raises(ValueError, match="carries a value with zero observations"):
+        contract.merge_additive_metrics(_metrics(_coverage()), malformed_incoming)
+    assert len(calls) == 3
