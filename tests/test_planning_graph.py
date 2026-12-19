@@ -2096,7 +2096,10 @@ def _derived_findings(
       finding, because those states never satisfy a dependent;
     * a milestone that is ``in-progress`` with no open task publishes exactly one
       ``milestone-continuation`` finding, because nothing distinguishes its
-      acceptance from its abandonment;
+      acceptance from its abandonment, and a current milestone whose
+      ``milestone_continuation`` is ``pending_work`` publishes the same finding,
+      because open tasks exist but none is ready and no blocker, decision or
+      acceptance action is named;
     * an active objective with no ready task serving it and no stored
       continuation publishes exactly one ``continuity`` finding.
 
@@ -2126,11 +2129,25 @@ def _derived_findings(
                     resolution.reference,
                 ))
     for milestone_id in sorted(graph.milestones):
-        if graph.milestones[milestone_id].status != "in-progress":
+        milestone = graph.milestones[milestone_id]
+        if milestone.status not in planning_graph.CURRENT_MILESTONE_STATUSES:
             continue
-        if graph.open_tasks(milestone_id=milestone_id):
+        if milestone.status == "in-progress" and not graph.open_tasks(
+            milestone_id=milestone_id
+        ):
+            expected.add((
+                planning_graph.CHECK_MILESTONE_CONTINUATION,
+                milestone_id,
+                "",
+            ))
             continue
-        expected.add((planning_graph.CHECK_MILESTONE_CONTINUATION, milestone_id, ""))
+        continuation = planning_graph.milestone_continuation(graph, milestone_id)
+        if continuation.kind == "pending_work":
+            expected.add((
+                planning_graph.CHECK_MILESTONE_CONTINUATION,
+                milestone_id,
+                "",
+            ))
     for objective in graph.objectives:
         if objective.state != "active" or objective.continuation is not None:
             continue

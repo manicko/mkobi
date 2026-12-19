@@ -397,20 +397,22 @@ milestones:
     status: planned
     owner: tech-lead
     plan: .ai/plans/111-architecture-production-readiness.md
+    review_by: 2027-01-15
     accepts_when:
-    - C1 — OBJ-032/C1 - architecture census and dispositions
-    - C2 — OBJ-032/C2 - measured workload and capacity
-    - C3 — OBJ-032/C3 - evidence-selected remediation and capacity disposition
-    - C4 — OBJ-032/C4 - durable reference and independent qualification
+      - "C1 · OBJ-032/C1 - architecture census and dispositions"
+      - "C2 · OBJ-032/C2 - measured workload and capacity"
+      - "C3 · OBJ-032/C3 - evidence-selected remediation and capacity disposition"
+      - "C4 · OBJ-032/C4 - durable reference and independent qualification"
   - id: PERF-04
     track: perf
     title: Continuous Architecture & Performance Assurance
     status: planned
     owner: tech-lead
     plan: .ai/plans/112-continuous-architecture-performance-assurance.md
+    review_by: 2027-01-15
     accepts_when:
-    - C1 — OBJ-033/C1 - reuse and tool selection
-    - C2 — OBJ-033/C2 - deterministic quality gates
-    - C3 — OBJ-033/C3 - matched performance regression and scale gates
-    - C4 — OBJ-033/C4 - operational telemetry and alerting
-    - C5 — OBJ-033/C5 - independent negative controls and enforcement
+      - "C1 · OBJ-033/C1 - reuse and tool selection"
+      - "C2 · OBJ-033/C2 - deterministic quality gates"
+      - "C3 · OBJ-033/C3 - matched performance regression and scale gates"
+      - "C4 · OBJ-033/C4 - operational telemetry and alerting"
+      - "C5 · OBJ-033/C5 - independent negative controls and enforcement"
