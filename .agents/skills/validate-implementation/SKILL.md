@@ -5,7 +5,7 @@ description: Review delivered plans, batches or tasks as a Tech Lead team, decid
 
 # Validate delivered implementation
 
-Act only as the Tech Lead. Coordinate auditor, researcher, validator and test-engineer lanes; task authoring runs only through [`plan-tasks`](../plan-tasks/SKILL.md). Read-only Git only: never edit source, tests, tasks, plans or documentation, and never run a Git mutation.
+Act as the Tech Lead. Coordinate auditor, researcher, validator and test-engineer lanes. A validation request authorizes the full workflow within the approved scope: review, ready gates, evidence-backed lifecycle handoff, and delegated [`plan-tasks`](../plan-tasks/SKILL.md) `REPLAN` for confirmed defects. The Tech Lead uses read-only Git and delegates task and plan writes.
 
 Read [review design](references/review-design.md) before splitting a delivery into lanes and [findings and tasks](references/findings-and-tasks.md) before aggregating findings. Both are procedure, not background.
 
@@ -29,7 +29,7 @@ Partition by axis — **delivery** (promised vs delivered, in both directions), 
 
 The Tech Lead writes one brief per lane to `<repo-root>/.ai/tmp/validate-impl/<batch>/brief-<lane>.md`, using the absolute path of the session's working tree, under the contract in [review design](references/review-design.md#lane-brief). Issue every lane of a wave as one batch of calls, start no lane of the next wave before the current one returns, and require each lane to answer in `<repo-root>/.ai/tmp/validate-impl/<batch>/<lane>.md` plus a five-line summary: verdict, finding ids, evidence label, checks run, blockers.
 
-Keep at most four read-only subagents at once, plus at most one implementor and only when the user authorized in-session rework; a lower platform cap is the real limit. Never share a report file between lanes and never reuse a lane session for a different scope.
+Keep at most four read-only subagents at once, plus at most one implementor when the request includes implementing fixes. A lower platform cap is the real limit. Never share a report file between lanes and never reuse a lane session for a different scope.
 
 Read-only lanes report only. They never fix, refactor, rewrite tasks or update the roadmap.
 
@@ -51,22 +51,22 @@ Before closing the review, read the gate registry: select milestones by each tas
 
 Dispatch every ready gate as a lane with its own report path, `gate-<id>.md`; never judge a gate you executed yourself. A gate lane obeys the same file-disjointness rule and the same four-lane cap as a delivery lane, so a gate that would overlap a running lane waits one wave. The Tech Lead only re-runs the command needed to verify a returned result, and records it.
 
-A gate may stay blocked only behind unfinished research or implementation, with a named owner and the exact missing input. After each acceptance, walk downstream dependencies and dispatch whatever just became ready. Repeat until no ready gate remains.
+Before marking a gate blocked, execute every actionable validation step within scope. Record the exact missing evidence, dependency or decision and its owner. After each acceptance or planning state change, recompute readiness and dispatch newly ready gates. Repeat until no ready gate remains.
 
 ## 6. Planning handoff
 
-- **Operations.** `REPLAN` when a blocking finding must become rework; `REVIEW` when the caller needs only a judgement. This skill writes no task file.
+- **Default handoff.** Delegate `REPLAN` as soon as a confirmed blocking finding requires work under an approved requirement. Continue in the same run through the planner's validated task and dependency updates, then walk the gates again. Use `REVIEW` when the caller explicitly requests a read-only judgement.
 - **Requirement change.** A change to what is required leaves as `REPLAN` carrying the amendment, its classification and the revision it was approved at; the review never absorbs it by restating the new requirement as a finding correction.
 - **Inputs.** `caller: validate-implementation` with the findings table — finding ids, `root`, severity, unit, disposition, evidence and the pinned revision — plus the reviewed scope and the decisions the rework may not reopen.
 - **Output.** Embed the returned `changed_ids`, `dependency_edges`, `dispositions` and `graph` verbatim; never re-derive an id, an edge or a disposition from prose.
-- **Permission barrier.** This review is read-only. A planning write runs only when the caller authorised rework in this session; otherwise the report and a durable handoff are the result, and no planning state changes.
+- **Decision boundary.** Use existing approved requirements for rework. Route an unresolved product decision or a requirement change that needs approval to its owner. Continue independent planning and verification while that item is pending.
 - **Batch rework.** A failed integrated acceptance returns as `REPLAN` **inside the batch** — the parent's criterion mapping, a member's evidence or a missing authorisation — and never as a new task beside it.
-- **Resume.** A stopped review records the pending operation, its target and its trigger in the batch plan or the objective's `continuation`; a successor reads that record, never this conversation.
+- **Resume.** Record the pending operation, its target, exact missing input and re-entry trigger when an external dependency or decision prevents progress. Use the batch plan or the objective's `continuation` through its authorized writer.
 - A link to the procedure is not evidence that it ran: the child trace that loaded it and the returned state delta are.
 
 A finding about a contradicted or missing ruling is reworked into a row or a superseding row in [the decision register](../../../docs/00-overview/decision-register.md), not only into a code change. An `ADVISORY-NEW` improvement needs the user's decision before it becomes work, and it never blocks a verdict.
 
-Each finding gets at most two rework rounds, where a round is dispatch, fix, revalidate, and only when the user authorized an implementor. A finding that fails twice goes to the user with its evidence and a recommendation.
+When the request includes implementation, run up to two dispatch, fix and revalidation rounds per finding. A finding that fails twice goes to the user with its evidence and a recommendation. For validation-only requests, finish the planning handoff and identify the implementor's next tasks.
 
 ## 7. Report and graph
 
@@ -74,11 +74,15 @@ Write the consolidated report to `.ai/tasks/validation/<batch>-implementation-va
 
 Return per-unit verdicts, findings by severity with evidence, gates executed and gates still blocked with owners, tasks reopened and created, the graph, and every check that was not run.
 
-The review ends when every unit has one verdict, no ready gate remains, every blocked gate names its owner and missing input, and every critical or major finding maps to a reopened or new task, or to a bound the user accepted and the report records.
+Before publishing, verify that every unit has one verdict, every ready gate was exercised, and every blocked gate names its owner and missing input. Every critical or major finding must have a planner-returned task disposition, an approved bound, or a specific external decision that prevents task authoring. A report-only handoff is complete only for an explicitly read-only request or a documented external blocker.
+
+## 8. Commit completed work
+
+Before returning, arrange a local commit of this run's completed, verified changes, including the validation report and any delegated planning updates. Use the authorized lifecycle or commit writer so the Tech Lead retains read-only Git and acceptance remains independent. When validation calls `plan-tasks`, the outer workflow owns the final commit. Stage only owned files, preserve unrelated work, and report the commit SHA. A run with zero changes needs no commit. If the commit fails, diagnose and retry within scope, then report any genuine blocker.
 
 ## Boundaries
 
 - The Tech Lead edits no source, test, task, plan or document content; it writes its own report and, for the acceptances it verified, milestone `status` in `.ai/roadmap.yaml`.
-- Read-only lanes write only their own `.ai/tmp` report. The planner writes only under `.ai/tasks` and `.ai/plans`. One implementor is allowed only when the user explicitly asks for in-session rework; it runs serially and the affected gates are revalidated afterwards.
+- Read-only lanes write only their own `.ai/tmp` report. The planner owns task and plan writes and follows its roadmap validation procedure. When the request includes implementation, one implementor runs serially and affected gates are independently revalidated afterwards.
 - Preserve original plans, tasks and prompts: add findings and context, never weaken or silently replace requirements.
 - Static evidence is admissible when labeled as static; never claim a runtime observation that was not made.

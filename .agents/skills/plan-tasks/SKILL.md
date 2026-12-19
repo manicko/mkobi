@@ -183,7 +183,7 @@ Composition is an explicit Tech Lead delegation that instructs the child to load
 
 | Caller | Operation | Contract it passes |
 | --- | --- | --- |
-| [validate-implementation](../validate-implementation/SKILL.md) | `REPLAN`, or `REVIEW` for a plan-only judgement. | Its findings table: finding ids, severities, dispositions, unit ids and the pinned revision. It never writes a task file itself. |
+| [validate-implementation](../validate-implementation/SKILL.md) | `REPLAN` for confirmed in-scope rework as part of validation, or `REVIEW` when the caller explicitly requests a read-only judgement. | Its findings table: finding ids, severities, dispositions, unit ids and the pinned revision. It never writes a task file itself. |
 | [implement-multiple-tasks](../implement-multiple-tasks/SKILL.md) | `PLAN` for a selected batch with no task files, `EXTEND` when it needs more. | The folder, the selected task ids, the batch plan and the accepted decisions. |
 | [implement-plan-multiagent](../implement-plan-multiagent/SKILL.md) | `PLAN` before dispatching a plan's blocks, `REPLAN` when a block is invalidated. | The plan path, its block ids, the execution limits and the accepted decisions. |
 | [spec-preparation](../spec-preparation/SKILL.md) | `PLAN` after approval; an admission request before approval. | Before approval, only the statement, owner, scope, criteria and sources; no task is authored against an unapproved specification. |
@@ -204,9 +204,15 @@ uv run --no-sync python .ai/tools/roadmap.py check
 
 The planner reports the graph, the created, reopened, amended and cancelled ids, the refusals with reasons, the documentation obligations, and exactly what still blocks dispatch, each with an owner. It writes no milestone status and accepts nothing: `accepted` belongs to a validator or the maintainer at a gate.
 
+## Commit completed work
+
+For any writing operation that changes files, require a local commit after `render` and `check` pass. The standalone workflow's coordinator stages only the run's owned changes and reports the SHA. In a composed run, return the exact changed paths to the outer workflow for its required final commit, so planning and its calling operation share one commit. A read-only `REVIEW` or an idempotent no-change run needs no commit. Preserve unrelated work. If the commit fails, diagnose and retry within scope, then report any genuine blocker.
+
 ## Return contract
 
 Return one payload, in this order, so a caller embeds it without re-interpreting it: operation and target; changed ids by group; dependency edges; the graph; per-finding dispositions; documentation obligations; pending decisions and blockers with owners; validation verdicts and any new failure; next actions in dispatch order; refusals with reasons.
+
+For a writing operation, include the exact changed paths and the standalone commit SHA, or identify the outer workflow as the commit owner.
 
 The graph is one Mermaid `flowchart LR`, one node per task labelled `id · owner · status`, solid arrows for `depends_on` and dashed arrows only for prerequisites that are not tasks. Its palette and validator are [the validation reference's](../validate-implementation/references/findings-and-tasks.md#task-graph), so the two cannot disagree.
 

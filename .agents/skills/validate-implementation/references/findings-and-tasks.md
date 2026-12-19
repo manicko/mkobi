@@ -61,7 +61,7 @@ A failed check is rework **inside the batch**: it goes to [plan-tasks](../../pla
 
 ## Disposition and handoff
 
-The handoff contract — the operation, its inputs, the output consumed verbatim, the permission barrier and the resume rule — is stated once in [the skill's planning handoff](../SKILL.md#6-planning-handoff). Task authoring, reopen-before-create and every decomposition rule stay with [plan-tasks](../../plan-tasks/SKILL.md) and [its rules](../../plan-tasks/references/decomposition-rules.md); this file keeps only findings, verdicts, gates, the report and the graph spec.
+The handoff contract — the operation, its inputs, the output consumed verbatim, the decision boundary and the resume rule — is stated once in [the skill's planning handoff](../SKILL.md#6-planning-handoff). Task authoring, reopen-before-create and every decomposition rule stay with [plan-tasks](../../plan-tasks/SKILL.md) and [its rules](../../plan-tasks/references/decomposition-rules.md); this file keeps only findings, verdicts, gates, the report and the graph spec.
 
 ## Consolidated report
 
