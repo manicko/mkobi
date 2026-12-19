@@ -1,0 +1,139 @@
+id: '504'
+title: "Investigate and reduce options vocabulary query cost"
+type: bugfix
+status: done
+priority: medium
+risk: medium
+roadmap_milestone: DAI-01
+objective: OBJ-008
+executor: DeepSeek
+verification_owner: Codex
+depends_on: []
+source_reference: .ai/tasks/validation/486-implementation-validation.md
+source_section: Findings at 373f4d335437d429f5bd3f55bbe7aeb992d55d79
+source_findings: ["VI-486-gate382-05"]
+description: "Task 378 established the benchmark and option contract, and 376 owns the surrounding interaction standard. Audit 382 found 506.8 ms p95 on 269,892 synthetic rows with vocabulary 355.7 ms of the 413.4 ms instrumented request. Isolate that vocabulary statement before selecting work."
+files:
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - type: contract
+        name: "_option_pages and _option_vocabulary_request"
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - type: contract
+        name: "data-derived vocabulary query grouped by option context"
+  - path: tests/dashboard_packages/test_managed_options_latency_benchmark.py
+    targets:
+      - type: contract
+        name: "bounded comparable benchmark and instrumentation"
+acceptance_criteria:
+  - "Capture exact query shape, input and eligible cardinalities, query count, plan and work counters on the documented fixture. Use existing tooling and the audit pin. Apply one low-risk structural change only if a proven cost cause supports it."
+  - "Use focused equivalence checks for complete eligible option values, context_slots, search, ranking, pagination and applied behavior. Preserve no chart read on options-only requests and existing caps, timeouts and correctness."
+  - "Rerun the bounded comparable benchmark with three warmups and 15 samples. Report p95 versus 200 ms, query-specific evidence and conditions. If no justified correction or target still misses, record named DAI-01 owner and residual with next evidence or decision; never mark 382 or the target passed."
+tests_to_run:
+  - ".\\Makefile.ps1 test-select tests/dashboard_packages/test_managed_options_latency_benchmark.py -s"
+documentation_impact:
+  no_impact_reason: Contract and target stay unchanged. Record the measured outcome and residual in the task evidence.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-19
+  revision: 07c0a5b337f599c89cf6aea3e799355d8d68616e
+  evidence:
+    - >-
+      Delivered instrumentation commit 07c0a5b337f599c89cf6aea3e799355d8d68616e
+      (`test(504, DAI-01): instrument options vocabulary statement cost on documented
+      fixture`) changes only tests/dashboard_packages/test_managed_options_latency_benchmark.py
+      (test-only; no production source or behavior change). It adds a post-run-set
+      diagnostic on the documented 269,892-row fixture that captures the options-only
+      read with existing tooling (`fx.capture_query_reads`, `fx.explain_statement`,
+      `timed_statements`, `seed_documented_dataset`) and prints one `504-QUERY-SHAPE`
+      JSON line plus one `504-DIAGNOSIS` line per statement (SQL shape, bound inputs,
+      eligible rows, complete values, transferred rows, planner nodes, work counters,
+      per-statement wall time), asserting the 4-statement contract and context grouping.
+      Production code is identical to audit pin 3aae34fbc59ffe9a8d770f7a00c142728c8eac5b;
+      the measured run set is taken before the diagnostic so it stays comparable.
+    - >-
+      Query-shape evidence at audit pin 3aae34fbc59ffe9a8d770f7a00c142728c8eac5b on the
+      documented fixture (269,892 rows for the one graph; table_rows = graph_rows =
+      row_count = 269,892): query_count = 4 = 3 vocabulary statements + 1 period bounds
+      statement, 0 coverage aggregate and 0 chart reads. Request: seven controls
+      category, audience, entity_ids, profile-year, period, dimension_mode, rating;
+      audience "W 30-50", entity_scope brand with category_ids ["Cat 1"], entity_ids
+      ["B01"], profile_year 2026. Group 1 category vocabulary (audience-only predicate):
+      eligible 90,132 rows, complete values 9, transferred 9, wall 163.1 ms, EXPLAIN
+      execution 167.7 ms, Gather Merge over 2 workers with parallel Seq Scan of all
+      269,892 rows (30,044 rows/loop kept, 59,920 removed/loop) on dashboard/graph/
+      audience, then unnest(category) + Sort/Unique/WindowAgg, root buffers shared
+      hit 15,035, read 0, temp 0. Group 2 audience vocabulary (category-only predicate):
+      eligible 32,100 rows, complete values 3, transferred 3, wall 103.5 ms, EXPLAIN
+      execution 153.3 ms, parallel Seq Scan of all 269,892 rows (10,700 rows/loop kept,
+      79,264 removed/loop) on dashboard/graph/category IN ('Cat 1'), root buffers
+      shared hit 15,095, read 0, temp 0. Group 3 brand+year vocabulary (entity_ids +
+      profile-year, audience+category predicate): eligible 14,980 rows, complete values
+      brand 7 and year 3, transferred 10, wall 87.9 ms, EXPLAIN execution 72.3 ms,
+      Bitmap Index Scan idx_aggregated_data_dashboard_graph_audience (90,132 rows) +
+      Bitmap Heap Scan (4,993 rows/loop kept, 25,051 removed/loop, filter category),
+      unnest(brand, extract(year from date)), root buffers shared hit 5,236, read 0,
+      temp 0. Bounds statement: eligible 14,980 rows, wall 1.2 ms, execution 0.113 ms,
+      two Index Scans on idx_aggregated_data_dashboard_graph_audience_date, 14 shared
+      hits, no seq scan. Category and brand/year predicates/expressions render the
+      JSONB key as a bind parameter (dims ->> $n) and have no expression index; the
+      existing audience/date/audience+date indexes and GIN(dims) cannot serve them.
+    - >-
+      Benchmark run sets on the same isolated stack (3 discarded warmups + 15 measured
+      samples, nearest-rank p95; log paths .ai/tmp/504/baseline-benchmark.log and
+      .ai/tmp/504/run-final.log are transient and their numbers are recorded here):
+      baseline at 3aae34fbc59ffe9a8d770f7a00c142728c8eac5b before instrumentation
+      (production-identical code): p95 504.4 ms, median 405.6 ms, min 388.7 ms, max
+      504.4 ms, instrumented request 401.7 ms, vocabulary 355.5 ms (88.5%), bounds
+      1.2 ms, verdict miss vs 200 ms. Final instrumented run at
+      07c0a5b337f599c89cf6aea3e799355d8d68616e: p95 424.1 ms, median 395.8 ms, min
+      335.5 ms, max 424.1 ms, spread 88.6 ms, instrumented request 406.9 ms, vocabulary
+      362.2 ms (89.0%), bounds 1.2 ms, verdict miss vs 200 ms target; this reproduces
+      validation 382 (506.8 ms p95, vocabulary 355.7 of 413.4 ms). Conditions: isolated
+      worktree stack mkobi-test-shiny-river-cec3cc1a (ports 32519/32520/32521),
+      PostgreSQL 19-bookworm pinned image, Docker Server 29.10.2, 8 CPUs, engine
+      MemTotal 1,995,669,504 B (~1.86 GiB) with the main stack running (~460 MiB), no
+      OOM; benchmark module 2 passed in 32.59s.
+    - >-
+      Focused equivalence checks with no production change: `.\Makefile.ps1 test-select
+      tests/dashboard_packages/test_dashboard_query_options.py
+      tests/dashboard_packages/test_dashboard_query_coverage.py
+      tests/dashboard_packages/test_dashboard_query_date_bound.py -s` -> 115 passed,
+      1 skipped in 35.33s (skip is the existing named fixture-planner skip; the enabled
+      documented-count plan assertion passes in the benchmark module), covering complete
+      eligible option values, context_slots, search, ranking, pagination, applied/
+      options-only behavior, no chart read and bounds equality/access path;
+      `.\Makefile.ps1 test-select
+      tests/dashboard_packages/test_dashboard_query_entity_scope.py -s` -> 30 passed in
+      11.33s; `.\Makefile.ps1 test-select
+      tests/dashboard_packages/test_managed_options_latency_benchmark.py -s` -> 2 passed
+      in 32.59s; host `.venv\Scripts\ruff.exe check` and `format --check` on the modified
+      test module passed. No production source file changed, so repo lint/typecheck were
+      not required/run.
+    - >-
+      Decision/candidate and rejected alternatives: the cost is distributed across the
+      three vocabulary scans (two full-table parallel Seq Scans and one 90,132-row
+      Bitmap Heap Scan) because category/brand/year option predicates and value
+      expressions have no access path; even removing one statement would leave roughly
+      230-250 ms of vocabulary work plus ~43.5 ms non-statement work above 200 ms. The
+      candidate is an aggregated_data access-path migration (expression/composite
+      indexes for category/brand/year option predicates/expressions with literal JSON
+      keys rendered so an expression index can match) or a materialised facet
+      vocabulary; both exceed the bounded "one low-risk structural change" scope (DB
+      migration/index or cross-module redesign), so no production change was applied.
+      Rejected: literal-key rendering alone (no matching category/brand/year expression
+      index exists today, so the plan does not change); shared row_conditions rewrite to
+      GIN dims @> (changes shared predicate semantics for non-string JSON values and
+      all chart reads, not one low-risk change, and does not by itself cover the
+      category-vocabulary distinct scan); materialised facet vocabulary (deferred by
+      plan 96, needs table/write hook/rebuild/fencing and is out of bound).
+    - >-
+      Residual and ownership: the 200 ms p95 options-only target remains missed at
+      424.1 ms final (362.2 ms vocabulary of the 406.9 ms instrumented request; 504.4 ms
+      p95 baseline). Named DAI-01 owner is `tech-lead`; next step is the owner's decision
+      on the aggregated_data access-path migration (expression/composite indexes for
+      category/brand/year option predicates/expressions with literal JSON keys) or a
+      bounded residual disposition. Task 382 and the 200 ms target are explicitly NOT
+      marked passed, and .ai/roadmap.yaml milestone status was not changed.

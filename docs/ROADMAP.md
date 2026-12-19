@@ -72,7 +72,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [IA-01](roadmap/r-03-identity-access.md#ia-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 26 delivered task(s) await acceptance |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | 2 | 316 - Verify Theiss weekly label density and geometry |
-| [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 2 | 504 - Investigate and reduce options vocabulary query cost |
+| [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | 1 | 382 waits on 486 integrated acceptance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | 1 | 414 blocked - prerequisite 413 is cancelled and never satisfies a dependent |
@@ -100,7 +100,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [TRR-01](roadmap/r-04-theiss-row-reduction.md#trr-01) | in-progress | tech-lead | active 3, rejected 1 | 0 / 0 / 0 | Acceptance gate: no open task; 26 delivered task(s) await acceptance |
 | [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | active 1 | 7 / 0 / 0 | 486 in progress; next member 499 - Enforce read-only application privileges on template releases |
 | [TRR-02](roadmap/r-04-theiss-row-reduction.md#trr-02) | in-progress | tech-lead | active 3 | 2 / 1 / 1 | 316 - Verify Theiss weekly label density and geometry |
-| [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 2 / 1 / 0 | 504 - Investigate and reduce options vocabulary query cost |
+| [DAI-01](roadmap/r-05-dashboard-interaction-architecture.md#dai-01) | in-progress | tech-lead | active 1 | 1 / 0 / 0 | 382 waits on 486 integrated acceptance |
 | [DAI-02](roadmap/r-05-dashboard-interaction-architecture.md#dai-02) | in-progress | tech-lead | active 2 | 0 / 0 / 0 | Acceptance gate: no open task; 10 delivered task(s) await acceptance |
 | [MAINT-01](roadmap/r-06-maintenance-quality.md#maint-01) | in-progress | tech-lead | active 1 | 0 / 0 / 0 | Acceptance gate: no open task; 4 delivered task(s) await acceptance |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
@@ -408,16 +408,14 @@ flowchart TD
     m_DAI_01["DAI-01 · Dashboard interaction architecture and filter performance · in-progress"]
     o_OBJ_008["OBJ-008 · active"]
     t_382["382 · pending · verification"]
-    t_504["504 · ready · bugfix"]
     m_DAI_01 --> o_OBJ_008
     o_OBJ_008 --> t_382
-    o_OBJ_008 --> t_504
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class m_DAI_01 milestone
     class o_OBJ_008 objective
-    class t_382,t_504 task
+    class t_382 task
 ```
 
 ### DAI-02 · Shared dashboard presentation and upload feedback
@@ -767,7 +765,6 @@ flowchart LR
     t_501["501 · pending · bugfix"]
     t_502["502 · pending · bugfix"]
     t_503["503 · pending · bugfix"]
-    t_504["504 · ready · bugfix"]
     t_505["505 · blocked · batch"]
     t_506["506 · pending · audit"]
     t_507["507 · pending · research"]
@@ -800,7 +797,6 @@ flowchart LR
     t_502 --> t_382
     t_502 --> t_494
     t_503 --> t_494
-    t_504 --> t_382
     t_505 --> t_362
     t_505 --> t_512
     t_506 --> t_507
@@ -830,7 +826,7 @@ flowchart LR
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_362_0,g_external_435_0,g_milestone_M03,g_prerequisite_414_8 blocker
-    class t_210,t_252,t_362,t_382,t_414,t_435,t_486,t_494,t_499,t_500,t_501,t_502,t_503,t_504,t_505,t_506,t_507,t_508,t_509,t_510,t_511,t_512,t_513,t_514,t_515,t_516,t_517,t_518,t_519,t_520,t_521,t_522 task
+    class t_210,t_252,t_362,t_382,t_414,t_435,t_486,t_494,t_499,t_500,t_501,t_502,t_503,t_505,t_506,t_507,t_508,t_509,t_510,t_511,t_512,t_513,t_514,t_515,t_516,t_517,t_518,t_519,t_520,t_521,t_522 task
 ```
 
 ## Legend
@@ -854,6 +850,7 @@ Colour is an entity cue; the label carries the state.
 ## Integrity findings
 
 - **continuity** · `OBJ-006` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
+- **continuity** · `OBJ-008` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-023` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-024` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-026` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
@@ -863,6 +860,7 @@ Colour is an entity cue; the label carries the state.
 - **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `187` prerequisite `186` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `414` prerequisite `413` — is cancelled and never satisfies a dependent. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
+- **milestone-continuation** · `DAI-01` — is in-progress with 1 open task(s) and none ready, and no blocker, decision or acceptance action is named. Owner `tech-lead`: record the blocker, the decision or the acceptance action that continues it.
 - **milestone-continuation** · `DAI-02` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `IA-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
 - **milestone-continuation** · `MAINT-01` — is in-progress with no open task, so nothing distinguishes acceptance from abandonment. Owner `tech-lead`: accept the milestone or record the next stage.
