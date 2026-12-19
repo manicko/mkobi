@@ -1,0 +1,53 @@
+id: '509'
+title: Resolve remaining confirmed architecture and code waste
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PERF-03
+objective: OBJ-032
+executor: DeepSeek
+depends_on:
+- '506'
+- '507'
+- '508'
+source_reference: .ai/plans/111-architecture-production-readiness.md
+source_section: Evidence-selected platform cleanup
+source_findings:
+- P5
+- TRR-R15
+description: 'Review the census and measured hotspots outside 508, including 451/452 APPEND repeated work, long-lived
+  dead code and duplicate business logic. Only correct concrete verified defects under reviewed scope. This is a
+  bounded remediation handoff: the Tech Lead uses EXTEND to create focused members with exact paths, symbols, tests
+  and separate evidence if more than one independent correction is warranted.'
+batch_parent: '505'
+files:
+- path: src/mkobi
+  targets:
+  - type: contract
+    name: Proven avoidable work outside the 508 read seam
+- path: frontend/src
+  targets:
+  - type: contract
+    name: Confirmed dead code or duplicate platform implementation outside existing DAI/MD work
+acceptance_criteria:
+- Select each correction from 506/507 evidence; search open/done tasks and do not duplicate existing owners (including
+  486, 504). Record keep/no-change alternatives and why.
+- Preserve template-specific semantics, additive APPEND and confirmation fences; compare matched measurements and
+  exact old/new output. Do not remove intentional distinct predicates or dynamic registry entry points.
+- All material findings receive an implemented verified correction, verified-no-change, or explicit owner-approved
+  bounded deferral/rejection. Material unresolved mandatory failures require REPLAN, not a green report. Scope expansions
+  are not authorized by this member.
+acceptance_evidence:
+- Reviewable targeted diff(s), call-site proof, parity/negative controls and benchmark pairs for each selected correction;
+  named residual dispositions.
+tests_to_run:
+- .\Makefile.ps1 test-fast
+- .\Makefile.ps1 template-compliance
+- .\Makefile.ps1 fe-test
+documentation_impact:
+  affected:
+  - path: docs/06-backend/architecture.md
+    action: Update only boundaries actually changed by accepted corrections.
+  - path: docs/07-frontend/architecture.md
+    action: Update only if a confirmed shared frontend boundary changes.

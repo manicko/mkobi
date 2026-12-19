@@ -446,3 +446,11 @@ whose numbers the acceptance re-states. The two dash-drawn boxes are inputs, nev
 `382` verifies its direct dependencies `376`–`381` only; the behavioural conditions of `369`, `372`, `373` and
 `374` are re-measured by that gate and a failing condition returns the owning task to rework, but those tasks
 are transitive prerequisites through `377` and `378` and are therefore not `verifies` targets and need no edge.
+
+## Replan after the 486 audit
+
+[Audit findings](../tasks/validation/486-implementation-validation.md) at `373f4d335437d429f5bd3f55bbe7aeb992d55d79` record an immediate chart read on the Demo non-entity filter path (R7) and p95 506.8 ms against the approved 200 ms options-only target (R8). DIA-1–5 and AW-1–AW-8 remain intact.
+
+Task 502 corrects the non-entity template workflow inside batch 486. Task 504 is an independent DeepSeek correction that isolates the observed vocabulary cost after 378. It has a bounded options-only evidence oracle and preserves the option contract. This slice can run independently of 486 and therefore sits outside that batch. Gate 382 waits for 504 and for 502 through integrated acceptance of batch 486. Batch gate 494 does not depend on 382.
+
+Objective documentation obligation: 502 updates the frontend interaction standard and prior V1 known-gap premise. Task 504 preserves the documented contract and target, and records the measured result or named residual in its evidence. Gate 382 reports any outstanding production trace, real-template or latency criterion without inferring acceptance.

@@ -1,0 +1,58 @@
+id: '513'
+title: Select minimal assurance tooling and gate design
+type: research
+status: pending
+priority: high
+risk: low
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on: []
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: Tools and gate design
+source_findings:
+- A-365-STRUCTURAL-GUARD
+description: Inventory actual lint/typechecker, tests, Template Compliance, CI, existing workload tools and telemetry.
+  Compare ready-made candidates (Import Linter, Knip, jscpd, Python dead-code analysis, k6/Locust/pytest benchmarking
+  as appropriate) against actual gaps; choose reuse or minimal extension first. Consider runtime/maintenance/privacy/cost,
+  false positives, pinned dependency and runner complexity.
+batch_parent: '512'
+files:
+- path: .github/workflows/ci.yml
+  targets:
+  - type: contract
+    name: Existing required PR lanes
+- path: pyproject.toml
+  targets:
+  - type: contract
+    name: Existing Python tools and locks
+- path: frontend/package.json
+  targets:
+  - type: contract
+    name: Existing frontend checks and locks
+- path: .ai/tools/load_profile.py
+  targets:
+  - type: contract
+    name: Existing load instrumentation
+acceptance_criteria:
+- Compare coverage and gaps per existing architecture requirement, current tests and tool alternatives. Demonstrate
+  representative positive and negative controls for proposed tools; distinguish dead-code/clone signals from proven
+  behavioral duplication.
+- Choose one minimal toolchain and canonical entry points with trade-offs and explicitly rejected alternatives.
+  New dependencies, external CI services, paid tools, additional runners and undefined policy thresholds require
+  owner approval.
+- Define impact routing, noise calibration, measurement/CI resource budget, absolute and cumulative relative thresholds,
+  history retention, reference reseed authority and fail/inconclusive states. Preserve existing mandatory targets;
+  no new threshold is claimed accepted without authorization.
+- Define production telemetry and alerts using actual existing instrumentation first, without unbounded labels,
+  secrets, or a duplicate metrics stack. Record findings, verdict and dispositions.
+- Compare existing ci.yml PR/manual-dispatch and dependency-maintenance.yml scheduled lanes with 520 qualification
+  workflow. Decide whether to reuse or add a shared performance workflow; propose exact PR trigger, narrow push
+  behavior if needed, scheduled/full and release triggers, and permissions/artifact contract. Use 521 read-only
+  evidence handoff. No new workflow per stage unless a distinct execution or acceptance boundary justifies it.
+acceptance_evidence:
+- '.ai/research/513-assurance-tool-selection.md: comparison matrix, candidate pilots, decision and proposed gate
+  contract.'
+tests_to_run: []
+documentation_impact:
+  no_impact_reason: Research only; owning gates document selected behavior.

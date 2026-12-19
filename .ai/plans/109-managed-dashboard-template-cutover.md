@@ -64,3 +64,22 @@ Objective documentation obligations are to publish the template authoring and re
 ## Independent audit requests
 
 451 covers the overlap stages and confirmation fences. 452 covers APPEND probe and merge batching. 365 covers the Managed read structure against Single Pass. These three read-only tasks run alongside the cutover without a dependency edge. Task 362 retains the capacity verification obligation and waits on the 365 audit plus a PO decision if further load measurement is warranted. Task 338 was cancelled per TRR-R14. [PO decisions](../research/po-append-and-managed-read-audits.md)
+
+## Replan after the independent audit
+
+[Audit findings](../tasks/validation/486-implementation-validation.md) at `373f4d335437d429f5bd3f55bbe7aeb992d55d79` leave the approved decisions and integrated C1–C4 intact. Historical members 488–493 remain recorded. Corrections enter batch 486 as members. Independent 494 follows every correction below and the original 493 prerequisite.
+
+| Task | Finding | Correction and split rationale |
+| --- | --- | --- |
+| 499 | R1 | Enforce actual runtime-role read-only privileges. Independent safety oracle on fresh, previously migrated and reconciled installs. First dispatch priority within 486. |
+| 500 | R2 | Freeze migration 000014 projection and preserve append-only admissions. Independent reproducibility oracle. Follows 499 because projection and migration tests overlap. |
+| 501 | R4 | Share period-source validation and overlap lookup in one correction so admission and execution cannot diverge. |
+| 502 | R7 | Correct draft/apply for non-entity templates and test the actual Demo binding. Requires a separate rendered behavior oracle. |
+| 503 | R3 | Add the actual built artifact as evidence in the existing required command. Independently validate the packaging seam. |
+| 494 | R1–R4, R7 | Repeat integrated acceptance at the corrected pin. This gate has no dependency on 382 or 504. |
+
+R5 remains an advisory about retired chart-limit guidance. R6 still needs the maintainer's disposition of 413. Neither adds a correction task. The DAI-01 options performance correction is outside 486. The accepted 200 ms target and blocked 362 capacity criterion are unchanged.
+
+Tasks 499, 501, 502 and 503 may start through the active batch coordinator. Keep their code work independent and serialize any overlapping ADR-009 edits at integration. Task 504 may start through DAI-01 without waiting for the batch.
+
+Objective documentation obligations: update ADR-009 for release authority, frozen migration projection, the date-only period-source contract and mandatory wheel verification. Update the frontend architecture's known gaps and interaction section for the current Demo binding. One existing compliance workflow and one integrated acceptance report remain the delivery boundary.

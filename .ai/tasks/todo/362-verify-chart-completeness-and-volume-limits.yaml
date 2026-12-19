@@ -8,8 +8,8 @@ type: verification
 status: blocked
 priority: high
 blocked_by:
-  - '365'
-  - Product Owner decision on the capacity verification method and objective after audit 365.
+  - '505'
+  - "Product Owner decision after audit and corrections (Codex task 519): qualification environment, scope, targets and task 362 continuation."
 
 depends_on:
   - "342"
@@ -17,14 +17,16 @@ depends_on:
   # G1/2026-12-10: the full-dashboard 10x capacity verdict cannot be produced before the capacity work
   # lands, so verification of the capacity claim is gated on task 365.
   - "365"
+  - "505"
 verifies:
   - "342"
   - "343"
   - "365"
+  - "505"
 
 source_reference: .ai/plans/93-theiss-dashboard-rework-and-ingestion-observability.md
 source_section: THF-02
-source_findings: [THF-02]
+source_findings: [THF-02, A-365-10X-CAPACITY, V-9]
 
 description: >-
   Independently verify the product-wide completeness and visible label change from 343, including the current Theiss witnesses, multiple dashboard/chart families and the capacity claim from 342. A historical explanation involving source blanks does not satisfy the product requirement.
@@ -223,10 +225,13 @@ documentation_impact:
   no_impact_reason: Verification records evidence and any capacity decision. The task changes no behavior or user guidance.
 
 unblocked: >-
-  365 must first record a read architecture audit and a separate timing verdict. If further
-  load verification is warranted, the PO must approve a sound bounded method. If none is
-  warranted, return for a PO disposition of the outstanding capacity criterion. Architecture
-  evidence alone cannot satisfy the existing 10x/30 s claim and does not authorize reruns.
+  Audit 365 is delivered as structural evidence only; it supplies no measured capacity verdict.
+  Keep this verification blocked pending successful integrated 505 readiness evidence plus the
+  Product Owner's explicit post-correction decision prepared by Codex in 519. The decision must
+  establish the authorized benchmark environment (including GitHub Actions feasibility), scope,
+  method and whether 362 can proceed under the existing 10x/30 s criterion or needs an attributed
+  objective amendment. If not authorized, retain the blocker. No structural, single-chart,
+  constant-cardinality or smaller-envelope evidence substitutes for the full-dashboard criterion.
 amendments:
   - actor: planner
     date: '2026-12-17'
@@ -234,3 +239,24 @@ amendments:
     rationale: >-
       The PO read-audit decision for 365 pauses load verification pending that audit and the
       applicable PO decision. The original completeness and 10x acceptance criteria remain intact.
+
+  - actor: planner
+    date: '2026-12-19'
+    field: dispatch
+    rationale: >-
+      Explicit PO instruction: leave 362 blocked, audit and improve the current architecture first,
+      then ask PO about the benchmark environment and qualification scope before repeating full load
+      testing. Add batch 505 as an external prerequisite; 519 prepares the separate PO decision.
+      Audit 365 remains valid structural evidence, not 10x throughput evidence. Earlier verification
+      and pass criteria, including the 10x/30 s requirement and cardinality-axis challenge, remain
+      inspectable and unchanged. Any scope or proof-reference amendment is a separate approved event.
+
+      Source: .ai/research/365-managed-read-architecture-audit.md; architecture go with residuals,
+      throughput unverified. The historical G1 reference to 365 as the future measured evidence source
+      is superseded as a dispatch condition, not as a capacity criterion. After the PO authorizes continuation and 505 closes with independent evidence, 362 may reuse
+      Codex's matched independent measurements at the same candidate, workload and environment only
+      where they prove each original acceptance criterion; rerun missing or stale cases independently.
+      Preserve per-chart/family and full-dashboard verdict structure, source-null and output_limit
+      semantics. The ordinary-branch obligations are not silently dropped by the Managed cutover:
+      verify the applicable retained revision or obtain an attributed owner disposition for any
+      retired obligation. No approval or capacity pass is inferred from this planning amendment.

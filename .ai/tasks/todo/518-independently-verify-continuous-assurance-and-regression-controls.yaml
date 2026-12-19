@@ -1,0 +1,57 @@
+id: '518'
+title: Independently verify continuous assurance and regression controls
+type: verification
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: Codex
+depends_on:
+- '516'
+- '517'
+- '522'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: Integrated acceptance
+source_findings: []
+description: Codex validates the integrated assurance system against OBJ-033/C1-C5 at a pinned revision. Exercise
+  actual callable/CI gates, independently inject controlled architecture, duplicated-work, quality, latency/resource
+  and cumulative drift negatives, and prove telemetry alert/recovery.
+batch_parent: '512'
+verification_owner: Codex
+validate_gate: pending
+pass_criteria:
+- AC1-AC5 evidence mapped in one independent report including clean positive control and deliberately failing controls
+  for each gate family, actual CI failure and no hidden skip.
+- Verify candidate/base/approved-reference comparison, deterministic and noisy timing behavior, approval/exception
+  policy, full workload scheduling and resource lifecycle. Separate structural proof from measured throughput.
+- Check all registered templates and existing PERF/DIA/Managed-only invariants, production signal availability and
+  alert/recovery on staging. No acceptance with unresolved missing CI enforcement, unauthorized threshold update
+  or mandatory false pass.
+- Independently verify 516 and 522 actual Actions check and workflow event evidence using the 521 read-only protocol;
+  exact SHA, run ID and attempt for positive/negative controls. A push without a matching run, stale data or inaccessible
+  logs never passes.
+verification_steps:
+- Pin the integrated candidate and reproduce the cited evidence independently; run checks below on the actual owning
+  path, not mocks alone.
+- Report each pass criterion and any residual with observed evidence, owner and re-entry condition.
+failure_action: Return the specific failed slice for REPLAN; keep parent and objective unaccepted until independently
+  resolved.
+acceptance_evidence:
+- '.ai/tasks/validation/512-continuous-assurance.md: AC1-AC5 independently mapped to pinned artifact, actual CI
+  and alert evidence.'
+tests_to_run:
+- .\Makefile.ps1 template-compliance
+- .\Makefile.ps1 test-all
+- .\Makefile.ps1 fe-test
+- .\Makefile.ps1 fe-build
+- .\Makefile.ps1 config-check --contracts
+documentation_impact:
+  no_impact_reason: Verification only; return drift to the responsible implementation member.
+verifies:
+- '513'
+- '514'
+- '515'
+- '516'
+- '517'
+- '522'

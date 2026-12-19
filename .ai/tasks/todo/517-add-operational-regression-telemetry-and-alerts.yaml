@@ -1,0 +1,51 @@
+id: '517'
+title: Add operational regression telemetry and alerts
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on:
+- '513'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: Operational monitoring
+source_findings: []
+description: Reuse current health, request duration, processing stage/queue and database instrumentation; add only
+  justified gaps for real dashboard workload. Provide bounded low-overhead metrics, trends and actionable alerts
+  with an owner and runbook. Do not introduce a new observability platform if existing components suffice.
+batch_parent: '512'
+files:
+- path: src/mkobi
+  targets:
+  - type: contract
+    name: Existing health, request duration, managed batch stage and queue instrumentation
+- path: docs/05-health/health-api.md
+  targets:
+  - type: contract
+    name: Health/metric boundaries
+- path: docs/10-deployment/deployment.md
+  targets:
+  - type: contract
+    name: Operational troubleshooting and alarm routing
+acceptance_criteria:
+- Measure request p95/error/refusal by route or bounded operation, T1 stages and throughput, T2 query cost, queue
+  waits, CPU/memory/storage, and supported frontend signals; correlate to stage and deployed revision without high-cardinality
+  personal identifiers or raw queries.
+- Distinguish typed capacity refusals, correctness failures, missing data and actual SLO regression; thresholds
+  derive from approved envelope or owner decision, not observed noise alone. Verify low overhead under representative
+  workload.
+- Exercise alert and recovery on isolated staging/synthetic scenario, route to named operator, provide reproducible
+  diagnostic command and runbook, fail visibly if telemetry is missing. Do not claim real production telemetry before
+  deployed.
+acceptance_evidence:
+- Metric schema and bounded cardinality, sampled overhead, staged alert/recovery evidence and operator runbook.
+tests_to_run:
+- .\Makefile.ps1 test-select tests/test_health.py tests/test_request_duration.py tests/test_queue_exporter.py tests/test_processing_logs.py
+documentation_impact:
+  affected:
+  - path: docs/05-health/health-api.md
+    action: Document available metrics and absent readings.
+  - path: docs/10-deployment/deployment.md
+    action: Document alerts, thresholds, ownership and recovery/runbook.

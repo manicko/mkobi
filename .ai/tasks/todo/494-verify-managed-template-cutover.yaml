@@ -11,6 +11,11 @@ verification_owner: Codex
 batch_parent: '486'
 depends_on:
   - "493"
+  - "499"
+  - "500"
+  - "501"
+  - "502"
+  - "503"
 verifies:
   - "488"
   - "489"
@@ -18,6 +23,11 @@ verifies:
   - "491"
   - "492"
   - "493"
+  - "499"
+  - "500"
+  - "501"
+  - "502"
+  - "503"
 source_reference: .ai/plans/109-managed-dashboard-template-cutover.md
 source_section: "Acceptance and evidence"
 source_findings:
@@ -25,12 +35,20 @@ source_findings:
   - "TRR-R13"
   - "TRR-R14"
   - "TRR-R15"
+  - "VI-486-E494-01"
+  - "VI-486-quality-02"
+  - "VI-486-D-01"
+  - "VI-486-D-02"
+  - "VI-486-gate382-03"
+  - "VI-486-gate382-04"
 description: "Independently assess the combined outcome at one attributed revision. Verify implementation, architecture, negative cases and documented behavior with a short representative run."
 acceptance_criteria:
   - "C1: Registered releases load in an actual installed artifact, and a generated package has a reproducible reviewed registration route."
   - "C2: Demonstrate one valid Managed import/query through each package, and verify exact dates, warning copy and both operator actions through typed APIs and a bounded rendered sample."
   - "C3: Confirm fresh/upgrade DB enforcement and fail-closed disposable cutover. Exercise generated API contract, authorization and rendered Admin creation. There is no unbound create or Generic fallback."
   - "C4: Mandatory CI rejects one deliberate compliance failure and accepts the baseline. Map every verdict to evidence and return any defect to its owning task."
+  - "Independently replay C1–C4 after the correction members finish. Attribute the mandatory built-wheel check, both deployed role paths, revision-pinned projection, date-only source contract, and real Demo plus Theiss draft/apply behavior to the same pin. Preserve the bounded rendered Admin and date-warning sample."
+
 acceptance_evidence:
   - ".ai/tasks/validation/494-managed-template-cutover.md with a revision, executed commands and a C1–C4 decision."
 tests_to_run:
@@ -43,3 +61,9 @@ verification_steps:
 pass_criteria:
   - "All OBJ-027 criteria hold on the same pinned revision and failure modes are independently exercised."
 failure_action: Return verified findings to the member that owns the defect and keep the batch open.
+
+amendments:
+  - actor: planner
+    date: 2026-12-19
+    field: depends_on, verifies, source_findings and acceptance_criteria
+    rationale: ".ai/tasks/validation/486-implementation-validation.md at 373f4d335437d429f5bd3f55bbe7aeb992d55d79 invalidates prior integrated evidence. Preserve original C1–C4 and require current evidence from correction members."

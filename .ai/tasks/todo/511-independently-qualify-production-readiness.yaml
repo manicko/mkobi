@@ -1,0 +1,57 @@
+id: '511'
+title: Independently qualify production readiness
+type: verification
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PERF-03
+objective: OBJ-032
+executor: Codex
+depends_on:
+- '510'
+source_reference: .ai/plans/111-architecture-production-readiness.md
+source_section: Integrated acceptance
+source_findings: []
+description: Codex independently checks the integrated candidate against OBJ-032/C1-C4 using the 519 PO-approved
+  scope and 507/510 recipe. Regenerate outputs and repeat authorized representative scale, cardinality and bounded
+  concurrent/soak workloads. Capture reusable independent evidence for 362; its existing 10x requirement remains
+  independently gated and cannot be changed here.
+batch_parent: '505'
+verification_owner: Codex
+validate_gate: pending
+pass_criteria:
+- AC1-AC4 are independently mapped to current concrete evidence, finding dispositions and exact result oracles;
+  all existing architectural/contract gates pass on the pinned candidate.
+- Report actual 10x/30 s verdict separately when authorized, and exact cardinality refusal. A missed/unmeasured
+  existing target is not a pass and remains an owner-disposed residual; production readiness only applies to the
+  explicitly accepted measured envelope. No 503, truncated data, partial result or structural witness substitutes
+  for successful throughput.
+- Confirm reference reproducibility and matched resource envelope, independent p95/timing evidence, complete parity
+  and no unauthorized performance/semantic changes. State separately which operational load is measured and which
+  remains unknown.
+verification_steps:
+- Pin the integrated candidate and reproduce the cited evidence independently; run checks below on the actual owning
+  path, not mocks alone.
+- Report each pass criterion and any residual with observed evidence, owner and re-entry condition.
+failure_action: Return the specific failed slice for REPLAN; keep parent and objective unaccepted until independently
+  resolved.
+acceptance_evidence:
+- '.ai/tasks/validation/505-production-readiness.md: independent report with AC1-AC4 evidence, revision and commands;
+  durable reference pin retained.'
+tests_to_run:
+- .\Makefile.ps1 template-compliance
+- .\Makefile.ps1 test-all
+- .\Makefile.ps1 fe-test
+- .\Makefile.ps1 fe-build
+- .\Makefile.ps1 config-check --contracts
+documentation_impact:
+  no_impact_reason: Verification only; report documentation defects to owning member.
+verifies:
+- '506'
+- '507'
+- '508'
+- '509'
+- '519'
+- '510'
+- '520'
+- '521'

@@ -88,3 +88,40 @@ flowchart LR
 ```
 
 Legend: solid = task dependency, dashed = roadmap gate, filled = task, outlined = gate.
+
+## Authorised planning follow-up
+
+**REPLAN completed** for `OBJ-027 / MD-01` batch 486 and `OBJ-008 / DAI-01` gate 382.
+
+- **Created** 499–504. **Amended** 382, 486 and 494, plus plans 109 and 96. **Reopened or cancelled** none. **Unchanged** 362, 316, 210, 252, 414 and 435.
+- **New edges** `499 → 500`; `499, 500, 501, 502, 503 → 494`; `502, 504 → 382`. Since 502 is a batch member, the graph resolves its external edge as integrated acceptance of 486. Original edges remain.
+- **Dispositions** R1 → 499, R2 → 500, R4 → 501, R7 → 502 with 376 as related owner, R3 → 503, R8 → 504. R5 remains an advisory. R6 still requires the maintainer to dispose of 413 for 414.
+- **Documentation** 499, 500, 501 and 503 update their respective ADR-009 sections. The plan serializes overlapping ADR edits at integration. 502 updates the frontend interaction standard and superseded V1 premise. 504 preserves the option contract and 200 ms target and records evidence.
+- **Pending inputs** 362 remains blocked on the Product Owner capacity decision, with its record unchanged. Codex owns 494 and 382. Gate 494 waits on all five correction members. Gate 382 waits on accepted 486 and 504.
+- **Validation** Roadmap render succeeded. Final check exited 0 with zero failures and 52 existing warnings. The canonical graph confirmed readiness. `git diff --check` passed.
+- **Dispatch** Start 499 first, then 501, 502 and 503 through batch 486 as capacity allows. Start 504 independently. Start 500 after 499. No dispatch or commit performed. No refusals remain.
+
+```mermaid
+flowchart LR
+    T486["486 · Tech Lead · in progress"]
+    T499["499 · DeepSeek · ready"]
+    T500["500 · DeepSeek · waits on 499"]
+    T501["501 · DeepSeek · ready"]
+    T502["502 · DeepSeek · ready"]
+    T503["503 · DeepSeek · ready"]
+    T504["504 · DeepSeek · ready"]
+    T494["494 · Codex · waits on corrections"]
+    T382["382 · Codex · waits on 486 and 504"]
+    T499 --> T500
+    T499 --> T494
+    T500 --> T494
+    T501 --> T494
+    T502 --> T494
+    T503 --> T494
+    T502 --> T382
+    T504 --> T382
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    class T486,T499,T500,T501,T502,T503,T504,T494,T382 task
+```
+
+The `502 → 382` edge requires acceptance of 486. Membership in 486 carries no scheduling edge.

@@ -1,0 +1,39 @@
+id: '502'
+title: "Apply the shared draft workflow to non-entity templates"
+type: bugfix
+status: pending
+priority: high
+risk: high
+roadmap_milestone: MD-01
+objective: OBJ-027
+executor: DeepSeek
+verification_owner: Codex
+batch_parent: '486'
+depends_on: []
+source_reference: .ai/tasks/validation/486-implementation-validation.md
+source_section: Findings at 373f4d335437d429f5bd3f55bbe7aeb992d55d79
+source_findings: ["VI-486-gate382-03", "VI-486-gate382-04"]
+description: "Task 489 proves Demo publishes through Managed services. Its real non-entity package binding still selects the immediate-query V1 behavior recorded by the audit. Task 376 covered the interaction standard. Correct the shared workflow for Demo without changing its declared capabilities."
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - type: contract
+        name: "V1 and V2 draft/applied interaction boundary"
+  - path: frontend/src/features/dashboards/model/managedDashboardState.ts
+    targets:
+      - type: contract
+        name: "managed context and applied selections"
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+    targets:
+      - type: contract
+        name: "Demo real binding and Theiss regression"
+acceptance_criteria:
+  - "With the actual Demo package binding, an audience draft edit issues no chart read, figure reconstruction or plot render. Apply issues an applied-only read once after established per-control validity; stale responses and resets stay fenced."
+  - "Use shared draft/applied controls and backend context_slots. Preserve Theiss interaction and profile-year rulings DIA-1–5. Do not declare entity-scope capability for Demo or infer dependencies in the client."
+  - "Provide negative control that fails if draft chart reads return and test applicable Demo/Theiss cases. Replace obsolete V1 documentation premise."
+tests_to_run:
+  - ".\\Makefile.ps1 fe-test-fast ManagedDashboardView.test.tsx managedDashboardInteractionContract.test.tsx"
+documentation_impact:
+  affected:
+    - path: docs/07-frontend/architecture.md
+      action: "Describe current Demo participation and remove the obsolete assumption behind the V1 exception."

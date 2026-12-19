@@ -14,6 +14,8 @@ depends_on:
   - "379"
   - "380"
   - "381"
+  - "502"
+  - "504"
 verifies:
   - "376"
   - "377"
@@ -21,12 +23,14 @@ verifies:
   - "379"
   - "380"
   - "381"
+  - "502"
+  - "504"
 
 source_reference: .ai/plans/96-dashboard-interaction-and-render-isolation.md
 source_section: >-
   Milestone `DAI-01` `accepts_when` items 1 to 8 in `.ai/roadmap.yaml`, verified against the
   delivered tasks and the committed benchmark rather than against their reports.
-source_findings: ["DAI-01/AW-1", "DAI-01/AW-2", "DAI-01/AW-3", "DAI-01/AW-4", "DAI-01/AW-5", "DAI-01/AW-6", "DAI-01/AW-7", "DAI-01/AW-8"]
+source_findings: ["DAI-01/AW-1", "DAI-01/AW-2", "DAI-01/AW-3", "DAI-01/AW-4", "DAI-01/AW-5", "DAI-01/AW-6", "DAI-01/AW-7", "DAI-01/AW-8", "VI-486-gate382-03", "VI-486-gate382-04", "VI-486-gate382-05"]
 
 description: >-
   Independent verification of the whole milestone on the documented harness and datasets: every
@@ -147,3 +151,15 @@ failure_action: >-
   so they are not direct `verifies` targets and this task never reopens their acceptance in its own name.
 
 objective: OBJ-008
+
+acceptance_criteria:
+  - "Revalidate every original AW item after 502 and 504. Use real Demo and Theiss bindings and a pinned authenticated browser origin for required production traces. A bounded latency report above 200 ms does not accept the target."
+
+documentation_impact:
+  no_impact_reason: Verification records evidence. Task 502 owns the frontend architecture correction and task 504 preserves the documented option contract and target.
+
+amendments:
+  - actor: planner
+    date: 2026-12-19
+    field: depends_on, verifies, source_findings and acceptance_criteria
+    rationale: ".ai/tasks/validation/486-implementation-validation.md at 373f4d335437d429f5bd3f55bbe7aeb992d55d79 records the Demo V1 defect and 200 ms miss. Dependency 502 is a member of 486, so external scheduling waits for integrated acceptance. Task 494 is independent of 382."

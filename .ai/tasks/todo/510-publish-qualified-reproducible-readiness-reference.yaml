@@ -1,0 +1,69 @@
+id: '510'
+title: Publish qualified reproducible readiness reference
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PERF-03
+objective: OBJ-032
+executor: DeepSeek
+depends_on:
+- '520'
+- '521'
+source_reference: .ai/plans/111-architecture-production-readiness.md
+source_section: Final reference and operating envelope
+source_findings: []
+description: Run the bounded 507 matrix as actually approved by PO at 519, after the accepted corrections. Prefer
+  a matched GitHub Actions experiment if selected, recording runner class, allocation, image, competing load and
+  repeatability; a shared hosted runner is not presumed noise-free. If PO refuses or has not approved the environment,
+  scope or target, do not run the full qualification. Create a durable small machine-readable reference in the owning
+  test/benchmark fixture location, with deterministic public/synthetic corpus recipe, checksums, environment and
+  candidate revision; keep private/large raw inputs and transient evidence out of git. Record reproducible commands,
+  measured bounds, explicit target and noise policy in existing docs.
+batch_parent: '505'
+files:
+- path: tests/dashboard_packages
+  targets:
+  - type: contract
+    name: Existing deterministic workload fixtures, reference manifest and expected results
+- path: docs/06-backend/testing.md
+  targets:
+  - type: contract
+    name: Benchmark contract and reproduction
+- path: docs/10-deployment/deployment.md
+  targets:
+  - type: contract
+    name: Measured operating envelope
+acceptance_criteria:
+- Report matched before/after at each measured stage and approved scope, separately report actual 10x/30 s status
+  if authorized, cardinality-axis refusal, existing DIA thresholds, correctness and resource limits. Qualify only
+  the PO-approved envelope; do not certify a failed, missing or unauthorized mandatory axis. 362 stays blocked until
+  its own PO-approved continuation.
+- Store baseline artifact and schema with environment/fixture/workload/result identities, p50/p95 and uncertainty
+  where valid, CPU/memory/storage/SQL/counter limits and target provenance. Establish reproducibility within observed
+  noise; no automatic rebasing or approval by the measured agent.
+- Document bounded supported load and unknown/unmet dimensions, sustainable queue and storage headroom, safe operator
+  runbook, resource lifecycle and reproduction; old historical evidence stays labeled.
+- For the approved Actions environment, capture the exact 520 workflow run/attempt and pinned artifacts via the
+  read-only 521 procedure after the PO push/dispatch. Report any hosted-source blocker, and do not infer a hosted
+  measurement from local tests.
+acceptance_evidence:
+- Versioned reference manifest in a durable test fixture, measured reports and approved operating envelope; 511
+  independently checks.
+tests_to_run:
+- .\Makefile.ps1 template-compliance
+- .\Makefile.ps1 test-all
+- .\Makefile.ps1 fe-test
+- .\Makefile.ps1 fe-build
+documentation_impact:
+  affected:
+  - path: docs/06-backend/testing.md
+    action: Document fixture, runner, measurement protocol, interpretation and reference.
+  - path: docs/10-deployment/deployment.md
+    action: Publish the independently measured resource/load envelope and its limits.
+amendments:
+- actor: planner
+  date: '2026-12-19'
+  field: scope_and_acceptance
+  rationale: 520 and 521 precede final campaign when approved. A PO-approved alternative requires a replan; no silent
+    skip or read-token dispatch.

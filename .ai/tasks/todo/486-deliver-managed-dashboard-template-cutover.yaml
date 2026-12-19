@@ -49,4 +49,6 @@ batch_context:
     - "TRR-R10, TRR-R13, TRR-R14 and TRR-R15."
   expected_evidence:
     - "494 integrated validation report mapping C1–C4 to the pinned release, database, API and rendered evidence."
-  updates: []
+  updates:
+    - revision: 373f4d335437d429f5bd3f55bbe7aeb992d55d79
+      note: "Independent report .ai/tasks/validation/486-implementation-validation.md requires 499–503 inside this batch. Rejudge original C1–C4 via 494 after role, snapshot, period, Demo interaction and built-wheel corrections. 382 is external and does not gate 486 or 494."

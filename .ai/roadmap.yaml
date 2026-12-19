@@ -12,7 +12,7 @@
 # Accepted history is frozen in `docs/roadmap/archive/<year>.md`; it is never re-edited, only appended.
 
 version: 1
-updated: 2026-12-17
+updated: 2026-12-19
 
 # Track to document mapping. `render` builds the milestone link as `<doc>#<milestone id, lowercased>`.
 tracks:
@@ -391,3 +391,26 @@ milestones:
       - "C2 · OBJ-021/C2 - retention selection completeness"
       - "C1 · OBJ-022/C1 - retained-record retirement contract"
 
+  - id: PERF-03
+    track: perf
+    title: Architecture & Production Readiness
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/111-architecture-production-readiness.md
+    accepts_when:
+    - C1 — OBJ-032/C1 - architecture census and dispositions
+    - C2 — OBJ-032/C2 - measured workload and capacity
+    - C3 — OBJ-032/C3 - evidence-selected remediation and capacity disposition
+    - C4 — OBJ-032/C4 - durable reference and independent qualification
+  - id: PERF-04
+    track: perf
+    title: Continuous Architecture & Performance Assurance
+    status: planned
+    owner: tech-lead
+    plan: .ai/plans/112-continuous-architecture-performance-assurance.md
+    accepts_when:
+    - C1 — OBJ-033/C1 - reuse and tool selection
+    - C2 — OBJ-033/C2 - deterministic quality gates
+    - C3 — OBJ-033/C3 - matched performance regression and scale gates
+    - C4 — OBJ-033/C4 - operational telemetry and alerting
+    - C5 — OBJ-033/C5 - independent negative controls and enforcement

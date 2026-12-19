@@ -1,0 +1,56 @@
+id: '507'
+title: Investigate benchmark method and measure targeted diagnostic baseline
+type: research
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PERF-03
+objective: OBJ-032
+executor: DeepSeek
+depends_on:
+- '506'
+source_reference: .ai/plans/111-architecture-production-readiness.md
+source_section: Capacity and reference protocol
+source_findings:
+- OI-3
+- V-9
+- A-365-10X-CAPACITY
+description: Define the bounded workload matrix and run only focused, safe diagnostic measurements needed to identify
+  and correct the observed hotspots, using existing load_profile, Theiss sizing, options benchmark and PERF-R rules
+  first. Compare production-parity configuration with prior profiles. Compare GitHub Actions hosted or dedicated
+  runners versus a controlled local environment for reproducibility, cost, isolation and actual production parity;
+  do not launch the full capacity campaign before 519.
+batch_parent: '505'
+files:
+- path: .ai/tools/load_profile.py
+  targets:
+  - type: contract
+    name: Callable load scenario and telemetry
+- path: tests/dashboard_packages/test_managed_options_latency_benchmark.py
+  targets:
+  - type: contract
+    name: Existing p95 options benchmark
+- path: tests/dashboard_packages/theiss_prepare_capacity.py
+  targets:
+  - type: contract
+    name: Existing fixture and sizing capabilities
+acceptance_criteria:
+- Preserve 10x/30 s full-dashboard requirement; separately scale stored rows/facts and realistic distinct dimensions/periods.
+  Prove fixture counts, shape, exact reference outputs and refusal expectations; do not use constant-cardinality
+  as real cardinality evidence.
+- 'Design the proposed final matrix: FRESH, APPEND (disjoint and controlled overlap/confirmation), full dashboard,
+  options/search, Apply, render, export; cold/warm cache, 1x/3x/10x, concurrent reads and upload, queue, repeated
+  APPEND, bounded sustained/spike workload. Execute only necessary bounded diagnostics, not the entire matrix or
+  a 10x qualification run. Record explicit resource/time limits, isolate and clean owned resources.'
+- For diagnostic samples capture relevant stage timings, throughput, SQL counts/EXPLAIN ANALYZE BUFFERS for contrasting
+  charts, rows read/returned and resource counters; design final p95, queue and client measurements. Use repeated
+  matched arms, warmups, recorded drift/spread, no deadline relaxation or unsupported extrapolation.
+- Record measured versus historical facts, explicit unavailable/inconclusive verdicts and quantified dominant costs.
+  Compare options and recommend only measured changes; all findings receive disposition; no production code edits.
+acceptance_evidence:
+- Pinned .ai/research/507-capacity-baseline.md with diagnostic measurements, SQL plans, reproducible CLI commands
+  and proposed final protocol/runner trade-offs for PO review.
+tests_to_run:
+- .\Makefile.ps1 test-select tests/dashboard_packages/test_managed_options_latency_benchmark.py -s
+documentation_impact:
+  no_impact_reason: Research only; final reusable manifest and operator guidance belong to 510.

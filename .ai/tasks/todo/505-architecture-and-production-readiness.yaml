@@ -1,0 +1,104 @@
+id: '505'
+title: Architecture and Production Readiness
+type: batch
+status: blocked
+priority: high
+risk: high
+roadmap_milestone: PERF-03
+objective: OBJ-032
+executor: DeepSeek
+depends_on:
+- '486'
+source_reference: .ai/plans/111-architecture-production-readiness.md
+source_section: Integrated acceptance
+source_findings: []
+description: 'DeepSeek acts as Tech Lead: coordinate the batch, dispatch members through the existing multi-agent
+  workflow, delegate narrowly scoped work, serialize shared-file edits, reconcile findings through plan-tasks, and
+  request independent Codex validation. The parent is the single external dispatch and integrated acceptance boundary.'
+acceptance_criteria:
+- 'AC1: A revision-pinned, cross-template architecture census traces actual ingestion, publication, read, filter,
+  render, export and resource paths. Every material duplicate, dead path, repeated computation, layering violation
+  or avoidable resource cost is classified with evidence and an owned disposition; intentional distinct semantics
+  are not conflated.'
+- 'AC2: A reproducible, production-parity workload and resource envelope is measured within a PO-approved campaign
+  after corrections. The proposed matrix includes representative 1x, 3x and 10x scales, distinct cardinality growth,
+  concurrent users and read-during-write, repeated APPEND and bounded sustained load. Measure correctness, stage
+  latency, throughput, query counts/plans, peak memory, storage, queue and client render separately; record cold/warm
+  runs, noise, limits and every unmeasured axis.'
+- 'AC3: Evidence-selected remediation removes confirmed avoidable work and dead/duplicated code or obtains a named,
+  bounded owner disposition; exactness, additive semantics, access, atomic publication, admission, DIA and PERF
+  rules stay intact. Existing mandatory targets and truthful cardinality refusal remain binding in their owning
+  objectives. Report actual measured limits and unresolved gaps; only a PO-approved production envelope may be qualified,
+  never infer 10x/30 s from a structural proxy.'
+- 'AC4: One durable, versioned, reproducible reference manifest and operating envelope records the final accepted
+  workload, expected results, resource budgets and measured performance with uncertainty, and an independent validator
+  reproduces it. Missing measurements or unmet mandatory targets do not qualify as production-ready.'
+acceptance_evidence:
+- 511 independent validation report maps AC1-AC4 to a pinned candidate, reproducible evidence and approved reference;
+  no acceptance on a missing/failed mandatory criterion of OBJ-032, nor implied acceptance of 362 or OBJ-011.
+tests_to_run: []
+documentation_impact:
+  affected:
+  - path: docs/06-backend/architecture.md
+    action: Align confirmed architecture constraints and measured production envelope.
+  - path: docs/07-frontend/architecture.md
+    action: Align confirmed interaction and rendering constraints without restating DIA.
+  - path: docs/06-backend/testing.md
+    action: Document repeatable reference and capacity qualification.
+  - path: docs/10-deployment/deployment.md
+    action: Document supported operating envelope and qualification limits.
+  - path: docs/99-reference/agent-verification-playbook.md
+    action: Document read-only Actions evidence and PO-owned trigger.
+verification_owner: Codex
+validate_gate: pending
+batch_context:
+  objectives:
+  - OBJ-032
+  acceptance_criteria:
+  - 'AC1: A revision-pinned, cross-template architecture census traces actual ingestion, publication, read, filter,
+    render, export and resource paths. Every material duplicate, dead path, repeated computation, layering violation
+    or avoidable resource cost is classified with evidence and an owned disposition; intentional distinct semantics
+    are not conflated.'
+  - 'AC2: A reproducible, production-parity workload and resource envelope is measured within a PO-approved campaign
+    after corrections. The proposed matrix includes representative 1x, 3x and 10x scales, distinct cardinality growth,
+    concurrent users and read-during-write, repeated APPEND and bounded sustained load. Measure correctness, stage
+    latency, throughput, query counts/plans, peak memory, storage, queue and client render separately; record cold/warm
+    runs, noise, limits and every unmeasured axis.'
+  - 'AC3: Evidence-selected remediation removes confirmed avoidable work and dead/duplicated code or obtains a named,
+    bounded owner disposition; exactness, additive semantics, access, atomic publication, admission, DIA and PERF
+    rules stay intact. Existing mandatory targets and truthful cardinality refusal remain binding in their owning
+    objectives. Report actual measured limits and unresolved gaps; only a PO-approved production envelope may be
+    qualified, never infer 10x/30 s from a structural proxy.'
+  - 'AC4: One durable, versioned, reproducible reference manifest and operating envelope records the final accepted
+    workload, expected results, resource budgets and measured performance with uncertainty, and an independent validator
+    reproduces it. Missing measurements or unmet mandatory targets do not qualify as production-ready.'
+  constraints:
+  - Wait for integrated Managed-only cutover 486; consult DAI-01 gate 382 and 504 without duplicating their work
+    or making them an audit prerequisite.
+  - No speculative rewrites, new data stores, timeouts/cap increases, resource increases as a substitute, silent
+    truncation, semantic drift, production data mutation or parallel benchmark runs.
+  - Research identifies concrete work, then the Tech Lead obtains owner decisions and uses PLAN/EXTEND/REPLAN for
+    narrowly scoped slices; no blanket implementation authorization.
+  - Use production-matched pinned configuration, isolated disposable worktrees and bounded measurement windows;
+    preserve exact user/API and rendered parity.
+  findings:
+  - 365 current structural audit has G03/G05 separate census, dead helpers and no proven 10x throughput.
+  - 451 and 452 identified APPEND repeat-pass and per-row costs; historical timings are not current measurements.
+  - Existing PERF-01/02 and DAI/MD-01 mechanisms are the baseline, not a second implementation.
+  decisions:
+  - PERF-R1–PERF-R11, DIA-1–DIA-4, TRR-R7, TRR-R10, TRR-R13–TRR-R15, EB-1, AM-1.
+  - OBJ-011/C1 10x/30 s and C2 truthful cardinality refusal remain binding pending a separate PO disposition; 362
+    remains blocked as a separate TRR-02 gate. No full capacity campaign is authorized until Codex obtains the PO
+    decision in 519.
+  expected_evidence:
+  - 511 independent validation report maps AC1-AC4 to a pinned candidate, reproducible evidence and approved reference;
+    no acceptance on a missing/failed mandatory criterion of OBJ-032, nor implied acceptance of 362 or OBJ-011.
+  updates:
+  - revision: 8833b5e85095782f5641ab140033f18d6271e5d8
+    note: 'PO 2026-12-19: agents inherit GH_READ_TOKEN for read-only GitHub Actions evidence after PO push/dispatch.
+      Add 520 conditional approved qualification workflow and 521 read-only evidence qualification before 510; full
+      load remains subject to 519 decision.'
+blocked_by:
+- '486'
+unblocked: After independently accepted integrated closure of 486, the coordinated Tech Lead changes this parent
+  to pending and dispatches its first member. Do not release on individual member completion.

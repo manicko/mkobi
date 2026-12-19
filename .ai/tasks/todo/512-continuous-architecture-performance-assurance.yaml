@@ -1,0 +1,101 @@
+id: '512'
+title: Continuous Architecture and Performance Assurance
+type: batch
+status: blocked
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on:
+- '505'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: Integrated acceptance
+source_findings: []
+description: 'DeepSeek acts as Tech Lead: coordinate the batch, dispatch members through the existing multi-agent
+  workflow, delegate narrowly scoped work, serialize shared-file edits, reconcile findings through plan-tasks, and
+  request independent Codex validation. The parent is the single external dispatch and integrated acceptance boundary.'
+acceptance_criteria:
+- 'AC1: Existing architecture and code-quality tools are compared first against the repository''s existing lint,
+  tests and compliance facilities. Adopt only justified complementary checks, with explicit costs, false positives
+  and exclusions, and one canonical callable CI entry point per gate.'
+- 'AC2: Every PR runs deterministic architecture and new-code quality checks: layers, Managed-only/template boundaries
+  and existing common compliance, single-pass and query-work invariants, draft/Apply isolation, parity, resource
+  bounds, dead code and duplicate detection. Existing exceptions are owned and cannot silently grow; negative controls
+  prove meaningful failures.'
+- 'AC3: A reproducible performance regression suite compares candidate to base on matched hardware and to an approved
+  immutable reference, with absolute SLOs, calibrated variability and a cumulative-regression guard. All critical
+  user paths have bounded coverage; targeted PR execution is conservative, scheduled and release workloads cover
+  full scale and concurrency, and unavailable or inconclusive evidence is not a pass.'
+- 'AC4: Continuous production monitoring and actionable alerts detect material p95 latency, errors/refusals, queues,
+  memory, storage and query/processing regressions without exposing private data or adding disproportionate overhead.
+  An operator can identify the owning stage and reproduce the relevant scenario.'
+- 'AC5: Independent validation demonstrates detection of architecture violation, extra work, dead/duplicate new
+  code, latency/resource regression, slow cumulative drift, missing evidence and a simulated operational regression;
+  the normal path passes on a pinned revision, documentation and mandatory CI enforcement are aligned, and no agent
+  can silently change the protected reference or evade a required gate.'
+acceptance_evidence:
+- 518 independent report mapping AC1-AC5 and demonstrating deliberately injected regressions fail the actual required
+  gate while clean control passes.
+tests_to_run: []
+documentation_impact:
+  affected:
+  - path: docs/06-backend/testing.md
+    action: Record permanent regression gates and baseline change authority.
+  - path: docs/00-overview/development-process.md
+    action: Document required PR and release gates, evidence and exception policy.
+  - path: docs/11-guides/create-dashboard.md
+    action: Require shared architecture and performance controls for new templates.
+  - path: docs/10-deployment/deployment.md
+    action: Record operational measurements, alerts and troubleshooting.
+verification_owner: Codex
+validate_gate: pending
+batch_context:
+  objectives:
+  - OBJ-033
+  acceptance_criteria:
+  - 'AC1: Existing architecture and code-quality tools are compared first against the repository''s existing lint,
+    tests and compliance facilities. Adopt only justified complementary checks, with explicit costs, false positives
+    and exclusions, and one canonical callable CI entry point per gate.'
+  - 'AC2: Every PR runs deterministic architecture and new-code quality checks: layers, Managed-only/template boundaries
+    and existing common compliance, single-pass and query-work invariants, draft/Apply isolation, parity, resource
+    bounds, dead code and duplicate detection. Existing exceptions are owned and cannot silently grow; negative
+    controls prove meaningful failures.'
+  - 'AC3: A reproducible performance regression suite compares candidate to base on matched hardware and to an approved
+    immutable reference, with absolute SLOs, calibrated variability and a cumulative-regression guard. All critical
+    user paths have bounded coverage; targeted PR execution is conservative, scheduled and release workloads cover
+    full scale and concurrency, and unavailable or inconclusive evidence is not a pass.'
+  - 'AC4: Continuous production monitoring and actionable alerts detect material p95 latency, errors/refusals, queues,
+    memory, storage and query/processing regressions without exposing private data or adding disproportionate overhead.
+    An operator can identify the owning stage and reproduce the relevant scenario.'
+  - 'AC5: Independent validation demonstrates detection of architecture violation, extra work, dead/duplicate new
+    code, latency/resource regression, slow cumulative drift, missing evidence and a simulated operational regression;
+    the normal path passes on a pinned revision, documentation and mandatory CI enforcement are aligned, and no
+    agent can silently change the protected reference or evade a required gate.'
+  constraints:
+  - Reuse the independently qualified 505 reference. Do not install an overlapping tool or create a separate framework
+    without a measured gap and Tech Lead decision.
+  - Use existing Makefile, Python/TypeScript tests, package compliance, CI and operational telemetry; preserve production
+    correctness and resource caps.
+  - Every PR must exercise deterministic guards. Runtime selection must cover cross-cutting/unknown changes conservatively;
+    measurement noise/unavailable never passes. All heavy tests use bounded isolated environments.
+  - Do not auto-update baselines, lower thresholds or mark skipped checks green. Deliberate exceptions require named
+    owner, justification, expiry/re-entry and independent review.
+  findings:
+  - Existing test_api_layering, Template Compliance, options benchmark and load_profile are partial reusable mechanisms;
+    no unified mandatory cross-revision performance gate was found in existing CI.
+  - 365 structural witness can prevent recurrent redundant computation; protect PERF-R, DIA and Managed-only invariants.
+  decisions:
+  - PERF-R1–PERF-R11, DIA-1–DIA-4, ADR-009, EB-1, AM-1. Compare existing capability before any new dependency.
+  expected_evidence:
+  - 518 independent report mapping AC1-AC5 and demonstrating deliberately injected regressions fail the actual required
+    gate while clean control passes.
+  updates:
+  - revision: 8833b5e85095782f5641ab140033f18d6271e5d8
+    note: PO confirmed agent GH_READ_TOKEN and requests dedicated workflow tasks. Existing PR CI 516 is narrowed
+      to fast/required PR checks; 522 owns scheduled and release full qualification, reusing 520/515. Codex 518
+      verifies actual hosted logs and run identity.
+blocked_by:
+- '505'
+unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
+  to pending and dispatches its first member. Do not release on individual member completion.

@@ -1157,12 +1157,12 @@ objectives:
     - OI-3
   amendments: []
   continuation:
-    kind: pending_decision
-    title: Decide the next capacity action after the task 365 architecture audit
-    owner: maintainer
-    decision_request: Review the structural evidence from task 365 before deciding whether another capacity
-      measurement is warranted. The 10x outcome remains unverified. Any change to the requirement needs
-      an approved amendment.
+    kind: planned_stage
+    title: Post-correction PO capacity decision prepared by Codex task 519
+    owner: Codex
+    trigger: After PERF-03 architecture census, diagnostics and evidence-selected corrections (506-509), ask
+      PO for an approved qualification scope, target, benchmark runner (including GitHub Actions feasibility)
+      and disposition of 362. Keep OBJ-011 criteria and 362 blocked pending the decision and new evidence.
 - id: OBJ-012
   statement: 'A visible dimension notice is a separate decision (OI-5), not an accident of the coverage
     formatter. Under the shipped rule `missing_dimension_facts` disappears from the screen because its
@@ -2989,3 +2989,119 @@ objectives:
       and the released Compose Watch lane met it. Task 496 advisory residuals F4 and F5 lacked a named
       owner for the gate and were repaired in residual_items without touching requirement fields. Hosted
       CI is not claimed.'
+- id: OBJ-032
+  statement: Architecture & Production Readiness
+  owner: tech-lead
+  milestone: PERF-03
+  kind: product
+  scope: Shared MKOBI platform and every registered Managed dashboard template after MD-01, including T1/T2 data
+    and UI paths, export, storage, query and resource economics. This objective qualifies the integrated production
+    envelope; it does not replace OBJ-007/C6, OBJ-011 or DAI-01, repeat their product work, approve a rewrite, change
+    deployment caps or introduce Generic compatibility.
+  state: active
+  criteria:
+  - id: C1
+    statement: A revision-pinned, cross-template architecture census traces actual ingestion, publication, read,
+      filter, render, export and resource paths. Every material duplicate, dead path, repeated computation, layering
+      violation or avoidable resource cost is classified with evidence and an owned disposition; intentional distinct
+      semantics are not conflated.
+    mandatory: true
+    requires_discovery: true
+    resolution_action: 506 inventories actual code and existing guards at the integrated Managed-only revision.
+  - id: C2
+    statement: A reproducible, production-parity workload and resource envelope is measured within a PO-approved
+      campaign after corrections. The proposed matrix includes representative 1x, 3x and 10x scales, distinct cardinality
+      growth, concurrent users and read-during-write, repeated APPEND and bounded sustained load. Measure correctness,
+      stage latency, throughput, query counts/plans, peak memory, storage, queue and client render separately; record
+      cold/warm runs, noise, limits and every unmeasured axis.
+    mandatory: true
+    requires_discovery: true
+    resolution_action: 507 derives the diagnostic protocol; 519 obtains PO decisions after corrections; 510 runs
+      the separately authorized qualification and reference measurements.
+  - id: C3
+    statement: Evidence-selected remediation removes confirmed avoidable work and dead/duplicated code or obtains
+      a named, bounded owner disposition; exactness, additive semantics, access, atomic publication, admission,
+      DIA and PERF rules stay intact. Existing mandatory targets and truthful cardinality refusal remain binding
+      in their owning objectives. Report actual measured limits and unresolved gaps; only a PO-approved production
+      envelope may be qualified, never infer 10x/30 s from a structural proxy.
+    mandatory: true
+    requires_discovery: true
+    resolution_action: 508 and 509 implement only independently supported corrections; 519 obtains a PO decision;
+      510 measures the approved integrated scope and 511 challenges it.
+  - id: C4
+    statement: One durable, versioned, reproducible reference manifest and operating envelope records the final
+      accepted workload, expected results, resource budgets and measured performance with uncertainty, and an independent
+      validator reproduces it. Missing measurements or unmet mandatory targets do not qualify as production-ready.
+    mandatory: true
+    requires_discovery: true
+    resolution_action: 510 publishes reference and operating guidance; 511 independently qualifies them.
+  sources:
+  - source: .ai/plans/111-architecture-production-readiness.md
+    section: Approved admission
+    findings: []
+  amendments: []
+  continuation:
+    kind: planned_stage
+    title: Dispatch readiness batch 505 after Managed-only cutover acceptance
+    owner: tech-lead
+    trigger: "486"
+- id: OBJ-033
+  statement: Continuous Architecture & Performance Assurance
+  owner: tech-lead
+  milestone: PERF-04
+  kind: maintenance
+  scope: Ongoing architecture/code quality, performance and scale regression detection, mandatory PR and scheduled/release
+    gates, and production monitoring for MKOBI's shared platform and all Managed templates. Reuse PERF-03 reference
+    and established PERF/DIA/template contracts. No new planning platform, parallel business logic, or arbitrary
+    threshold relaxation.
+  state: active
+  criteria:
+  - id: C1
+    statement: Existing architecture and code-quality tools are compared first against the repository's existing
+      lint, tests and compliance facilities. Adopt only justified complementary checks, with explicit costs, false
+      positives and exclusions, and one canonical callable CI entry point per gate.
+    mandatory: true
+    requires_discovery: true
+    resolution_action: 513 inventories existing mechanisms, pilots candidates and proposes the smallest viable composition.
+  - id: C2
+    statement: 'Every PR runs deterministic architecture and new-code quality checks: layers, Managed-only/template
+      boundaries and existing common compliance, single-pass and query-work invariants, draft/Apply isolation, parity,
+      resource bounds, dead code and duplicate detection. Existing exceptions are owned and cannot silently grow;
+      negative controls prove meaningful failures.'
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: A reproducible performance regression suite compares candidate to base on matched hardware and to
+      an approved immutable reference, with absolute SLOs, calibrated variability and a cumulative-regression guard.
+      All critical user paths have bounded coverage; targeted PR execution is conservative, scheduled and release
+      workloads cover full scale and concurrency, and unavailable or inconclusive evidence is not a pass.
+    mandatory: true
+    requires_discovery: true
+    resolution_action: 515 implements the comparison on the chosen existing or proven tool, with 516 integrating
+      CI.
+  - id: C4
+    statement: Continuous production monitoring and actionable alerts detect material p95 latency, errors/refusals,
+      queues, memory, storage and query/processing regressions without exposing private data or adding disproportionate
+      overhead. An operator can identify the owning stage and reproduce the relevant scenario.
+    mandatory: true
+    requires_discovery: true
+    resolution_action: 513 compares existing telemetry, 517 implements and verifies the minimal monitoring and runbook.
+  - id: C5
+    statement: Independent validation demonstrates detection of architecture violation, extra work, dead/duplicate
+      new code, latency/resource regression, slow cumulative drift, missing evidence and a simulated operational
+      regression; the normal path passes on a pinned revision, documentation and mandatory CI enforcement are aligned,
+      and no agent can silently change the protected reference or evade a required gate.
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/plans/112-continuous-architecture-performance-assurance.md
+    section: Approved admission
+    findings: []
+  amendments: []
+  maintenance_justification: Prevents architectural and performance regressions by maintaining the existing delivery
+    and operational controls; no product semantic change is authorized by this objective.
+  continuation:
+    kind: planned_stage
+    title: Dispatch assurance batch 512 after independent reference qualification
+    owner: tech-lead
+    trigger: "505"

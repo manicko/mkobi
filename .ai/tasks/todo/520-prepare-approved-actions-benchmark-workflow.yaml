@@ -1,0 +1,58 @@
+id: '520'
+title: Prepare approved GitHub Actions benchmark qualification workflow
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PERF-03
+objective: OBJ-032
+executor: DeepSeek
+depends_on:
+- '519'
+batch_parent: '505'
+source_reference: .ai/plans/111-architecture-production-readiness.md
+source_section: Hosted benchmark qualification workflow
+source_findings:
+- PO-CI-20261219
+description: After the independent 519 PO decision, implement or reuse the smallest Actions workflow necessary for
+  reproducible capacity qualification, only if the approved environment is Actions. Reuse 507 diagnostic/qualification
+  runner, pinned toolchain and production-parity disposable Compose; one canonical callable scenario runner. No
+  full benchmark may run before PO-approved method, envelope and trigger. If PO selects a different environment,
+  replan this conditional slice with the documented authority rather than creating an unused workflow.
+files:
+- path: .github/workflows/ci.yml
+  targets:
+  - type: contract
+    name: Existing pinned checkout, dependencies, Compose and read-only workflow conventions
+- path: .github/workflows
+  targets:
+  - type: contract
+    name: Proposed reusable or dedicated performance workflow; choose exact path from 519 decision
+- path: .ai/tools/load_profile.py
+  targets:
+  - type: contract
+    name: Reuse existing callable workload and sanitized metrics
+acceptance_criteria:
+- Implement a bounded qualification lane capable of running matched base and candidate on the same runner, using
+  separate disposable origins and identical manifests, configuration and resource limits. Record runner image/class,
+  CPU/memory, environment drift, samples, checksums, actual revision, run/attempt ID, wall/CPU/SQL/queue/RSS/storage
+  metrics and correctness. A shared hosted runner is not assumed quiet.
+- Select explicit workflow_dispatch from PO or an explicitly approved narrow push/PR trigger; no automatic expensive
+  runs on every push, no unbounded retry, no duplication of PR workflow, no workflow dispatch using the agent read
+  token. Show how a PO push to an open PR or approved trigger results in an identifiable run. Use read-only workflow
+  permissions, no private dataset, no credential in logs, bounded artifact retention and reliable cleanup.
+- A bounded synthetic smoke demonstrates runner prerequisites, manifest, exit statuses, logs and sanitized artifacts.
+  Full qualification remains 510 and requires PO authorization. If no approved runner/trigger or hosted permission,
+  record exact blocker; never report hosted proof from local smoke.
+acceptance_evidence:
+- Reviewed workflow diff and bounded hosted smoke for exact head SHA/run ID/attempt, or an explicitly approved alternative/replan;
+  no full benchmark conducted by this task.
+tests_to_run:
+- .\Makefile.ps1 config-check --offline
+- .\Makefile.ps1 roadmap-check
+documentation_impact:
+  affected:
+  - path: docs/06-backend/testing.md
+    action: Document approved qualification workflow, event, runner and local reproduction.
+  - path: docs/99-reference/agent-verification-playbook.md
+    action: Document PO-owned workflow start and revision-pinned evidence handoff.

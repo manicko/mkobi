@@ -1,0 +1,57 @@
+id: '522'
+title: Wire scheduled and release capacity qualification in Actions
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on:
+- '516'
+- '515'
+batch_parent: '512'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: Scheduled and release qualification workflow
+source_findings:
+- PO-CI-20261219
+description: Extend the PO-approved performance workflow or shared runner contract from 520 and 515, rather than
+  duplicating the PR CI lane. Evaluate scheduled workflow and operator workflow_dispatch/release qualification;
+  choose exact cron, allowed refs, runner, budget and retention using 513 and PO approval. Use the same callable
+  workload/scenario and reference manifest for all lanes.
+files:
+- path: .github/workflows
+  targets:
+  - type: contract
+    name: Approved reusable performance workflow; scheduled and release trigger
+- path: docs/06-backend/testing.md
+  targets:
+  - type: contract
+    name: Full-scale versus bounded PR qualification
+- path: docs/10-deployment/deployment.md
+  targets:
+  - type: contract
+    name: Release and recurring performance qualification
+acceptance_criteria:
+- Scheduled full qualification explicitly covers authorized 1x/3x/10x, cardinality, concurrent users, upload/read,
+  repeated APPEND and bounded sustained load; retain p95/throughput/resources, exact results and reference comparisons.
+  Release qualification uses same runner and explicit approved ref; never auto-deploy or mutate production.
+- Define schedule and manual operator dispatch with a limited runner/resource/time/cost budget, isolation, serialized
+  heavyweight measurements, artifact retention, cleanup and alert owner. Do not duplicate PR triggers or create
+  a separate framework. If hosted runner access or schedule activation requires PO, keep the exact owned blocker
+  visible.
+- Demonstrate actual authorized Actions run including failure threshold and success control; agent reads logs/artifacts
+  with 521 only after PO action. Candidate/base/reference identities and run attempt must match. Inconclusive, missed
+  or unavailable required qualification is not a pass; document periodic failure notification and re-entry.
+acceptance_evidence:
+- Workflow diff, authorized hosted qualification run URLs/IDs and attempts, matched artifacts, schedule/dispatch
+  and cleanup/notification evidence.
+tests_to_run:
+- .\Makefile.ps1 config-check --offline
+- .\Makefile.ps1 roadmap-check
+documentation_impact:
+  affected:
+  - path: docs/06-backend/testing.md
+    action: Document full scheduled and release qualification versus PR lanes.
+  - path: docs/10-deployment/deployment.md
+    action: Record release qualification trigger, outcome and operator responsibility.

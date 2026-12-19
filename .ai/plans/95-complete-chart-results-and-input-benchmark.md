@@ -390,3 +390,12 @@ Solid = `depends_on` (a task). Dashed = a prerequisite that is not a task: `G1`'
 `G2`'s decision-register row, which is still unwritten. Task `339`'s `dims` GIN index is not drawn because it is an
 environmental confounder recorded in `365`'s manifest, not a dependency.
 
+## 2026-12-19 PO continuation
+
+Task 365 is delivered as a read architecture audit, not a throughput proof. Task 362 remains blocked.
+The approved [PERF-03 batch](111-architecture-production-readiness.md) first audits and corrects
+the current architecture; Codex's 519 decision-preparation task then asks the PO about the qualification
+scope, target, GitHub Actions or alternative benchmark environment and authorization to run. The
+505 parent is the external prerequisite of 362, not any sibling's completion. The 10x/30 s and cardinality
+requirements of OBJ-011 and the original 362 completeness criteria remain unchanged pending an explicit
+owner disposition. The 365 report's structural verdict is not a full-dashboard timing result.
