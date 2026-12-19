@@ -779,7 +779,12 @@ verdict.
 **Non-entity template host — current behaviour (task 502).** The actual Demo
 release is a shipped, non-entity package: its manifest declares
 `required_capabilities: ["measure_selection"]`, not `entity_scope_v2`, and it
-routes through the repaired `ManagedV1DashboardView`. That host now shares the
+routes through the repaired `ManagedV1DashboardView`. The host was repaired
+rather than routing Demo through the entity-scope V2 view because the V2 chart
+scope omits Demo's non-entity chart shape and V2 requires capabilities Demo does
+not declare, so repair preserves Demo's charts while sharing the draft/applied
+engine; declaring `entity_scope_v2` for Demo or inferring dependencies in the
+client was rejected. That host now shares the
 draft/applied state engine, the per-control `context_slots` evidence projection
 and the evidence-based Apply gate with the entity-scope host; its chart request is
 built only from `applied` and retains the V1 request shape (no `entity_scope`
