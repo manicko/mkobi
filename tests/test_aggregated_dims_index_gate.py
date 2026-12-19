@@ -115,7 +115,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import Text, func, literal, select, text
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.repositories.access_repo import AccessRepository
@@ -445,7 +445,8 @@ async def _dashboard_with_graph(
 
 @pytest.fixture(scope="module")
 async def gate_volume(
-    async_session_maker: async_sessionmaker,
+    async_session_maker: async_sessionmaker[AsyncSession],
+    admin_async_session_maker: async_sessionmaker[AsyncSession],
 ) -> AsyncIterator[_Volume]:
     """A standalone dashboard as a store minority, its carrier, mass and an empty one.
 
@@ -539,11 +540,14 @@ async def gate_volume(
         # that transient state (measured on a clone: the same Bitmap Index Scan
         # is estimated at 1,071.30 right after the seed and at 17.30 once the
         # list is merged), which would hide the path the deployed index serves.
-        await session.execute(
-            text("select gin_clean_pending_list('idx_aggregated_data_dims_gin')")
-        )
-        await session.execute(text("ANALYZE aggregated_data"))
-        await session.commit()
+        # Task 499 migrations run as admin, so owner-only maintenance uses the
+        # admin connection after the application seed commits.
+        async with admin_async_session_maker() as admin:
+            await admin.execute(
+                text("select gin_clean_pending_list('idx_aggregated_data_dims_gin')")
+            )
+            await admin.execute(text("ANALYZE aggregated_data"))
+            await admin.commit()
         logger.info(
             "gate388 fixture seeded rows=%d in %.2fs",
             ROW_FLOOR + OTHER_ROWS + MASS_ROWS,
@@ -582,7 +586,7 @@ class TestPresenceArmAccessPath:
         self,
         gate_volume: _Volume,
         async_db_session,
-        async_test_engine: AsyncEngine,
+        admin_async_test_engine: AsyncEngine,
     ) -> None:
         """A present key answers from the first matching row, whatever the slice.
 
@@ -594,7 +598,7 @@ class TestPresenceArmAccessPath:
             gate_volume.dashboard_id, gate_volume.present_field
         )
         measurement = await _measure(
-            async_test_engine,
+            admin_async_test_engine,
             statement,
             isolate_to=(
                 gate_volume.dashboard_id,
@@ -622,7 +626,7 @@ class TestPresenceArmAccessPath:
         self,
         gate_volume: _Volume,
         async_db_session,
-        async_test_engine: AsyncEngine,
+        admin_async_test_engine: AsyncEngine,
     ) -> None:
         """A key no row of this dashboard carries is answered without the table.
 
@@ -637,7 +641,7 @@ class TestPresenceArmAccessPath:
             gate_volume.dashboard_id, gate_volume.absent_field
         )
         measurement = await _measure(
-            async_test_engine,
+            admin_async_test_engine,
             statement,
             isolate_to=(
                 gate_volume.dashboard_id,
@@ -657,7 +661,7 @@ class TestPresenceArmAccessPath:
     async def test_gate_detects_an_access_path_change(
         self,
         gate_volume: _Volume,
-        async_test_engine: AsyncEngine,
+        admin_async_test_engine: AsyncEngine,
     ) -> None:
         """Sensitivity control: the detector sees a path change when there is one.
 
@@ -677,7 +681,7 @@ class TestPresenceArmAccessPath:
             .where(AggregatedData.dims.op("?")(literal(gate_volume.rare_key, Text)))
         )
         default = await _measure(
-            async_test_engine,
+            admin_async_test_engine,
             statement,
             isolate_to=(
                 gate_volume.dashboard_id,
@@ -686,7 +690,7 @@ class TestPresenceArmAccessPath:
             ),
         )
         forced = await _measure(
-            async_test_engine,
+            admin_async_test_engine,
             statement,
             planner={"enable_indexscan": "off", "enable_bitmapscan": "off"},
             isolate_to=(

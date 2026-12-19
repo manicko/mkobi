@@ -3109,7 +3109,7 @@ def _chunks(
     ]
 
 
-async def _seed_overlap_rows(maker: Any, activated: Any) -> None:
+async def _seed_overlap_rows(maker: Any, activated: Any, admin_maker: Any) -> None:
     dashboard_id = activated.dashboard_id
     fields = _segment_field_map(activated)
     storage = [
@@ -3149,6 +3149,9 @@ async def _seed_overlap_rows(maker: Any, activated: Any) -> None:
                 {"document": chunk},
             )
         await db.commit()
+    # Task 499 migrations run as the admin principal, so ANALYZE must run on
+    # the owner connection after the application DML commits.
+    async with admin_maker() as db:
         await db.execute(text("ANALYZE aggregated_data"))
         await db.commit()
 
@@ -3346,7 +3349,7 @@ async def _date_detection_plan(
     return bounds_nodes, range_nodes
 
 
-async def test_overlap_check_plan_and_cost(managed_case):
+async def test_overlap_check_plan_and_cost(managed_case, admin_async_session_maker):
     """The date pass plans onto the date index and stays within the rotated bound.
 
     The retained key-probe repository methods are also measured as a regression:
@@ -3357,7 +3360,7 @@ async def test_overlap_check_plan_and_cost(managed_case):
     the same 12,000 segment-graph keys on disjoint dates.
     """
     maker, _, activated, _ = managed_case
-    await _seed_overlap_rows(maker, activated)
+    await _seed_overlap_rows(maker, activated, admin_async_session_maker)
     records = _incoming_records(activated)
     base_graph = activated.binding.runtime_ids.graphs["annual-brand-volume"]
     dates = tuple(

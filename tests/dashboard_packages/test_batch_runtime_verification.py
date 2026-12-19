@@ -124,9 +124,16 @@ def _ingestion_service(actor: UUID) -> IngestionBatchService:
     return IngestionBatchService(ManagedDashboardGuard(actor_user_id=actor))
 
 
-# Four profile charts keep ``profile-year`` in scope and avoid the entity-scope
-# duration-profile rule, so the derived definition is a strict, valid subset.
-_SMALL_CHART_IDS = ("ad-type-mix", "distribution-mix", "prime-mix", "channel-mix")
+# Four profile charts keep ``profile-year`` in scope and include the exact
+# base-grain ``weekly-weight-scatter`` canonical period source; none is the
+# entity-scope duration-profile shape, so the derived definition is a strict,
+# valid subset.
+_SMALL_CHART_IDS = (
+    "ad-type-mix",
+    "distribution-mix",
+    "prime-mix",
+    "weekly-weight-scatter",
+)
 
 
 def _small_definition() -> DashboardPackageDefinition:
@@ -156,7 +163,7 @@ def _small_definition() -> DashboardPackageDefinition:
                 second.model_copy(
                     update={
                         "id": "profile",
-                        "chart_ids": ["prime-mix", "channel-mix"],
+                        "chart_ids": ["prime-mix", "weekly-weight-scatter"],
                         "filter_ids": ["profile-year"],
                     }
                 ),

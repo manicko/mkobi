@@ -540,7 +540,7 @@ class TestReadinessProbePlans:
     """
 
     async def test_both_probe_arms_reach_their_indexes(
-        self, async_db_session, async_test_engine, test_user: dict
+        self, async_db_session, admin_async_test_engine, test_user: dict
     ) -> None:
         import json
 
@@ -623,8 +623,9 @@ class TestReadinessProbePlans:
         # the bound below is about this fixture and not about the rows earlier
         # modules left in the shared test database. Without it a sequential scan
         # invited by the fixture's two rows would filter whatever else is stored
-        # and the bound would fail with test order.
-        async with async_test_engine.connect() as connection:
+        # and the bound would fail with test order. Task 499 migrations run as
+        # admin, so owner-only ANALYZE uses the admin connection.
+        async with admin_async_test_engine.connect() as connection:
             transaction = await connection.begin()
             try:
                 await connection.execute(

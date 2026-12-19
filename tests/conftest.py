@@ -1108,6 +1108,41 @@ async def async_session_maker(async_test_engine):
     return async_session
 
 
+@pytest.fixture(scope="session")
+async def admin_async_test_engine(
+    setup_test_database: str,
+) -> AsyncIterator[AsyncEngine]:
+    """Owner-role engine for this process's isolated test database.
+
+    Task 499 applies migrations as the admin principal, so migrated tables and
+    indexes belong to that role. Owner-only maintenance such as ``ANALYZE`` and
+    ``gin_clean_pending_list`` runs here after application DML commits.
+    """
+    from urllib.parse import urlparse, urlunparse
+
+    config = get_config()
+    parsed_admin = urlparse(str(config.test_admin_database_url))
+    isolated_admin_url = urlunparse(parsed_admin._replace(path=f"/{TEST_DB_NAME}"))
+    engine = create_async_engine(
+        isolated_admin_url,
+        echo=False,
+        pool_pre_ping=True,
+        poolclass=NullPool,
+    )
+    yield engine
+    await engine.dispose()
+
+
+@pytest.fixture(scope="session")
+async def admin_async_session_maker(
+    admin_async_test_engine: AsyncEngine,
+) -> async_sessionmaker[AsyncSession]:
+    """Owner-role session factory paired with ``async_session_maker``."""
+    return async_sessionmaker(
+        admin_async_test_engine, class_=AsyncSession, expire_on_commit=False
+    )
+
+
 @pytest.fixture(scope="function")
 async def async_db_session(async_session_maker):
     """Fixture for creating async DB session for tests.

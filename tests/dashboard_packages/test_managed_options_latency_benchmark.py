@@ -139,6 +139,7 @@ async def seed_documented_dataset(
     maker: async_sessionmaker[AsyncSession],
     dashboard_id: Any,
     graph_id: Any,
+    admin_maker: async_sessionmaker[AsyncSession],
 ) -> None:
     """Replace the dashboard's stored rows with the documented-shape series."""
     async with maker() as db:
@@ -162,8 +163,11 @@ async def seed_documented_dataset(
                 "metrics": json.dumps(_MEASURES),
             },
         )
-        # The planner's choice must come from real statistics, never from an
-        # empty relation's defaults.
+        await db.commit()
+    # The planner's choice must come from real statistics, never from an
+    # empty relation's defaults. Task 499 migrations run as admin, so the
+    # owner-only ANALYZE runs through the admin connection after DML commits.
+    async with admin_maker() as db:
         await db.execute(text("ANALYZE aggregated_data"))
         await db.commit()
 
@@ -590,6 +594,7 @@ async def _print_statement_diagnosis(
 
 async def test_options_only_read_latency_on_the_documented_shape(
     managed_query_env: Any,
+    admin_async_session_maker: async_sessionmaker[AsyncSession],
 ) -> None:
     """Benchmark the options-only read at the documented row count.
 
@@ -600,7 +605,9 @@ async def test_options_only_read_latency_on_the_documented_shape(
     graph_id = result.binding.runtime_ids.graphs[
         result.binding.snapshot.layout.sections[0].chart_ids[0]
     ]
-    await seed_documented_dataset(maker, result.dashboard_id, graph_id)
+    await seed_documented_dataset(
+        maker, result.dashboard_id, graph_id, admin_async_session_maker
+    )
 
     for _ in range(WARMUP_RUNS):
         await _run_once(service, result.dashboard_id)
@@ -657,6 +664,7 @@ async def test_options_only_read_latency_on_the_documented_shape(
 
 async def test_period_bounds_statement_uses_the_date_index_at_the_documented_count(
     managed_query_env: Any,
+    admin_async_session_maker: async_sessionmaker[AsyncSession],
 ) -> None:
     """The bounds statement's plan on the documented row count is an index scan.
 
@@ -668,7 +676,9 @@ async def test_period_bounds_statement_uses_the_date_index_at_the_documented_cou
     graph_id = result.binding.runtime_ids.graphs[
         result.binding.snapshot.layout.sections[0].chart_ids[0]
     ]
-    await seed_documented_dataset(maker, result.dashboard_id, graph_id)
+    await seed_documented_dataset(
+        maker, result.dashboard_id, graph_id, admin_async_session_maker
+    )
 
     repo = DashboardQueryRepository()
     context = RowScope(audience=None, measure=fx.MEASURES[0])
