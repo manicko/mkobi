@@ -1,7 +1,7 @@
 id: '505'
 title: Architecture and Production Readiness
 type: batch
-status: pending
+status: in-progress
 priority: high
 risk: high
 roadmap_milestone: PERF-03
