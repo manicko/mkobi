@@ -1,7 +1,7 @@
 id: '523'
 title: Remove the dead segment-key overlap probe surface
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-03
@@ -100,3 +100,81 @@ documentation_impact:
   - path: docs/03-processing/processing-api.md
     action: State the live date-only path and remove the retained key-probe repository method wording without changing
       report, digest or reserved-policy semantics.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-20
+  revision: 35f2533f2f4dba31f5fd81bc1531670a4c868076
+  evidence:
+    - >-
+      Call-site proof at base revision 8e08fc68992bf688ded01790a1954e56364832da
+      (AST/grep over src/mkobi and tests; scratch .ai/tmp/523/call_site_proof.py
+      SHA-256 9b17b9e5153146ed2381ea53bcf40e66619abf41d223876c9752d7891548867f,
+      output .ai/tmp/523/call-site-proof.txt SHA-256
+      c6ef79c58dcfcdea279f0f32d02f352dd25c8be8d17dcf0bbfe2efbfd066acee):
+      segment_key_overlap had 3 call sites, all in test_batch_publication.py;
+      represented_dates_for_graph had 3 call sites in test_batch_publication.py
+      plus the interface declaration; the helpers/constants
+      _segment_overlap_temp_table, _segment_overlap_chunked, _overlap_chunks,
+      _overlap_incoming_relation, _overlap_recordset, _overlap_counts_statement,
+      _IncomingRecord, GraphKeyOverlap, OVERLAP_SHAPES,
+      OVERLAP_ROWS_PER_STATEMENT and _OVERLAP_TEMP_TABLE were referenced only
+      inside their own definitions. Import, exact string, getattr/setattr/hasattr,
+      __all__ export and dynamic-use scans found no matches. detect_append_overlap
+      staging/chunk_rows parameters had no readers and their only call arguments
+      were in publish_prepared. Implementation commit
+      35f2533f2f4dba31f5fd81bc1531670a4c868076 removes the repository symbols,
+      interface declaration, unused parameters and arguments; retires the
+      superseded tests/spies/shape helpers while keeping the pre-registered
+      OVERLAP_MAX_WRITE_SHARE/OVERLAP_MAX_SECONDS with base-graph seeding depth
+      and date-mode EXPLAIN/plan/cost assertions; updates the direct worker call
+      to the new signature; and adds the deterministic absence test with negative
+      control naming every removed symbol while proving the live date repository
+      methods, interface declarations and overlap route remain present.
+    - >-
+      Failing-before evidence: the new deterministic absence test with negative
+      control failed against the pre-change tree at base revision 8e08fc68 on
+      OVERLAP_ROWS_PER_STATEMENT (.\Makefile.ps1 test-select
+      tests/dashboard_packages/test_batch_date_overlap.py -k
+      segment_key_overlap_probe_surface_is_absent; exit 1, 1 failed and 14
+      deselected). Log .ai/tmp/523/failing-before.log SHA-256
+      efc35752d49e9bf263e7fc33faba22d4cf3a1ff687b1d564985837f810bf20cd.
+    - >-
+      Required checks after implementation, all exit 0: .\Makefile.ps1 test-select
+      tests/dashboard_packages/test_batch_date_overlap.py
+      tests/dashboard_packages/test_batch_publication.py
+      tests/dashboard_packages/test_batch_stage_timing.py -> 94 passed in
+      270.38s (log .ai/tmp/523/test-select.log SHA-256
+      d3d11bdd1d463d596b9c60a56079e434b1a4a2309683341053bcbb204c4c1b66);
+      .\Makefile.ps1 test-fast -> 143 passed in 4.76s (log
+      .ai/tmp/523/test-fast.log SHA-256
+      f8bb8c925c6b6522dd78d8e7b22486ef21ff0716a0468e2e243192f450fbdacf);
+      .\Makefile.ps1 template-compliance -> 157 passed in 84.98s (log
+      .ai/tmp/523/template-compliance.log SHA-256
+      5317f1a91bdb932b406a777a02cc7a2d30ea914b099d524439bed15857d942a0);
+      .\Makefile.ps1 lint -> All checks passed and 407 files already formatted
+      (log .ai/tmp/523/lint.log SHA-256
+      42e129cbf375867b4812ee7d928a61b2bdaac616a745f03f1faae043e5f0d814);
+      .\Makefile.ps1 typecheck -> Success no issues found in 166 source files
+      (log .ai/tmp/523/typecheck.log SHA-256
+      496cd645ffc7b19ec37ca857fd0443ce5ee3177bd97f8a7f30ebdf7a846849ec).
+    - >-
+      Documentation: docs/03-processing/processing-api.md states the live
+      date-only two-stage path and removes the retained key-probe repository
+      method wording; report fields, digest binding, reserved full-key policy
+      wording and decision-register/ADR references stay truthful. No ADR or
+      decision register was edited.
+    - >-
+      Scope and honesty record: stored_period_bounds, represented_dates_in_range,
+      effective_chunk_rows for store_prepared, bulk_insert and every other live
+      repository behavior stay unchanged; date_only policy resolution,
+      empty-incoming no-SQL, stage-one bounds, stage-two intersection-bounded
+      represented dates, the single inter-stage on_chunk lease renewal, report
+      fields and digest, overlap_confirmation_required narrowing,
+      confirmation/revision/digest fences, accessibility, capacity limits,
+      max_filter_dim_values cardinality refusal, budgets, locks, leases, schema
+      and indexes are unchanged. No SQL shape, fence, limit, schema or migration
+      change was made and no throughput or 10x/30 s claim is made; no other task,
+      objective or milestone status was touched; scratch confined to .ai/tmp/523.
+      The closure move re-renders docs/ROADMAP.md and re-pins LIVE_REGION_SHA256
+      in the same commit.
