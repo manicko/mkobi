@@ -414,12 +414,11 @@ statements:
    An empty intersection publishes normally; a represented date in common yields
    `level=date_overlap`.
 
-No segment-key, full-key, hash or recordset probe runs in date mode, and no
-prepared-chunk stream is opened. One execution-lease renewal runs between the two
-stages when the bounds intersect. The retained key-probe repository methods
-(`segment_key_overlap`, `represented_dates_for_graph`) remain as repository-level
-regression only; no production caller invokes them in date mode. For the grain
-decision, see [Create Dashboard → Plan the overlap grain](../11-guides/create-dashboard.md#plan-the-overlap-grain).
+No aggregate-key, hash or recordset probe runs, and no prepared-chunk stream is
+opened: the date-only two-stage path is the live overlap route. One
+execution-lease renewal runs between the two stages when the bounds intersect. For
+the grain decision, see
+[Create Dashboard → Plan the overlap grain](../11-guides/create-dashboard.md#plan-the-overlap-grain).
 
 **Only the declared policy decides; metric values never do.** In date mode the
 overlap evidence is the shared represented date set. In key mode the level is

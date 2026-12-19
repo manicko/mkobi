@@ -306,10 +306,8 @@ async def detect_append_overlap(
     target: Dashboard,
     binding: DashboardPackageBinding,
     prepared: PreparedBatch,
-    staging: BatchStaging,
     db: AsyncSession,
     *,
-    chunk_rows: int,
     on_chunk: Callable[[], Awaitable[None]] | None = None,
 ) -> AppendOverlap:
     """Classify date-only APPEND overlap in two bounded stages.
@@ -330,11 +328,11 @@ async def detect_append_overlap(
     package contract: the first declared chart whose dimension set equals the
     package's ``base_grain`` set with the canonical date field present. Every
     packaged chart retains that common daily base grain, so it is the date
-    source. Strict-superset charts are never the period source. No segment-key,
-    full-key, hash or recordset probe runs in date mode, and no prepared-chunk
-    stream is opened. ``on_chunk`` is awaited once between the two bounded
-    statements when the bounds intersect, so the publication's execution-lease
-    renewal covers both stages; it changes no classification.
+    source. Strict-superset charts are never the period source. No aggregate-key
+    probe runs and no prepared-chunk stream is opened. ``on_chunk`` is awaited
+    once between the two bounded statements when the bounds intersect, so the
+    publication's execution-lease renewal covers both stages; it changes no
+    classification.
 
     Date-mode report totals are zero with an empty ``per_graph`` because no
     aggregate-key rows were probed, and ``excluded_chart_ids`` names every chart
@@ -470,15 +468,14 @@ async def publish_prepared(
             # must not commit separately; the stage event below reports them once,
             # after the single atomic commit.
             overlap_started = time.perf_counter()
-            # The overlap pass has no loop of its own in this function: it reads
-            # the whole prepared stream and probes each bounded document. Renew
-            # the same-session lease at every document boundary, exactly as the
-            # flush loop does, so the pass cannot run past the lease between the
-            # renewals that bracket it.
+            # The date overlap pass is two bounded stages with no loop of its own
+            # in this function. Renew the same-session lease between the stages so
+            # the pass cannot run past the lease between the renewals that
+            # bracket it.
             overlap_renewals = 0
             overlap_renewed_at = time.monotonic()
 
-            async def renew_overlap_chunk() -> None:
+            async def renew_overlap_stage() -> None:
                 nonlocal overlap_renewals, overlap_renewed_at
                 await renew_publication(claim, db, config)
                 renewed_at = time.monotonic()
@@ -494,12 +491,8 @@ async def publish_prepared(
                 target,
                 binding,
                 prepared,
-                staging,
                 db,
-                chunk_rows=effective_chunk_rows(
-                    admission.policy, config.managed_batch.chunk_rows
-                ),
-                on_chunk=renew_overlap_chunk,
+                on_chunk=renew_overlap_stage,
             )
             overlap_ms = round((time.perf_counter() - overlap_started) * 1000.0, 3)
             await renew_publication(claim, db, config)

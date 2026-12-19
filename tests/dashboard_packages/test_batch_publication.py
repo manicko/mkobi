@@ -45,16 +45,16 @@ package_env = lifecycle.package_env
 
 # --- Pre-registered APPEND-overlap performance gate --------------------------
 #
-# Recorded before any measurement, on the fixture built by
-# ``test_overlap_check_plan_and_cost`` (10,000 stored rows per segment graph and
-# 2,000 incoming rows per segment graph, six segment graphs):
+# The thresholds below were recorded before measurement and are retained
+# unchanged. The measured gate runs on the fixture built by
+# ``test_overlap_check_plan_and_cost``: 10,000 stored rows per segment graph and
+# for the base graph, and a publication control carrying 2,000 facts (12,000
+# segment-graph rows) on disjoint dates. The date-mode check:
 #
-#  * the key probe uses ``uq_aggregated_data_dashboard_graph_dims`` and the date
-#    step uses ``idx_aggregated_data_dashboard_graph_date``;
-#  * no sequential scan of ``aggregated_data`` appears in either plan;
-#  * the check takes at most 10% of publishing a batch that carries the same
-#    12,000 segment-graph keys through the real preparation/publication/options
-#    path on this fixture, and at most 2.0 s absolute.
+#  * plans onto ``idx_aggregated_data_dashboard_graph_date``;
+#  * shows no sequential scan of ``aggregated_data`` in either plan;
+#  * takes at most 10% of that publication through the real
+#    preparation/publication/options path, and at most 2.0 s absolute.
 OVERLAP_MAX_WRITE_SHARE = 0.10
 OVERLAP_MAX_SECONDS = 2.0
 OVERLAP_STORED_ROWS_PER_GRAPH = 10_000
@@ -1043,96 +1043,6 @@ def test_overlap_report_digest_binds_the_decision_not_the_identical_count():
         assert overlap_report_digest(candidate) != base, name
 
 
-async def test_segment_overlap_counts_per_graph_and_missing_coverage(managed_case):
-    """The repository counts aggregate rows per graph and honours coverage equality."""
-    from uuid import uuid4
-
-    from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
-
-    maker, _, activated, _ = managed_case
-    runtime_ids = activated.binding.runtime_ids.graphs
-    duration_graph = runtime_ids["duration-mix"]
-    channel_graph = runtime_ids["channel-mix"]
-    new_graph_id = uuid4()
-    dims = {
-        "date": "2024-01-03",
-        "audience": "Adults",
-        "category": "Cat",
-        "advertiser": "Adv",
-        "brand": "Brand",
-        "duration_seconds": 10.0,
-    }
-    coverage = {
-        "eligible_facts": 1,
-        "measures": {"RtgPerSum": {"observed": 1}},
-        "pairs": {},
-    }
-    async with maker() as db:
-        db.add_all([
-            AggregatedData(
-                dashboard_id=activated.dashboard_id,
-                graph_id=duration_graph,
-                dims=dims,
-                metrics={"RtgPerSum": 100.0, "__mkobi_coverage": coverage},
-            ),
-            AggregatedData(
-                dashboard_id=activated.dashboard_id,
-                graph_id=duration_graph,
-                dims={**dims, "duration_seconds": 20.0},
-                metrics={"RtgPerSum": 7.0},
-            ),
-            AggregatedData(
-                dashboard_id=activated.dashboard_id,
-                graph_id=channel_graph,
-                dims={**dims, "channel": "C1"},
-                metrics={"RtgPerSum": 8.0},
-            ),
-        ])
-        await db.commit()
-        records = [
-            (duration_graph, dims, {"RtgPerSum": 100.0, "__mkobi_coverage": coverage}),
-            (
-                duration_graph,
-                {**dims, "duration_seconds": 20.0},
-                {"RtgPerSum": 7.0, "__mkobi_coverage": coverage},
-            ),
-            (duration_graph, {**dims, "duration_seconds": 30.0}, {"RtgPerSum": 5.0}),
-            (channel_graph, dims, {"RtgPerSum": 9.0}),
-            (new_graph_id, dims, {"RtgPerSum": 1.0}),
-        ]
-        results = {}
-        for shape in ("temporary_table", "chunked"):
-            rows = await AggregatedDataRepository().segment_key_overlap(
-                activated.dashboard_id, records, db, shape=shape
-            )
-            results[shape] = {row.graph_id: row for row in rows}
-        await db.rollback()
-
-    expected = results["temporary_table"]
-    assert expected == results["chunked"]
-    duration = expected[duration_graph]
-    assert (
-        duration.incoming_rows,
-        duration.matching_rows,
-        duration.identical_rows,
-    ) == (3, 2, 1)
-    # The identical pair is exact; the stored row without coverage and the
-    # incoming row with coverage differ even though the value matches.
-    channel = expected[channel_graph]
-    assert (channel.incoming_rows, channel.matching_rows, channel.identical_rows) == (
-        1,
-        0,
-        0,
-    )
-    # A new graph with no stored rows is still counted as incoming.
-    assert expected[new_graph_id] == results["chunked"][new_graph_id]
-    assert (
-        expected[new_graph_id].incoming_rows,
-        expected[new_graph_id].matching_rows,
-        expected[new_graph_id].identical_rows,
-    ) == (1, 0, 0)
-
-
 @pytest.mark.parametrize(
     "failure", ["member", "merge", "aggregate", "options", "completion", "lease"]
 )
@@ -2100,48 +2010,6 @@ async def test_option_overflow_refuses_complete_publication(managed_case):
     assert result.status == State.FAILED and result.result is None
     rows, state, years = await snapshot(managed_case)
     assert not rows and not years and state.published_revision is None
-
-
-async def test_represented_dates_query_is_graph_scoped_and_uncapped(managed_case):
-    from datetime import date, timedelta
-
-    from sqlalchemy import insert
-
-    from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
-
-    maker, _, activated, config = managed_case
-    dates = tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(1101))
-    graphs = list(activated.binding.runtime_ids.graphs.values())
-    async with maker() as db:
-        await db.execute(
-            insert(AggregatedData),
-            [
-                {
-                    "dashboard_id": activated.dashboard_id,
-                    "graph_id": graphs[0],
-                    "dims": {"date": d.isoformat()},
-                    "metrics": {"RtgPerSum": 1},
-                }
-                for d in dates[:-1]
-            ],
-        )
-        await db.execute(
-            insert(AggregatedData),
-            [
-                {
-                    "dashboard_id": activated.dashboard_id,
-                    "graph_id": graphs[1],
-                    "dims": {"date": dates[-1].isoformat()},
-                    "metrics": {"RtgPerSum": 1},
-                }
-            ],
-        )
-        await db.commit()
-        config.data.max_rows_total = config.data.max_rows_per_graph = 1
-        actual = await AggregatedDataRepository().represented_dates_for_graph(
-            activated.dashboard_id, graphs[0], db, dates
-        )
-    assert actual == set(dates[:-1]) and dates[-1] not in actual
 
 
 # --- Coalesced publication writes (task 138) --------------------------------
@@ -3156,20 +3024,6 @@ async def _seed_overlap_rows(maker: Any, activated: Any, admin_maker: Any) -> No
         await db.commit()
 
 
-def _incoming_records(
-    activated: Any,
-) -> list[tuple[Any, dict[str, Any], dict[str, Any]]]:
-    return [
-        (
-            graph_id,
-            _canonicalize_dims(_probe_dims(field, index)),
-            _probe_metrics(index),
-        )
-        for graph_id, field in _segment_field_map(activated).items()
-        for index in range(OVERLAP_INCOMING_ROWS_PER_GRAPH)
-    ]
-
-
 async def _publication_seconds(managed_case: Any) -> float:
     """Time one real publication carrying 2,000 facts on disjoint dates.
 
@@ -3220,66 +3074,6 @@ async def _explain(raw: Any, read: Any) -> dict[str, Any]:
     if isinstance(payload, (str, bytes, bytearray)):
         payload = json.loads(payload)
     return payload[0]["Plan"] if isinstance(payload, list) else payload["Plan"]
-
-
-async def _shape_seconds(
-    maker: Any,
-    activated: Any,
-    records: list[Any],
-    base_graph: Any,
-    dates: tuple[date, ...],
-    shape: str,
-) -> float:
-    """Time one materialisation shape (the two overlap statements only)."""
-    repository = AggregatedDataRepository()
-    async with maker() as db:
-        started = time.perf_counter()
-        overlaps = await repository.segment_key_overlap(
-            activated.dashboard_id, records, db, shape=shape
-        )
-        await repository.represented_dates_for_graph(
-            activated.dashboard_id, base_graph, db, dates
-        )
-        elapsed = time.perf_counter() - started
-        assert len(overlaps) == 6
-        assert all(row.matching_rows > 0 for row in overlaps)
-        await db.rollback()
-    return elapsed
-
-
-async def _shape_plan(
-    maker: Any,
-    activated: Any,
-    records: list[Any],
-    base_graph: Any,
-    dates: tuple[date, ...],
-    shape: str,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Capture the join and date plans of one materialisation shape."""
-    repository = AggregatedDataRepository()
-    async with maker() as db:
-        with fx.capture_query_reads(maker) as reads:
-            await repository.segment_key_overlap(
-                activated.dashboard_id, records, db, shape=shape
-            )
-            await repository.represented_dates_for_graph(
-                activated.dashboard_id, base_graph, db, dates
-            )
-        join = next(
-            read
-            for read in reads
-            if "LATERAL" in read.sql and "aggregated_data" in read.sql
-        )
-        date_read = next(
-            read
-            for read in reads
-            if "dims ->> 'date'" in read.sql and "aggregated_data" in read.sql
-        )
-        raw = (await (await db.connection()).get_raw_connection()).driver_connection
-        join_nodes = _plan_nodes(await _explain(raw, join))
-        date_nodes = _plan_nodes(await _explain(raw, date_read))
-        await db.rollback()
-    return join_nodes, date_nodes
 
 
 async def _date_detection_seconds(
@@ -3352,62 +3146,19 @@ async def _date_detection_plan(
 async def test_overlap_check_plan_and_cost(managed_case, admin_async_session_maker):
     """The date pass plans onto the date index and stays within the rotated bound.
 
-    The retained key-probe repository methods are also measured as a regression:
-    the chunked shape stays within noise of the temporary table and both
-    statements plan onto their indexes. The production date-mode pass runs one
-    bounds aggregate and one bounded date query; those two statements stay under
-    the pre-registered absolute bound and under 10% of publishing a batch with
-    the same 12,000 segment-graph keys on disjoint dates.
+    The production date-mode pass runs one bounds aggregate and one bounded date
+    query; those two statements plan onto
+    ``idx_aggregated_data_dashboard_graph_date`` with no sequential scan of
+    ``aggregated_data``, and stay under the pre-registered absolute bound and
+    under 10% of publishing a batch with the same 12,000 segment-graph keys on
+    disjoint dates.
     """
     maker, _, activated, _ = managed_case
     await _seed_overlap_rows(maker, activated, admin_async_session_maker)
-    records = _incoming_records(activated)
     base_graph = activated.binding.runtime_ids.graphs["annual-brand-volume"]
     dates = tuple(
         sorted({date(2020, 1, 1) + timedelta(days=index) for index in range(7)})
     )
-    temporary_seconds = min([
-        await _shape_seconds(
-            maker, activated, records, base_graph, dates, "temporary_table"
-        )
-        for _ in range(3)
-    ])
-    chunked_seconds = min([
-        await _shape_seconds(maker, activated, records, base_graph, dates, "chunked")
-        for _ in range(3)
-    ])
-    # The chunked shape ships: it is the simpler no-DDL path and the measured
-    # difference stays within noise. It must not be materially slower.
-    assert chunked_seconds <= temporary_seconds * 1.10, (
-        temporary_seconds,
-        chunked_seconds,
-    )
-    join_nodes, date_nodes = await _shape_plan(
-        maker, activated, records, base_graph, dates, "chunked"
-    )
-    assert not [
-        node
-        for node in join_nodes
-        if node.get("Node Type") == "Seq Scan"
-        and node.get("Relation Name") == "aggregated_data"
-    ], join_nodes
-    assert any(
-        node.get("Index Name") == "uq_aggregated_data_dashboard_graph_dims"
-        for node in join_nodes
-    ), [
-        (node.get("Node Type"), node.get("Index Name"), node.get("Index Cond"))
-        for node in join_nodes
-    ]
-    assert not [
-        node
-        for node in date_nodes
-        if node.get("Node Type") == "Seq Scan"
-        and node.get("Relation Name") == "aggregated_data"
-    ], date_nodes
-    assert any(
-        node.get("Index Name") == "idx_aggregated_data_dashboard_graph_date"
-        for node in date_nodes
-    ), date_nodes
     detection_seconds = min([
         await _date_detection_seconds(maker, activated, base_graph, dates)
         for _ in range(3)
@@ -3440,6 +3191,4 @@ async def test_overlap_check_plan_and_cost(managed_case, admin_async_session_mak
     assert detection_seconds <= OVERLAP_MAX_WRITE_SHARE * publication_seconds, (
         detection_seconds,
         publication_seconds,
-        temporary_seconds,
-        chunked_seconds,
     )

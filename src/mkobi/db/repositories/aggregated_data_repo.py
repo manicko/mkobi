@@ -44,8 +44,7 @@ addresses the JSON-null identity through the null arm.
 """
 
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 from datetime import date
 from typing import Any
 from uuid import UUID
@@ -53,24 +52,17 @@ from uuid import UUID
 from sqlalchemy import (
     Date,
     Text,
-    bindparam,
     cast,
-    column,
     delete,
     false,
     func,
-    insert,
     literal,
     literal_column,
     null,
     or_,
     select,
-    table,
-    text,
-    true,
     union_all,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, noload
@@ -111,115 +103,6 @@ def _render_filter_value(value: Any) -> str | None:
     if rendered is None or isinstance(rendered, str):
         return rendered
     return str(rendered)
-
-
-#: Bounded document size for the overlap probe. One statement carries one typed
-#: ``jsonb_to_recordset`` document, mirroring the storage writer's shape.
-OVERLAP_ROWS_PER_STATEMENT: int = 4000
-
-#: The ``ON COMMIT DROP`` scratch relation the temporary-table shape fills.
-_OVERLAP_TEMP_TABLE = "_append_overlap_incoming"
-
-#: The two measured materialisation shapes. ``chunked`` ships (it measured no
-#: slower than the temporary table and needs no DDL); ``temporary_table`` stays
-#: selectable so the measured comparison is reproducible.
-OVERLAP_SHAPES: tuple[str, ...] = ("temporary_table", "chunked")
-
-_IncomingRecord = tuple[UUID, dict[str, Any], dict[str, Any]]
-
-
-@dataclass(frozen=True)
-class GraphKeyOverlap:
-    """Aggregate-row counts of one incoming segment graph against the store.
-
-    The unit is the **stored aggregate row**, never a source fact: one fact
-    appears in up to six segment graphs and counts once in each. ``identical``
-    is exact JSONB equality of the whole ``metrics`` document, including the
-    coverage object; a missing coverage document on either side is a difference,
-    never an unknown that counts as equal.
-    """
-
-    graph_id: UUID
-    incoming_rows: int
-    matching_rows: int
-    identical_rows: int
-
-
-def _overlap_chunks(
-    records: Iterable[_IncomingRecord],
-) -> Iterator[list[dict[str, Any]]]:
-    """Bound the probe document without materialising the whole incoming set."""
-    chunk: list[dict[str, Any]] = []
-    for graph_id, dims, metrics in records:
-        chunk.append({"graph_id": str(graph_id), "dims": dims, "metrics": metrics})
-        if len(chunk) >= OVERLAP_ROWS_PER_STATEMENT:
-            yield chunk
-            chunk = []
-    if chunk:
-        yield chunk
-
-
-def _overlap_incoming_relation() -> Any:
-    """The scratch relation the temporary-table shape fills and probes."""
-    return table(
-        _OVERLAP_TEMP_TABLE,
-        column("graph_id", PG_UUID(as_uuid=True)),
-        column("dims", JSONB),
-        column("metrics", JSONB),
-    )
-
-
-def _overlap_recordset() -> Any:
-    """One bounded typed document expanded by ``jsonb_to_recordset``.
-
-    Mirrors the storage writer's shape: a single ``JSONB`` bind parameter carries
-    the document, so a statement holds two parameters whatever its row count.
-    """
-    return (
-        func
-        .jsonb_to_recordset(bindparam("document", type_=JSONB))
-        .table_valued(
-            column("graph_id", PG_UUID(as_uuid=True)),
-            column("dims", JSONB),
-            column("metrics", JSONB),
-        )
-        .render_derived(with_types=True)
-    )
-
-
-def _overlap_counts_statement(incoming: Any, dashboard_id: UUID) -> Any:
-    """Count incoming/matching/identical aggregate rows per incoming graph.
-
-    The lateral ``LIMIT 1`` is the uniqueness probe: the conflict target's unique
-    index guarantees at most one stored row per ``(dashboard_id, graph_id,
-    (dims)::text)``, so one index-scoped lookup per incoming key answers both
-    "does it match" and "is it identical". The base graph and G11 are excluded by
-    the caller's record selection, not by this statement.
-    """
-    model = aggregated_data_model.AggregatedData
-    match = (
-        select(
-            model.id.label("id"),
-            (model.metrics == incoming.c.metrics).label("identical"),
-        )
-        .where(
-            model.dashboard_id == dashboard_id,
-            model.graph_id == incoming.c.graph_id,
-            cast(model.dims, Text) == cast(incoming.c.dims, Text),
-        )
-        .limit(1)
-        .lateral("match")
-    )
-    return (
-        select(
-            incoming.c.graph_id,
-            func.count().label("incoming_rows"),
-            func.count(match.c.id).label("matching_rows"),
-            func.count().filter(match.c.identical).label("identical_rows"),
-        )
-        .select_from(incoming.outerjoin(match, true()))
-        .group_by(incoming.c.graph_id)
-    )
 
 
 def _response_columns_only() -> list[Any]:
@@ -267,41 +150,6 @@ class AggregatedDataRepository(IAggregatedDataRepository):
     write path is :class:`mkobi.data.storage.manager.StorageManager`.
     Implements IAggregatedDataRepository interface.
     """
-
-    async def represented_dates_for_graph(
-        self,
-        dashboard_id: UUID,
-        graph_id: UUID,
-        db: AsyncSession,
-        incoming_dates: tuple[date, ...],
-    ) -> set[date]:
-        """Return the incoming dates already represented in one graph.
-
-        The ``date`` KEY is a module constant, so it is rendered as a SQL literal
-        and the shipped expression index ``idx_aggregated_data_dashboard_graph_date``
-        on ``(dims ->> 'date')`` matches it even under a generic prepared plan; a
-        bound key matches no index expression. The date VALUES stay bind
-        parameters, and the bounded range is intersected with the incoming set,
-        so a span with internal gaps is still answered exactly. The result is a
-        set of distinct dates, never row-limited.
-        """
-        if not incoming_dates:
-            return set()
-        model = aggregated_data_model.AggregatedData
-        value = literal_column("dims ->> 'date'")
-        ordered = sorted(incoming_dates)
-        rows = await db.scalars(
-            select(value)
-            .where(
-                model.dashboard_id == dashboard_id,
-                model.graph_id == graph_id,
-                value >= ordered[0].isoformat(),
-                value <= ordered[-1].isoformat(),
-            )
-            .distinct()
-        )
-        wanted = set(incoming_dates)
-        return {date.fromisoformat(row) for row in rows} & wanted
 
     async def stored_period_bounds(
         self,
@@ -370,129 +218,6 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         )
         wanted = set(incoming_dates)
         return {date.fromisoformat(row) for row in rows} & wanted
-
-    async def segment_key_overlap(
-        self,
-        dashboard_id: UUID,
-        records: Iterable[_IncomingRecord],
-        db: AsyncSession,
-        *,
-        shape: str = "chunked",
-        on_chunk: Callable[[], Awaitable[None]] | None = None,
-    ) -> list[GraphKeyOverlap]:
-        """Count how incoming segment-graph keys meet the stored aggregate rows.
-
-        One set-based statement (per bounded document) materialises the incoming
-        ``(graph_id, dims, metrics)`` records and joins them to
-        ``aggregated_data`` on ``(dashboard_id, graph_id, (dims)::text)`` against
-        ``uq_aggregated_data_dashboard_graph_dims``. The lateral uniqueness probe
-        is scoped by that unique index, so the plan is an index lookup per
-        incoming key and never a scan of the store.
-
-        ``matching`` counts incoming aggregate rows whose key already exists;
-        ``identical`` counts those whose whole ``metrics`` document equals the
-        stored one exactly (including ``__mkobi_coverage``: a missing coverage
-        object on either side is a difference). Counts are aggregate rows, never
-        source facts.
-
-        ``shape`` selects the measured materialisation: the shipped ``chunked``
-        (one join per bounded document, summed here) or the ``temporary_table``
-        alternative (one ``ON COMMIT DROP`` relation, one join). The chunked shape
-        measured faster on the fixture because it skips the scratch-table writes.
-
-        ``on_chunk`` is awaited once per bounded document, before that document's
-        statement. The publication passes its execution-lease renewal through it,
-        so a pass over the whole stream is renewed at every document boundary
-        instead of running unobserved to the end. It contributes nothing to the
-        answer: the counts are the same with or without it.
-        """
-        if shape not in OVERLAP_SHAPES:
-            raise ValueError(f"Unknown overlap shape: {shape!r}")
-        if shape == "temporary_table":
-            return await self._segment_overlap_temp_table(
-                dashboard_id, records, db, on_chunk=on_chunk
-            )
-        return await self._segment_overlap_chunked(
-            dashboard_id, records, db, on_chunk=on_chunk
-        )
-
-    async def _segment_overlap_temp_table(
-        self,
-        dashboard_id: UUID,
-        records: Iterable[_IncomingRecord],
-        db: AsyncSession,
-        *,
-        on_chunk: Callable[[], Awaitable[None]] | None = None,
-    ) -> list[GraphKeyOverlap]:
-        await db.execute(
-            text(
-                f"CREATE TEMPORARY TABLE IF NOT EXISTS {_OVERLAP_TEMP_TABLE} ("
-                "graph_id uuid NOT NULL, dims jsonb NOT NULL, metrics jsonb NOT NULL"
-                ") ON COMMIT DROP"
-            )
-        )
-        await db.execute(text(f"TRUNCATE {_OVERLAP_TEMP_TABLE}"))
-        incoming = _overlap_incoming_relation()
-        for chunk in _overlap_chunks(records):
-            if on_chunk is not None:
-                await on_chunk()
-            recordset = _overlap_recordset()
-            await db.execute(
-                insert(incoming).from_select(
-                    ["graph_id", "dims", "metrics"],
-                    select(
-                        recordset.c.graph_id,
-                        recordset.c.dims,
-                        recordset.c.metrics,
-                    ),
-                ),
-                {"document": chunk},
-            )
-        rows = (
-            await db.execute(_overlap_counts_statement(incoming, dashboard_id))
-        ).all()
-        return [
-            GraphKeyOverlap(
-                graph_id=row.graph_id,
-                incoming_rows=row.incoming_rows,
-                matching_rows=row.matching_rows,
-                identical_rows=row.identical_rows,
-            )
-            for row in rows
-        ]
-
-    async def _segment_overlap_chunked(
-        self,
-        dashboard_id: UUID,
-        records: Iterable[_IncomingRecord],
-        db: AsyncSession,
-        *,
-        on_chunk: Callable[[], Awaitable[None]] | None = None,
-    ) -> list[GraphKeyOverlap]:
-        totals: dict[UUID, list[int]] = {}
-        for chunk in _overlap_chunks(records):
-            if on_chunk is not None:
-                await on_chunk()
-            rows = (
-                await db.execute(
-                    _overlap_counts_statement(_overlap_recordset(), dashboard_id),
-                    {"document": chunk},
-                )
-            ).all()
-            for row in rows:
-                accumulated = totals.setdefault(row.graph_id, [0, 0, 0])
-                accumulated[0] += row.incoming_rows
-                accumulated[1] += row.matching_rows
-                accumulated[2] += row.identical_rows
-        return [
-            GraphKeyOverlap(
-                graph_id=graph_id,
-                incoming_rows=counts[0],
-                matching_rows=counts[1],
-                identical_rows=counts[2],
-            )
-            for graph_id, counts in totals.items()
-        ]
 
     async def bulk_insert(
         self,

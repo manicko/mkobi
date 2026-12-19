@@ -463,16 +463,6 @@ class IRegistrationRequestRepository(abc.ABC):
 class IAggregatedDataRepository(abc.ABC):
     """Aggregated data repository interface."""
 
-    async def represented_dates_for_graph(
-        self,
-        dashboard_id: UUID,
-        graph_id: UUID,
-        db: AsyncSession,
-        incoming_dates: tuple[date, ...],
-    ) -> set[date]:
-        """Return uncapped date intersection for one verified retained base."""
-        raise NotImplementedError
-
     async def stored_period_bounds(
         self,
         dashboard_id: UUID,

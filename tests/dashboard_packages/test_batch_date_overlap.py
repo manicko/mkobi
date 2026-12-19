@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import inspect
 import json
 import time
 from contextlib import contextmanager
@@ -49,6 +50,61 @@ snapshot = publication.snapshot
 overlap_report_of = publication.overlap_report_of
 
 
+def test_segment_key_overlap_probe_surface_is_absent_with_live_date_route():
+    """Removed segment-key probe symbols are absent; the date overlap path stays.
+
+    Negative control: the same existence predicate finds the live date
+    repository methods, the live interface declarations and the live worker
+    overlap route, so the absence assertions cannot pass because of a failed
+    import or a wrong module.
+    """
+    import mkobi.db.repositories.aggregated_data_repo as repository_module
+    from mkobi.interfaces.repository_interfaces import IAggregatedDataRepository
+
+    def present(target: Any, name: str) -> bool:
+        return hasattr(target, name)
+
+    removed_module_symbols = (
+        "OVERLAP_ROWS_PER_STATEMENT",
+        "_OVERLAP_TEMP_TABLE",
+        "OVERLAP_SHAPES",
+        "_IncomingRecord",
+        "GraphKeyOverlap",
+        "_overlap_chunks",
+        "_overlap_incoming_relation",
+        "_overlap_recordset",
+        "_overlap_counts_statement",
+    )
+    removed_repository_methods = (
+        "segment_key_overlap",
+        "_segment_overlap_temp_table",
+        "_segment_overlap_chunked",
+        "represented_dates_for_graph",
+    )
+    live_repository_methods = (
+        "stored_period_bounds",
+        "represented_dates_in_range",
+        "bulk_insert",
+    )
+
+    for name in live_repository_methods:
+        assert present(AggregatedDataRepository, name), name
+        assert present(IAggregatedDataRepository, name), name
+    assert present(worker, "detect_append_overlap")
+    assert callable(worker.detect_append_overlap)
+
+    for name in removed_module_symbols:
+        assert not present(repository_module, name), name
+    for name in removed_repository_methods:
+        assert not present(AggregatedDataRepository, name), name
+    assert not present(IAggregatedDataRepository, "represented_dates_for_graph")
+
+    parameters = inspect.signature(worker.detect_append_overlap).parameters
+    assert "on_chunk" in parameters
+    for name in ("staging", "chunk_rows"):
+        assert name not in parameters, name
+
+
 class OverlapSpy:
     """Records repository calls, SQL and lease renewals during one overlap pass."""
 
@@ -59,8 +115,6 @@ class OverlapSpy:
         self.bounds_args: list[tuple[Any, Any]] = []
         self.bounds_results: list[tuple[date | None, date | None]] = []
         self.range_calls: list[tuple[date, date, tuple[date, ...]]] = []
-        self.represented_calls = 0
-        self.segment_calls = 0
         self.chunk_iter_calls = 0
         self.canonicalize_calls = 0
         self.renewals = 0
@@ -131,26 +185,6 @@ def overlap_spies(case: Any, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         AggregatedDataRepository, "represented_dates_in_range", in_range, raising=False
     )
-
-    original_represented = AggregatedDataRepository.represented_dates_for_graph
-
-    async def represented(self: Any, *args: Any, **kwargs: Any):
-        if spy.active:
-            spy.represented_calls += 1
-        return await original_represented(self, *args, **kwargs)
-
-    monkeypatch.setattr(
-        AggregatedDataRepository, "represented_dates_for_graph", represented
-    )
-
-    original_segment = AggregatedDataRepository.segment_key_overlap
-
-    async def segment(self: Any, *args: Any, **kwargs: Any):
-        if spy.active:
-            spy.segment_calls += 1
-        return await original_segment(self, *args, **kwargs)
-
-    monkeypatch.setattr(AggregatedDataRepository, "segment_key_overlap", segment)
 
     original_chunks = worker.iter_prepared_graph_chunks
 
@@ -254,8 +288,6 @@ async def test_append_date_mode_overlap_disjoint_ranges_skip_exact_date_evaluati
     ]
     assert spy.bounds_results == [(date(2024, 1, 3), date(2024, 1, 3))]
     assert spy.range_calls == []
-    assert spy.represented_calls == 0
-    assert spy.segment_calls == 0
     assert spy.chunk_iter_calls == 0
     assert spy.canonicalize_calls == 0
     assert spy.renewals == 0, "a disjoint range must not renew between stages"
@@ -311,8 +343,6 @@ async def test_append_date_mode_overlap_intersecting_bounds_without_common_date_
     assert spy.range_calls == [
         (date(2024, 1, 5), date(2024, 1, 5), (date(2024, 1, 5),))
     ]
-    assert spy.represented_calls == 0
-    assert spy.segment_calls == 0
     assert spy.chunk_iter_calls == 0
     assert spy.canonicalize_calls == 0
     assert len(spy.sql) == 2, spy.sql
@@ -354,8 +384,6 @@ async def test_append_date_mode_overlap_shared_date_warns_for_confirmation(
         "bounds_calls": 1,
         "bounds_results": [(date(2024, 1, 3), date(2024, 1, 3))],
         "range_calls": [(date(2024, 1, 3), date(2024, 1, 3), (date(2024, 1, 3),))],
-        "represented_calls": 0,
-        "segment_calls": 0,
         "chunk_iter_calls": 0,
         "canonicalize_calls": 0,
     }
@@ -383,8 +411,6 @@ def watched_overlap(spy: OverlapSpy) -> dict[str, Any]:
         "bounds_calls": spy.bounds_calls,
         "bounds_results": spy.bounds_results,
         "range_calls": spy.range_calls,
-        "represented_calls": spy.represented_calls,
-        "segment_calls": spy.segment_calls,
         "chunk_iter_calls": spy.chunk_iter_calls,
         "canonicalize_calls": spy.canonicalize_calls,
     }
@@ -404,8 +430,6 @@ async def test_append_date_mode_overlap_runs_no_segment_full_key_or_hash_probe(
         warned = await run(managed_case, incoming)
 
     assert warned.status == State.AWAITING_CONFIRMATION
-    assert spy.segment_calls == 0
-    assert spy.represented_calls == 0
     assert spy.chunk_iter_calls == 0
     assert spy.canonicalize_calls == 0
     assert len(spy.sql) == 2, spy.sql
@@ -571,8 +595,6 @@ async def test_append_date_mode_overlap_empty_incoming_and_empty_store_skip_prob
     assert empty_store_spy.bounds_calls == 1
     assert empty_store_spy.bounds_results == [(None, None)]
     assert empty_store_spy.range_calls == []
-    assert empty_store_spy.represented_calls == 0
-    assert empty_store_spy.segment_calls == 0
     assert len(empty_store_spy.sql) == 1, empty_store_spy.sql
     first_report = await overlap_report_of(managed_case, first.id)
     assert first_report["level"] == "none"
@@ -914,8 +936,6 @@ async def test_detect_append_overlap_resolves_reordered_base_grain_chart(
         binding,
         SimpleNamespace(incoming_dates=(date(2024, 1, 3),)),
         None,
-        None,
-        chunk_rows=10,
     )
     assert result.report["level"] == "none"
     assert result.report["confirmation_required"] is False
