@@ -1,0 +1,202 @@
+id: '524'
+title: Deduplicate local Python work in the additive merge write path
+type: implementation
+status: done
+priority: high
+risk: high
+roadmap_milestone: PERF-03
+objective: OBJ-032
+executor: DeepSeek
+depends_on:
+- '506'
+- '507'
+source_reference: .ai/research/506-architecture-census.md
+source_section: '3.2 Publication / 5 Material findings (P5 and A-506-MERGE-REPEAT)'
+source_findings:
+- P5
+- A-506-MERGE-REPEAT
+description: 'Bounded local Python dedup in the additive merge write path, revalidated at HEAD 4d143fc4 from the 506
+  census and the 452 witness. merge_additive_metrics validates and parses coverage twice per side, _merge_additive_chunk
+  copies every outer row into a new dict on a non-empty stored map, and _write_set_based re-canonicalizes dims per row.
+  Parse each side''s coverage once through the single AggregateCoverage model validation path, reuse already-validated
+  incoming coverage in a private chunk merge path while keeping public merge_additive_metrics validation, reuse canonical
+  dims within the chunk where safe, and avoid copying unmatched new rows under the documented non-mutation contract.
+  Preserve all six refusal arms, legacy coverage omission, observed-zero vs null, measure-key equality, canonical dims
+  bytes/conflict target, budgets, locks and non-mutation. No blanket SQL/Polars rewrite and no second validator.'
+batch_parent: '505'
+files:
+- path: src/mkobi/models/ingestion_batch.py
+  targets:
+  - type: contract
+    name: merge_additive_metrics and validate_additive_metrics with one coverage model parse per side; public refusal
+      messages, legacy coverage omission and measured additive arithmetic unchanged
+- path: src/mkobi/data/storage/manager.py
+  targets:
+  - type: contract
+    name: _merge_additive_chunk, _aggregate_key, _existing_metrics_by_key and _write_set_based; canonical dims reuse,
+      unmatched-row copy avoidance, empty-map guard, graphs_empty_at_start probe skip and non-mutation
+- path: tests/test_storage_manager.py
+  targets:
+  - type: contract
+    name: Additive merge unit contract, write-path parity and operation-count tests with negative controls
+- path: tests/test_additive_coverage_contract.py
+  targets:
+  - type: contract
+    name: Existing one-model-validation contract tests; add parity coverage only where needed
+acceptance_criteria:
+- >-
+  Revalidate the repeated work at the implementation revision with a deterministic spy/count witness: coverage parsing
+  per side (coverage_of and AggregateCoverage.model_validate), dims canonicalization per row and chunk, and outer-row
+  copies in _merge_additive_chunk and _write_set_based; record before counts. Implement only local Python dedup under
+  the existing architecture: parse each side's coverage once through AggregateCoverage.model_validate and reuse that
+  parsed coverage for validation and merge; keep the public merge_additive_metrics validating both inputs itself; reuse
+  the incoming row's already-validated coverage in the private chunk merge path without a second parse or validation;
+  reuse canonical dims within the chunk for the stored-row key lookup and the document; avoid a new outer dict for unmatched
+  new rows when safe under the documented non-mutation contract. Do not add a second validator, dict-level schema mirror
+  or shape-sniffing fast path (PERF-R6), and do not rewrite the SQL or Polars seam.
+- >-
+  Preserve exact semantics: all six refusal arms and their error classes and messages; legacy coverage omission when
+  either side lacks coverage; observed-zero vs null; measure-key set equality; eligible_facts and pair stated/unstated
+  sums; coverage dump shape; canonical dims bytes and the uq_aggregated_data_dashboard_graph_dims conflict target; duplicate
+  keys still reaching the UPSERT and being refused there; the empty-map guard, graphs_empty_at_start probe skip and validate-before-probe
+  order; non-mutation of caller rows; ROWS_PER_STATEMENT, budgets, locks, leases and single-commit fences. No schema,
+  migration, index, storage-format, cap, timeout, precision or envelope change.
+- Add deterministic parity and negative-control tests for matched and new keys, populated graphs, empty-at-start graphs
+  and probed-empty chunks, legacy/managed merges, zero/null cases, malformed incoming refusal before probe/document/upsert,
+  measure-key mismatch refusal and duplicate-key refusal at the store. Assert the deduplicated operation counts with
+  negative controls proving the guard does not disable merging or skip the required per-row validation; keep existing
+  test_storage_manager.py, test_additive_coverage_contract.py and managed publication oracles passing unchanged.
+- >-
+  Take matched before/after measurement at an unchanged envelope: same bounded fixture recipe, script hash, pinned test
+  stack and production defaults; record coverage-parsing, canonicalization and outer-copy counts, statement counts and
+  merge/store timing with spread. State the justification class honestly (provably redundant repeated work, not a timing
+  claim); report observations without extrapolating capacity and make no 10x/30 s claim.
+acceptance_evidence:
+- Revalidated before/after count witness and matched measurement logs with hashes; reviewable targeted diff; operation-count
+  parity tests and negative-control logs; required test, lint and typecheck logs; statement that no schema, budget, lock,
+  fence or public contract changed.
+tests_to_run:
+- .\Makefile.ps1 test-select tests/test_storage_manager.py tests/test_additive_coverage_contract.py
+- .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py
+- .\Makefile.ps1 test-fast
+- .\Makefile.ps1 template-compliance
+- .\Makefile.ps1 lint
+- .\Makefile.ps1 typecheck
+out_of_scope:
+- 'A-506-SEGMENT-PROBE-DEAD dead overlap probe removal is task 523; date-only overlap stages and fences stay unchanged.'
+- 'A-506-OVERLAP-REPEAT / TRR-R15: no confirmed-attempt date-statement skip or reuse; pending Product Owner decision
+  via 519.'
+- 'A-506-REBUILD-OPTIONS: rebuild_options retention disposition; no change.'
+- 'SQL/Polars pushdown or rewrite, second validator or dict-level fast path, index/storage/schema migration, cap/timeout/precision/envelope
+  change, 508 read-path findings, 382/504 DAI-01 options access path, 514 guard promotion, 519/520/521/510/511, 362 and
+  frontend changes.'
+documentation_impact:
+  affected:
+  - path: docs/06-backend/architecture.md
+    action: Update the additive chunk non-mutation/validation wording only if the dedup extends row or canonical dims
+      reuse, preserving single-model validation (PERF-R6) and write-surface canonical identity rules.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-20
+  revision: e5d2d2a98c52e05fe016c96a27d6ff21984ab784
+  evidence:
+    - >-
+      Revalidated before counts at HEAD 87ef8ea3620d2055f0424a7908bc639823145f0a with the
+      deterministic spy/count witness .ai/tmp/524/measure_merge_path.py (SHA-256
+      d210580889cdf24c44b946b6b1391d5f4bf3fd063ae5031fa4105ec6360b89b5; recipe SHA-256
+      28059749369f1d67ad4c0272751e147ca70d21b09575a386a79a559ccc01e294; log
+      .ai/tmp/524/before-measurement.log SHA-256
+      fb717046874f827283fdb961a682cf5039e19c6d59e4f36ffc2fa782f69491f7): one public
+      merge_additive_metrics pair parsed each side twice (coverage_of/model_validate 4);
+      populated 4-row/2-matched chunk made 12 coverage_of/model_validate calls, 8
+      validate_additive_metrics calls, 18 _canonicalize_dims renders and 4 new outer row
+      dicts, confirming the 452 witness; fresh-skip chunk 3 parses/6 renders/0 copies/0
+      probes; probed-empty chunk 1 parse/3 renders.
+    - >-
+      Failing-before evidence: the new deterministic parity/operation-count tests failed
+      against the pre-change tree before any production edit (test-app pytest selection;
+      log .ai/tmp/524/failing-before.log SHA-256
+      96802a8a20d802f2d1131727dedfe3ada26fd5aa9ec8e3b7bb32bfcea15a2a68: 5 failed, 6 passed;
+      failures were parse count 4 != 2, validate returns None instead of
+      AggregateCoverage, populated chunk parse count 12 != 6, chunk return shape unpack,
+      and probed-empty render count 3 != 2). All 11 new tests pass after implementation.
+    - >-
+      Implementation: coverage_of accepts a Mapping through the one
+      AggregateCoverage.model_validate parse path; validate_additive_metrics parses each
+      row's coverage once and returns that AggregateCoverage; public
+      merge_additive_metrics still validates both sides itself and reuses one parsed
+      model per side; private merge_validated_additive_metrics reuses the incoming
+      coverage parsed by the chunk pre-loop while still validating the stored row and
+      measure-key equality. StorageManager._existing_metrics_by_key returns the
+      probe-rendered canonical dims beside the stored map; _merge_additive_chunk renders
+      skipped rows once, reuses canonical dims for the _aggregate_key lookup and the
+      _write_set_based document via returned (rows, canonical_dims), and returns
+      unmatched new rows as the caller's own objects while only matched keys get new
+      outer dicts. Rejected alternatives: SQL/Polars probe or merge rewrite, a second
+      validator or dict-level shape-sniffing fast path (PERF-R6), and any
+      schema/index/storage-format/cap/timeout/precision/envelope change.
+    - >-
+      Matched after measurement with the identical script hash, recipe hash, pinned
+      test-app/test-db stack (PostgreSQL 19.0), production defaults and disposable
+      per-run database dropped on exit (log .ai/tmp/524/after-measurement.log SHA-256
+      d383724a4f59cdefbce1240513840e4c333db42cb58ddf768cd091b5bcc70631): public merge pair
+      coverage parses 4 -> 2; populated 4-row/2-matched chunk coverage parses 12 -> 6,
+      validate calls 8 -> 6, dims renders 18 -> 10, new outer dicts 4 -> 2, statements
+      unchanged (1 graph select, 1 probe, 1 upsert); fresh-skip chunk unchanged
+      (3 parses, 6 renders, 0 copies, 0 probes); probed-empty chunk dims renders 3 -> 2.
+      All stored-state digests and the public pair result digest are identical before and
+      after. Timing on the tiny 4-row/4-matched fixture (3 warmups + 15 samples): store
+      call median 16.666 -> 15.891 ms (spread 7.565 -> 4.572 ms), merge-chunk span median
+      3.088 -> 2.984 ms (spread 1.666 -> 1.186 ms). Justification class: provably
+      redundant repeated Python work removed; no timing or capacity claim and no 10x/30 s
+      claim.
+    - >-
+      Parity and negative controls: deterministic tests cover matched and new keys,
+      populated graphs, empty-at-start skipped graphs, probed-empty chunks, legacy/managed
+      coverage omission, observed-zero vs null, malformed incoming refusal before
+      probe/document/upsert, measure-key mismatch refusal, duplicate-key refusal at the
+      store, and per-row validation on the skip path, with operation-count assertions
+      proving merging is not disabled and required validation is not skipped. Existing
+      test_storage_manager.py, test_additive_coverage_contract.py and managed publication
+      oracles pass; the only existing-test edit adapts two _aggregate_key spy wrappers to
+      the new canonical-dims argument without changing their assertions.
+    - >-
+      Required checks after implementation, all exit 0: .\Makefile.ps1 test-select
+      tests/test_storage_manager.py tests/test_additive_coverage_contract.py -> 125
+      passed in 11.07s (log .ai/tmp/524/test-select-storage-contract.log SHA-256
+      7ec9ab4e87d190bb1709462fe5d0b91b76129a6406a6fb7797aa10138db42ca6);
+      .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py -> 68
+      passed in 217.89s (log .ai/tmp/524/test-select-batch-publication.log SHA-256
+      1b0a52bbb26658b82e5f5f03726855c375d3a1ea6d8e063fee9b7d66a1f738d9);
+      .\Makefile.ps1 test-fast -> 143 passed in 4.38s (log .ai/tmp/524/test-fast.log
+      SHA-256 c7cfc0344aedffbd04476a10cc194e3a018c2abc185aa8a8c4bbadd8c1e87280);
+      .\Makefile.ps1 template-compliance -> 157 passed in 85.75s (log
+      .ai/tmp/524/template-compliance.log SHA-256
+      6532fb295fe2cbf51e3d22c59d85e16438eb924abc0c75eacbe5d5cb426c7c64);
+      .\Makefile.ps1 lint -> All checks passed and 407 files already formatted (log
+      .ai/tmp/524/lint.log SHA-256
+      e5069c3d912b87ba6b81b709b0451a48fdcae0f540ca5c9ec20f69c200472c72);
+      .\Makefile.ps1 typecheck -> Success: no issues found in 166 source files (log
+      .ai/tmp/524/typecheck.log SHA-256
+      5926a9cbbbf10a200bead3218f29ae15ac5dda77702ce6a46db80d8b7ee8fda2).
+    - >-
+      Documentation: docs/06-backend/architecture.md PERF-R6 contract and why-twice
+      wording now states the single coverage parse per side, reuse of the parsed model
+      and of the validated incoming coverage, and the non-mutation contract now covers
+      unmatched new keys and probe-rendered canonical dims reuse; single-model validation
+      (PERF-R6), the write-surface canonical identity rule and the conflict target are
+      preserved. No ADR or decision register was edited.
+    - >-
+      Scope and honesty record: all six refusal arms and classes/messages, legacy
+      coverage omission, observed-zero vs null, measure-key set equality, eligible_facts
+      and pair stated/unstated sums, coverage dump shape, canonical dims bytes and the
+      uq_aggregated_data_dashboard_graph_dims conflict target, duplicate keys reaching
+      the UPSERT refusal, empty-map guard, graphs_empty_at_start probe skip,
+      validate-before-probe order, non-mutation of caller rows, ROWS_PER_STATEMENT,
+      budgets, locks, leases and the single-commit fence are unchanged. No schema,
+      migration, index, storage-format, cap, timeout, precision or envelope changed; the
+      implementation is bounded local Python dedup only with no capacity or 10x/30 s
+      claim. No other task, objective or milestone status was touched; scratch confined
+      to .ai/tmp/524. The closure move re-renders docs/ROADMAP.md and re-pins
+      LIVE_REGION_SHA256 in the same commit.
