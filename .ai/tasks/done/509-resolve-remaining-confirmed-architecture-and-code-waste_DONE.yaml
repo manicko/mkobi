@@ -1,0 +1,235 @@
+id: '509'
+title: Resolve remaining confirmed architecture and code waste
+type: implementation
+status: done
+priority: high
+risk: high
+roadmap_milestone: PERF-03
+objective: OBJ-032
+executor: DeepSeek
+depends_on:
+- '506'
+- '507'
+- '508'
+- '523'
+- '524'
+source_reference: .ai/plans/111-architecture-production-readiness.md
+source_section: Evidence-selected platform cleanup
+source_findings:
+- P5
+- TRR-R15
+- A-506-SEGMENT-PROBE-DEAD
+- A-506-OVERLAP-REPEAT
+- A-506-MERGE-REPEAT
+- A-506-REBUILD-OPTIONS
+description: 'Review the census and measured hotspots outside 508, including 451/452 APPEND repeated work, long-lived
+  dead code and duplicate business logic. Only correct concrete verified defects under reviewed scope. This is a
+  bounded remediation handoff: the Tech Lead uses EXTEND to create focused members with exact paths, symbols, tests
+  and separate evidence if more than one independent correction is warranted.'
+batch_parent: '505'
+files:
+- path: src/mkobi
+  targets:
+  - type: contract
+    name: Proven avoidable work outside the 508 read seam
+- path: frontend/src
+  targets:
+  - type: contract
+    name: Confirmed dead code or duplicate platform implementation outside existing DAI/MD work
+acceptance_criteria:
+- Select each correction from 506/507 evidence; search open/done tasks and do not duplicate existing owners (including
+  486, 504). Record keep/no-change alternatives and why.
+- Preserve template-specific semantics, additive APPEND and confirmation fences; compare matched measurements and
+  exact old/new output. Do not remove intentional distinct predicates or dynamic registry entry points.
+- All material findings receive an implemented verified correction, verified-no-change, or explicit owner-approved
+  bounded deferral/rejection. Material unresolved mandatory failures require REPLAN, not a green report. Scope expansions
+  are not authorized by this member.
+acceptance_evidence:
+- Reviewable targeted diff(s), call-site proof, parity/negative controls and benchmark pairs for each selected correction;
+  named residual dispositions.
+tests_to_run:
+- .\Makefile.ps1 test-fast
+- .\Makefile.ps1 template-compliance
+- .\Makefile.ps1 fe-test
+documentation_impact:
+  affected:
+  - path: docs/06-backend/architecture.md
+    action: Update only boundaries actually changed by accepted corrections.
+  - path: docs/07-frontend/architecture.md
+    action: Update only if a confirmed shared frontend boundary changes.
+amendments:
+- actor: planner
+  date: '2026-12-20'
+  field: scope_and_acceptance
+  rationale: 'EXTEND from 506/507/508 evidence at HEAD 4d143fc4: the confirmed corrections are authored as focused
+    batch-505 members 523 (A-506-SEGMENT-PROBE-DEAD dead segment-key probe removal) and 524 (P5 / A-506-MERGE-REPEAT
+    additive merge write-path local Python dedup). 509 remains the bounded handoff/disposition record and now depends
+    on 523 and 524 so the residual dispositions are recorded after the focused slices. A-506-OVERLAP-REPEAT / TRR-R15
+    stays a pending Product Owner decision via existing 519; A-506-REBUILD-OPTIONS is retained as a bounded compatibility
+    contract by Tech Lead disposition (owner tech-lead; re-entry when the legacy effective-filter read path retires,
+    review by 2027-01-15); A-506-LEGACY-RETENTION is verified_no_change per ADR-009 and guard tests. The original description,
+    criteria, source_findings and placeholder files are preserved unchanged.'
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-20
+  revision: e09996c06a09424f72c6352a495921c8cda66daf
+  evidence:
+    - >-
+      Bounded handoff/disposition integration record observed on the clean tree at
+      revision e09996c06a09424f72c6352a495921c8cda66daf. No production source or test
+      change is authored by 509: the two confirmed corrections were delivered by its
+      focused batch-505 members 523 and 524 and their changes are present in the
+      tree. Verified present at HEAD: the dead segment-key probe symbols are absent
+      from src/mkobi/db/repositories/aggregated_data_repo.py and
+      src/mkobi/interfaces/repository_interfaces.py retains only the live
+      stored_period_bounds and represented_dates_in_range declarations; the additive
+      merge write path and its tests carry the 524 dedup changes (git diff
+      87ef8ea3..HEAD touches only the 524 implementation/closure paths, docs/ROADMAP.md
+      and the roadmap pin test on top of the 523 closure).
+    - >-
+      Focused correction 523 (A-506-SEGMENT-PROBE-DEAD) verified by its closed record
+      .ai/tasks/done/523-remove-dead-segment-key-overlap-probe-surface_DONE.yaml:
+      implementation commit 35f2533f2f4dba31f5fd81bc1531670a4c868076, closure commit
+      87ef8ea3620d2055f0424a7908bc639823145f0a (closed 2026-12-20, revision
+      35f2533f2f4dba31f5fd81bc1531670a4c868076). It removed the dead segment-key
+      overlap probe repository/helper surface (segment_key_overlap,
+      _segment_overlap_temp_table, _segment_overlap_chunked, _overlap_chunks,
+      _overlap_incoming_relation, _overlap_recordset, _overlap_counts_statement,
+      _IncomingRecord, GraphKeyOverlap, OVERLAP_SHAPES, OVERLAP_ROWS_PER_STATEMENT,
+      _OVERLAP_TEMP_TABLE, represented_dates_for_graph and its interface
+      declaration) and the unused staging/chunk_rows parameters of detect_append_overlap
+      and its publish_prepared call. Its closure evidence records call-site AST/grep
+      proof at base revision 8e08fc68 with zero production callers and no dynamic use
+      (script SHA-256
+      9b17b9e5153146ed2381ea53bcf40e66619abf41d223876c9752d7891548867f, output SHA-256
+      c6ef79c58dcfcdea279f0f32d02f352dd25c8be8d17dc0fbbfe2efbfd066acee), a deterministic
+      absence test with negative control that failed before the fix on
+      OVERLAP_ROWS_PER_STATEMENT (failing-before log SHA-256
+      efc35752d49e9bf263e7fc33faba22d4cf3a1ff687b1d564985837f810bf20cd), and a targeted
+      diff across 6 paths (88 insertions, 612 deletions) with test-select 94 passed,
+      test-fast 143 passed, template-compliance 157 passed, lint and typecheck clean;
+      log hashes are recorded in the 523 closure. Live date-only
+      stored_period_bounds/represented_dates_in_range, date stages, single inter-stage
+      on_chunk lease renewal, report fields/digest, confirmation/revision/digest fences,
+      accessibility and capacity limits, max_filter_dim_values cardinality refusal,
+      budgets, locks, leases, schema and indexes are unchanged, with no SQL shape,
+      fence, limit, schema or migration change.
+    - >-
+      Focused correction 524 (P5 / A-506-MERGE-REPEAT) verified by its closed record
+      .ai/tasks/done/524-deduplicate-additive-merge-write-path-python-work_DONE.yaml:
+      implementation commit e5d2d2a98c52e05fe016c96a27d6ff21984ab784, closure commit
+      e09996c06a09424f72c6352a495921c8cda66daf (closed 2026-12-20, revision
+      e5d2d2a98c52e05fe016c96a27d6ff21984ab784). It implemented bounded local Python
+      dedup: coverage_of accepts a Mapping through the single
+      AggregateCoverage.model_validate parse path; validate_additive_metrics parses
+      each row's coverage once and returns the parsed model; public
+      merge_additive_metrics still validates both sides itself and reuses one parsed
+      model per side; private merge_validated_additive_metrics reuses the incoming
+      coverage parsed by the chunk pre-loop while still validating the stored row and
+      measure-key equality; StorageManager._existing_metrics_by_key returns the
+      probe-rendered canonical dims beside the stored map; _merge_additive_chunk reuses
+      those canonical dims for the _aggregate_key lookup and the _write_set_based
+      document, and returns unmatched new rows as the caller's own objects while only
+      matched keys get new outer dicts. Its closure evidence records the revalidated
+      before counts at HEAD 87ef8ea3 (witness .ai/tmp/524/measure_merge_path.py SHA-256
+      d210580889cdf24c44b946b6b1391d5f4bf3fd063ae5031fa4105ec6360b89b5, recipe SHA-256
+      28059749369f1d67ad4c0272751e147ca70d21b09575a386a79a559ccc01e294, before log SHA-256
+      fb717046874f827283fdb961a682cf5039e19c6d59e4f36ffc2fa782f69491f7), failing-before
+      log SHA-256
+      96802a8a20d802f2d1131727dedfe3ada26fd5aa9ec8e3b7bb32bfcea15a2a68 (5 failed,
+      6 passed), and the matched after measurement on the same script/recipe and pinned
+      PostgreSQL 19.0 test-app/test-db stack with production defaults (after log SHA-256
+      d383724a4f59cdefbce1240513840e4c333db42cb58ddf768cd091b5bcc70631): public merge
+      pair coverage parses 4 -> 2; populated 4-row/2-matched chunk parses 12 -> 6,
+      validate calls 8 -> 6, canonical dims renders 18 -> 10, new outer dicts 4 -> 2,
+      statements unchanged (1 graph select, 1 probe, 1 upsert); fresh-skip unchanged
+      (3 parses, 6 renders, 0 copies, 0 probes); probed-empty renders 3 -> 2; all
+      stored-state and public-pair digests identical. Tiny-fixture timing (3 warmups,
+      15 samples): store median 16.666 -> 15.891 ms (spread 7.565 -> 4.572 ms),
+      merge-chunk span median 3.088 -> 2.984 ms (spread 1.666 -> 1.186 ms), reported as
+      provably redundant repeated work removed, not a timing or capacity claim. Parity
+      and negative-control tests cover matched/new keys, populated, empty-at-start and
+      probed-empty graphs, legacy/managed coverage omission, observed-zero vs null,
+      malformed incoming refusal before probe/document/upsert, measure-key mismatch,
+      duplicate-key refusal at the store, and per-row validation on the skip path.
+      All six refusal arms/classes/messages, legacy coverage omission, observed-zero vs
+      null, measure-key set equality, eligible_facts and pair sums, coverage dump shape,
+      canonical dims bytes and uq_aggregated_data_dashboard_graph_dims conflict target,
+      duplicate-key UPSERT refusal, empty-map guard, graphs_empty_at_start probe skip,
+      validate-before-probe order, non-mutation, ROWS_PER_STATEMENT, budgets, locks,
+      leases and single-commit fence are unchanged; no schema, migration, index,
+      storage-format, cap, timeout, precision or envelope change. Its closure records
+      test-select 125 passed and 68 passed, test-fast 143 passed, template-compliance
+      157 passed, lint and typecheck clean with log hashes.
+    - >-
+      Named residual dispositions for every material finding (each also appears in its
+      owner record; no finding is closed merely by this move): P5 and
+      A-506-MERGE-REPEAT -> implemented verified correction by 524 (implementation
+      e5d2d2a98c52e05fe016c96a27d6ff21984ab784, closure
+      e09996c06a09424f72c6352a495921c8cda66daf); rejected alternatives were a SQL/Polars
+      pushdown or rewrite, a second validator or dict-level shape-sniffing fast path
+      (PERF-R6), and any schema/index/storage-format/envelope change.
+      A-506-SEGMENT-PROBE-DEAD -> implemented verified correction by 523 (implementation
+      35f2533f2f4dba31f5fd81bc1531670a4c868076, closure
+      87ef8ea3620d2055f0424a7908bc639823145f0a); kept live date-only stored_period_bounds
+      and represented_dates_in_range, confirmation/revision/digest fences, limits and
+      schema. TRR-R15 and A-506-OVERLAP-REPEAT -> pending_decision, owner Product Owner
+      via existing task 519 (not a green pass, no code change, no duplicate task): the
+      PO question is whether to authorize a confirmed-attempt date-statement reuse/skip
+      only under the advisory lock with proven binding/definition/prepared-input
+      identity and unchanged revision/digest fences, or accept the current bounded
+      date-only repeat. A-506-REBUILD-OPTIONS -> bounded_deferred (Tech Lead approved
+      disposition), owner tech-lead: retain rebuild_options and its
+      dashboard_filter_values write as a bounded compatibility contract because the
+      mandatory max_filter_dim_values cardinality refusal is binding and retained
+      route-less legacy effective-filter readers consume the table per ADR-009;
+      re-entry condition is retirement of the legacy effective-filter read path,
+      review by 2027-01-15, no removal slice. A-506-LEGACY-RETENTION ->
+      verified_no_change per ADR-009 and guard tests test_package_data_boundaries.py and
+      test_services_integration.py; the route-less/shared internals are intentional and
+      not proven dead callers.
+    - >-
+      Non-duplication and keep/no-change alternatives: the 508-closed read-path findings
+      A-365-G03-CENSUS, A-365-G05-CENSUS and A-365-DEAD-HELPERS remain owned by task 508
+      (implementation e607fafdf41c6c773372becdf0384a90721aad7e, closure
+      4d143fc4fbe7951c6c28a3c26d30a46f2dea241c), and the DAI-01 options access path
+      (A-506-OPTIONS-COST) remains owned by existing tasks 382/504; they are not
+      duplicated here. Keep/no-change alternatives and why: current bounded two-stage
+      date check kept until a PO decision authorizes an identity-fenced reuse;
+      rebuild_options write kept as a compatibility contract while the binding
+      cardinality refusal and legacy effective-filter readers remain; legacy route-less
+      services kept per ADR-009; blanket SQL/Polars rewrite, second validator, new
+      abstraction or schema/index/envelope change rejected as outside reviewed scope.
+    - >-
+      Required checks after the closure move and roadmap re-pin, all exit 0 (logs under
+      gitignored .ai/tmp/509, no secrets or private data): .\Makefile.ps1 test-fast ->
+      143 passed in 6.67s (log .ai/tmp/509/test-fast.log SHA-256
+      356b9e97a8ef58117ec97e2db59b9e9d511919cd1ee8756098ebf82ca181b837);
+      .\Makefile.ps1 template-compliance -> 157 passed in 87.44s (log
+      .ai/tmp/509/template-compliance.log SHA-256
+      853a9c077f9c5c1e4e86824c344c12a251a43eb62e73eb28f0a9fc9c1ad98183);
+      .\Makefile.ps1 fe-test -> 100 test files / 2256 tests passed (log
+      .ai/tmp/509/fe-test.log SHA-256
+      de9e1eb395fa0aac759ab5cf935efe91bed8557c834475617e554f9542c64c8f);
+      .\Makefile.ps1 roadmap-check -> 0 fail, 51 warn, exit 0 (log
+      .ai/tmp/509/roadmap-check.log SHA-256
+      8d57b827beab59da41c03591b4fb0f0f1770a6b3549e9714836c37e0526b804c);
+      uv run --no-sync pytest tests/test_roadmap_render.py tests/test_check_task_move.py
+      -q --no-cov -> 90 passed (log .ai/tmp/509/pin-tests.log SHA-256
+      e8f364384596dae1e04405c5ced7cc1e889afff23b12235a9a0b5a79268e03bc). The task-required test-fast, template-compliance and fe-test
+      suites preserve the architecture, template and frontend contracts; no production
+      source or test changed in this handoff.
+    - >-
+      Scope and documentation record: no expansion beyond the reviewed batch-505 scope;
+      no frontend boundary changed (docs/07-frontend/architecture.md unchanged, last
+      touched 41edf046); docs/06-backend/architecture.md was updated by 524 (PERF-R6
+      single-model validation and non-mutation wording) and
+      docs/03-processing/processing-api.md by 523 (live date-only path and removal of
+      retained key-probe method wording); no ADR or decision-register edit; no 10x/30 s,
+      capacity, throughput or measured-target claim; no other task (519/520/521/510/511,
+      512 and its members, 362), objective or milestone status touched. No separate
+      implementation commit exists for 509; this closure move keeps existing fields
+      byte-identical, re-renders docs/ROADMAP.md and re-pins LIVE_REGION_SHA256
+      (566cc5035d3c8818650b07fe9e4a328bb020b326f04d41f802e1fc225675b41d) in the same
+      commit.
