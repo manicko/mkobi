@@ -55,9 +55,12 @@ closure:
   revision: e800e260802741fe6b3160829f79b30edeb87d37
   evidence:
     - >-
-      Read-only census report .ai/research/506-architecture-census.md created at
-      revision e800e260802741fe6b3160829f79b30edeb87d37 (SHA-256
-      a3351432a390ee799a207107a6338e5c958f3c44ca53be9e59197a42994474e8) with
+      Read-only census report .ai/research/506-architecture-census.md finalized at
+      revision ce7981068bf8aa186471d9b1ec3576e6bb6db399 (SHA-256
+      a3351432a390ee799a207107a6338e5c958f3c44ca53be9e59197a42994474e8); the
+      census it records was observed at
+      e800e260802741fe6b3160829f79b30edeb87d37 (original report SHA-256
+      a18eee17664e05dc4a6127c51882e27ba9658a9c94f210cba36d204075570af4), with
       pinned registered-template inventory (Theiss 2.0.0 11 charts/8 stored graphs/7 controls,
       Demo 1.0.0 2 charts/1 stored graph/1 control), HTTP/worker/service/repository call graph,
       per-stage call sites, dependency direction, single-pass/query counts, data grain, locks,
