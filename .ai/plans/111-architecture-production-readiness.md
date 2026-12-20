@@ -194,19 +194,48 @@ The graph labels were generated at planning time, not live status authority.
 
 - 365 G03/G05 census and dead helpers: 506 revalidates; 508 is the proposed evidence-selected correction.
 - 365 structural guard: 514, reusing verified current witnesses; not throughput evidence.
-- 365 10x/OI-3/V-9: 507 diagnostic and proposed matrix; 519 explicit pending PO decision; 510 only authorized
-  qualification; 362 unchanged substantive criteria, blocked pending new decision and evidence.
+- 365 10x/OI-3/V-9: 507 diagnostic and proposed matrix; 519 PO decision recorded 2026-12-20 (go: limited 60-90
+  minute first stage on standard GitHub-hosted Actions after suitability smoke, measured disk bounds, manual PO
+  dispatch, read-only evidence; 200 ms p95 and 10x/30 s retained, full matrix and dedicated runner unapproved);
+  510 only approved first-stage qualification; 362 substantive criteria unchanged, blocked pending independent
+  integrated 505 acceptance and a separate PO continuation decision after first-stage results.
 - 451/452 repeat work: 506/507 recheck and 509 or scoped new member after evidence; no blanket SQL/Polars rewrite.
 - 506 A-506-SEGMENT-PROBE-DEAD: new task 523 removes the dead segment-key probe surface with call-site/absence proof; live date-only stages and fences stay.
 - 506 P5 / A-506-MERGE-REPEAT: new task 524 implements bounded local Python dedup in the merge write path with parity, negative controls and matched before/after measurement; no blanket SQL/Polars rewrite.
-- 506 A-506-OVERLAP-REPEAT / TRR-R15: pending Product Owner decision via existing 519 on authorizing a confirmed-attempt reuse change with an explicit identity fence or accepting the current bounded repeat; no implementation is authored against it.
+- 506 A-506-OVERLAP-REPEAT / TRR-R15: accepted_as_bound by the 519 PO decision 2026-12-20 (Q6 exact wording
+  "Accept current bounded repeat"; reconsider only if evidence shows material performance impact while preserving
+  confirmation correctness, Q2 item 6); no implementation is authored against it.
 - 506 A-506-REBUILD-OPTIONS: Tech Lead disposition (2026-12-20) retains rebuild_options and its dashboard_filter_values write as a bounded compatibility contract because the mandatory max_filter_dim_values cardinality refusal and retained legacy effective-filter readers still bind; bounded deferral owner tech-lead, re-entry when the legacy effective-filter read path retires, review by 2027-01-15; no removal slice.
 - 506 A-506-LEGACY-RETENTION: verified_no_change per ADR-009 and guard tests at e800e260 (relevant source unchanged at 4d143fc4); no work authored.
 - 508 closed A-365-G03-CENSUS, A-365-G05-CENSUS and A-365-DEAD-HELPERS (commit e607fafd, closure 4d143fc4); not duplicated. Options access path remains 382/504 DAI-01.
 - PO-CI-20261219: 520 and 521 separate workflow execution and evidence retrieval; 510 references actual runs.
+  520 implementation `1e603f56` and fixes `4899f258` are preserved with their recorded checks; merge `732cb9b7`
+  integrated the PO clarification `c75f56a2` after that dispatch and the implementation follows the corrected
+  single-revision scope. Hold 520 at the pre-dispatch-to-GitHub boundary (no hosted smoke proof; agents cannot
+  push or dispatch): independent Codex review of the repaired 520 continuation and amended requirements is
+  required first, then Product Owner default-branch integration, any required branch-protection approval,
+  intended-ref push and manual `workflow_dispatch` of the exact `revision_sha` and `mode=smoke` with run ID and
+  attempt. 520 stays open; 521, 510 and 511 stay blocked until hosted evidence exists.
 - Existing 504 and 382: retain current owners; no duplicate task. 486 is an external prerequisite.
 - Before dispatch the Tech Lead addresses shared-file conflicts, records the approved decision and every material
   finding's disposition, and follows the existing research verdict/independent gate contract.
+- 512 stays blocked and undispatched until independent integrated acceptance of 505; completing an individual
+  member does not release it. The repair names that exact missing input and owner in 512's `blocked_by` so the
+  generated next action exposes 505 integrated acceptance; the underlying `planning_graph._readiness` generic
+  blocked wording for a blocked task with a pending prerequisite is reported to the Tech Lead for tool repair.
+
+**Live planning handoff (reconciled 2026-12-20).** Pending operation: none open. Attributed continuation and
+hosted blocker are recorded on task 520 and batch 505's append-only context. Pending hosted blocker: 520 waits
+for independent Codex review of the repaired continuation/amended requirements, then Product Owner
+default-branch integration, any required branch-protection approval, intended-ref push and manual
+`workflow_dispatch` of the exact `revision_sha` and `mode=smoke` with run ID and attempt (owner DeepSeek Tech
+Lead for review/reconciliation, Product Owner for hosted action; trigger: completed independent review and PO
+dispatch). Next actions: 520 bounded hosted smoke, 521 read-only evidence validation, 510 approved first-stage
+reference, then 511 independent validation and 505 integrated acceptance; 512 follows only after 505 accepted.
+362 stays blocked pending independent integrated 505 acceptance plus a separate PO continuation decision after
+first-stage results. Retained deferrals: A-506-REBUILD-OPTIONS (owner tech-lead, review by 2027-01-15) and
+A-365-10X-CAPACITY / A-507-UNMEASURED-AXES (owner Product Owner, review by 2027-01-15); A-507-OPTIONS-P95-MISS
+remains pending tech-lead through 382/504 DAI-01. No new tasks, edges, statuses or acceptance.
 
 ### Planning handoff — EXTEND 2026-12-20 (observed HEAD 4d143fc4)
 

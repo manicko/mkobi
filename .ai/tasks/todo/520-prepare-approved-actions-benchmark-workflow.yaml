@@ -9,6 +9,13 @@ objective: OBJ-032
 executor: DeepSeek
 depends_on:
 - '519'
+blocked_by:
+- >-
+  Held at the pre-dispatch-to-GitHub boundary: independent Codex review of the repaired continuation and
+  amended requirements is required, then Product Owner default-branch integration, any required
+  branch-protection approval, intended-ref push and manual workflow_dispatch for the exact revision_sha
+  and mode=smoke with run ID and attempt. Agents cannot push or dispatch, and no hosted smoke evidence
+  exists. Owner: DeepSeek Tech Lead / 520 implementor; Product Owner for hosted action.
 batch_parent: '505'
 source_reference: .ai/plans/111-architecture-production-readiness.md
 source_section: Hosted benchmark qualification workflow
@@ -74,3 +81,21 @@ amendments:
       runs on every push, no unbounded retry, no duplication of PR workflow, no workflow dispatch using the agent read
       token. Show how a PO push to an open PR or approved trigger results in an identifiable run. Use read-only workflow
       permissions, no private dataset, no credential in logs, bounded artifact retention and reliable cleanup.
+- actor: planner
+  date: '2026-12-20'
+  field: continuation
+  rationale: |-
+    RECONCILE 2026-12-20 after independent Codex review (verdict NEEDS REPAIR, observed HEAD 732cb9b7) found
+    merge 732cb9b7 integrated PO clarification c75f56a2 after 520 had been implemented at 1e603f56. The
+    operative acceptance criteria were amended after dispatch; implementation 1e603f56 and fixes 4899f258
+    follow the single corrected-revision scope. Preserve both commits and their recorded checks (46 tests,
+    config-check offline, roadmap-check 0 fail/51 warn, lint, typecheck); do not rewrite this record's
+    dispatched requirements or closed evidence in place. Hold at the pre-dispatch-to-GitHub boundary: no
+    hosted smoke proof exists and agents have no push/dispatch authority. Unstarted remainder - owner
+    DeepSeek 520 implementor/DeepSeek Tech Lead, hosted action owner Product Owner: independent Codex review
+    of this repaired continuation and amended requirements against the closed 519 decision, then PO
+    default-branch integration, any required branch-protection approval, intended-ref push and manual
+    workflow_dispatch of the exact revision_sha and mode=smoke with run ID and attempt; trigger: completed
+    independent review and PO dispatch. 520 stays open pending successful hosted suitability/teardown
+    evidence; 521, 510 and 511 stay blocked behind it; 362 and 512 keep their gates. No criteria, targets,
+    dependencies, decisions, closed records, new tasks or edges changed.

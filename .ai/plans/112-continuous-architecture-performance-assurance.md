@@ -45,11 +45,13 @@ should gain a permanent guard whenever feasible. Prove negative controls, not me
 515 uses the protected approved reference and matched base/candidate comparisons for regression detection and
 calibration. Report absolute existing target violations independently, and reject real performance/resource
 regressions or missing required evidence. Existing reference and measurements are used, not rewritten to make a gate green. Separate
-structural counters, bounded API-first PR cases, full scale/capacity campaigns and rendered evidence where needed.
+structural counters, bounded API-first PR cases, heavier scale/capacity campaigns only within a
+separately PO-authorized envelope, and rendered evidence where needed.
 
 ## CI integration
 
-516 integrates checks in existing required PR CI using the same callable runner. 522 owns separate full scheduled/release qualification. All PRs get
+516 integrates checks in existing required PR CI using the same callable runner. 522 owns separate
+scheduled/release qualification within a separately PO-authorized envelope. All PRs get
 fast deterministic checks; conservative affected-workload routing defaults to all bounded scenarios for unknown
 or shared changes. Preserve existing required check names, no broad permissions, explicit resource cleanup and
 bounded artifacts; actual CI positive and negative controls are part of acceptance. A PO push on an existing PR can
@@ -89,7 +91,7 @@ validation.
 
 Map AC1-AC5 to OBJ-033/C1-C5 at a pinned integrated revision. Codex exercises the required PR lanes,
 clean and deliberate negative controls, incremental slowdown vs fixed reference, invalid or missing metrics,
-noise rejection, full scheduled/release and staged alert/recovery. Failures are assigned to the owning slice;
+noise rejection, separately PO-authorized scheduled/release cases and staged alert/recovery. Failures are assigned to the owning slice;
 not accepted if a mandatory gate can be bypassed. Hosted runner access and branch protection are not assumed.
 
 Objective documentation obligations: backend testing, development process required gates and authority,

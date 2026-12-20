@@ -108,5 +108,20 @@ batch_context:
       campaign or routine PR test. No silent baseline drift.
 blocked_by:
 - '505'
+- >-
+  Independent integrated acceptance of batch 505 (task 511 validation and Tech Lead closure).
+  512 and its members are not dispatched until then; completing an individual member does not
+  release it. Owner: DeepSeek Tech Lead.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
+amendments:
+- actor: planner
+  date: '2026-12-20'
+  field: blocked_by
+  rationale: >-
+    RECONCILE without changing status or dependencies: name the exact missing input and owner in
+    blocked_by so the rendered next action exposes independent integrated acceptance of 505 (the
+    planning_graph blocked-with-pending-prerequisite wording otherwise reports only the generic
+    no-blocker message). 512 and its members stay blocked and undispatched until independent
+    integrated acceptance of 505; plan 112 and approved criteria unchanged. Underlying
+    planning_graph._readiness wording defect reported to the Tech Lead for tool repair.

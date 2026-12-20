@@ -121,5 +121,17 @@ batch_context:
       measured scope; a valid baseline is not proof of all production targets. 362 remains
       blocked and its product criteria are unchanged. Preserve all closed members and their
       evidence; apply the revised pending 510/520/511 requirements before dispatch.
+  - revision: 4899f25804c3bb7571bce687e936af48c8ab6b73
+    note: >-
+      RECONCILE 2026-12-20 after independent Codex review (NEEDS REPAIR at 732cb9b7). Preserve 520
+      implementation 1e603f56 and fixes 4899f258 with their recorded checks; merge 732cb9b7 integrated PO
+      clarification c75f56a2 after that dispatch and the implementation follows the corrected
+      single-revision scope. 520 is held at the pre-dispatch-to-GitHub boundary with an attributed
+      continuation and blocker in its record: independent Codex review of the repaired continuation and
+      amended requirements is required first, then Product Owner default-branch integration, any required
+      branch-protection approval, intended-ref push and manual workflow_dispatch of the exact revision_sha
+      and mode=smoke with run ID and attempt. No hosted smoke proof exists. 520 stays open; 521, 510 and 511
+      stay blocked; 362 and 512 stay blocked under their recorded gates. No criteria, closed evidence, new
+      tasks or edges changed; plan 111 live handoff repaired.
 unblocked: After independently accepted integrated closure of 486, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.

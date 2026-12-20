@@ -9,7 +9,11 @@ status: blocked
 priority: high
 blocked_by:
   - '505'
-  - "Product Owner decision after audit and corrections (Codex task 519): qualification environment, scope, targets and task 362 continuation."
+  - >-
+    Product Owner continuation decision after independently accepted integrated 505 evidence and approved
+    first-stage results: whether task 362 may proceed under the existing 10x/30 s criterion or needs an
+    attributed objective amendment. 519 (go, 2026-12-20) settled only the limited first stage and manual PO
+    dispatch; full 10x qualification remains unapproved. Owner: Product Owner.
 
 depends_on:
   - "342"
@@ -225,13 +229,14 @@ documentation_impact:
   no_impact_reason: Verification records evidence and any capacity decision. The task changes no behavior or user guidance.
 
 unblocked: >-
-  Audit 365 is delivered as structural evidence only; it supplies no measured capacity verdict.
-  Keep this verification blocked pending successful integrated 505 readiness evidence plus the
-  Product Owner's explicit post-correction decision prepared by Codex in 519. The decision must
-  establish the authorized benchmark environment (including GitHub Actions feasibility), scope,
-  method and whether 362 can proceed under the existing 10x/30 s criterion or needs an attributed
-  objective amendment. If not authorized, retain the blocker. No structural, single-chart,
-  constant-cardinality or smaller-envelope evidence substitutes for the full-dashboard criterion.
+  Audit 365 is delivered as structural evidence only; 519 (2026-12-20, research_verdict go) approved only a
+  limited 60-90 minute first stage for 520/521/510 on a standard GitHub-hosted Actions runner with manual PO
+  dispatch, read-only evidence, measured disk bounds and retained 200 ms p95 and OBJ-011/C1 10x/30 s targets.
+  The four-hour matrix, dedicated runner and any proof-reference change remain unapproved. Keep this
+  verification blocked pending (1) independent integrated acceptance of batch 505 and (2) a separate Product
+  Owner continuation decision after first-stage results on whether 362 may proceed under the existing 10x/30 s
+  criterion or needs an attributed objective amendment. If not authorized, retain the blocker. No structural,
+  single-chart, constant-cardinality or smaller-envelope evidence substitutes for the full-dashboard criterion.
 amendments:
   - actor: planner
     date: '2026-12-17'
@@ -260,3 +265,14 @@ amendments:
       semantics. The ordinary-branch obligations are not silently dropped by the Managed cutover:
       verify the applicable retained revision or obtain an attributed owner disposition for any
       retired obligation. No approval or capacity pass is inferred from this planning amendment.
+
+  - actor: planner
+    date: '2026-12-20'
+    field: blocked_by
+    rationale: >-
+      RECONCILE after closed 519 decision (go, 2026-12-20; .ai/research/519-po-capacity-decision.md):
+      replace stale pre-519 blocked_by/unblocked wording that cited the PO decision prepared via 519.
+      519 settled the limited first-stage environment/scope and manual PO dispatch; the actual blockers
+      are independent integrated acceptance of 505 plus a separate Product Owner continuation after
+      first-stage results. Criteria, verification steps, findings and sources are unchanged; no status
+      change.

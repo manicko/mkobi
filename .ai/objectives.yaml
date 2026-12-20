@@ -1158,11 +1158,10 @@ objectives:
   amendments: []
   continuation:
     kind: planned_stage
-    title: Post-correction PO capacity decision prepared by Codex task 519
-    owner: Codex
-    trigger: After PERF-03 architecture census, diagnostics and evidence-selected corrections (506-509), ask
-      PO for an approved qualification scope, target, benchmark runner (including GitHub Actions feasibility)
-      and disposition of 362. Keep OBJ-011 criteria and 362 blocked pending the decision and new evidence.
+    title: First-stage capacity evidence before post-results Product Owner decision on OBJ-011 targets, further scale and task 362
+    owner: Product Owner
+    trigger: After 520/521 and the approved 510 first-stage reference on the corrected revision with independent 511 validation; 519 go (2026-12-20) approved only the limited 60-90 minute first stage with manual PO dispatch and retained 200 ms p95 and OBJ-011 10x/30 s targets. Keep OBJ-011 criteria, 362 blocked and full 10x qualification unapproved until reliable first-stage results and a separate PO continuation decision (review by 2027-01-15).
+    due: 2027-01-15
 - id: OBJ-012
   statement: 'A visible dimension notice is a separate decision (OI-5), not an accident of the coverage
     formatter. Under the shipped rule `missing_dimension_facts` disappears from the screen because its
