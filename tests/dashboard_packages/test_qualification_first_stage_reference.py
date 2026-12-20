@@ -23,6 +23,8 @@ from typing import Any
 import polars as pl
 import pytest
 
+from mkobi.dashboard_packages.theiss.preprocessing import prepare_source_v2
+from mkobi.models.dashboard_query import DashboardPackageQueryResponse
 from tests.dashboard_packages import (
     qualification_first_stage_fixture as qf,
     theiss_v2_value_oracle as value_oracle,
@@ -284,7 +286,16 @@ def test_reference_targets_unmeasured_axes_and_protocol_are_honest() -> None:
     assert sampling["min_p95_samples"] == 15
     assert sampling["p95_method"] == "nearest_rank_ceil_0.95n"
     assert protocol["noise"]["max_drift_fraction"] == 0.05
+    assert protocol["noise"]["aa_method"] == qf.AA_METHOD
     assert protocol["noise"]["comparison_permitted"] is False
+    assert protocol["noise"]["cell_status_affected"] is False
+    assert (
+        protocol["resource_sampling"]["method"]
+        == "docker_stats_no_stream_periodic_background_thread"
+    )
+    assert protocol["resource_sampling"]["interval_seconds"] == 5.0
+    assert protocol["authentication"]["login_attempts_per_cell"] == 1
+    assert protocol["authentication"]["rate_limit_retry"] is False
     assert protocol["capacity_claim"] == "none"
     assert protocol["sql_counters"]["live_statement_counts"] == "unavailable"
     unmeasured = set(protocol["unmeasured_axes"])
@@ -786,10 +797,13 @@ def test_stats_match_runner_nearest_rank_and_refuse_small_p95(
         "min_ms",
         "max_ms",
         "spread_ms",
-        "aa_median_drift_fraction",
     ):
         assert ours[key] == theirs[key]
     assert ours["p95_method"] == qf.P95_METHOD
+    # The A/A drift is temporal/pair-interleaved, not sorted dispersion.
+    assert ours["aa_method"] == qf.AA_METHOD
+    assert "chronological_half_median_drift_fraction" in ours
+    assert "pair_interleaved_aa_drift_fraction" in ours
     small = qf.run_stats(samples[:14])
     assert small["p95_ms"] is None
     assert small["p95_method"] == "not_computed_below_15_samples"
@@ -797,6 +811,86 @@ def test_stats_match_runner_nearest_rank_and_refuse_small_p95(
     unavailable = qf.run_stats([1.0, float("nan")])
     assert unavailable["unavailable"] == "timing_statistics_unavailable"
     assert qf.run_stats([]) == {"count": 0}
+
+
+def test_temporal_aa_probe_ignores_alternating_order_artifact_and_catches_drift() -> (
+    None
+):
+    alternating = [94.0, 106.0] * 15
+    probe = qf.temporal_aa_probe(alternating)
+    assert probe["available"] is True
+    # Raw chronological splitting is parity-sensitive on exact alternation.
+    assert probe["chronological_half_median_drift_fraction"] == pytest.approx(0.12)
+    # The duplicate-pair interleaved A/A decision cancels the alternation artifact.
+    assert probe["pair_interleaved_aa_drift_fraction"] == 0.0
+    assert probe["aa_median_drift_fraction"] == 0.0
+    stats = qf.run_stats(alternating)
+    assert stats["aa_median_drift_fraction"] == 0.0
+    assert stats["p95_ms"] is not None
+
+    trend = [100.0 + 2.0 * index for index in range(30)]
+    trend_probe = qf.temporal_aa_probe(trend)
+    assert trend_probe["aa_median_drift_fraction"] > qf.NOISE_MAX_DRIFT_FRACTION
+    assert (
+        trend_probe["pair_interleaved_aa_drift_fraction"] > qf.NOISE_MAX_DRIFT_FRACTION
+    )
+
+    duplicate = qf.duplicate_interleaved_aa_drift([100.0] * 10, [120.0] * 10)
+    assert duplicate["available"] is True
+    assert duplicate["aa_median_drift_fraction"] == pytest.approx(20.0 / 110.0)
+    same = qf.duplicate_interleaved_aa_drift([100.0] * 10, [100.0] * 10)
+    assert same["aa_median_drift_fraction"] == 0.0
+
+
+def test_expected_responses_round_trip_through_closed_query_response_model() -> None:
+    for state, revision in (
+        (qf.OracleState.FRESH_1X, 1),
+        (qf.OracleState.READ_3X, 1),
+        (qf.OracleState.POST_APPEND, 2),
+    ):
+        for payload in (
+            qf.expected_full_dashboard_response(
+                state,
+                dashboard_id=qf.CANONICAL_DASHBOARD_ID,
+                published_revision=revision,
+            ),
+            qf.expected_options_response(
+                state,
+                dashboard_id=qf.CANONICAL_DASHBOARD_ID,
+                published_revision=revision,
+            ),
+        ):
+            validated = DashboardPackageQueryResponse.model_validate(payload)
+            dumped = validated.model_dump(mode="json")
+            assert qf.compare_query_response(payload, dumped) == []
+
+
+def test_generated_members_are_accepted_by_production_theiss_preprocessing() -> None:
+    for variant in qf.FixtureVariant:
+        rows: list[dict[str, str]] = []
+        for _filename, payload in qf.generate_members(variant):
+            rows.extend(
+                csv.DictReader(
+                    io.StringIO(payload.decode("utf-8")),
+                    delimiter=qf.CSV_DELIMITER,
+                )
+            )
+        prepared = prepare_source_v2(pl.DataFrame(rows).lazy()).collect()
+        spec = qf.variant_spec(variant)
+        assert prepared.height == spec.facts
+        assert set(prepared["audience"].to_list()) == set(qf.AUDIENCES)
+        assert set(prepared["brand"].to_list()) == set(qf.BRANDS)
+        assert set(prepared["category"].to_list()) == set(qf.CATEGORIES)
+        assert set(prepared["channel"].to_list()) == set(qf.SEGMENT_VALUES["channel"])
+        assert set(prepared["duration_seconds"].to_list()) == {
+            10.0,
+            20.0,
+            30.0,
+            40.0,
+            50.0,
+        }
+        assert prepared["RtgPerSum"].min() == 10.0
+        assert prepared["StandSalesRtgPerSum"].max() == 8.0
 
 
 def test_cell_result_builder_sanitizes_bounds_and_writes_atomically(

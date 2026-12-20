@@ -824,6 +824,14 @@
     }
   },
   "protocol": {
+    "authentication": {
+      "approved_cells": 5,
+      "identifier_rate_limit": "5 per identifier per 300 s",
+      "login_attempts_per_cell": 1,
+      "note": "no retry; five cells perform five attempts in total, exactly the identifier bound, so a 429 fails the cell honestly",
+      "rate_limit_retry": false,
+      "token_reused_across_phases_within_cell": true
+    },
     "budget_seconds": 5400,
     "capacity_claim": "none",
     "cell_timeouts_seconds": {
@@ -946,11 +954,14 @@
       }
     },
     "noise": {
-      "aa_probe": "half-to-half median drift of measured samples",
+      "aa_method": "chronological_half_and_duplicate_pair_interleaved_aa",
+      "aa_probe": "chronological half-to-half and consecutive duplicate-pair interleaved A/A median drift; percentiles use a sorted copy only",
       "capacity_claim": "none",
+      "cell_status_affected": false,
       "comparison_permitted": false,
       "host_duty_cycle": "two /proc/stat busy/steal windows bracketing the cell",
       "max_drift_fraction": 0.05,
+      "rejection_semantics": "initial reference: noise rejection is recorded as uncertainty with comparison_permitted false and does not change exact-oracle cell correctness",
       "rule_source": "519"
     },
     "production_parity": {
@@ -978,6 +989,23 @@
       "postgres_major": 18,
       "redis_image": "redis:7.4-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499",
       "superuser_reserved_connections": 3
+    },
+    "resource_sampling": {
+      "capacity_claim": "none",
+      "interval_seconds": 5.0,
+      "max_samples_per_phase": 12,
+      "method": "docker_stats_no_stream_periodic_background_thread",
+      "queue_probes": "blocking Redis/psql probes run through background_call off the event loop",
+      "stages": [
+        "stack_ready",
+        "publication:<name>:upload_finalize",
+        "publication:<name>:worker_poll",
+        "read:<shape>",
+        "concurrent_load",
+        "concurrent_load:append_upload_finalize",
+        "after_workload"
+      ],
+      "timed_request_spans": "client perf_counter around HTTP only; background sampling uses asyncio.to_thread and does not enter timed spans"
     },
     "sampling": {
       "min_p95_samples": 15,

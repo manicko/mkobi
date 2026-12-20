@@ -8,10 +8,13 @@ Actions run is touched here.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import hashlib
 import json
 import shutil
+import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -109,6 +112,7 @@ class FakeHost:
         fail_pg_counters: bool = False,
         fail_build: bool = False,
         fail_down: bool = False,
+        stats_sequence: list[tuple[float, float]] | None = None,
     ) -> None:
         self.stored_plan = list(stored_plan)
         self.stored_index = 0
@@ -120,6 +124,8 @@ class FakeHost:
         self.fail_pg_counters = fail_pg_counters
         self.fail_build = fail_build
         self.fail_down = fail_down
+        self.stats_sequence = list(stats_sequence or [(0.5, 64.5)])
+        self.stats_call_count = 0
         self.calls: list[list[str]] = []
         self.pg_counter = 0
         self.queue_depth = 0
@@ -138,8 +144,21 @@ class FakeHost:
             return 0, "/var/lib/docker\n", ""
         if args[:2] == ["docker", "stats"]:
             if self.fail_stats:
+                self.stats_call_count += 1
                 return 1, "", "stats unavailable"
-            return 0, "0.50%|64.5MiB / 1GiB\n", ""
+            index = self.stats_call_count
+            self.stats_call_count += 1
+            cpu, memory_mib = self.stats_sequence[
+                min(index, len(self.stats_sequence) - 1)
+            ]
+            identifiers = [
+                item for item in args[5:] if item and not item.startswith("{{")
+            ]
+            lines = [
+                f"{identifier[:12]}|{cpu:.2f}%|{memory_mib:.1f}MiB / 1GiB"
+                for identifier in identifiers
+            ]
+            return 0, "\n".join(lines) + "\n", ""
         if args[:2] == ["docker", "inspect"]:
             return self._inspect(args[-1])
         if args[:2] == ["docker", "ps"] or args[:3] in (
@@ -659,6 +678,9 @@ def build_scene(
     async def no_sleep(_seconds: float) -> None:
         return None
 
+    async def immediate_background(func: Any, /, *args: Any, **kwargs: Any) -> Any:
+        return func(*args, **kwargs)
+
     deps = scenario.ScenarioDeps(
         process_runner=host,
         disk_usage=disk,
@@ -668,6 +690,7 @@ def build_scene(
         sleep=lambda _seconds: None,
         proc_stat_reader=proc_stat or FakeProcStat(),
         async_sleep=no_sleep,
+        background_call=immediate_background,
         env=env,
     )
     return SimpleNamespace(
@@ -866,12 +889,41 @@ async def test_baseline_1x_happy_path_sanitized_and_no_secret_leak(
         result["resource"]["services"]["app"]["limits"]
         == scenario.PRODUCTION_LIMITS["app"]
     )
+    app_resource = result["resource"]["services"]["app"]
+    assert app_resource["peak_cpu_percent"] == 0.5
+    assert app_resource["peak_memory_mib"] == 64.5
+    assert app_resource["peak_cpu_stage"] in {
+        "stack_ready",
+        "publication:fresh_1x:upload_finalize",
+        "publication:fresh_1x:worker_poll",
+        "read:full_dashboard",
+        "read:options_only",
+    }
+    assert app_resource["samples_by_stage"]["read:full_dashboard"] >= 2
+    assert app_resource["samples_by_stage"]["read:options_only"] >= 2
+    assert app_resource["samples_by_stage"]["publication:fresh_1x:upload_finalize"] >= 2
+    assert app_resource["samples_by_stage"]["publication:fresh_1x:worker_poll"] >= 2
+    sampling = result["resource"]["sampling"]
+    assert sampling["method"] == "docker_stats_no_stream_periodic_background_thread"
+    assert sampling["total_calls"] >= 6
+    assert {"read:full_dashboard", "read:options_only"} <= set(
+        sampling["stage_call_counts"]
+    )
+    assert {
+        "publication:fresh_1x:upload_finalize",
+        "publication:fresh_1x:worker_poll",
+    } <= set(sampling["stage_call_counts"])
     assert result["resource"]["database_bytes"] == 123456
     assert result["resource"]["queue"]["depth_samples"]
     assert (
         result["resource"]["queue"]["oldest_wait_ms"]["unavailable"]
         == "oldest_job_read_unavailable"
     )
+    assert result["metrics"]["authentication"]["login_attempts"] == 1
+    login_calls = [
+        path for method, path in scene.http.requests if path.endswith("/auth/login")
+    ]
+    assert len(login_calls) == 1
     assert not (scene.cell_dir / scenario.SCRATCH_OVERRIDE_NAME).exists()
     assert not any(scene.staging.iterdir())
 
@@ -970,6 +1022,177 @@ async def test_fresh_append_and_concurrent_cells_pass_with_exact_oracles(
     assert concurrent_result["timings"]["concurrency"]["n"] == len(
         concurrent_result["timings"]["concurrency"]["raw_ms"]
     )
+    concurrent_stages = set(
+        concurrent_result["resource"]["sampling"]["stage_call_counts"]
+    )
+    assert {
+        "concurrent_load",
+        "concurrent_load:append_upload_finalize",
+    } <= concurrent_stages
+    assert (
+        concurrent_result["resource"]["services"]["app"]["samples_by_stage"][
+            "concurrent_load"
+        ]
+        >= 2
+    )
+
+
+@pytest.mark.asyncio
+async def test_workload_resource_sampling_peaks_and_preserves_timed_spans(
+    tmp_path: Path, fast_read_protocol: None
+) -> None:
+    scene = build_scene(
+        tmp_path,
+        "fresh",
+        stats_sequence=[(0.1, 10.0), (80.0, 800.0), (95.0, 950.0)],
+    )
+    exit_code, result = await scenario.run_cell_async(
+        "fresh", env=scene.env, deps=scene.deps
+    )
+    assert exit_code == 0 and result is not None
+    assert result["status"] == "passed"
+    app_service = result["resource"]["services"]["app"]
+    assert app_service["peak_cpu_percent"] == 95.0
+    assert app_service["peak_memory_mib"] == 950.0
+    assert app_service["peak_cpu_stage"] != "stack_ready"
+    assert app_service["peak_cpu_stage"] in app_service["samples_by_stage"]
+    assert app_service["samples_by_stage"]["read:full_dashboard"] >= 2
+    assert app_service["samples_by_stage"]["read:options_only"] >= 2
+    assert set(app_service["samples_by_stage"]) >= {
+        "stack_ready",
+        "publication:fresh_1x:upload_finalize",
+        "publication:fresh_1x:worker_poll",
+        "read:full_dashboard",
+        "read:options_only",
+        "after_workload",
+    }
+    assert app_service["samples"] >= 8
+    sampling = result["resource"]["sampling"]
+    assert sampling["stage_call_counts"]["read:full_dashboard"] >= 2
+    assert sampling["stage_call_counts"]["publication:fresh_1x:worker_poll"] >= 2
+    # Timed requests only measure client perf_counter around HTTP; the fake
+    # clock advances a constant 1 ms per request pair regardless of sampling.
+    full_raw = result["timings"]["shapes"]["full_dashboard"]["raw_ms"]
+    options_raw = result["timings"]["shapes"]["options_only"]["raw_ms"]
+    assert full_raw == [1.0]
+    assert options_raw == [1.0]
+
+
+@pytest.mark.asyncio
+async def test_background_resource_monitor_samples_repeatedly_off_loop() -> None:
+    class RecordingSampler:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+            self.unavailable: list[str] = []
+
+        def sample(self, stage: str) -> None:
+            self.calls.append(stage)
+
+        def record_unavailable(self, reason: str) -> None:
+            self.unavailable.append(reason)
+
+    async def immediate_background(func: Any, /, *args: Any, **kwargs: Any) -> Any:
+        return func(*args, **kwargs)
+
+    sampler = RecordingSampler()
+    deps = scenario.ScenarioDeps(
+        background_call=immediate_background,
+        resource_sample_interval=0.0,
+    )
+    monitor = scenario._BackgroundResourceMonitor(
+        sampler, deps, stage="unit_workload", max_samples=4
+    )
+    async with monitor:
+        for _ in range(20):
+            await asyncio.sleep(0)
+    assert len(sampler.calls) >= 4
+    assert set(sampler.calls) == {"unit_workload"}
+    assert sampler.unavailable == []
+
+
+@pytest.mark.asyncio
+async def test_queue_probe_runs_off_event_loop_during_poll() -> None:
+    class BlockingQueueSampler:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def __call__(self) -> int:
+            self.calls += 1
+            time.sleep(0.05)
+            return 2
+
+    class PendingThenCompletedApi:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def status(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            self.calls += 1
+            if self.calls == 1:
+                return {"status": "queued"}
+            return {"status": "completed"}
+
+    sampler = BlockingQueueSampler()
+    api = PendingThenCompletedApi()
+    ticks = 0
+    stop_ticker = False
+
+    async def no_op_sleep(_seconds: float) -> None:
+        return None
+
+    async def ticker() -> None:
+        nonlocal ticks
+        while not stop_ticker:
+            await asyncio.sleep(0.005)
+            ticks += 1
+
+    deps = scenario.ScenarioDeps(
+        monotonic=time.monotonic,
+        async_sleep=no_op_sleep,
+        background_call=scenario._default_background_call,
+    )
+    ticker_task = asyncio.create_task(ticker())
+    try:
+        status, timing = await scenario._poll_batch(
+            api,  # type: ignore[arg-type]
+            "token",
+            uuid4(),
+            "batch-id",
+            deps,
+            timeout=5.0,
+            queue_sampler=sampler,
+        )
+    finally:
+        stop_ticker = True
+        await ticker_task
+    assert status["status"] == "completed"
+    assert sampler.calls >= 1
+    assert timing["queue_depth_samples"][0]["depth"] == 2
+    assert ticks >= 2
+
+
+@pytest.mark.asyncio
+async def test_login_is_attempted_once_and_not_retried(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fast_read_protocol: None,
+) -> None:
+    monkeypatch.setattr(
+        sys.modules[__name__], "_PASSWORD", "different-password-for-failure"
+    )
+    scene = build_scene(tmp_path, "fresh")
+    exit_code, result = await scenario.run_cell_async(
+        "fresh", env=scene.env, deps=scene.deps
+    )
+    assert exit_code == 0 and result is not None
+    assert result["status"] == "failed"
+    assert any(
+        check["name"] == "failure:login_refused"
+        for check in result["oracles"]["correctness"]["checks"]
+    )
+    login_calls = [
+        path for method, path in scene.http.requests if path.endswith("/auth/login")
+    ]
+    assert len(login_calls) == 1
 
 
 @pytest.mark.asyncio
@@ -1141,7 +1364,7 @@ async def test_unavailable_resources_are_typed_not_invented(
 
 
 @pytest.mark.asyncio
-async def test_noise_rule_rejection_fails_cell_and_stable_duty_passes(
+async def test_noise_rule_rejection_records_uncertainty_without_failing_cell(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fast_read_protocol: None
 ) -> None:
     monkeypatch.setattr(qf, "READ_WARMUPS", 0)
@@ -1163,6 +1386,7 @@ async def test_noise_rule_rejection_fails_cell_and_stable_duty_passes(
     assert result["noise"]["host_duty_cycle"]["available"] is True
     assert result["noise"]["host_duty_cycle"]["drift_fraction"] == 0.0
     assert result["noise"]["status"] == "stable"
+    assert result["noise"]["rejected"] is False
 
     # Reject when the host duty cycle drifts well beyond 5%.
     rejected = FakeProcStat([
@@ -1179,12 +1403,18 @@ async def test_noise_rule_rejection_fails_cell_and_stable_duty_passes(
     )
     assert exit_code2 == 0 and result2 is not None
     assert result2["noise"]["status"] == "rejected"
-    assert result2["status"] == "failed"
+    assert result2["noise"]["stable"] is False
+    assert result2["noise"]["rejected"] is True
+    assert result2["noise"]["comparison_permitted"] is False
+    assert result2["noise"]["cell_status_affected"] is False
+    assert result2["status"] == "passed"
+    assert result2["oracles"]["correctness"]["passed"] is True
     names = {
         check["name"]: check["passed"]
         for check in result2["oracles"]["correctness"]["checks"]
     }
-    assert names["noise:rule"] is False
+    assert names["noise:evaluated"] is True
+    assert any("noise status rejected" in note for note in result2["notes"])
 
 
 @pytest.mark.asyncio

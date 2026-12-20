@@ -1715,50 +1715,195 @@ def query_response_sha256(payload: Mapping[str, Any]) -> str:
 # --- Statistics (runner-compatible nearest-rank semantics) ------------------
 
 
-def run_stats(durations_ms: Sequence[float]) -> dict[str, Any]:
-    """Nearest-rank p95 (only for n >= 15), median, spread and A/A drift.
+AA_METHOD = "chronological_half_and_duplicate_pair_interleaved_aa"
 
-    The median, spread and half-to-half drift definition matches
-    ``qualification_runner.run_stats`` exactly. The p95 is reported only when
-    at least ``MIN_P95_SAMPLES`` samples exist; an insufficient sample never
-    produces an invented percentile.
-    """
-    ordered: list[float] = []
+
+def _parse_chronological_samples(
+    durations_ms: Sequence[float],
+) -> tuple[list[float] | None, str | None]:
+    chronological: list[float] = []
     for value in durations_ms:
         try:
             parsed = float(value)
         except (OverflowError, TypeError, ValueError):
-            return {
-                "count": len(durations_ms),
-                "unavailable": "timing_statistics_unavailable",
-            }
+            return None, "timing_statistics_unavailable"
         if not math.isfinite(parsed) or parsed < 0:
-            return {
-                "count": len(durations_ms),
-                "unavailable": "timing_statistics_unavailable",
-            }
-        ordered.append(parsed)
-    ordered.sort()
+            return None, "timing_statistics_unavailable"
+        chronological.append(parsed)
+    return chronological, None
+
+
+def _chronological_half_median_drift(
+    chronological: Sequence[float],
+) -> float | None:
+    """First-half vs last-half median drift on the chronological sequence."""
+    count = len(chronological)
+    if count < 2:
+        return None
+    median_all = _median(chronological)
+    if median_all <= 0:
+        return None
+    half = count // 2
+    first = chronological[:half]
+    second = chronological[count - half :]
+    if not first or not second:
+        return None
+    try:
+        return abs(_median(second) - _median(first)) / median_all
+    except (OverflowError, ValueError, ZeroDivisionError):
+        return None
+
+
+def _duplicate_pair_aa_drift(chronological: Sequence[float]) -> float | None:
+    """Duplicate-pair interleaved A/A drift.
+
+    Consecutive chronological samples are paired as adjacent duplicate A/A
+    requests; each pair's mean forms one block. Comparing the first and second
+    halves of those block means detects temporal drift while cancelling bounded
+    alternating jitter that is an ordering artifact, not trend.
+    """
+    pair_count = len(chronological) // 2
+    if pair_count < 2:
+        return None
+    pair_means = [
+        (chronological[2 * index] + chronological[2 * index + 1]) / 2.0
+        for index in range(pair_count)
+    ]
+    return _chronological_half_median_drift(pair_means)
+
+
+def temporal_aa_probe(durations_ms: Sequence[float]) -> dict[str, Any]:
+    """Chronological and duplicate-pair A/A drift evidence for one sample set.
+
+    Percentiles are computed on a sorted copy elsewhere; A/A drift is never
+    derived from a sorted multi-set, because lower-vs-upper dispersion is not
+    temporal drift. The decision drift prefers the duplicate-pair interleaved
+    check when enough pairs exist, falling back to the chronological half
+    median. Missing evidence is typed unavailable, never invented.
+    """
+    chronological, error = _parse_chronological_samples(durations_ms)
+    if chronological is None:
+        return {
+            "count": len(durations_ms),
+            "available": False,
+            "unavailable": error or "timing_statistics_unavailable",
+        }
+    count = len(chronological)
+    if count < 2:
+        return {
+            "count": count,
+            "available": False,
+            "method": AA_METHOD,
+            "chronological_half_median_drift_fraction": None,
+            "pair_interleaved_aa_drift_fraction": None,
+            "aa_median_drift_fraction": None,
+            "pair_count": count // 2,
+            "reason": "insufficient_samples",
+        }
+    try:
+        chronological_drift = _chronological_half_median_drift(chronological)
+        pair_drift = _duplicate_pair_aa_drift(chronological)
+    except (OverflowError, ValueError, ZeroDivisionError):
+        return {
+            "count": count,
+            "available": False,
+            "unavailable": "timing_statistics_unavailable",
+        }
+    decision = pair_drift if pair_drift is not None else chronological_drift
+    return {
+        "count": count,
+        "available": decision is not None,
+        "method": AA_METHOD,
+        "chronological_half_median_drift_fraction": (
+            round(chronological_drift, 6) if chronological_drift is not None else None
+        ),
+        "pair_interleaved_aa_drift_fraction": (
+            round(pair_drift, 6) if pair_drift is not None else None
+        ),
+        "aa_median_drift_fraction": (
+            round(decision, 6) if decision is not None else None
+        ),
+        "pair_count": count // 2,
+    }
+
+
+def duplicate_interleaved_aa_drift(
+    samples_a: Sequence[float], samples_b: Sequence[float]
+) -> dict[str, Any]:
+    """Explicit duplicate-interleaved A/A probe over two duplicate sets."""
+    parsed_a, error_a = _parse_chronological_samples(samples_a)
+    parsed_b, error_b = _parse_chronological_samples(samples_b)
+    if parsed_a is None or parsed_b is None:
+        return {
+            "available": False,
+            "unavailable": error_a or error_b or "timing_statistics_unavailable",
+        }
+    if not parsed_a or not parsed_b:
+        return {
+            "available": False,
+            "reason": "insufficient_samples",
+            "count_a": len(parsed_a),
+            "count_b": len(parsed_b),
+        }
+    median_a = _median(parsed_a)
+    median_b = _median(parsed_b)
+    denominator = _median([*parsed_a, *parsed_b])
+    if denominator <= 0:
+        return {
+            "available": False,
+            "reason": "zero_median_denominator",
+            "count_a": len(parsed_a),
+            "count_b": len(parsed_b),
+        }
+    return {
+        "available": True,
+        "method": "duplicate_interleaved_aa_median_drift",
+        "count_a": len(parsed_a),
+        "count_b": len(parsed_b),
+        "median_a_ms": round(median_a, 3),
+        "median_b_ms": round(median_b, 3),
+        "aa_median_drift_fraction": round(abs(median_b - median_a) / denominator, 6),
+    }
+
+
+def run_stats(durations_ms: Sequence[float]) -> dict[str, Any]:
+    """Nearest-rank p95 (only for n >= 15), median, spread and temporal A/A drift.
+
+    Median, minimum, maximum, spread and nearest-rank p95 follow the same
+    definitions as ``qualification_runner.run_stats`` and use a sorted copy.
+    The A/A drift is a chronological/duplicate-pair probe (never sorted
+    dispersion), and is reported unavailable when there are no usable pairs.
+    The p95 is reported only when at least ``MIN_P95_SAMPLES`` samples exist;
+    an insufficient sample never produces an invented percentile.
+    """
+    chronological, error = _parse_chronological_samples(durations_ms)
+    if chronological is None:
+        return {
+            "count": len(durations_ms),
+            "unavailable": error or "timing_statistics_unavailable",
+        }
+    ordered = sorted(chronological)
     count = len(ordered)
     if count == 0:
         return {"count": 0}
+    probe = temporal_aa_probe(chronological)
     try:
         median_all = _median(ordered)
-        half = count // 2
-        first = ordered[:half]
-        second = ordered[half:] if count % 2 == 0 else ordered[half + 1 :]
-        drift = None
-        if first and second and median_all > 0:
-            drift = abs(_median(second) - _median(first)) / median_all
         stats: dict[str, Any] = {
             "count": count,
             "median_ms": round(median_all, 3),
             "min_ms": round(ordered[0], 3),
             "max_ms": round(ordered[-1], 3),
             "spread_ms": round(ordered[-1] - ordered[0], 3),
-            "aa_median_drift_fraction": (
-                round(drift, 6) if drift is not None else None
+            "aa_median_drift_fraction": probe.get("aa_median_drift_fraction"),
+            "chronological_half_median_drift_fraction": probe.get(
+                "chronological_half_median_drift_fraction"
             ),
+            "pair_interleaved_aa_drift_fraction": probe.get(
+                "pair_interleaved_aa_drift_fraction"
+            ),
+            "aa_method": AA_METHOD,
+            "aa_pair_count": probe.get("pair_count"),
         }
         if count >= MIN_P95_SAMPLES:
             stats["p95_ms"] = round(ordered[math.ceil(0.95 * count) - 1], 3)

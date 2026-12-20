@@ -127,6 +127,8 @@ HEALTH_TIMEOUT_SECONDS = 90.0
 CONCURRENCY_GRACE_SECONDS = 2.0
 HOST_DUTY_INTERVAL_SECONDS = 0.25
 DUTY_PROBE_WINDOWS = 2
+RESOURCE_SAMPLE_INTERVAL_SECONDS = 5.0
+RESOURCE_MAX_SAMPLES_PER_PHASE = 12
 
 MAX_STRUCTURED_READ_BYTES = 1024 * 1024
 MAX_MANIFEST_BYTES = 512 * 1024
@@ -187,6 +189,13 @@ def _default_http_client(base_url: str) -> Any:
     )
 
 
+async def _default_background_call(
+    func: Callable[..., Any], /, *args: Any, **kwargs: Any
+) -> Any:
+    """Run a blocking process probe off the event loop thread."""
+    return await asyncio.to_thread(func, *args, **kwargs)
+
+
 @dataclass
 class ScenarioDeps:
     """Deterministic seams; production defaults call real processes and probes."""
@@ -207,6 +216,10 @@ class ScenarioDeps:
     async_sleep: Callable[[float], Awaitable[None]] = field(
         default_factory=lambda: asyncio.sleep
     )
+    background_call: Callable[..., Awaitable[Any]] = field(
+        default_factory=lambda: _default_background_call
+    )
+    resource_sample_interval: float = RESOURCE_SAMPLE_INTERVAL_SECONDS
     env: Mapping[str, str] = field(default_factory=lambda: os.environ)
 
 
@@ -1061,6 +1074,7 @@ async def _measure_shape(
     expected: Mapping[str, Any],
     deps: ScenarioDeps,
     conduct: Conduct,
+    resource_sampler: _ResourceSampler,
     warmups: int,
     samples: int,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1068,25 +1082,28 @@ async def _measure_shape(
     measured_ms: list[float] = []
     last_summary: dict[str, Any] = {}
     total_bytes = 0
-    for index in range(warmups + samples):
-        result = await _timed_query(client, token, dashboard_id, body, deps)
-        if result.failure is not None:
-            conduct.record(f"oracle:{shape}", False, f"{shape}: {result.failure}")
-            raise ScenarioFailure("response_failure", f"{shape}: {result.failure}")
-        if result.status_code != 200:
-            detail = f"{shape}: unexpected HTTP status {result.status_code}"
-            conduct.record(f"oracle:{shape}", False, detail)
-            raise ScenarioFailure("unexpected_http_status", detail)
-        assert result.payload is not None
-        mismatches = qf.compare_query_response(expected, result.payload, limit=3)
-        if mismatches:
-            detail = f"{shape}: {mismatches[0]}"
-            conduct.record(f"oracle:{shape}", False, detail)
-            raise ScenarioFailure("oracle_mismatch", detail)
-        if index >= warmups:
-            measured_ms.append(result.elapsed_ms)
-            total_bytes += result.body_bytes
-            last_summary = _response_summary(result.payload)
+    async with _BackgroundResourceMonitor(
+        resource_sampler, deps, stage=f"read:{shape}"
+    ):
+        for index in range(warmups + samples):
+            result = await _timed_query(client, token, dashboard_id, body, deps)
+            if result.failure is not None:
+                conduct.record(f"oracle:{shape}", False, f"{shape}: {result.failure}")
+                raise ScenarioFailure("response_failure", f"{shape}: {result.failure}")
+            if result.status_code != 200:
+                detail = f"{shape}: unexpected HTTP status {result.status_code}"
+                conduct.record(f"oracle:{shape}", False, detail)
+                raise ScenarioFailure("unexpected_http_status", detail)
+            assert result.payload is not None
+            mismatches = qf.compare_query_response(expected, result.payload, limit=3)
+            if mismatches:
+                detail = f"{shape}: {mismatches[0]}"
+                conduct.record(f"oracle:{shape}", False, detail)
+                raise ScenarioFailure("oracle_mismatch", detail)
+            if index >= warmups:
+                measured_ms.append(result.elapsed_ms)
+                total_bytes += result.body_bytes
+                last_summary = _response_summary(result.payload)
     conduct.record(f"oracle:{shape}", True)
     stats = qf.run_stats(measured_ms)
     timing: dict[str, Any] = {
@@ -1345,7 +1362,7 @@ def _combine_duty(
 
 
 class _ResourceSampler:
-    """Samples `docker stats` peaks for the four persistent services."""
+    """Samples work-time `docker stats` peaks for the four persistent services."""
 
     def __init__(
         self,
@@ -1358,65 +1375,186 @@ class _ResourceSampler:
             service: {
                 "peak_cpu_percent": None,
                 "peak_memory_mib": None,
+                "peak_cpu_stage": None,
+                "peak_memory_stage": None,
                 "limits": dict(PRODUCTION_LIMITS[service]),
                 "samples": 0,
+                "samples_by_stage": {},
                 "unavailable": None,
+                "unavailable_samples": 0,
             }
             for service in PERSISTENT_SERVICES
         }
+        self.total_calls = 0
+        self.stage_call_counts: dict[str, int] = {}
+
+    def record_unavailable(self, reason: str) -> None:
+        for entry in self.services.values():
+            entry["unavailable"] = reason
+            entry["unavailable_samples"] = int(entry["unavailable_samples"]) + 1
+
+    def _service_for_short_id(self, short_id: str) -> str | None:
+        for service, identifier in self.container_ids.items():
+            if identifier == short_id or identifier.startswith(short_id):
+                return service
+        return None
+
+    def _update(
+        self,
+        service: str,
+        *,
+        stage: str,
+        cpu: float,
+        memory_mib: float,
+    ) -> None:
+        entry = self.services[service]
+        entry["samples"] = int(entry["samples"]) + 1
+        entry["unavailable"] = None
+        stage_counts = entry["samples_by_stage"]
+        stage_counts[stage] = int(stage_counts.get(stage, 0)) + 1
+        previous_cpu = entry["peak_cpu_percent"]
+        if previous_cpu is None or cpu > float(previous_cpu):
+            entry["peak_cpu_percent"] = cpu
+            entry["peak_cpu_stage"] = stage
+        rounded_memory = round(memory_mib, 1)
+        previous_memory = entry["peak_memory_mib"]
+        if previous_memory is None or rounded_memory > float(previous_memory):
+            entry["peak_memory_mib"] = rounded_memory
+            entry["peak_memory_stage"] = stage
 
     def sample(self, stage: str) -> None:
-        del stage
-        for service in PERSISTENT_SERVICES:
-            identifier = self.container_ids.get(service)
-            if not identifier:
-                self.services[service]["unavailable"] = "container_id_unavailable"
+        self.total_calls += 1
+        self.stage_call_counts[stage] = int(self.stage_call_counts.get(stage, 0)) + 1
+        ordered_services = [
+            service
+            for service in PERSISTENT_SERVICES
+            if self.container_ids.get(service)
+        ]
+        if not ordered_services:
+            self.record_unavailable("container_id_unavailable")
+            return
+        identifiers = [str(self.container_ids[service]) for service in ordered_services]
+        outcome = run_command(
+            self.deps,
+            [
+                "docker",
+                "stats",
+                "--no-stream",
+                "--format",
+                "{{.ID}}|{{.CPUPerc}}|{{.MemUsage}}",
+                *identifiers,
+            ],
+            timeout=30.0,
+        )
+        if not outcome.ok:
+            self.record_unavailable(outcome.unavailable or f"exit {outcome.returncode}")
+            return
+        seen: set[str] = set()
+        for line in outcome.stdout.splitlines():
+            stripped = line.strip()
+            if not stripped:
                 continue
-            outcome = run_command(
-                self.deps,
-                [
-                    "docker",
-                    "stats",
-                    "--no-stream",
-                    "--format",
-                    "{{.CPUPerc}}|{{.MemUsage}}",
-                    identifier,
-                ],
-                timeout=30.0,
-            )
-            if not outcome.ok:
-                self.services[service]["unavailable"] = (
-                    outcome.unavailable or f"exit {outcome.returncode}"
-                )
+            parts = stripped.split("|", 2)
+            if len(parts) != 3:
+                self.record_unavailable("docker_stats_unparseable")
                 continue
-            lines = [
-                line.strip() for line in outcome.stdout.splitlines() if line.strip()
-            ]
-            if not lines or "|" not in lines[0]:
-                self.services[service]["unavailable"] = "docker_stats_unparseable"
+            short_id, cpu_raw, memory_raw = parts
+            service = self._service_for_short_id(short_id.strip())
+            if service is None or service in seen:
                 continue
-            cpu_raw, memory_raw = lines[0].split("|", 1)
             cpu = _parse_cpu_percent(cpu_raw)
             memory = _parse_memory_mib(memory_raw)
             if cpu is None or memory is None:
-                self.services[service]["unavailable"] = "docker_stats_unparseable"
+                entry = self.services[service]
+                entry["unavailable"] = "docker_stats_unparseable"
+                entry["unavailable_samples"] = int(entry["unavailable_samples"]) + 1
                 continue
-            entry = self.services[service]
-            entry["samples"] = int(entry["samples"]) + 1
-            entry["unavailable"] = None
-            previous_cpu = entry["peak_cpu_percent"]
-            entry["peak_cpu_percent"] = (
-                cpu if previous_cpu is None else max(float(previous_cpu), cpu)
-            )
-            previous_memory = entry["peak_memory_mib"]
-            entry["peak_memory_mib"] = (
-                round(memory, 1)
-                if previous_memory is None
-                else max(float(previous_memory), round(memory, 1))
-            )
+            seen.add(service)
+            self._update(service, stage=stage, cpu=cpu, memory_mib=memory)
+        for service in ordered_services:
+            if service not in seen:
+                entry = self.services[service]
+                entry["unavailable"] = "service_missing_from_stats_sample"
+                entry["unavailable_samples"] = int(entry["unavailable_samples"]) + 1
 
     def summary(self) -> dict[str, Any]:
-        return {"services": {k: dict(v) for k, v in self.services.items()}}
+        return {
+            "services": {
+                key: {
+                    **value,
+                    "samples_by_stage": dict(value["samples_by_stage"]),
+                }
+                for key, value in self.services.items()
+            },
+            "sampling": {
+                "method": "docker_stats_no_stream_periodic_background_thread",
+                "total_calls": self.total_calls,
+                "stage_call_counts": dict(self.stage_call_counts),
+                "stages_recorded": sorted(self.stage_call_counts),
+            },
+        }
+
+
+class _BackgroundResourceMonitor:
+    """Periodic work-time sampler running outside the event loop thread."""
+
+    def __init__(
+        self,
+        sampler: _ResourceSampler,
+        deps: ScenarioDeps,
+        *,
+        stage: str,
+        interval: float | None = None,
+        max_samples: int = RESOURCE_MAX_SAMPLES_PER_PHASE,
+    ) -> None:
+        self.sampler = sampler
+        self.deps = deps
+        self.stage = stage
+        self.interval = (
+            deps.resource_sample_interval if interval is None else float(interval)
+        )
+        self.max_samples = max(2, int(max_samples))
+        self._stop: asyncio.Event | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._samples = 0
+
+    async def _sample_once(self) -> None:
+        try:
+            await self.deps.background_call(self.sampler.sample, self.stage)
+        except Exception as error:  # noqa: BLE001 - sampler failure is typed
+            self.sampler.record_unavailable(f"sampler_error:{type(error).__name__}")
+        self._samples += 1
+
+    async def _loop(self) -> None:
+        while (
+            self._stop is not None
+            and not self._stop.is_set()
+            and self._samples < self.max_samples
+        ):
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=self.interval)
+            except TimeoutError:
+                if self._stop.is_set() or self._samples >= self.max_samples:
+                    break
+                await self._sample_once()
+            else:
+                break
+
+    async def __aenter__(self) -> _BackgroundResourceMonitor:
+        await self._sample_once()
+        self._stop = asyncio.Event()
+        self._task = asyncio.create_task(self._loop())
+        return self
+
+    async def __aexit__(self, *_exc: Any) -> None:
+        if self._stop is not None:
+            self._stop.set()
+        if self._task is not None:
+            try:
+                await self._task
+            except Exception:  # noqa: BLE001 - best-effort monitor stop
+                pass
+        await self._sample_once()
 
 
 # --- Batch publication and polling -------------------------------------------
@@ -1565,7 +1703,7 @@ async def _poll_batch(
         if first_active_ms is None and current not in _PENDING_BATCH_STATUSES:
             first_active_ms = (deps.monotonic() - started) * 1000.0
         if queue_sampler is not None and current in _PENDING_BATCH_STATUSES:
-            depth = queue_sampler()
+            depth = await deps.background_call(queue_sampler)
             queue_samples.append({"status": current, "depth": depth})
             if len(queue_samples) >= 64:
                 queue_samples = queue_samples[:64]
@@ -1619,6 +1757,7 @@ async def _publish_variant(
     deps: ScenarioDeps,
     conduct: Conduct,
     disk_guard: _DiskGuard,
+    resource_sampler: _ResourceSampler,
     compose_base: Sequence[str],
     scratch_paths: list[Path],
     queue_depth_samples: list[dict[str, Any]],
@@ -1637,61 +1776,64 @@ async def _publish_variant(
         member_payloads[filename] = payload
     disk_guard.enforce(f"before_publish_{name}")
 
-    create_started = deps.perf_counter()
-    try:
-        created = await api.create_batch(token, dashboard_id, filenames)
-    except RehearsalRefused as error:
-        raise ScenarioFailure(
-            "batch_create_refused", "batch creation was refused"
-        ) from error
-    create_ms = (deps.perf_counter() - create_started) * 1000.0
-    batch_id = str(created.get("id") or "")
-    created_members = created.get("members")
-    if (
-        not batch_id
-        or not isinstance(created_members, list)
-        or len(created_members) != len(members)
+    async with _BackgroundResourceMonitor(
+        resource_sampler, deps, stage=f"publication:{name}:upload_finalize"
     ):
-        raise ScenarioFailure(
-            "batch_create_invalid", "batch creation returned an unexpected shape"
-        )
-
-    upload_ms_total = 0.0
-    uploads: list[dict[str, Any]] = []
-    for member, (filename, _payload) in zip(created_members, members, strict=True):
-        member_id = str(member.get("id") or "")
-        upload_started = deps.perf_counter()
+        create_started = deps.perf_counter()
         try:
-            await api.upload_member(
-                token,
-                dashboard_id,
-                batch_id,
-                member_id,
-                filename,
-                member_payloads[filename],
-            )
+            created = await api.create_batch(token, dashboard_id, filenames)
         except RehearsalRefused as error:
             raise ScenarioFailure(
-                "member_upload_refused", "member upload was refused"
+                "batch_create_refused", "batch creation was refused"
             ) from error
-        elapsed = (deps.perf_counter() - upload_started) * 1000.0
-        upload_ms_total += elapsed
-        uploads.append({
-            "ordinal": member.get("ordinal"),
-            "upload_ms": round(elapsed, 3),
-        })
+        create_ms = (deps.perf_counter() - create_started) * 1000.0
+        batch_id = str(created.get("id") or "")
+        created_members = created.get("members")
+        if (
+            not batch_id
+            or not isinstance(created_members, list)
+            or len(created_members) != len(members)
+        ):
+            raise ScenarioFailure(
+                "batch_create_invalid", "batch creation returned an unexpected shape"
+            )
 
-    finalize_started = deps.perf_counter()
-    try:
-        finalized = await api.finalize(token, dashboard_id, batch_id)
-    except RehearsalRefused as error:
-        raise ScenarioFailure(
-            "batch_finalize_refused", "batch finalize was refused"
-        ) from error
-    finalize_ms = (deps.perf_counter() - finalize_started) * 1000.0
+        upload_ms_total = 0.0
+        uploads: list[dict[str, Any]] = []
+        for member, (filename, _payload) in zip(created_members, members, strict=True):
+            member_id = str(member.get("id") or "")
+            upload_started = deps.perf_counter()
+            try:
+                await api.upload_member(
+                    token,
+                    dashboard_id,
+                    batch_id,
+                    member_id,
+                    filename,
+                    member_payloads[filename],
+                )
+            except RehearsalRefused as error:
+                raise ScenarioFailure(
+                    "member_upload_refused", "member upload was refused"
+                ) from error
+            elapsed = (deps.perf_counter() - upload_started) * 1000.0
+            upload_ms_total += elapsed
+            uploads.append({
+                "ordinal": member.get("ordinal"),
+                "upload_ms": round(elapsed, 3),
+            })
+
+        finalize_started = deps.perf_counter()
+        try:
+            finalized = await api.finalize(token, dashboard_id, batch_id)
+        except RehearsalRefused as error:
+            raise ScenarioFailure(
+                "batch_finalize_refused", "batch finalize was refused"
+            ) from error
+        finalize_ms = (deps.perf_counter() - finalize_started) * 1000.0
     queue_depth_samples.append({
         "stage": f"{name}:after_finalize",
-        "depth": _read_queue_depth(deps, compose_base),
+        "depth": await deps.background_call(_read_queue_depth, deps, compose_base),
     })
     disk_guard.enforce(f"after_finalize_{name}")
 
@@ -1700,18 +1842,21 @@ async def _publish_variant(
         queue_depth_samples.append({"stage": f"{name}:polling", "depth": depth})
         return depth
 
-    status, poll_timing = await _poll_batch(
-        api,
-        token,
-        dashboard_id,
-        batch_id,
-        deps,
-        timeout=POLL_TIMEOUT_SECONDS,
-        queue_sampler=sample_queue,
-    )
+    async with _BackgroundResourceMonitor(
+        resource_sampler, deps, stage=f"publication:{name}:worker_poll"
+    ):
+        status, poll_timing = await _poll_batch(
+            api,
+            token,
+            dashboard_id,
+            batch_id,
+            deps,
+            timeout=POLL_TIMEOUT_SECONDS,
+            queue_sampler=sample_queue,
+        )
     queue_depth_samples.append({
         "stage": f"{name}:after_completed",
-        "depth": _read_queue_depth(deps, compose_base),
+        "depth": await deps.background_call(_read_queue_depth, deps, compose_base),
     })
     summary = _verify_batch_status(
         conduct,
@@ -1785,10 +1930,16 @@ async def _noise_and_targets(
     include_dia_target: bool,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     shape_drifts: dict[str, Any] = {}
+    chronological_drifts: dict[str, Any] = {}
+    pair_drifts: dict[str, Any] = {}
     drifts: list[float] = []
     for shape_name, timing in shapes.items():
         drift = timing.get("aa_median_drift_fraction")
         shape_drifts[shape_name] = drift
+        chronological_drifts[shape_name] = timing.get(
+            "chronological_half_median_drift_fraction"
+        )
+        pair_drifts[shape_name] = timing.get("pair_interleaved_aa_drift_fraction")
         if isinstance(drift, (int, float)) and math.isfinite(float(drift)):
             drifts.append(float(drift))
     if drifts:
@@ -1796,7 +1947,10 @@ async def _noise_and_targets(
         aa_passed = max_drift <= qf.NOISE_MAX_DRIFT_FRACTION
         aa_probe: dict[str, Any] = {
             "available": True,
+            "method": qf.AA_METHOD,
             "shapes": shape_drifts,
+            "chronological_half_median_drift_by_shape": chronological_drifts,
+            "pair_interleaved_aa_drift_by_shape": pair_drifts,
             "max_drift_fraction": round(max_drift, 6),
             "threshold": qf.NOISE_MAX_DRIFT_FRACTION,
             "passed": aa_passed,
@@ -1805,8 +1959,11 @@ async def _noise_and_targets(
         aa_passed = True
         aa_probe = {
             "available": False,
-            "reason": "no measured half-to-half sample pair",
+            "method": qf.AA_METHOD,
+            "reason": "no measured chronological/duplicate-pair A/A sample pair",
             "shapes": shape_drifts,
+            "chronological_half_median_drift_by_shape": chronological_drifts,
+            "pair_interleaved_aa_drift_by_shape": pair_drifts,
         }
     duty = _combine_duty(duty_before, duty_after)
     duty_drift = duty.get("drift_fraction") if duty.get("available") else None
@@ -1829,14 +1986,18 @@ async def _noise_and_targets(
             "max_drift_fraction": qf.NOISE_MAX_DRIFT_FRACTION,
             "text": (
                 "reject comparisons when an A/A median or host probe drifts by "
-                "more than 5%"
+                "more than 5%; an initial reference records rejection as "
+                "uncertainty with comparison_permitted false"
             ),
+            "applies_to": "comparison_permission_not_cell_correctness",
         },
         "aa_probe": aa_probe,
         "host_duty_cycle": duty,
         "status": status,
         "stable": status == "stable",
+        "rejected": rejected,
         "comparison_permitted": False,
+        "cell_status_affected": False,
         "capacity_claim": "none",
     }
     dia_status = "not_applicable"
@@ -1874,10 +2035,11 @@ async def _noise_and_targets(
         },
         "task_362": "blocked",
     }
-    if rejected:
-        conduct.record("noise:rule", False, "declared 5% noise rule rejected the cell")
-    else:
-        conduct.record("noise:rule", True)
+    conduct.record(
+        "noise:evaluated",
+        True,
+        f"noise status {status}; comparison_permitted false; initial reference",
+    )
     return noise, targets
 
 
@@ -2278,7 +2440,7 @@ async def run_cell_async(
             "api_base": api_base,
         }
         resource_sampler = _ResourceSampler(deps, container_ids)
-        resource_sampler.sample("stack_ready")
+        await deps.background_call(resource_sampler.sample, "stack_ready")
         pg_before = _read_pg_counters(deps, compose_work)
         duty_before = _duty_window(deps)
         disk_guard.enforce("stack_ready")
@@ -2292,12 +2454,25 @@ async def run_cell_async(
                 "synthetic admin credentials are missing from the runner env file",
             )
         api = BatchApi(client)
+        login_attempts = 1
         try:
             token = await api.login(username, password)
         except RehearsalRefused as error:
             raise ScenarioFailure(
                 "login_refused", "synthetic admin login was refused"
             ) from error
+        metrics["authentication"] = {
+            "login_attempts": login_attempts,
+            "token_reused_across_phases_within_cell": True,
+            "approved_cells": len(CELL_KINDS),
+            "identifier_rate_limit": "5 per identifier per 300 s",
+            "rate_limit_retry": False,
+            "note": (
+                "one login attempt per cell and no retry; five approved cells "
+                "perform five attempts in total, exactly the identifier bound, "
+                "so a 429 fails the cell honestly"
+            ),
+        }
         try:
             dashboard_id = await api.create_owned_dashboard(
                 token, f"Qualification {cell} {inputs.run_key}"[:100]
@@ -2406,6 +2581,7 @@ async def run_cell_async(
                 deps=deps,
                 conduct=conduct,
                 disk_guard=disk_guard,
+                resource_sampler=resource_sampler,
                 compose_base=stack_handle["compose_base"],
                 scratch_paths=scratch_paths,
                 queue_depth_samples=queue_depth_samples,
@@ -2436,6 +2612,7 @@ async def run_cell_async(
                 expected=full_expected,
                 deps=deps,
                 conduct=conduct,
+                resource_sampler=resource_sampler,
                 warmups=qf.READ_WARMUPS,
                 samples=qf.READ_MEASURED_SAMPLES,
             )
@@ -2448,6 +2625,7 @@ async def run_cell_async(
                 expected=options_expected,
                 deps=deps,
                 conduct=conduct,
+                resource_sampler=resource_sampler,
                 warmups=qf.READ_WARMUPS,
                 samples=qf.READ_MEASURED_SAMPLES,
             )
@@ -2473,6 +2651,7 @@ async def run_cell_async(
                 deps=deps,
                 conduct=conduct,
                 disk_guard=disk_guard,
+                resource_sampler=resource_sampler,
                 compose_base=stack_handle["compose_base"],
                 scratch_paths=scratch_paths,
                 queue_depth_samples=queue_depth_samples,
@@ -2503,6 +2682,7 @@ async def run_cell_async(
                 expected=full_expected,
                 deps=deps,
                 conduct=conduct,
+                resource_sampler=resource_sampler,
                 warmups=qf.READ_WARMUPS,
                 samples=qf.READ_MEASURED_SAMPLES,
             )
@@ -2515,6 +2695,7 @@ async def run_cell_async(
                 expected=options_expected,
                 deps=deps,
                 conduct=conduct,
+                resource_sampler=resource_sampler,
                 warmups=qf.READ_WARMUPS,
                 samples=qf.READ_MEASURED_SAMPLES,
             )
@@ -2540,6 +2721,7 @@ async def run_cell_async(
                 deps=deps,
                 conduct=conduct,
                 disk_guard=disk_guard,
+                resource_sampler=resource_sampler,
                 compose_base=stack_handle["compose_base"],
                 scratch_paths=scratch_paths,
                 queue_depth_samples=queue_depth_samples,
@@ -2570,6 +2752,7 @@ async def run_cell_async(
                 expected=full_expected,
                 deps=deps,
                 conduct=conduct,
+                resource_sampler=resource_sampler,
                 warmups=0,
                 samples=1,
             )
@@ -2582,6 +2765,7 @@ async def run_cell_async(
                 expected=options_expected,
                 deps=deps,
                 conduct=conduct,
+                resource_sampler=resource_sampler,
                 warmups=0,
                 samples=1,
             )
@@ -2605,6 +2789,7 @@ async def run_cell_async(
                 deps=deps,
                 conduct=conduct,
                 disk_guard=disk_guard,
+                resource_sampler=resource_sampler,
                 compose_base=stack_handle["compose_base"],
                 scratch_paths=scratch_paths,
                 queue_depth_samples=queue_depth_samples,
@@ -2632,6 +2817,7 @@ async def run_cell_async(
                 expected=fresh_full,
                 deps=deps,
                 conduct=conduct,
+                resource_sampler=resource_sampler,
                 warmups=0,
                 samples=1,
             )
@@ -2647,6 +2833,7 @@ async def run_cell_async(
                 deps=deps,
                 conduct=conduct,
                 disk_guard=disk_guard,
+                resource_sampler=resource_sampler,
                 compose_base=stack_handle["compose_base"],
                 scratch_paths=scratch_paths,
                 queue_depth_samples=queue_depth_samples,
@@ -2683,6 +2870,7 @@ async def run_cell_async(
                 expected=post_full,
                 deps=deps,
                 conduct=conduct,
+                resource_sampler=resource_sampler,
                 warmups=0,
                 samples=1,
             )
@@ -2695,6 +2883,7 @@ async def run_cell_async(
                 expected=post_options,
                 deps=deps,
                 conduct=conduct,
+                resource_sampler=resource_sampler,
                 warmups=0,
                 samples=1,
             )
@@ -2718,6 +2907,7 @@ async def run_cell_async(
                 deps=deps,
                 conduct=conduct,
                 disk_guard=disk_guard,
+                resource_sampler=resource_sampler,
                 compose_base=stack_handle["compose_base"],
                 scratch_paths=scratch_paths,
                 queue_depth_samples=queue_depth_samples,
@@ -2749,6 +2939,7 @@ async def run_cell_async(
                 expected=rev1_full,
                 deps=deps,
                 conduct=conduct,
+                resource_sampler=resource_sampler,
                 warmups=0,
                 samples=1,
             )
@@ -2761,6 +2952,7 @@ async def run_cell_async(
                 expected=rev1_options,
                 deps=deps,
                 conduct=conduct,
+                resource_sampler=resource_sampler,
                 warmups=0,
                 samples=1,
             )
@@ -2781,6 +2973,7 @@ async def run_cell_async(
                 deps=deps,
                 conduct=conduct,
                 disk_guard=disk_guard,
+                resource_sampler=resource_sampler,
                 compose_base=stack_handle["compose_base"],
                 scratch_paths=scratch_paths,
                 queue_depth_samples=queue_depth_samples,
@@ -2816,6 +3009,7 @@ async def run_cell_async(
                 expected=rev2_full,
                 deps=deps,
                 conduct=conduct,
+                resource_sampler=resource_sampler,
                 warmups=0,
                 samples=1,
             )
@@ -2828,6 +3022,7 @@ async def run_cell_async(
                 expected=rev2_options,
                 deps=deps,
                 conduct=conduct,
+                resource_sampler=resource_sampler,
                 warmups=0,
                 samples=1,
             )
@@ -2844,8 +3039,19 @@ async def run_cell_async(
                 "options_only": after_options_summary,
             }
 
-        resource_sampler.sample("after_workload")
-        resource["services"] = resource_sampler.summary()["services"]
+        await deps.background_call(resource_sampler.sample, "after_workload")
+        sampler_summary = resource_sampler.summary()
+        resource["services"] = sampler_summary["services"]
+        resource["sampling"] = {
+            **sampler_summary["sampling"],
+            "interval_seconds": deps.resource_sample_interval,
+            "max_samples_per_phase": RESOURCE_MAX_SAMPLES_PER_PHASE,
+            "note": (
+                "periodic docker stats sampled in a background thread during "
+                "publication, read shapes and concurrency; timed request spans "
+                "measure only the client perf_counter around HTTP"
+            ),
+        }
         resource["database_bytes"] = _read_db_size(deps, stack_handle["compose_base"])
         resource["queue"] = {
             "depth_samples": list(queue_depth_samples),
@@ -3011,16 +3217,19 @@ async def run_cell_async(
         metrics["targets"] = targets
     except ScenarioFailure:
         noise = {**noise, "capacity_claim": "none"}
-    if noise.get("status") == "rejected" and failure is None:
-        status = "failed"
     oracles["correctness"] = {
         "passed": bool(not conduct.failed()) and failure is None,
         "checks": conduct.checks,
     }
     timings["uncertainty"] = {
-        "method": "observed_spread_and_half_to_half_drift",
+        "method": "observed_spread_chronological_and_pair_interleaved_aa",
         "noise_status": noise.get("status"),
-        "note": "initial reference only; no capacity extrapolation or rebase",
+        "noise_rejected": bool(noise.get("rejected")),
+        "comparison_permitted": False,
+        "note": (
+            "initial reference only; noise rejection is recorded as uncertainty "
+            "and does not change exact-oracle correctness; no capacity extrapolation"
+        ),
     }
     metrics.setdefault(
         "throughput", {"requests_per_s": None, "rows_per_s": None, "bytes_per_s": None}
@@ -3040,6 +3249,14 @@ async def run_cell_async(
     ):
         if note not in notes:
             notes.append(note)
+    if noise.get("rejected"):
+        rejected_note = (
+            "noise status rejected: A/A or host duty-cycle drift exceeded the 5% "
+            "comparison threshold; comparison_permitted remains false and exact "
+            "initial-reference evidence is unchanged"
+        )
+        if rejected_note not in notes:
+            notes.append(rejected_note)
     resource["host_duty_cycle"] = noise.get("host_duty_cycle", {"available": False})
     resource["storage"] = metrics.get("storage", {})
     try:
@@ -3110,6 +3327,7 @@ async def _run_concurrent_load(
     deps: ScenarioDeps,
     conduct: Conduct,
     disk_guard: _DiskGuard,
+    resource_sampler: _ResourceSampler,
     compose_base: Sequence[str],
     scratch_paths: list[Path],
     queue_depth_samples: list[dict[str, Any]],
@@ -3133,69 +3351,71 @@ async def _run_concurrent_load(
         payloads[filename] = payload
     disk_guard.enforce("before_concurrent_append")
 
-    try:
-        created = await api.create_batch(token, dashboard_id, filenames)
-    except RehearsalRefused as error:
-        raise ScenarioFailure(
-            "batch_create_refused", "append batch creation was refused"
-        ) from error
-    batch_id = str(created.get("id") or "")
-    created_members = created.get("members")
-    if (
-        not batch_id
-        or not isinstance(created_members, list)
-        or len(created_members) != len(members)
+    async with _BackgroundResourceMonitor(
+        resource_sampler, deps, stage="concurrent_load:append_upload_finalize"
     ):
-        raise ScenarioFailure(
-            "batch_create_invalid", "append batch creation returned an unexpected shape"
-        )
-    queue_depth_samples.append({
-        "stage": "concurrent_load:after_create",
-        "depth": _read_queue_depth(deps, compose_base),
-    })
-    upload_ms = 0.0
-    for member, (filename, _payload) in zip(created_members, members, strict=True):
-        upload_started = deps.perf_counter()
         try:
-            await api.upload_member(
-                token,
-                dashboard_id,
-                batch_id,
-                str(member.get("id") or ""),
-                filename,
-                payloads[filename],
-            )
+            created = await api.create_batch(token, dashboard_id, filenames)
         except RehearsalRefused as error:
             raise ScenarioFailure(
-                "member_upload_refused", "append member upload was refused"
+                "batch_create_refused", "append batch creation was refused"
             ) from error
-        upload_ms += (deps.perf_counter() - upload_started) * 1000.0
-    queue_depth_samples.append({
-        "stage": "concurrent_load:after_upload",
-        "depth": _read_queue_depth(deps, compose_base),
-    })
-    finalize_started = deps.perf_counter()
-    try:
-        await api.finalize(token, dashboard_id, batch_id)
-    except RehearsalRefused as error:
-        raise ScenarioFailure(
-            "batch_finalize_refused", "append batch finalize was refused"
-        ) from error
-    finalize_ms = (deps.perf_counter() - finalize_started) * 1000.0
+        batch_id = str(created.get("id") or "")
+        created_members = created.get("members")
+        if (
+            not batch_id
+            or not isinstance(created_members, list)
+            or len(created_members) != len(members)
+        ):
+            raise ScenarioFailure(
+                "batch_create_invalid",
+                "append batch creation returned an unexpected shape",
+            )
+        queue_depth_samples.append({
+            "stage": "concurrent_load:after_create",
+            "depth": await deps.background_call(_read_queue_depth, deps, compose_base),
+        })
+        upload_ms = 0.0
+        for member, (filename, _payload) in zip(created_members, members, strict=True):
+            upload_started = deps.perf_counter()
+            try:
+                await api.upload_member(
+                    token,
+                    dashboard_id,
+                    batch_id,
+                    str(member.get("id") or ""),
+                    filename,
+                    payloads[filename],
+                )
+            except RehearsalRefused as error:
+                raise ScenarioFailure(
+                    "member_upload_refused", "append member upload was refused"
+                ) from error
+            upload_ms += (deps.perf_counter() - upload_started) * 1000.0
+        queue_depth_samples.append({
+            "stage": "concurrent_load:after_upload",
+            "depth": await deps.background_call(_read_queue_depth, deps, compose_base),
+        })
+        finalize_started = deps.perf_counter()
+        try:
+            await api.finalize(token, dashboard_id, batch_id)
+        except RehearsalRefused as error:
+            raise ScenarioFailure(
+                "batch_finalize_refused", "append batch finalize was refused"
+            ) from error
+        finalize_ms = (deps.perf_counter() - finalize_started) * 1000.0
     queue_depth_samples.append({
         "stage": "concurrent_load:after_finalize",
-        "depth": _read_queue_depth(deps, compose_base),
+        "depth": await deps.background_call(_read_queue_depth, deps, compose_base),
     })
     disk_guard.enforce("concurrent_append_finalized")
 
     terminal_state: dict[str, Any] = {"done": False, "at": 0.0}
-    readers_done = asyncio.Event()
 
     def on_status(current: str) -> None:
         if current in _TERMINAL_BATCH_STATUSES and not terminal_state["done"]:
             terminal_state["done"] = True
             terminal_state["at"] = deps.monotonic()
-            readers_done.set()
 
     def poll_queue() -> Any:
         depth = _read_queue_depth(deps, compose_base)
@@ -3290,14 +3510,14 @@ async def _run_concurrent_load(
             poll_error = error
             terminal_state["done"] = True
             terminal_state["at"] = deps.monotonic()
-            readers_done.set()
 
-    await asyncio.gather(
-        poller(), *(reader(index) for index in range(qf.CONCURRENCY_CLIENT_COUNT))
-    )
+    async with _BackgroundResourceMonitor(
+        resource_sampler, deps, stage="concurrent_load"
+    ):
+        await asyncio.gather(
+            poller(), *(reader(index) for index in range(qf.CONCURRENCY_CLIENT_COUNT))
+        )
     wall_seconds = max(0.0, deps.monotonic() - started)
-    if queue_depth_samples:
-        pass
     if poll_error is not None:
         raise poll_error
     if not poll_result:

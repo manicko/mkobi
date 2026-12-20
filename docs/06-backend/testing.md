@@ -1420,16 +1420,39 @@ persistent client for each pinned shape: 3 discarded warmups and 30 measured
 samples timed only around the client request/response (oracle comparison runs
 outside the timed span). Every response status is checked and every payload is
 compared exactly against the pinned oracle. Statistics report raw samples, `n`,
-median, min/max, spread, half-to-half median drift and nearest-rank p95 (only
-when `n >= 15`). Single-observation cells report one sample and no percentile.
-`concurrent_load` seeds fresh 1x, then starts 4 reader clients (at most 30
-requests each) while the append batch is prepared/published; the window ends
-when the append reaches terminal plus 2 s, and every response must be HTTP 200
-and exactly match the pinned revision-1 or revision-2 response (no mixed or
-partial generation). A 5% noise rule from decision 519 is recorded from A/A
-half-to-half drift and a two-window host duty-cycle probe (`/proc/stat`)
-bracketing the cell; `comparison_permitted` stays `false` (initial reference,
-not a comparison). Missing values are typed `unavailable`, never invented.
+median, min/max, spread and nearest-rank p95 on a sorted copy (only when
+`n >= 15`). A/A drift is **not** derived from sorted dispersion: percentiles use
+a sorted copy only, while the decision drift is a chronological and
+consecutive-duplicate-pair interleaved A/A probe (`aa_method:
+chronological_half_and_duplicate_pair_interleaved_aa`) that detects temporal
+trend without treating bounded alternating jitter as drift. Single-observation
+cells report one sample and no percentile. `concurrent_load` seeds fresh 1x,
+then starts 4 reader clients (at most 30 requests each) while the append batch
+is prepared/published; the window ends when the append reaches terminal plus
+2 s, and every response must be HTTP 200 and exactly match the pinned
+revision-1 or revision-2 response (no mixed or partial generation). A 5% noise
+rule from decision 519 is recorded from that A/A probe and a two-window host
+duty-cycle probe (`/proc/stat`) bracketing the cell. This is an initial
+reference: `comparison_permitted` stays `false`, and a noise rejection is
+recorded honestly as `noise.status="rejected"`/uncertainty without changing the
+exact-oracle correctness of the cell; missing values are typed `unavailable`,
+never invented.
+
+Resource usage is sampled during the workload, not just at-rest: one
+`docker stats --no-stream` call reads all four persistent services in a
+background thread (`asyncio.to_thread`) at a stage start/end and periodically
+during publication upload/finalize, worker polling, each read shape loop and
+the concurrency window. Per-service `peak_cpu_percent`/`peak_memory_mib`,
+`peak_*_stage`, `samples_by_stage`, unavailable counts and the overall sampling
+method/stage call counts are recorded; only the client `perf_counter` around
+each HTTP request/response is timed, so sampling never enters a timed span.
+Blocking Redis/psql queue and counter probes also run through the background
+call seam rather than blocking the asyncio request loop during concurrency.
+Each cell performs exactly **one** login attempt (token reused across all
+phases and queries in that cell) with no retry; the five approved cells
+therefore perform five attempts in total, exactly the auth identifier bound of
+5 per 300 s, so any HTTP 429 fails the cell honestly. There is no margin for a
+retry.
 
 For each cell the scenario:
 
@@ -1467,7 +1490,10 @@ For each cell the scenario:
    atomically to `MKOBI_QUALIFICATION_OUTPUT`. A valid `passed`/`failed`/
    `blocked` result exits `0`; nonzero exit happens only when the result cannot
    be written. It never touches pre-existing projects/resources; the runner's
-   final cleanup remains the authoritative backup.
+   final cleanup remains the authoritative backup. Cold production image
+   build/startup is unmeasured until the hosted run; it is bounded by the first
+   cell timeout and the scenario's 1,200 s build timeout and remains a residual
+   hosted-run risk (not invented as a result).
 
 #### First-stage local, non-hosted reproduction
 
@@ -1482,7 +1508,12 @@ An optional live local reproduction is **local only, never hosted evidence**.
 Prepare a disposable origin at the exact revision (for example a separate
 `git worktree add --detach`), keep the workflow checkout as `--repo-root`, and
 pass `--runner-policy local`, a shared 64-hex invocation token and the pinned
-manifest:
+manifest. The manifest scenario command uses bare `python`; on Windows
+PowerShell put the project venv first on `PATH` before invoking the runner
+(`$env:PATH = "$PWD\.venv\Scripts;$env:PATH"`) so the child resolves the venv
+with `httpx` installed instead of the base interpreter. On the hosted Ubuntu
+runner `uv run --no-sync` already prepends `.venv/bin` and this caveat does not
+apply.
 
 ```powershell
 uv run --no-sync python .ai/tools/qualification_runner.py suitability `
