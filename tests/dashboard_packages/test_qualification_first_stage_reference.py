@@ -1,0 +1,889 @@
+"""Host-native tests for the first-stage manifest, reference and pure oracles.
+
+No Docker stack, hosted Actions run or live service is used here. The tests
+validate the committed manifest/reference contract, deterministic CSV/fixture
+counts, independent exact oracles, wall-clock independence, statistics rules
+and the sanitized cell-result contract.
+"""
+
+from __future__ import annotations
+
+import ast
+import csv
+import hashlib
+import importlib.util
+import io
+import json
+import sys
+import types
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+import pytest
+
+from tests.dashboard_packages import (
+    qualification_first_stage_fixture as qf,
+    theiss_v2_value_oracle as value_oracle,
+)
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_RUNNER_PATH = _REPO_ROOT / ".ai" / "tools" / "qualification_runner.py"
+_MANIFEST_REL = (
+    "tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml"
+)
+_MANIFEST_PATH = _REPO_ROOT / _MANIFEST_REL
+_REFERENCE_PATH = (
+    _REPO_ROOT
+    / "tests"
+    / "dashboard_packages"
+    / "fixtures"
+    / "qualification-first-stage.reference.json"
+)
+
+
+def _load_runner() -> types.ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "qualification_runner_510_test", _RUNNER_PATH
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {_RUNNER_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def runner() -> types.ModuleType:
+    return _load_runner()
+
+
+def _reference() -> dict[str, Any]:
+    return json.loads(_REFERENCE_PATH.read_text(encoding="utf-8"))
+
+
+# --- Manifest contract through the canonical runner --------------------------
+
+
+def test_manifest_loads_through_first_stage_loader_with_exact_contract(
+    tmp_path: Path, runner: types.ModuleType
+) -> None:
+    origin = tmp_path / "origin"
+    manifest_target = origin / _MANIFEST_REL
+    manifest_target.parent.mkdir(parents=True)
+    manifest_target.write_bytes(_MANIFEST_PATH.read_bytes())
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    request = runner.QualificationRequest(
+        mode="first-stage",
+        revision_sha="a" * 40,
+        workflow_sha=None,
+        origin=origin,
+        manifest=Path(_MANIFEST_REL),
+        runner_policy="local",
+        repo_root=repo,
+        scratch_root=scratch,
+        run_key="local-test",
+        invocation_token="a" * 64,
+    )
+    loaded = runner.load_first_stage_manifest(request)
+    assert loaded.path == _MANIFEST_REL
+    assert loaded.budget_seconds == 5400
+    assert loaded.sha256 == hashlib.sha256(_MANIFEST_PATH.read_bytes()).hexdigest()
+    assert "revision_sha" not in loaded.document
+    assert loaded.document["schema_version"] == "mkobi.qualification-manifest/v1"
+    assert loaded.document["mode"] == "first-stage"
+    assert loaded.document["recipe"]["name"] == qf.RECIPE_NAME
+    assert loaded.document["recipe"]["sha256"] == qf.recipe_sha256()
+    assert "revision_sha" not in json.dumps(loaded.document, sort_keys=True)
+    expected = [
+        ("baseline_1x", "read", 30, 1500),
+        ("read_3x", "read", 30, 720),
+        ("fresh", "publication", 1, 900),
+        ("append", "publication", 1, 900),
+        ("concurrent_load", "concurrency", 1, 780),
+    ]
+    assert [cell.name for cell in loaded.cells] == [item[0] for item in expected]
+    for cell, (name, kind, samples, timeout) in zip(
+        loaded.cells, expected, strict=True
+    ):
+        assert cell.kind == kind
+        assert cell.samples == samples
+        assert cell.scenario is not None
+        assert cell.scenario["timeout_seconds"] == timeout
+        assert cell.scenario["command"] == [
+            "python",
+            "tests/dashboard_packages/qualification_first_stage_scenario.py",
+            "--cell",
+            name,
+        ]
+    assert sum(item[3] for item in expected) == 4800
+    assert _MANIFEST_PATH.stat().st_size <= 512 * 1024
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "revision_sha",
+        "extra_cell",
+        "budget",
+        "recipe_short_sha",
+    ],
+)
+def test_manifest_mutations_are_refused_by_the_runner(
+    tmp_path: Path, runner: types.ModuleType, mutation: str
+) -> None:
+    import yaml
+
+    document = yaml.safe_load(_MANIFEST_PATH.read_text(encoding="utf-8"))
+    if mutation == "revision_sha":
+        document["revision_sha"] = "a" * 40
+    elif mutation == "extra_cell":
+        document["cells"].append({
+            "name": "ten_x",
+            "kind": "read",
+            "samples": 1,
+            "scenario": {"command": ["python", "-c", "pass"]},
+        })
+    elif mutation == "budget":
+        document["budget_seconds"] = 5500
+    elif mutation == "recipe_short_sha":
+        document["recipe"]["sha256"] = "abc"
+    origin = tmp_path / "origin"
+    manifest_target = origin / _MANIFEST_REL
+    manifest_target.parent.mkdir(parents=True)
+    manifest_target.write_text(yaml.safe_dump(document), encoding="utf-8")
+    request = runner.QualificationRequest(
+        mode="first-stage",
+        revision_sha="a" * 40,
+        workflow_sha=None,
+        origin=origin,
+        manifest=Path(_MANIFEST_REL),
+        runner_policy="local",
+        repo_root=tmp_path,
+        scratch_root=tmp_path,
+        run_key="local-test",
+        invocation_token="a" * 64,
+    )
+    with pytest.raises(runner.ManifestError):
+        runner.load_first_stage_manifest(request)
+
+
+# --- Reference contract and digest coupling ---------------------------------
+
+
+def test_reference_schema_binds_manifest_recipe_and_pins_pending_measurement() -> None:
+    reference = _reference()
+    assert reference["schema_version"] == "mkobi.qualification-reference/v1"
+    assert reference["fixture_id"] == qf.RECIPE_NAME
+    assert reference["capacity_claim"] == "none"
+    assert reference["measured_reference"] is None
+    assert reference["reference_status"] == "pending_hosted_first_stage_run"
+    recipe = reference["recipe"]
+    assert recipe["name"] == qf.RECIPE_NAME
+    assert recipe["version"] == qf.RECIPE_VERSION
+    assert recipe["sha256"] == qf.recipe_sha256()
+    assert recipe["document"] == qf.recipe_document()
+    manifest = {
+        "recipe": yaml_safe_load(_MANIFEST_PATH)["recipe"],
+    }
+    assert manifest["recipe"]["name"] == recipe["name"]
+    assert manifest["recipe"]["sha256"] == recipe["sha256"]
+    assert reference["oracles"]["canonical_dashboard_id"] == qf.CANONICAL_DASHBOARD_ID
+    assert (
+        reference["oracles"]["normalization"]
+        == "drop only context.reference_date; exact comparison otherwise"
+    )
+    assert (
+        reference["oracles"]["full_dashboard_request"] == qf.FULL_DASHBOARD_REQUEST_BODY
+    )
+    assert reference["oracles"]["options_request"] == qf.OPTIONS_REQUEST_BODY
+    text = _REFERENCE_PATH.read_text(encoding="utf-8")
+    for forbidden in (
+        "ADMIN_PASSWORD",
+        "DATABASE__PASSWORD",
+        "MKOBI_APP_PASSWORD",
+        "JWT__SECRET_KEY",
+        "C:\\\\",
+        "/Users/",
+        "/home/",
+        'measured_reference": {',
+    ):
+        if forbidden == 'measured_reference": {':
+            continue
+        assert forbidden not in text
+
+
+def yaml_safe_load(path: Path) -> dict[str, Any]:
+    import yaml
+
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(document, dict)
+    return document
+
+
+def test_reference_oracle_hashes_and_counts_match_the_fixture_builder() -> None:
+    reference = _reference()
+    oracles = reference["oracles"]
+    for name, state, revision in (
+        ("fresh_1x", qf.OracleState.FRESH_1X, 1),
+        ("read_3x", qf.OracleState.READ_3X, 1),
+        ("post_append", qf.OracleState.POST_APPEND, 2),
+    ):
+        full = qf.expected_full_dashboard_response(
+            state,
+            dashboard_id=qf.CANONICAL_DASHBOARD_ID,
+            published_revision=revision,
+        )
+        options = qf.expected_options_response(
+            state,
+            dashboard_id=qf.CANONICAL_DASHBOARD_ID,
+            published_revision=revision,
+        )
+        assert oracles["full_dashboard_sha256"][name] == qf.query_response_sha256(full)
+        assert oracles["options_sha256"][name] == qf.query_response_sha256(options)
+        assert oracles["coverage"][name] == full["coverage"]
+        assert oracles["total_returned_rows"][name] == full["total_returned_rows"]
+        assert oracles["chart_row_counts"][name] == {
+            chart["chart_id"]: {
+                "status": chart["status"],
+                "true_row_count": chart["true_row_count"],
+                "returned_row_count": chart["returned_row_count"],
+                "groups": [group["id"] for group in chart["groups"]],
+            }
+            for chart in full["charts"]
+        }
+
+
+def test_reference_targets_unmeasured_axes_and_protocol_are_honest() -> None:
+    reference = _reference()
+    targets = reference["target_provenance"]
+    assert targets["dia_200ms_p95"]["target_ms"] == 200.0
+    assert targets["dia_200ms_p95"]["status"] == "pending_hosted_run"
+    assert targets["obj_011_c1_10x_30s"]["status"] == "unmeasured"
+    assert targets["obj_011_c2_refusal"]["status"] == "unmeasured"
+    assert reference["oracles"]["refusal"]["refusal_status"] == "unmeasured"
+    assert "caps not relaxed" in reference["oracles"]["refusal"]["reason"]
+    assert targets["task_362"] == "blocked"
+    protocol = reference["protocol"]
+    assert protocol["budget_seconds"] == 5400
+    assert protocol["cell_timeouts_seconds"] == {
+        "baseline_1x": 1500,
+        "read_3x": 720,
+        "fresh": 900,
+        "append": 900,
+        "concurrent_load": 780,
+    }
+    sampling = protocol["sampling"]
+    assert sampling["read_warmups"] == 3
+    assert sampling["read_measured_samples"] == 30
+    assert sampling["min_p95_samples"] == 15
+    assert sampling["p95_method"] == "nearest_rank_ceil_0.95n"
+    assert protocol["noise"]["max_drift_fraction"] == 0.05
+    assert protocol["noise"]["comparison_permitted"] is False
+    assert protocol["capacity_claim"] == "none"
+    assert protocol["sql_counters"]["live_statement_counts"] == "unavailable"
+    unmeasured = set(protocol["unmeasured_axes"])
+    for axis in (
+        "obj_011_c1_10x_30s",
+        "obj_011_c2_exact_cardinality_refusal",
+        "distinct_cardinality_growth",
+        "period_growth",
+        "overlap_confirmation",
+        "repeated_append",
+        "soak_and_sustained_load",
+        "export_render_apply_browser",
+        "full_cartesian_matrix",
+        "capacity_extrapolation",
+    ):
+        assert axis in unmeasured
+    caps = protocol["production_parity"]
+    assert caps["postgres_major"] == 18
+    assert caps["max_connections"] == 100
+    assert caps["superuser_reserved_connections"] == 3
+    assert reference["oracles"]["refusal"]["unchanged_caps"] == {
+        "max_rows_per_graph": 2000,
+        "max_rows_total": 20000,
+        "max_graphs_per_dashboard": 50,
+        "managed_query_timeout_seconds": 30,
+        "managed_query_teardown_grace_seconds": 3.0,
+    }
+    assert reference["fixture"]["variants"]["1x"]["batch_counts"] == {
+        "source_rows": 2880,
+        "eligible_rows": 2880,
+        "excluded_rows": 0,
+        "aggregate_rows": 23040,
+    }
+    assert reference["fixture"]["variants"]["3x"]["batch_counts"] == {
+        "source_rows": 8640,
+        "eligible_rows": 8640,
+        "excluded_rows": 0,
+        "aggregate_rows": 69120,
+    }
+    assert reference["fixture"]["variants"]["append"]["batch_counts"] == {
+        "source_rows": 1440,
+        "eligible_rows": 1440,
+        "excluded_rows": 0,
+        "aggregate_rows": 11520,
+    }
+    assert reference["fixture"]["states"]["post_append"]["stored_counts"] == {
+        "graphs": 8,
+        "rows_per_graph": 4320,
+        "total_rows": 34560,
+    }
+
+
+# --- Deterministic fixture recipe -------------------------------------------
+
+
+def test_member_csv_bytes_are_deterministic_and_header_correct() -> None:
+    for variant in qf.FixtureVariant:
+        first = qf.generate_members(variant)
+        second = qf.generate_members(variant)
+        assert first == second
+        assert len(first) == 2
+        spec = qf.variant_spec(variant)
+        reference_digests = _reference()["fixture"]["variants"][variant.value][
+            "member_digests"
+        ]
+        for filename, payload in first:
+            assert qf.sha256_bytes(payload) == reference_digests[filename]
+            text = payload.decode("utf-8")
+            lines = text.splitlines()
+            assert lines[0].split(";") == list(qf.CSV_HEADERS)
+            assert len(lines) == 1 + spec.facts_per_member
+            for row in lines[1:]:
+                fields = row.split(";")
+                assert len(fields) == len(qf.CSV_HEADERS)
+                assert fields[0] == "YES"
+                assert fields[6] == "10,0"
+                assert fields[7] == "5,0"
+                assert fields[8] == "20,0"
+                assert fields[9] == "8,0"
+                assert fields[-1] == "1,0"
+            audience = qf.MEMBER_FILES[0 if filename == "member-a.csv" else 1][1]
+            rows = list(csv.DictReader(io.StringIO(text), delimiter=qf.CSV_DELIMITER))
+            assert rows and all(row["targetAudience"] == audience for row in rows)
+            assert {row["researchDate"].split("-")[0] for row in rows} == (
+                {"2024"} if variant is qf.FixtureVariant.APPEND else {"2025", "2026"}
+            )
+
+
+def test_fixture_counts_cardinalities_and_member_split_match_the_recipe() -> None:
+    assert len(qf.BASE_DATES) == 180
+    assert len(qf.APPEND_DATES) == 90
+    assert set(qf.BASE_DATES).isdisjoint(qf.APPEND_DATES)
+    assert all(day.startswith("2024-") for day in qf.APPEND_DATES)
+    assert qf.expected_batch_counts(qf.FixtureVariant.BASE) == {
+        "source_rows": 2880,
+        "eligible_rows": 2880,
+        "excluded_rows": 0,
+        "aggregate_rows": 23040,
+    }
+    assert qf.expected_batch_counts(qf.FixtureVariant.TRIPLE) == {
+        "source_rows": 8640,
+        "eligible_rows": 8640,
+        "excluded_rows": 0,
+        "aggregate_rows": 69120,
+    }
+    assert qf.expected_batch_counts(qf.FixtureVariant.APPEND) == {
+        "source_rows": 1440,
+        "eligible_rows": 1440,
+        "excluded_rows": 0,
+        "aggregate_rows": 11520,
+    }
+    assert qf.expected_member_counts(qf.FixtureVariant.BASE)[0] == {
+        "source_rows": 1440,
+        "eligible_rows": 1440,
+        "excluded_rows": 0,
+        "aggregate_rows": 11520,
+    }
+    assert qf.expected_member_counts(qf.FixtureVariant.TRIPLE)[0] == {
+        "source_rows": 4320,
+        "eligible_rows": 4320,
+        "excluded_rows": 0,
+        "aggregate_rows": 34560,
+    }
+    assert qf.expected_member_counts(qf.FixtureVariant.APPEND)[0] == {
+        "source_rows": 720,
+        "eligible_rows": 720,
+        "excluded_rows": 0,
+        "aggregate_rows": 5760,
+    }
+    expected_distinct = {
+        "dates": 180,
+        "audiences": 2,
+        "categories": 4,
+        "advertisers": 2,
+        "brands": 8,
+        "segments": {
+            "duration_seconds": 5,
+            "ad_type": 4,
+            "distribution": 3,
+            "prime_status": 2,
+            "position": 4,
+            "channel": 4,
+        },
+    }
+    assert qf.expected_distinct_counts(qf.FixtureVariant.BASE) == expected_distinct
+    assert qf.expected_distinct_counts(qf.FixtureVariant.TRIPLE) == expected_distinct
+    assert qf.expected_distinct_counts(qf.FixtureVariant.APPEND)["dates"] == 90
+    assert qf.expected_stored_counts(qf.FixtureVariant.BASE, post_append=True) == {
+        "graphs": 8,
+        "rows_per_graph": 4320,
+        "total_rows": 34560,
+    }
+    assert qf.expected_stored_counts(qf.FixtureVariant.TRIPLE) == {
+        "graphs": 8,
+        "rows_per_graph": 8640,
+        "total_rows": 69120,
+    }
+    # 3x adds three category variants per brand at fixed distinct cardinality.
+    records = qf.fact_records(qf.FixtureVariant.TRIPLE)
+    assert len(records) == 8640
+    per_key: dict[tuple[str, str, str], set[str]] = {}
+    for record in records:
+        key = (record["date"], record["audience"], record["brand"])
+        per_key.setdefault(key, set()).add(record["category"])
+    assert len(per_key) == 2880
+    assert all(len(categories) == 3 for categories in per_key.values())
+
+
+# --- Independent oracle values and wall-clock independence ------------------
+
+
+def _charts(response: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {chart["chart_id"]: chart for chart in response["charts"]}
+
+
+def _row_value(row: dict[str, Any], key: str = "value") -> float:
+    return float(row["values"][key]["value"])
+
+
+def test_fresh_1x_oracle_pins_hand_derived_chart_and_option_values() -> None:
+    full = qf.expected_full_dashboard_response(qf.OracleState.FRESH_1X)
+    charts = _charts(full)
+    assert set(charts) == set(qf.CHART_ORDER)
+    assert all(chart["status"] == "complete" for chart in charts.values())
+    g01 = charts["annual-brand-volume"]
+    rows = {
+        (row["key"]["year"], row["key"]["group"]): _row_value(row)
+        for row in g01["rows"]
+    }
+    for year in (2025, 2026):
+        assert rows[(year, "brand:B01")] == 900.0
+        assert rows[(year, "brand:B02")] == 900.0
+        assert rows[(year, "others")] == 5400.0
+    assert [a["value"]["value"] for a in g01["annotations"]] == [7200.0, 7200.0]
+    g02 = charts["annual-brand-share"]
+    share_rows = {
+        (row["key"]["year"], row["key"]["group"]): _row_value(row, "share")
+        for row in g02["rows"]
+    }
+    assert share_rows[(2025, "brand:B01")] == 0.125
+    assert share_rows[(2025, "brand:B02")] == 0.125
+    assert share_rows[(2025, "others")] == 0.75
+    g03 = charts["brand-year-comparison"]
+    assert g03["comparable_ytd"]["cutoff"] == "2026-03-31"
+    assert [
+        (w["year"], w["start"], w["end"]) for w in g03["comparable_ytd"]["windows"]
+    ] == [
+        (2025, "2025-01-01", "2025-03-31"),
+        (2026, "2026-01-01", "2026-03-31"),
+    ]
+    g04 = charts["weekly-brand-comparison"]
+    assert g04["true_row_count"] == 84
+    first = {
+        (r["key"]["iso_year"], r["key"]["iso_week"], r["key"]["group"]): _row_value(r)
+        for r in g04["rows"][:3]
+    }
+    assert first[(2025, 1, "brand:B01")] == 50.0
+    assert first[(2025, 1, "others")] == 300.0
+    comparison = {
+        (r["key"]["iso_year"], r["key"]["iso_week"], r["key"]["group"]): r["values"][
+            "prior"
+        ]
+        for r in g04["comparisons"]
+    }
+    assert comparison[(2025, 1, "brand:B01")]["reason"] == "no_prior_data"
+    assert comparison[(2026, 14, "brand:B01")]["value"] == 80.0
+    assert g04["annotations"][0]["value"]["value"] == 400.0
+    g05 = charts["duration-mix"]
+    assert g05["true_row_count"] == 15
+    assert all(_row_value(row) in (180.0, 1080.0) for row in g05["rows"])
+    assert all(_row_value(row, "share") == 0.2 for row in g05["rows"])
+    assert [a["value"]["value"] for a in g05["annotations"]] == [10.0, 10.0, 10.0]
+    g10 = charts["channel-mix"]
+    assert g10["segment_order"] == ["C1", "C2", "C3", "C4"]
+    g11 = charts["weekly-weight-scatter"]
+    assert g11["rows"] == []
+    assert g11["true_row_count"] == 2
+    assert g11["returned_row_count"] == 2
+    point = g11["profile_scatter"]["points"][0]
+    assert point["total_rating"] == 900.0
+    assert point["observed_weeks"] == 14
+    assert point["aww"] == pytest.approx(900.0 / 14)
+    assert g11["profile_scatter"]["x_center"]["value"] == 14.0
+    assert g11["profile_scatter"]["y_center"]["value"] == pytest.approx(7200.0 / 112)
+    assert g11["metric_coverage"]["ratio_observed_weeks"] == 28
+    assert full["coverage"] == {
+        "coverage": "observed_only",
+        "observed_start": "2025-01-01",
+        "observed_end": "2026-03-31",
+        "observed_date_count": 180,
+        "observed_gaps": True,
+    }
+    assert full["total_returned_rows"] == sum(
+        chart["returned_row_count"] for chart in full["charts"]
+    )
+    assert full["output_limit_reached"] is False
+    assert full["entity_scope"] == {
+        "dimension_mode": "brand",
+        "category_ids": [],
+        "entity_ids": ["B01", "B02"],
+    }
+    assert full["options"] == []
+    options = qf.expected_options_response(qf.OracleState.FRESH_1X)
+    assert options["charts"] == []
+    pages = {page["control_id"]: page for page in options["options"]}
+    assert list(pages) == list(qf.OPTIONS_CONTROL_ORDER)
+    assert [value["value"] for value in pages["category"]["values"]] == [
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+    ]
+    assert pages["audience"]["total_count"] == 1
+    assert [value["value"] for value in pages["audience"]["values"]] == ["A2"]
+    assert pages["audience"]["validity"]["valid"] == ["A1"]
+    assert [value["value"] for value in pages["entity_ids"]["values"]] == list(
+        qf.BRANDS
+    )
+    assert [value["value"] for value in pages["profile-year"]["values"]] == [
+        "2025",
+        "2026",
+    ]
+    assert pages["profile-year"]["validity"]["valid"] == ["2026"]
+    assert [value["value"] for value in pages["period"]["values"]] == [
+        "2025-01-01",
+        "2026-03-31",
+    ]
+    assert pages["rating"]["total_count"] == 0
+    assert pages["rating"]["values"] == []
+    assert [value["value"] for value in pages["dimension_mode"]["values"]] == [
+        "brand",
+        "advertiser",
+    ]
+    assert pages["dimension_mode"]["validity"]["valid"] == ["brand"]
+    assert options["coverage"]["coverage"] == "uncomputed"
+    assert options["total_returned_rows"] == 0
+    assert options["output_limit_reached"] is False
+
+
+def test_3x_and_post_append_oracles_scale_exactly_and_keep_scope_limits() -> None:
+    fresh_charts = _charts(qf.expected_full_dashboard_response(qf.OracleState.FRESH_1X))
+    triple_charts = _charts(qf.expected_full_dashboard_response(qf.OracleState.READ_3X))
+    fresh_rows = {
+        (row["key"]["year"], row["key"]["group"]): _row_value(row)
+        for row in fresh_charts["annual-brand-volume"]["rows"]
+    }
+    triple_rows = {
+        (row["key"]["year"], row["key"]["group"]): _row_value(row)
+        for row in triple_charts["annual-brand-volume"]["rows"]
+    }
+    assert triple_rows == {key: value * 3 for key, value in fresh_rows.items()}
+    fresh_share = {
+        (row["key"]["year"], row["key"]["group"]): _row_value(row, "share")
+        for row in fresh_charts["annual-brand-share"]["rows"]
+    }
+    triple_share = {
+        (row["key"]["year"], row["key"]["group"]): _row_value(row, "share")
+        for row in triple_charts["annual-brand-share"]["rows"]
+    }
+    assert triple_share == fresh_share
+    assert (
+        triple_charts["annual-brand-volume"]["metric_coverage"]["observed_facts"]
+        == 4320
+    )
+    assert triple_charts["duration-mix"]["metric_coverage"]["observed_facts"] == 2160
+    assert (
+        triple_charts["weekly-weight-scatter"]["metric_coverage"]["observed_facts"]
+        == 540
+    )
+    assert triple_charts["weekly-weight-scatter"]["profile_scatter"]["points"][0][
+        "aww"
+    ] == pytest.approx(2700 / 14)
+    assert (
+        triple_charts["weekly-weight-scatter"]["profile_scatter"]["x_center"]["value"]
+        == 14.0
+    )
+    assert triple_charts["weekly-weight-scatter"]["profile_scatter"]["y_center"][
+        "value"
+    ] == pytest.approx(21600 / 112)
+
+    post = qf.expected_full_dashboard_response(qf.OracleState.POST_APPEND)
+    post_charts = _charts(post)
+    post_rows = {
+        (row["key"]["year"], row["key"]["group"]): _row_value(row)
+        for row in post_charts["annual-brand-volume"]["rows"]
+    }
+    for year in (2024, 2025, 2026):
+        assert post_rows[(year, "brand:B01")] == 900.0
+        assert post_rows[(year, "brand:B02")] == 900.0
+        assert post_rows[(year, "others")] == 5400.0
+    assert post_charts["annual-brand-volume"]["true_row_count"] == 9
+    assert (
+        post_charts["annual-brand-volume"]["metric_coverage"]["observed_facts"] == 2160
+    )
+    for chart_id in (
+        "duration-mix",
+        "ad-type-mix",
+        "distribution-mix",
+        "prime-mix",
+        "position-mix",
+        "channel-mix",
+        "weekly-weight-scatter",
+    ):
+        assert post_charts[chart_id] == fresh_charts[chart_id]
+    assert post_charts["weekly-brand-comparison"]["true_row_count"] == 123
+    prior_2025_week1 = next(
+        row
+        for row in post_charts["weekly-brand-comparison"]["comparisons"]
+        if row["key"] == {"iso_year": 2025, "iso_week": 1, "group": "brand:B01"}
+    )
+    assert prior_2025_week1["values"]["prior"]["value"] == 560.0
+    prior_2025_week14 = next(
+        row
+        for row in post_charts["weekly-brand-comparison"]["comparisons"]
+        if row["key"] == {"iso_year": 2025, "iso_week": 14, "group": "brand:B01"}
+    )
+    assert prior_2025_week14["values"]["prior"]["reason"] == "no_prior_data"
+    assert post["coverage"]["observed_start"] == "2024-01-01"
+    assert post["coverage"]["observed_date_count"] == 270
+    options = qf.expected_options_response(
+        qf.OracleState.POST_APPEND, published_revision=2
+    )
+    pages = {page["control_id"]: page for page in options["options"]}
+    assert [value["value"] for value in pages["period"]["values"]] == [
+        "2024-01-01",
+        "2026-03-31",
+    ]
+    assert [value["value"] for value in pages["profile-year"]["values"]] == [
+        "2024",
+        "2025",
+        "2026",
+    ]
+    assert options["generation"]["published_revision"] == 2
+
+
+def test_oracle_is_wall_clock_independent_and_comparison_is_exact() -> None:
+    early = qf.expected_full_dashboard_response(
+        qf.OracleState.FRESH_1X, reference_date="2020-01-01"
+    )
+    late = qf.expected_full_dashboard_response(
+        qf.OracleState.FRESH_1X, reference_date="2030-12-31"
+    )
+    assert early["charts"] == late["charts"]
+    assert qf.compare_query_response(early, late) == []
+    assert "reference_date" not in qf.normalize_query_response(early)["context"]
+    assert "reference_date" in early["context"]
+    mutated = json.loads(json.dumps(late))
+    mutated["charts"][0]["rows"][0]["values"]["value"]["value"] = 900.1
+    mismatch = qf.compare_query_response(early, mutated)
+    assert mismatch and "rows[0]" in mismatch[0]
+    other_field = json.loads(json.dumps(late))
+    other_field["context"]["business_timezone"] = "Europe/Podgorica"
+    assert qf.compare_query_response(early, other_field)
+    options_early = qf.expected_options_response(
+        qf.OracleState.FRESH_1X, reference_date="2020-01-01"
+    )
+    options_late = qf.expected_options_response(
+        qf.OracleState.FRESH_1X, reference_date="2030-12-31"
+    )
+    assert qf.compare_query_response(options_early, options_late) == []
+
+
+def test_historical_value_oracle_independently_matches_g01_annual_totals() -> None:
+    rows: list[dict[str, str]] = []
+    for _filename, payload in qf.generate_members(qf.FixtureVariant.BASE):
+        reader = csv.DictReader(
+            io.StringIO(payload.decode("utf-8")), delimiter=qf.CSV_DELIMITER
+        )
+        rows.extend(reader)
+    source = value_oracle.raw_to_source(pl.DataFrame(rows))
+    ctx = value_oracle.OracleContext(
+        audience="A1",
+        measure="RtgPerSum",
+        entity_mode="brand",
+        entity_selection=("B01", "B02"),
+        reference_date=date(2026, 3, 31),
+    )
+    spec = dict(value_oracle.STANDARD_CHARTS["G01"])
+    _, expectation = value_oracle.expected_chart(spec, source, ctx)
+    independently_derived = {
+        (int(row.key["year"]), str(row.key["group"])): float(row.value.value)
+        for row in expectation.rows
+    }
+    charts = _charts(qf.expected_full_dashboard_response(qf.OracleState.FRESH_1X))
+    first_party = {
+        (int(row["key"]["year"]), str(row["key"]["group"])): _row_value(row)
+        for row in charts["annual-brand-volume"]["rows"]
+    }
+    assert independently_derived == first_party
+
+
+# --- Statistics and result contract -----------------------------------------
+
+
+def test_stats_match_runner_nearest_rank_and_refuse_small_p95(
+    runner: types.ModuleType,
+) -> None:
+    samples = [
+        float(value)
+        for value in (
+            13,
+            17,
+            11,
+            19,
+            23,
+            29,
+            31,
+            7,
+            5,
+            41,
+            37,
+            43,
+            47,
+            53,
+            59,
+            61,
+            67,
+            71,
+            73,
+            79,
+            83,
+            89,
+            97,
+            101,
+            103,
+            107,
+            109,
+            113,
+            127,
+            131,
+        )
+    ]
+    ours = qf.run_stats(samples)
+    theirs = runner.run_stats(samples)
+    for key in (
+        "count",
+        "median_ms",
+        "p95_ms",
+        "min_ms",
+        "max_ms",
+        "spread_ms",
+        "aa_median_drift_fraction",
+    ):
+        assert ours[key] == theirs[key]
+    assert ours["p95_method"] == qf.P95_METHOD
+    small = qf.run_stats(samples[:14])
+    assert small["p95_ms"] is None
+    assert small["p95_method"] == "not_computed_below_15_samples"
+    assert small["median_ms"] is not None
+    unavailable = qf.run_stats([1.0, float("nan")])
+    assert unavailable["unavailable"] == "timing_statistics_unavailable"
+    assert qf.run_stats([]) == {"count": 0}
+
+
+def test_cell_result_builder_sanitizes_bounds_and_writes_atomically(
+    tmp_path: Path,
+) -> None:
+    document = qf.build_cell_result(
+        cell="baseline_1x",
+        status="passed",
+        metrics={
+            "capacity_claim": "none",
+            "bad_float": float("nan"),
+            "bad_int": 1 << 80,
+            "secret": "value-abcdef",
+        },
+        oracles={"correctness": {"passed": True, "checks": []}},
+        notes=["done secret-abcdef"],
+        noise={"capacity_claim": "none"},
+        secrets=["secret-abcdef", "secret-abcdef"],
+    )
+    assert set(document) <= set(qf.ALLOWED_CELL_RESULT_KEYS)
+    assert document["schema_version"] == "mkobi.qualification-cell/v1"
+    assert document["metrics"]["bad_float"] == {"unavailable": "non_finite"}
+    assert document["metrics"]["bad_int"] == {"unavailable": "int_range"}
+    assert "secret-abcdef" not in json.dumps(document)
+    assert document["notes"] == ["done [redacted]"]
+    output = tmp_path / "nested" / "result.json"
+    encoded = qf.write_cell_result(output, document)
+    assert output.read_bytes() == encoded
+    assert not (output.parent / f".{output.name}.tmp").exists()
+    assert json.loads(output.read_text(encoding="utf-8")) == document
+    blocked = qf.build_cell_result(
+        cell="fresh",
+        status="blocked",
+        blockers=[{"code": "x", "detail": "y", "owner": "510"}],
+    )
+    assert blocked["blockers"][0]["owner"] == "510"
+    with pytest.raises(qf.CellResultError):
+        qf.build_cell_result(cell="unknown", status="passed")
+    with pytest.raises(qf.CellResultError):
+        qf.build_cell_result(cell="fresh", status="weird")
+    with pytest.raises(qf.CellResultError):
+        qf.build_cell_result(
+            cell="fresh",
+            status="passed",
+            blockers=[{"code": "x"}],
+        )
+    with pytest.raises(qf.CellResultError):
+        qf.build_cell_result(
+            cell="fresh",
+            status="passed",
+            metrics={"huge": "x" * (1024 * 1024)},
+        )
+    invalid = dict(document)
+    invalid["unexpected"] = True
+    with pytest.raises(qf.CellResultError):
+        qf.validate_cell_result(invalid)
+
+
+def test_fixture_module_import_boundary_is_pure() -> None:
+    source = Path(qf.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    modules: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            modules.append(node.module)
+    assert modules
+    for forbidden in ("mkobi", "tests", "httpx", "sqlalchemy", "polars"):
+        assert not [
+            name
+            for name in modules
+            if name == forbidden or name.startswith(forbidden + ".")
+        ], forbidden
+    allowed_roots = {
+        "__future__",
+        "collections",
+        "dataclasses",
+        "datetime",
+        "enum",
+        "functools",
+        "hashlib",
+        "json",
+        "math",
+        "pathlib",
+        "typing",
+        "uuid",
+    }
+    for module in modules:
+        assert module.split(".")[0] in allowed_roots, module

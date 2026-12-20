@@ -1,0 +1,57 @@
+schema_version: mkobi.qualification-manifest/v1
+mode: first-stage
+budget_seconds: 5400
+recipe:
+  name: theiss-first-stage-synthetic-v1
+  sha256: 6152abea9430d3004ab086fd8bc02cab5024addc23074ceb038a863465767af6
+cells:
+  - name: baseline_1x
+    kind: read
+    samples: 30
+    scenario:
+      command:
+        - python
+        - tests/dashboard_packages/qualification_first_stage_scenario.py
+        - --cell
+        - baseline_1x
+      timeout_seconds: 1500
+  - name: read_3x
+    kind: read
+    samples: 30
+    scenario:
+      command:
+        - python
+        - tests/dashboard_packages/qualification_first_stage_scenario.py
+        - --cell
+        - read_3x
+      timeout_seconds: 720
+  - name: fresh
+    kind: publication
+    samples: 1
+    scenario:
+      command:
+        - python
+        - tests/dashboard_packages/qualification_first_stage_scenario.py
+        - --cell
+        - fresh
+      timeout_seconds: 900
+  - name: append
+    kind: publication
+    samples: 1
+    scenario:
+      command:
+        - python
+        - tests/dashboard_packages/qualification_first_stage_scenario.py
+        - --cell
+        - append
+      timeout_seconds: 900
+  - name: concurrent_load
+    kind: concurrency
+    samples: 1
+    scenario:
+      command:
+        - python
+        - tests/dashboard_packages/qualification_first_stage_scenario.py
+        - --cell
+        - concurrent_load
+      timeout_seconds: 780

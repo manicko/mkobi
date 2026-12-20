@@ -1529,6 +1529,24 @@ Architecture rather than restated, so the register cannot drift from them.
 `db` service's 1 GiB / 1.0 CPU limit is stated here because it is the service
 holding the largest index and is named by no other document.
 
+#### Measured operating envelope (first-stage reference) — pending hosted run
+
+The qualified first-stage operating envelope is **not published yet**. The
+durable reference fixture
+[`qualification-first-stage.reference.json`](../../tests/dashboard_packages/fixtures/qualification-first-stage.reference.json)
+carries `measured_reference: null` and
+`reference_status: pending_hosted_first_stage_run`; no measured number, target
+verdict or capacity headroom has been invented locally. The approved manifest,
+recipe, exact oracles, sampling/noise protocol and unmeasured axes are recorded
+in the [first-stage implementation](../06-backend/testing.md#first-stage-implementation-task-510).
+After the Product Owner's manual `workflow_dispatch` (`mode=first-stage`, exact
+`revision_sha`, `manifest_path`) and task 521 read-only evidence retrieval, this
+subsection is populated with the pinned revision/runner identity, observed cell
+latency/throughput/stage/resource/storage/queue bounds and uncertainty, target
+status (DIA 200 ms on the bounded fixture; OBJ-011 10x/30 s and exact
+cardinality refusal unmeasured; task 362 blocked), explicit limits and
+no-extrapolation statement.
+
 #### Queue telemetry (collected internally; alerting operator-gated)
 
 The

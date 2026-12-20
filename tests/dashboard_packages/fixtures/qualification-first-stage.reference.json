@@ -1,0 +1,1240 @@
+{
+  "capacity_claim": "none",
+  "fixture": {
+    "append_note": "2024 is a leap year: 2024-01-01..2024-03-31 inclusive is 91 days. The approved 90-date cardinality is preserved with the disjoint 2024-01-01..2024-03-30 window, keeping 1,440 facts, 11,520 rows, post-append 4,320 rows/graph and equal 90-day year totals.",
+    "chart_codes": {
+      "ad-type-mix": "G06",
+      "annual-brand-share": "G02",
+      "annual-brand-volume": "G01",
+      "brand-year-comparison": "G03",
+      "channel-mix": "G10",
+      "distribution-mix": "G07",
+      "duration-mix": "G05",
+      "position-mix": "G09",
+      "prime-mix": "G08",
+      "weekly-brand-comparison": "G04",
+      "weekly-weight-scatter": "G11"
+    },
+    "chart_order": [
+      "annual-brand-volume",
+      "annual-brand-share",
+      "brand-year-comparison",
+      "weekly-brand-comparison",
+      "duration-mix",
+      "ad-type-mix",
+      "distribution-mix",
+      "prime-mix",
+      "position-mix",
+      "channel-mix",
+      "weekly-weight-scatter"
+    ],
+    "package": {
+      "append_policy": "date_only",
+      "data_contract_fingerprint": "b2e48fd93d5d936bd0bd872857ce29af8489856f9675ea9b6a8b42a436dbc281",
+      "fingerprint": "889b5fdbcde7549b0198a8cc2658bece1e8da7a1bc10e606f9b9489d36335cf1",
+      "key": "theiss",
+      "processor": "theiss_v1",
+      "processor_version": 2,
+      "schema_version": 1,
+      "version": "2.0.0"
+    },
+    "raw_inputs_committed": false,
+    "raw_inputs_note": "member CSV bytes are generated deterministically in memory or owned scratch; only recipe constants, digests and counts are committed",
+    "selected": {
+      "audience": "A1",
+      "entities": [
+        "B01",
+        "B02"
+      ],
+      "measure": "RtgPerSum",
+      "profile_year": 2026
+    },
+    "states": {
+      "fresh_1x": {
+        "oracle_state": "fresh_1x",
+        "published_revision": 1,
+        "stored_counts": {
+          "graphs": 8,
+          "rows_per_graph": 2880,
+          "total_rows": 23040
+        }
+      },
+      "post_append": {
+        "oracle_state": "post_append",
+        "published_revision": 2,
+        "stored_counts": {
+          "graphs": 8,
+          "rows_per_graph": 4320,
+          "total_rows": 34560
+        }
+      },
+      "read_3x": {
+        "oracle_state": "read_3x",
+        "published_revision": 1,
+        "stored_counts": {
+          "graphs": 8,
+          "rows_per_graph": 8640,
+          "total_rows": 69120
+        }
+      }
+    },
+    "stored_graph_keys": [
+      "annual-brand-volume",
+      "duration-mix",
+      "ad-type-mix",
+      "distribution-mix",
+      "prime-mix",
+      "position-mix",
+      "channel-mix",
+      "weekly-weight-scatter"
+    ],
+    "variants": {
+      "1x": {
+        "axis_label": "row_fact_volume_1x_fixed_cardinality",
+        "batch_counts": {
+          "aggregate_rows": 23040,
+          "eligible_rows": 2880,
+          "excluded_rows": 0,
+          "source_rows": 2880
+        },
+        "category_variants_per_brand": 1,
+        "dates": {
+          "date_count": 180,
+          "end": "2026-03-31",
+          "start": "2025-01-01"
+        },
+        "distinct": {
+          "advertisers": 2,
+          "audiences": 2,
+          "brands": 8,
+          "categories": 4,
+          "dates": 180,
+          "segments": {
+            "ad_type": 4,
+            "channel": 4,
+            "distribution": 3,
+            "duration_seconds": 5,
+            "position": 4,
+            "prime_status": 2
+          }
+        },
+        "facts": 2880,
+        "facts_per_member": 1440,
+        "member_counts": [
+          {
+            "aggregate_rows": 11520,
+            "eligible_rows": 1440,
+            "excluded_rows": 0,
+            "source_rows": 1440
+          },
+          {
+            "aggregate_rows": 11520,
+            "eligible_rows": 1440,
+            "excluded_rows": 0,
+            "source_rows": 1440
+          }
+        ],
+        "member_digests": {
+          "member-a.csv": "9716390b65c86e8f0173bb2fdbabe57dd442c69351d9ed0d2b9572c91705f069",
+          "member-b.csv": "dad95bf116eaf94ae1b0d2101306ab8d0e18691bf83292caae3c6fc4e5f133a3"
+        },
+        "stored_counts": {
+          "graphs": 8,
+          "rows_per_graph": 2880,
+          "total_rows": 23040
+        },
+        "stored_rows_per_graph": 2880,
+        "stored_rows_total": 23040
+      },
+      "3x": {
+        "axis_label": "row_fact_volume_3x_fixed_cardinality_not_10x",
+        "batch_counts": {
+          "aggregate_rows": 69120,
+          "eligible_rows": 8640,
+          "excluded_rows": 0,
+          "source_rows": 8640
+        },
+        "category_variants_per_brand": 3,
+        "dates": {
+          "date_count": 180,
+          "end": "2026-03-31",
+          "start": "2025-01-01"
+        },
+        "distinct": {
+          "advertisers": 2,
+          "audiences": 2,
+          "brands": 8,
+          "categories": 4,
+          "dates": 180,
+          "segments": {
+            "ad_type": 4,
+            "channel": 4,
+            "distribution": 3,
+            "duration_seconds": 5,
+            "position": 4,
+            "prime_status": 2
+          }
+        },
+        "facts": 8640,
+        "facts_per_member": 4320,
+        "member_counts": [
+          {
+            "aggregate_rows": 34560,
+            "eligible_rows": 4320,
+            "excluded_rows": 0,
+            "source_rows": 4320
+          },
+          {
+            "aggregate_rows": 34560,
+            "eligible_rows": 4320,
+            "excluded_rows": 0,
+            "source_rows": 4320
+          }
+        ],
+        "member_digests": {
+          "member-a.csv": "7a95a610b467010825b3e883f406a91ff9bc7e3c73631cc2b52b83156fd8693e",
+          "member-b.csv": "28ae9b149a2c74d636a224997d9709269eee69174c07ae9d039a57f2c1de2c1b"
+        },
+        "stored_counts": {
+          "graphs": 8,
+          "rows_per_graph": 8640,
+          "total_rows": 69120
+        },
+        "stored_rows_per_graph": 8640,
+        "stored_rows_total": 69120
+      },
+      "append": {
+        "axis_label": "disjoint_append_dates_1x",
+        "batch_counts": {
+          "aggregate_rows": 11520,
+          "eligible_rows": 1440,
+          "excluded_rows": 0,
+          "source_rows": 1440
+        },
+        "category_variants_per_brand": 1,
+        "dates": {
+          "date_count": 90,
+          "end": "2024-03-30",
+          "start": "2024-01-01"
+        },
+        "distinct": {
+          "advertisers": 2,
+          "audiences": 2,
+          "brands": 8,
+          "categories": 4,
+          "dates": 90,
+          "segments": {
+            "ad_type": 4,
+            "channel": 4,
+            "distribution": 3,
+            "duration_seconds": 5,
+            "position": 4,
+            "prime_status": 2
+          }
+        },
+        "facts": 1440,
+        "facts_per_member": 720,
+        "member_counts": [
+          {
+            "aggregate_rows": 5760,
+            "eligible_rows": 720,
+            "excluded_rows": 0,
+            "source_rows": 720
+          },
+          {
+            "aggregate_rows": 5760,
+            "eligible_rows": 720,
+            "excluded_rows": 0,
+            "source_rows": 720
+          }
+        ],
+        "member_digests": {
+          "member-a.csv": "0bfd8e56af8a29097b89a970bf54ea151800cbf23a3248d08149465abd9bd95f",
+          "member-b.csv": "12a74314d0ab08970798a020a23f8ee64f392de16bb3264c1b00a4e69b39b7af"
+        },
+        "stored_counts": {
+          "graphs": 8,
+          "rows_per_graph": 1440,
+          "total_rows": 11520
+        },
+        "stored_rows_per_graph": 1440,
+        "stored_rows_total": 11520
+      }
+    }
+  },
+  "fixture_id": "theiss-first-stage-synthetic-v1",
+  "measured_reference": null,
+  "oracles": {
+    "batch_publication": {
+      "append": {
+        "aggregate_rows": {
+          "identical": 0,
+          "incoming": 0,
+          "matching": 0,
+          "new": 0,
+          "per_graph": []
+        },
+        "confirmation_required": false,
+        "counts": {
+          "aggregate_rows": 11520,
+          "eligible_rows": 1440,
+          "excluded_rows": 0,
+          "source_rows": 1440
+        },
+        "member_count": 2,
+        "overlap_level": "none",
+        "overlapping_dates": [],
+        "published_revision": 2,
+        "status": "completed",
+        "variant": "append"
+      },
+      "fresh_1x": {
+        "confirmation_required": false,
+        "counts": {
+          "aggregate_rows": 23040,
+          "eligible_rows": 2880,
+          "excluded_rows": 0,
+          "source_rows": 2880
+        },
+        "member_count": 2,
+        "member_source_rows": [
+          1440,
+          1440
+        ],
+        "overlap_level": "none",
+        "overlapping_dates": [],
+        "prepared_members": 2,
+        "progress": 100,
+        "published_revision": 1,
+        "status": "completed",
+        "uploaded_members": 2,
+        "variant": "1x"
+      },
+      "read_3x": {
+        "confirmation_required": false,
+        "counts": {
+          "aggregate_rows": 69120,
+          "eligible_rows": 8640,
+          "excluded_rows": 0,
+          "source_rows": 8640
+        },
+        "member_count": 2,
+        "overlap_level": "none",
+        "overlapping_dates": [],
+        "published_revision": 1,
+        "status": "completed",
+        "variant": "3x"
+      }
+    },
+    "canonical_dashboard_id": "00000000-0000-4000-8000-000000000510",
+    "chart_row_counts": {
+      "fresh_1x": {
+        "ad-type-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 12,
+          "status": "complete",
+          "true_row_count": 12
+        },
+        "annual-brand-share": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 6,
+          "status": "complete",
+          "true_row_count": 6
+        },
+        "annual-brand-volume": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 6,
+          "status": "complete",
+          "true_row_count": 6
+        },
+        "brand-year-comparison": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 6,
+          "status": "complete",
+          "true_row_count": 6
+        },
+        "channel-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 12,
+          "status": "complete",
+          "true_row_count": 12
+        },
+        "distribution-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 9,
+          "status": "complete",
+          "true_row_count": 9
+        },
+        "duration-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 15,
+          "status": "complete",
+          "true_row_count": 15
+        },
+        "position-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 12,
+          "status": "complete",
+          "true_row_count": 12
+        },
+        "prime-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 6,
+          "status": "complete",
+          "true_row_count": 6
+        },
+        "weekly-brand-comparison": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 84,
+          "status": "complete",
+          "true_row_count": 84
+        },
+        "weekly-weight-scatter": {
+          "groups": [
+            "brand:B01",
+            "brand:B02"
+          ],
+          "returned_row_count": 2,
+          "status": "complete",
+          "true_row_count": 2
+        }
+      },
+      "post_append": {
+        "ad-type-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 12,
+          "status": "complete",
+          "true_row_count": 12
+        },
+        "annual-brand-share": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 9,
+          "status": "complete",
+          "true_row_count": 9
+        },
+        "annual-brand-volume": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 9,
+          "status": "complete",
+          "true_row_count": 9
+        },
+        "brand-year-comparison": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 9,
+          "status": "complete",
+          "true_row_count": 9
+        },
+        "channel-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 12,
+          "status": "complete",
+          "true_row_count": 12
+        },
+        "distribution-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 9,
+          "status": "complete",
+          "true_row_count": 9
+        },
+        "duration-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 15,
+          "status": "complete",
+          "true_row_count": 15
+        },
+        "position-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 12,
+          "status": "complete",
+          "true_row_count": 12
+        },
+        "prime-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 6,
+          "status": "complete",
+          "true_row_count": 6
+        },
+        "weekly-brand-comparison": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 123,
+          "status": "complete",
+          "true_row_count": 123
+        },
+        "weekly-weight-scatter": {
+          "groups": [
+            "brand:B01",
+            "brand:B02"
+          ],
+          "returned_row_count": 2,
+          "status": "complete",
+          "true_row_count": 2
+        }
+      },
+      "read_3x": {
+        "ad-type-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 12,
+          "status": "complete",
+          "true_row_count": 12
+        },
+        "annual-brand-share": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 6,
+          "status": "complete",
+          "true_row_count": 6
+        },
+        "annual-brand-volume": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 6,
+          "status": "complete",
+          "true_row_count": 6
+        },
+        "brand-year-comparison": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 6,
+          "status": "complete",
+          "true_row_count": 6
+        },
+        "channel-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 12,
+          "status": "complete",
+          "true_row_count": 12
+        },
+        "distribution-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 9,
+          "status": "complete",
+          "true_row_count": 9
+        },
+        "duration-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 15,
+          "status": "complete",
+          "true_row_count": 15
+        },
+        "position-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 12,
+          "status": "complete",
+          "true_row_count": 12
+        },
+        "prime-mix": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 6,
+          "status": "complete",
+          "true_row_count": 6
+        },
+        "weekly-brand-comparison": {
+          "groups": [
+            "brand:B01",
+            "brand:B02",
+            "others"
+          ],
+          "returned_row_count": 84,
+          "status": "complete",
+          "true_row_count": 84
+        },
+        "weekly-weight-scatter": {
+          "groups": [
+            "brand:B01",
+            "brand:B02"
+          ],
+          "returned_row_count": 2,
+          "status": "complete",
+          "true_row_count": 2
+        }
+      }
+    },
+    "cleanup": {
+      "compose_project_labels_absent": [
+        "containers",
+        "volumes",
+        "networks"
+      ],
+      "not_started_services": [
+        "nginx",
+        "queue-metrics"
+      ],
+      "runner_final_cleanup_is_backup": true,
+      "scratch_removed": true,
+      "started_services": [
+        "db",
+        "redis",
+        "migrate",
+        "app",
+        "rq-worker"
+      ]
+    },
+    "concurrency": {
+      "allowed_statuses": [
+        200
+      ],
+      "clients": 4,
+      "max_requests_per_client": 30,
+      "mixed_generation_allowed": false,
+      "snapshot_after": {
+        "full_dashboard_sha256": "aa7c1e416e0a40db3b6eeda6b56ad4a4fbd64f39f8a71d465ae436ed03c61883",
+        "options_sha256": "bfa4492ff0d549f28db55ee7fe4b9aca8a66728fcf5ea4457a9f59e868ade494",
+        "published_revision": 2,
+        "state": "post_append"
+      },
+      "snapshot_before": {
+        "full_dashboard_sha256": "cc0518f591477d1defd2a280c191c1a411ba588fbd882878c2cdcc4367e419e3",
+        "options_sha256": "54e3e1fea5e310871e10395a3b64e6274c8aa648a993fb0f382491246dc4258b",
+        "published_revision": 1,
+        "state": "fresh_1x"
+      },
+      "window_grace_seconds": 2
+    },
+    "coverage": {
+      "fresh_1x": {
+        "coverage": "observed_only",
+        "observed_date_count": 180,
+        "observed_end": "2026-03-31",
+        "observed_gaps": true,
+        "observed_start": "2025-01-01"
+      },
+      "post_append": {
+        "coverage": "observed_only",
+        "observed_date_count": 270,
+        "observed_end": "2026-03-31",
+        "observed_gaps": true,
+        "observed_start": "2024-01-01"
+      },
+      "read_3x": {
+        "coverage": "observed_only",
+        "observed_date_count": 180,
+        "observed_end": "2026-03-31",
+        "observed_gaps": true,
+        "observed_start": "2025-01-01"
+      }
+    },
+    "full_dashboard_request": {
+      "audience": "A1",
+      "entity_scope": {
+        "category_ids": [],
+        "dimension_mode": "brand",
+        "entity_ids": [
+          "B01",
+          "B02"
+        ]
+      },
+      "measure": "RtgPerSum",
+      "profile_year": 2026
+    },
+    "full_dashboard_sha256": {
+      "fresh_1x": "cc0518f591477d1defd2a280c191c1a411ba588fbd882878c2cdcc4367e419e3",
+      "post_append": "aa7c1e416e0a40db3b6eeda6b56ad4a4fbd64f39f8a71d465ae436ed03c61883",
+      "read_3x": "a8670885c4e69c5631c1ab4e97ab3d2ce88d76d005895fd0b58c2073f79f1e0a"
+    },
+    "normalization": "drop only context.reference_date; exact comparison otherwise",
+    "options_request": {
+      "audience": "A1",
+      "chart_ids": [],
+      "entity_scope": {
+        "category_ids": [],
+        "dimension_mode": "brand",
+        "entity_ids": []
+      },
+      "measure": "RtgPerSum",
+      "options": [
+        {
+          "control_id": "category",
+          "limit": 100,
+          "offset": 0
+        },
+        {
+          "control_id": "audience",
+          "limit": 100,
+          "offset": 0
+        },
+        {
+          "control_id": "entity_ids",
+          "limit": 100,
+          "offset": 0
+        },
+        {
+          "control_id": "profile-year",
+          "limit": 100,
+          "offset": 0
+        },
+        {
+          "control_id": "period",
+          "limit": 100,
+          "offset": 0
+        },
+        {
+          "control_id": "rating",
+          "limit": 100,
+          "offset": 0
+        },
+        {
+          "control_id": "dimension_mode",
+          "limit": 100,
+          "offset": 0
+        }
+      ],
+      "profile_year": 2026
+    },
+    "options_sha256": {
+      "fresh_1x": "54e3e1fea5e310871e10395a3b64e6274c8aa648a993fb0f382491246dc4258b",
+      "post_append": "bfa4492ff0d549f28db55ee7fe4b9aca8a66728fcf5ea4457a9f59e868ade494",
+      "read_3x": "54e3e1fea5e310871e10395a3b64e6274c8aa648a993fb0f382491246dc4258b"
+    },
+    "refusal": {
+      "reason": "fixture below unchanged production output limits; caps not relaxed",
+      "refusal_status": "unmeasured",
+      "unchanged_caps": {
+        "managed_query_teardown_grace_seconds": 3.0,
+        "managed_query_timeout_seconds": 30,
+        "max_graphs_per_dashboard": 50,
+        "max_rows_per_graph": 2000,
+        "max_rows_total": 20000
+      }
+    },
+    "stored_rows_sql": {
+      "append_batch_per_graph": 1440,
+      "fresh_1x_per_graph": 2880,
+      "graphs": 8,
+      "post_append_per_graph": 4320,
+      "post_append_total": 34560,
+      "read_3x_per_graph": 8640
+    },
+    "total_returned_rows": {
+      "fresh_1x": 170,
+      "post_append": 218,
+      "read_3x": 170
+    }
+  },
+  "protocol": {
+    "budget_seconds": 5400,
+    "capacity_claim": "none",
+    "cell_timeouts_seconds": {
+      "append": 900,
+      "baseline_1x": 1500,
+      "concurrent_load": 780,
+      "fresh": 900,
+      "read_3x": 720
+    },
+    "cells": [
+      {
+        "kind": "read",
+        "name": "baseline_1x",
+        "samples": 30,
+        "state": "fresh_1x",
+        "timeout_seconds": 1500
+      },
+      {
+        "kind": "read",
+        "name": "read_3x",
+        "samples": 30,
+        "state": "read_3x",
+        "timeout_seconds": 720
+      },
+      {
+        "kind": "publication",
+        "name": "fresh",
+        "samples": 1,
+        "state": "fresh_1x",
+        "timeout_seconds": 900
+      },
+      {
+        "kind": "publication",
+        "name": "append",
+        "samples": 1,
+        "state": "post_append",
+        "timeout_seconds": 900
+      },
+      {
+        "kind": "concurrency",
+        "name": "concurrent_load",
+        "samples": 1,
+        "state": "post_append",
+        "timeout_seconds": 780
+      }
+    ],
+    "concurrency": {
+      "clients": 4,
+      "max_requests_per_client": 30,
+      "mixed_full_dashboard_and_options": true
+    },
+    "disk_allowance": {
+      "effective_formula": "min(3 GiB, measured_free_floor - 6 GiB)",
+      "enforced_inside_cells": true,
+      "max_scratch_bytes": 3221225472,
+      "min_scratch_bytes": 1073741824,
+      "reserve_bytes": 6442450944
+    },
+    "live_request_bodies": {
+      "full_dashboard": {
+        "audience": "A1",
+        "entity_scope": {
+          "category_ids": [],
+          "dimension_mode": "brand",
+          "entity_ids": [
+            "B01",
+            "B02"
+          ]
+        },
+        "measure": "RtgPerSum",
+        "profile_year": 2026
+      },
+      "options_only": {
+        "audience": "A1",
+        "chart_ids": [],
+        "entity_scope": {
+          "category_ids": [],
+          "dimension_mode": "brand",
+          "entity_ids": []
+        },
+        "measure": "RtgPerSum",
+        "options": [
+          {
+            "control_id": "category",
+            "limit": 100,
+            "offset": 0
+          },
+          {
+            "control_id": "audience",
+            "limit": 100,
+            "offset": 0
+          },
+          {
+            "control_id": "entity_ids",
+            "limit": 100,
+            "offset": 0
+          },
+          {
+            "control_id": "profile-year",
+            "limit": 100,
+            "offset": 0
+          },
+          {
+            "control_id": "period",
+            "limit": 100,
+            "offset": 0
+          },
+          {
+            "control_id": "rating",
+            "limit": 100,
+            "offset": 0
+          },
+          {
+            "control_id": "dimension_mode",
+            "limit": 100,
+            "offset": 0
+          }
+        ],
+        "profile_year": 2026
+      }
+    },
+    "noise": {
+      "aa_probe": "half-to-half median drift of measured samples",
+      "capacity_claim": "none",
+      "comparison_permitted": false,
+      "host_duty_cycle": "two /proc/stat busy/steal windows bracketing the cell",
+      "max_drift_fraction": 0.05,
+      "rule_source": "519"
+    },
+    "production_parity": {
+      "context_name_note": "production compose uses DATABASE__DBNAME=bidb and the RQ default queue inside the isolated mkobi-qual-<run_key> compose project/volumes; runner context names MKOBI_QUALIFICATION_DATABASE/QUEUE are recorded but not rewired into production compose, so isolation is by project",
+      "limits": {
+        "app": {
+          "cpus": 1.0,
+          "memory_bytes": 1073741824
+        },
+        "db": {
+          "cpus": 1.0,
+          "memory_bytes": 1073741824
+        },
+        "redis": {
+          "cpus": 0.5,
+          "memory_bytes": 268435456
+        },
+        "rq-worker": {
+          "cpus": 0.5,
+          "memory_bytes": 536870912
+        }
+      },
+      "max_connections": 100,
+      "postgres_image": "postgres:18-bookworm@sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650",
+      "postgres_major": 18,
+      "redis_image": "redis:7.4-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499",
+      "superuser_reserved_connections": 3
+    },
+    "sampling": {
+      "min_p95_samples": 15,
+      "p95_method": "nearest_rank_ceil_0.95n",
+      "read_measured_samples": 30,
+      "read_warmups": 3,
+      "single_observation_cells_report_no_percentile": true
+    },
+    "sql_counters": {
+      "live_statement_counts": "unavailable",
+      "reason": "live HTTP path exposes no per-statement counter; no production instrumentation added",
+      "recorded_instead": [
+        "postgresql table/database counter deltas",
+        "response structural counts"
+      ]
+    },
+    "task_362": "blocked",
+    "unmeasured_axes": [
+      "dia_200ms_target_against_documented_269892_row_shape",
+      "obj_011_c1_10x_30s",
+      "obj_011_c2_exact_cardinality_refusal",
+      "distinct_cardinality_growth",
+      "period_growth",
+      "overlap_confirmation",
+      "repeated_append",
+      "soak_and_sustained_load",
+      "export_render_apply_browser",
+      "full_cartesian_matrix",
+      "capacity_extrapolation"
+    ]
+  },
+  "recipe": {
+    "document": {
+      "dimensions": {
+        "advertiser_rule": "Adv1 for odd brand index, Adv2 for even brand index",
+        "advertisers": [
+          "Adv1",
+          "Adv2"
+        ],
+        "audiences": [
+          "A1",
+          "A2"
+        ],
+        "brands": [
+          "B01",
+          "B02",
+          "B03",
+          "B04",
+          "B05",
+          "B06",
+          "B07",
+          "B08"
+        ],
+        "categories": [
+          "C1",
+          "C2",
+          "C3",
+          "C4"
+        ],
+        "category_rule": "((brand_index - 1 + k) % 4) + 1 for k in category_variants"
+      },
+      "members": [
+        {
+          "audience": "A1",
+          "filename": "member-a.csv"
+        },
+        {
+          "audience": "A2",
+          "filename": "member-b.csv"
+        }
+      ],
+      "metrics": {
+        "observed_measures": [
+          "RtgPerSum",
+          "StandRtgPerSum",
+          "SalesRtgPerSum",
+          "StandSalesRtgPerSum"
+        ],
+        "per_fact": {
+          "QuantitySum": 1.0,
+          "RtgPerSum": 10.0,
+          "SalesRtgPerSum": 20.0,
+          "StandRtgPerSum": 5.0,
+          "StandSalesRtgPerSum": 8.0
+        }
+      },
+      "name": "theiss-first-stage-synthetic-v1",
+      "package": {
+        "append_policy": "date_only",
+        "data_contract_fingerprint": "b2e48fd93d5d936bd0bd872857ce29af8489856f9675ea9b6a8b42a436dbc281",
+        "fingerprint": "889b5fdbcde7549b0198a8cc2658bece1e8da7a1bc10e606f9b9489d36335cf1",
+        "key": "theiss",
+        "processor": "theiss_v1",
+        "processor_version": 2,
+        "schema_version": 1,
+        "version": "2.0.0"
+      },
+      "scope": {
+        "capacity_claim": "none",
+        "cardinality_growth": "unmeasured",
+        "cells": [
+          "baseline_1x",
+          "read_3x",
+          "fresh",
+          "append",
+          "concurrent_load"
+        ],
+        "export_render_apply": "unmeasured",
+        "overlap_confirmation": "unmeasured",
+        "period_growth": "unmeasured",
+        "repeated_append": "unmeasured",
+        "soak": "unmeasured",
+        "ten_x": "unmeasured_and_unapproved",
+        "three_x_is": "row_fact_volume_at_fixed_distinct_cardinality"
+      },
+      "segments": {
+        "cycle_rule": "(date_index + audience_index + brand_index) % len(values)",
+        "source_channel_rule": "{channel} (Synthetic Feed)",
+        "values": {
+          "ad_type": [
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "channel": [
+            "C1",
+            "C2",
+            "C3",
+            "C4"
+          ],
+          "distribution": [
+            "D1",
+            "D2",
+            "D3"
+          ],
+          "duration_seconds": [
+            "10",
+            "20",
+            "30",
+            "40",
+            "50"
+          ],
+          "position": [
+            "P1",
+            "P2",
+            "P3",
+            "P4"
+          ],
+          "prime_status": [
+            "Prime",
+            "Unknown"
+          ]
+        }
+      },
+      "source_format": {
+        "decimal_separator": ",",
+        "delimiter": ";",
+        "encoding": "utf-8",
+        "headers": [
+          "Competitor",
+          "researchDate",
+          "targetAudience",
+          "articleLevel4Name_clean",
+          "advertiserName_clean",
+          "brandName_clean",
+          "RtgPerSum",
+          "StandRtgPerSum",
+          "SalesRtgPerSum",
+          "StandSalesRtgPerSum",
+          "adStandardDuration",
+          "adTypeName",
+          "adDistributionTypeName",
+          "adPrimeTimeStatusName",
+          "adPositionTypeName",
+          "tvCompanyName",
+          "QuantitySum"
+        ]
+      },
+      "variants": {
+        "1x": {
+          "axis_label": "row_fact_volume_1x_fixed_cardinality",
+          "category_variants_per_brand": 1,
+          "dates": {
+            "date_count": 180,
+            "end": "2026-03-31",
+            "start": "2025-01-01",
+            "years": [
+              2025,
+              2026
+            ]
+          },
+          "facts": 2880,
+          "facts_per_member": 1440,
+          "stored_rows_per_graph": 2880,
+          "stored_rows_total": 23040
+        },
+        "3x": {
+          "axis_label": "row_fact_volume_3x_fixed_cardinality_not_10x",
+          "category_variants_per_brand": 3,
+          "dates": {
+            "date_count": 180,
+            "end": "2026-03-31",
+            "start": "2025-01-01",
+            "years": [
+              2025,
+              2026
+            ]
+          },
+          "facts": 8640,
+          "facts_per_member": 4320,
+          "stored_rows_per_graph": 8640,
+          "stored_rows_total": 69120
+        },
+        "append": {
+          "axis_label": "disjoint_append_dates_1x",
+          "category_variants_per_brand": 1,
+          "dates": {
+            "date_count": 90,
+            "end": "2024-03-30",
+            "start": "2024-01-01",
+            "years": [
+              2024
+            ]
+          },
+          "facts": 1440,
+          "facts_per_member": 720,
+          "stored_rows_per_graph": 1440,
+          "stored_rows_total": 11520
+        }
+      },
+      "version": "v1"
+    },
+    "name": "theiss-first-stage-synthetic-v1",
+    "sha256": "6152abea9430d3004ab086fd8bc02cab5024addc23074ceb038a863465767af6",
+    "version": "v1"
+  },
+  "reference_status": "pending_hosted_first_stage_run",
+  "schema_version": "mkobi.qualification-reference/v1",
+  "target_provenance": {
+    "dia_200ms_p95": {
+      "measured_shape": "bounded first-stage fixture only",
+      "note": "200 ms p95 options-only target provenance is 519/507/504; it is measured on the bounded fixture only, is not comparable to the documented 269,892-row shape and is never a capacity claim",
+      "status": "pending_hosted_run",
+      "target_ms": 200.0
+    },
+    "obj_011_c1_10x_30s": {
+      "reason": "no 10x workload or cardinality growth is authorized in the first stage",
+      "requirement": "10x full-dashboard read within 30 s",
+      "status": "unmeasured"
+    },
+    "obj_011_c2_refusal": {
+      "mode": "refusal_status_unmeasured",
+      "reason": "fixture below unchanged production output limits; caps not relaxed",
+      "status": "unmeasured"
+    },
+    "source": "519/507/504",
+    "task_362": "blocked"
+  }
+}

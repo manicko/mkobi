@@ -1293,6 +1293,224 @@ missing manifest is likewise a `manifest_missing` blocker for 510. Task 520
 does not implement or run a campaign, does not use retired legacy routes, and
 makes no 10x/30 s claim.
 
+### First-stage implementation (task 510)
+
+Task 510 supplies the durable first-stage artifacts and the injectable scenario
+harness. They are test fixtures, not production code:
+
+- **Manifest:** `tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml`
+  (`schema_version: mkobi.qualification-manifest/v1`, `mode: first-stage`,
+  `budget_seconds: 5400`, recipe name `theiss-first-stage-synthetic-v1` and
+  recipe SHA-256 `6152abea9430d3004ab086fd8bc02cab5024addc23074ceb038a863465767af6`).
+  It declares exactly the five approved cells and their scenario commands:
+  `baseline_1x` (read, 30 samples, timeout 1500 s), `read_3x` (read, 30,
+  720 s), `fresh` (publication, 1, 900 s), `append` (publication, 1, 900 s)
+  and `concurrent_load` (concurrency, 1, 780 s). The timeouts sum to 4800 s
+  inside the approved 5400 s budget. It embeds no `revision_sha`.
+- **Reference:** `tests/dashboard_packages/fixtures/qualification-first-stage.reference.json`
+  (`schema_version: mkobi.qualification-reference/v1`, `capacity_claim: none`).
+  It pins the canonical recipe document/digest, deterministic member digests
+  and counts, exact oracle hashes, batch/stored-row/overlap expectations,
+  concurrency snapshots, refusal policy, protocol, parity pins and unmeasured
+  axes. `measured_reference` is **`null`** and
+  `reference_status: pending_hosted_first_stage_run`: no hosted number is
+  published until the PO dispatches the workflow and task 521 retrieves the
+  sanitized artifacts.
+- **Pure fixture/oracle module:**
+  `tests/dashboard_packages/qualification_first_stage_fixture.py` generates the
+  deterministic CSV bytes and independently computes the exact expected batch,
+  chart, option and stored-row oracles, statistics and the sanitized cell
+  result. It imports no production service, repository, data or API module.
+- **Scenario CLI:**
+  `tests/dashboard_packages/qualification_first_stage_scenario.py`
+  (`--cell <name>`) is the manifest scenario command.
+- **Tests:** `tests/dashboard_packages/test_qualification_first_stage_reference.py`
+  and `tests/dashboard_packages/test_qualification_first_stage_scenario.py` are
+  host-native pure tests (fake process/HTTP/disk/time seams; no Docker stack and
+  no hosted Actions).
+
+#### Deterministic fixture recipe and axes
+
+The recipe publishes the packaged Theiss 2.0.0 source CSV (semicolon-delimited
+UTF-8 with the package's real headers and comma decimals) split into two
+declared members by audience: `member-a.csv` (`A1`) and `member-b.csv` (`A2`).
+Raw CSV bytes are **not committed**; the reference stores only constants,
+digests and counts, and the scenario generates the bytes in memory/owned
+scratch. All facts are eligible (`Competitor="YES"`), observe all four rating
+measures (`RtgPerSum=10`, `StandRtgPerSum=5`, `SalesRtgPerSum=20`,
+`StandSalesRtgPerSum=8`, `QuantitySum=1`) with a valid nonzero duration, and
+cycle fixed segment value sets by `(date_index, audience_index, brand_index)`:
+durations `10..50`, `ad_type` `T1..T4`, `distribution` `D1..D3`,
+`prime_status` `Prime/Unknown`, `position` `P1..P4`, channel `C1..C4` (source
+`tvCompanyName` variants that fold to those channels).
+
+- **1x base:** dates `2025-01-01..2025-03-31` and `2026-01-01..2026-03-31`
+  (180 dates), audiences `A1,A2`, brands `B01..B08`, categories `C1..C4`
+  cycling by brand, advertisers `Adv1/Adv2` by brand parity. One fact per
+  `(date, audience, brand)` gives **2,880 facts** and **2,880 stored rows per
+  graph x 8 stored graphs = 23,040 rows** (each member 1,440 source rows /
+  11,520 aggregate rows). Distinct cardinalities: 180 dates, 2 audiences,
+  4 categories, 2 advertisers, 8 brands, segment cardinalities
+  `5/4/3/2/4/4`.
+- **3x read:** three category variants per brand at fixed distinct cardinality
+  (`((brand_index - 1 + k) % 4) + 1`, `k=0,1,2`). Facts and stored rows triple
+  exactly (**8,640 facts**, **69,120 stored rows**) while every distinct
+  dimension/segment cardinality is unchanged. This is **row/fact volume at fixed
+  cardinality**, never 10x and never cardinality or period growth.
+- **Disjoint APPEND:** 90 new dates in 2024 (`2024-01-01..2024-03-30`
+  inclusive) with the same dimensions/segments: **1,440 facts**, **11,520
+  stored rows**. 2024 is a leap year and Q1 has 91 calendar days; the approved
+  90-date cardinality is preserved with this disjoint window so the declared
+  1,440 facts and equal 90-day year totals hold. Post-append state has
+  **4,320 rows per graph / 34,560 total**, revision `2`, and
+  `overlap.level="none"`, `confirmation_required=false`, no confirmation.
+- **Scope limit:** only 1x/3x read, fresh 1x, disjoint append 1x and one bounded
+  concurrent-load scenario are authorized. 10x, distinct-cardinality/period
+  growth, overlap confirmation, repeated APPEND, soak, export/render/Apply and
+  the full matrix remain explicitly unmeasured; **no capacity extrapolation** is
+  permitted and every cell carries `capacity_claim: "none"`.
+
+#### Exact oracles and target/refusal policy
+
+The reference pins exact normalized full-dashboard and options-only responses
+for the pinned bodies (`full_dashboard`: all 11 charts, `audience="A1"`,
+`measure="RtgPerSum"`, `profile_year=2026`, entity scope `brand` with
+`B01,B02`; `options_only`: `chart_ids: []`, the 7 controls, same audience/
+measure/profile year and empty entity selection). Expected values are derived
+independently from the recipe arithmetic (and cross-checked in tests with the
+historical value oracle for annual totals), never snapshotted from production
+output. Response comparison is exact after dropping **only**
+`context.reference_date`; wall-clock independence is asserted by comparing
+oracles under different reference dates. Notable pinned expectations include
+annual B01/B02=`900` and pooled others=`5,400` per year, shares
+`0.125/0.125/0.75`, comparative YTD cutoff `2026-03-31`, 84 weekly rows for 1x
+(123 post-append), profile-year coverage `720` facts for 1x (`2,160` for 3x),
+scatter AWW `900/14` and centres `14.0 / 7200/112`, and the options pages:
+category `C1..C4`, audience candidate `A2` with selected `A1` valid (the
+product excludes a control's own selection from candidates), 8 brands, profile
+years `2025,2026`, period bounds `2025-01-01..2026-03-31`, static rating page
+and dimension modes `brand,advertiser`. The reference pins canonical SHA-256
+hashes of these responses under the canonical test dashboard id; the scenario
+rebuilds the same exact expected responses with the run-scoped dashboard id.
+
+- **Exact cardinality refusal is unmeasured.** The fixture stays below the
+  unchanged production caps (`max_rows_per_graph=2000`,
+  `max_rows_total=20000`, `max_graphs_per_dashboard=50`, managed-query timeout
+  30 s, teardown grace 3.0 s); no cap is relaxed. Reference/result record
+  `refusal_status: "unmeasured"` with that reason, so OBJ-011/C2 remains
+  unverified.
+- **DIA 200 ms p95** is computed only from a 30-sample isolated options-only
+  read in the read cells (`baseline_1x`, `read_3x`) using nearest-rank
+  `values[ceil(0.95*n)-1]`; it is reported as `met`/`miss` **on this bounded
+  fixture only**, is not comparable to the documented 269,892-row shape and is
+  never a capacity claim. Other cells report `not_applicable` (single
+  observation or concurrency window) and never invent a percentile when
+  `n < 15`.
+- **OBJ-011/C1 10x/30 s** is `unmeasured`, **task 362** stays `blocked`, and
+  every cell records the unmeasured axes explicitly.
+- **Live SQL statement counts are unavailable** (the HTTP path exposes no
+  per-statement counter and no production instrumentation was added). Cells
+  record typed `unavailable` plus measured PostgreSQL `pg_stat_database`
+  counter deltas, stored-row structural counts and response structural counts.
+
+#### Sampling, noise, scenario lifecycle and parity
+
+Read cells publish through the live Managed routes first, then use one
+persistent client for each pinned shape: 3 discarded warmups and 30 measured
+samples timed only around the client request/response (oracle comparison runs
+outside the timed span). Every response status is checked and every payload is
+compared exactly against the pinned oracle. Statistics report raw samples, `n`,
+median, min/max, spread, half-to-half median drift and nearest-rank p95 (only
+when `n >= 15`). Single-observation cells report one sample and no percentile.
+`concurrent_load` seeds fresh 1x, then starts 4 reader clients (at most 30
+requests each) while the append batch is prepared/published; the window ends
+when the append reaches terminal plus 2 s, and every response must be HTTP 200
+and exactly match the pinned revision-1 or revision-2 response (no mixed or
+partial generation). A 5% noise rule from decision 519 is recorded from A/A
+half-to-half drift and a two-window host duty-cycle probe (`/proc/stat`)
+bracketing the cell; `comparison_permitted` stays `false` (initial reference,
+not a comparison). Missing values are typed `unavailable`, never invented.
+
+For each cell the scenario:
+
+1. **Preflight:** validates the runner context, manifest digest, recipe/
+   reference schema and canonical oracle hashes. Missing/mismatched structural
+   input writes a well-formed `blocked` result (exit `0`, owner `510`); it
+   enforces the runner-supplied disk allowance (reserve on the scratch and
+   Docker data-root filesystems and owned scratch bytes <= scratch budget) and
+   records storage samples.
+2. **Stack:** renders a scratch-only override in the cell output directory that
+   only publishes `app` on an ephemeral `127.0.0.1` port; starts only
+   `db redis migrate app rq-worker` from the origin's production Compose file +
+   qualification override with `--project-directory` on the workflow checkout's
+   `docker/` directory so the runner-owned secret bind mounts resolve there
+   (never `nginx` or `queue-metrics`); builds the
+   production-target images once under the runner `IMAGE_TAG`, runs migrations,
+   waits for health and the app `/health` 200. It verifies actual images against
+   the production pins/tag, cgroup CPU/memory limits against the production
+   limits, PostgreSQL major 18 and `max_connections=100` /
+   `superuser_reserved_connections=3`, and records the API capabilities. Stock
+   names `DATABASE__DBNAME=bidb` and RQ queue `default` are used inside the
+   isolated `mkobi-qual-<run_key>` project (runner context database/queue names
+   are not wired into production compose; recorded as a parity note).
+3. **Auth/publication:** reads the synthetic admin credentials only from
+   `MKOBI_QUALIFICATION_ENV_FILE` (never logged or stored), logs in, applies the
+   Theiss package and publishes deterministic members through the live Managed
+   batch routes (`create -> upload -> finalize`, consumed by the real
+   `rq-worker` container). It verifies completed status, member completion,
+   exact counts, published revision, silent `none` overlap report, and stored
+   SQL rows per graph.
+4. **Teardown/result:** in `try/finally` always runs `docker compose down -v
+   --remove-orphans`, proves containers/volumes/networks absent by project-label
+   filters, removes owned scratch and writes one sanitized
+   `mkobi.qualification-cell/v1` result (<=1 MiB, finite JSON, allowed keys)
+   atomically to `MKOBI_QUALIFICATION_OUTPUT`. A valid `passed`/`failed`/
+   `blocked` result exits `0`; nonzero exit happens only when the result cannot
+   be written. It never touches pre-existing projects/resources; the runner's
+   final cleanup remains the authoritative backup.
+
+#### First-stage local, non-hosted reproduction
+
+The pure tests are the default host-native validation (no Docker stack, no
+hosted Actions):
+
+```powershell
+uv run --no-sync pytest tests/dashboard_packages/test_qualification_first_stage_reference.py tests/dashboard_packages/test_qualification_first_stage_scenario.py -q --no-cov
+```
+
+An optional live local reproduction is **local only, never hosted evidence**.
+Prepare a disposable origin at the exact revision (for example a separate
+`git worktree add --detach`), keep the workflow checkout as `--repo-root`, and
+pass `--runner-policy local`, a shared 64-hex invocation token and the pinned
+manifest:
+
+```powershell
+uv run --no-sync python .ai/tools/qualification_runner.py suitability `
+  --mode first-stage --revision-sha <40-hex-revision> `
+  --manifest tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml `
+  --invocation-token 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef `
+  --origin <disposable-origin> --runner-policy local --repo-root . `
+  --scratch-root .ai/tmp/qualification-local --run-key local-first-stage `
+  --output .ai/tmp/qualification-local/suitability.json
+
+uv run --no-sync python .ai/tools/qualification_runner.py run `
+  --mode first-stage --revision-sha <40-hex-revision> `
+  --manifest tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml `
+  --invocation-token 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef `
+  --origin <disposable-origin> --runner-policy local --repo-root . `
+  --scratch-root .ai/tmp/qualification-local --run-key local-first-stage `
+  --suitability .ai/tmp/qualification-local/suitability.json `
+  --output .ai/tmp/qualification-local/result.json
+```
+
+Local output is labelled with the host runner class and must never be copied
+into the hosted `measured_reference`. Do not run the full matrix, 10x or a
+multi-hour campaign locally. Hosted evidence comes only from the PO's manual
+`workflow_dispatch` (`mode=first-stage`, exact `revision_sha`, `manifest_path`
+above) followed by task 521 read-only evidence retrieval; after that run the
+reference `measured_reference` and the deployment operating envelope are
+populated (they are intentionally pending/invented-free today).
+
 ### Local reproduction
 
 Tests for the workflow policy, compose override and runner are host-native and
