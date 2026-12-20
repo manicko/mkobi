@@ -3171,10 +3171,11 @@ class DashboardQueryService:
 
         ``metric_coverage`` is the per-measure evidence of the reduction that fed
         the chart; it is optional because a legacy store has none and keeps its
-        exact legacy payload. Every reachable family attaches one on the refusal
-        path by running its census there - the profile family fuses that census
-        with its missing-dimension counts, and the entity scatter states
-        ``measured_facts == 0`` because it emits no point - so a refusal never
+        exact legacy payload. Only G03, whose census projections are fused into
+        ``comparable_ytd_totals``, and G11, the entity scatter that states
+        ``measured_facts == 0`` because it emits no point, attach pre-count
+        coverage on an OUTPUT_LIMIT refusal; every other family attaches coverage
+        only on a complete result and carries none on refusal. A refusal never
         fetches the bounded page. The applied ``budget`` is stated as
         ``output_limit`` so the refusal message needs no literal.
 
