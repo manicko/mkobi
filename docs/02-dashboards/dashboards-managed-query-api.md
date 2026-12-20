@@ -284,19 +284,22 @@ is a different concept from the response-level `coverage` (`CoverageMetadata`),
 which reports only the observed eligible *date range*; both are unchanged in
 meaning and coexist.
 
-A refused (`output_limit`) chart on a covered store carries the object, and every
-chart family a shipped package definition binds reaches it the same way: each runs
-its census on the refusal path, so the object states the chart's source-fact
-population and its measure observations rather than a fixed zero. The census also
-sums the selected measure's observations, and the profile family reads its census
-and its missing-dimension counts in one pass. The entity scatter still states
-`measured_facts == 0` on a refusal because it emits no point; a refused
-comparable-YTD chart states the comparable-window facts it measured. The
-`applicable_facts + missing_dimension_facts == observed_facts` invariant holds on
-a refusal exactly as it does on a complete chart. A legacy store is the one refusal
-with no object at all: it has no coverage to state, which is the same rule as the
-**legacy** state below. Every refusal carries the exact `true_row_count`,
-`returned_row_count: 0` and `unavailable_reason: "output_limit"`.
+A refused (`output_limit`) chart on a covered store carries the object only when its
+census ran before the count check — the comparable-YTD and entity-scatter
+reductions — and it then states that census rather than a fixed zero: a refused
+comparable-YTD chart states the comparable-window facts it measured, while the
+entity scatter states `measured_facts == 0` because it emits no point. Every other
+family attaches coverage on the success path only; its refusal carries no
+`metric_coverage` object at all, which is a documented shape rather than a lost
+diagnostic. The census also sums the selected measure's observations, and the
+profile family derives its census and its missing-dimension counts from one
+segment reduction, falling back to the bounded census when no segment rendered.
+The `applicable_facts + missing_dimension_facts == observed_facts` invariant holds
+on a refusal that carries the object exactly as it does on a complete chart. A
+legacy store states no coverage at all: it has none to state, which is the same
+rule as the **legacy** state below. Every refusal carries the exact
+`true_row_count`, `returned_row_count: 0` and
+`unavailable_reason: "output_limit"`.
 
 > **Superseded in part by `PERF-R2`.** The cost justification in the paragraph above — that a
 > refusal-path census "would add one or two scans to a read that is already at its budget" — no

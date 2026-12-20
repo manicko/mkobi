@@ -153,29 +153,32 @@ merges an additive key is skipped for a graph that provably held no stored rows 
 publication transaction began, while a populated graph still probes and still merges. Retrieval
 executes each managed chart reduction once and carries its exact total in that same execution, and
 derives the chart's completeness from the result it already holds: the annual and weekly family
-sums the source facts of its own buckets, and the segment family takes its scope total and its
-missing-dimension count from one segment reduction that retains the null-segment row, so the
-scope's rows partition into rendered segments plus that row — and the retained row is excluded
-from every group window, where it could otherwise reach a segment list, a group total, a share
-denominator or a group's coverage. The entity scatter's reduction is single-execution as well:
-its page, its exact drawable count and the whole-scope market tuple its centres are derived
-from are window totals of one statement, so the centres never move with the selection and a
-refusal still states its coverage pair from the execution that refused it. The scatter's
-retained `scope_census` is a different claim — it answers `store_covered`, not how many rows
-the reduction read — and it is not a second execution of the reduction.
+sums the source facts of its own buckets; the comparable-YTD family carries its window's census as
+full-relation window aggregates beside its exact count and observed bounds, so complete and
+refused charts state the same pre-count coverage in that one statement; and the segment family —
+every profile chart, G05-G10 — takes its scope total and its missing-dimension count from one
+segment reduction that retains the null-segment row, so the scope's rows partition into rendered
+segments plus that row — and the retained row is excluded from every group window, where it could
+otherwise reach a segment list, a group total, a share denominator or a group's coverage. A
+profile chart that rendered no segment (an empty window or a whole scope of null segments) uses
+the bounded census fallback rather than a second reduction. The entity scatter's reduction is
+single-execution as well: its page, its exact drawable count and the whole-scope market tuple its
+centres are derived from are window totals of one statement, so the centres never move with the
+selection and a refusal still states its coverage pair from the execution that refused it. The
+scatter's retained `scope_census` is a different claim — it answers `store_covered`, not how many
+rows the reduction read — and it is not a second execution of the reduction.
 
 **Every retained population statement, with its reason.** The read-path condition permits a chart
 to keep its own population statement only where exact derivation cannot be proven, and requires
-that reason to be stated. The statements that remain are:
+that reason to be stated. The comparable-YTD and profile families retain none: G03's census
+projections ride its one totals reduction as full-relation window aggregates, and every profile
+chart (G05-G10) derives its scope total and missing-dimension count from the segment reduction,
+falling back to the bounded `scope_census` only when no segment rendered. The census and
+missing-dimension helpers that lost their last caller (`comparable_ytd_census`,
+`_missing_segment_facts`, `group_missing_dimension_facts`,
+`group_missing_dimension_facts_by_year`, `_census_coverage`, `scope_census_with_missing`) are
+removed rather than kept as an unused statement surface. The statements that remain are:
 
-- **G03 — `comparable_ytd_census`.** The comparable-YTD window is set by a separate bounds
-  subquery, and the display reduction does not carry that window's facts; the census therefore
-  reads the population over that bounded window instead of deriving it from its own buckets.
-- **G05 — `scope_census` and `group_missing_dimension_facts`.** Both remain because
-  `duration_family_totals` is limit-bounded by the group budget: a group whose facts are all
-  null-duration can be cut, so a sum of the remaining buckets would under-state the population,
-  and the missing-dimension count cannot be closed against a bucket set the reduction does not
-  have.
 - **G11 — `scope_census`.** Retained for `store_covered` alone: the coverage state G11 reports is
   **scope-local**, while the bounded `_graph_is_covered` witness is **graph-wide**, so that probe
   would answer a different question. This is a claim about the coverage state, not about the
