@@ -236,7 +236,7 @@ def test_workflow_runs_suitability_then_mode_then_cleanup(
         for step in steps
         if "Run approved qualification mode" in step.get("name", "")
     )
-    for step in (suitability, run_step):
+    for step, command in ((suitability, "suitability"), (run_step, "run")):
         run_text = str(step["run"])
         assert "--runner-policy hosted" in run_text
         assert "--origin qualification-origin" in run_text
@@ -253,6 +253,25 @@ def test_workflow_runs_suitability_then_mode_then_cleanup(
             env["QUALIFICATION_MANIFEST_PATH"]
             == "${{ steps.dispatch.outputs.manifest_path }}"
         )
+        args_index = run_text.index("args=(")
+        mode_index = run_text.index('--mode "${QUALIFICATION_MODE}"')
+        revision_index = run_text.index(
+            '--revision-sha "${QUALIFICATION_REVISION_SHA}"'
+        )
+        conditional_index = run_text.index(
+            'if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then'
+        )
+        append_index = run_text.index(
+            'args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")'
+        )
+        fixture_index = run_text.index("\nfi\n", append_index)
+        invocation_index = run_text.index(
+            "uv run --no-sync python .ai/tools/qualification_runner.py "
+            f'{command} "${{args[@]}}"'
+        )
+        assert args_index < mode_index < conditional_index
+        assert revision_index < conditional_index
+        assert conditional_index < append_index < fixture_index < invocation_index
     assert (
         'uv run --no-sync python .ai/tools/qualification_runner.py suitability "${args[@]}"'
         in suitability["run"]
@@ -623,6 +642,124 @@ def test_dispatch_and_runner_manifest_path_validators_agree(
     else:
         with pytest.raises(runner.UsageError):
             runner._validate_manifest_path(path, "first-stage")
+
+
+def test_dispatch_and_runner_raw_input_length_bounds_agree(
+    workflow: dict[str, Any],
+    runner: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    sha = "a" * 40
+    padded_sha = sha + " " * (runner.RAW_SHA_INPUT_MAX_CHARS - len(sha))
+    completed, document, outputs = _dispatch_validator(
+        workflow,
+        tmp_path / "revision-edge",
+        mode="smoke",
+        revision_sha=padded_sha,
+        manifest_path="",
+        dispatch_sha=sha,
+    )
+    assert completed.returncode == 0
+    assert document["status"] == "valid"
+    assert outputs["revision_sha"] == sha
+    assert runner._validate_sha(padded_sha, "--revision-sha") == sha
+
+    over_sha = padded_sha + " "
+    completed, document, outputs = _dispatch_validator(
+        workflow,
+        tmp_path / "revision-over",
+        mode="smoke",
+        revision_sha=over_sha,
+        manifest_path="",
+        dispatch_sha=sha,
+    )
+    assert completed.returncode != 0
+    assert document["status"] == "invalid"
+    assert "revision_sha_invalid" in document["error_codes"]
+    assert outputs == {}
+    with pytest.raises(runner.UsageError):
+        runner._validate_sha(over_sha, "--revision-sha")
+
+    manifest = "manifests/first-stage.json"
+    padded_manifest = (
+        " " * (runner.RAW_MANIFEST_INPUT_MAX_CHARS - len(manifest)) + manifest
+    )
+    completed, document, outputs = _dispatch_validator(
+        workflow,
+        tmp_path / "manifest-edge",
+        mode="first-stage",
+        revision_sha=sha,
+        manifest_path=padded_manifest,
+        dispatch_sha=sha,
+    )
+    assert completed.returncode == 0
+    assert document["status"] == "valid"
+    assert document["manifest_path"] == manifest
+    assert outputs["manifest_path"] == manifest
+    assert runner._validate_manifest_path(padded_manifest, "first-stage") == Path(
+        manifest
+    )
+
+    over_manifest = " " + padded_manifest
+    completed, document, outputs = _dispatch_validator(
+        workflow,
+        tmp_path / "manifest-over",
+        mode="first-stage",
+        revision_sha=sha,
+        manifest_path=over_manifest,
+        dispatch_sha=sha,
+    )
+    assert completed.returncode != 0
+    assert "manifest_path_invalid" in document["error_codes"]
+    assert outputs == {}
+    with pytest.raises(runner.UsageError):
+        runner._validate_manifest_path(over_manifest, "first-stage")
+
+    padded_empty = " " * runner.RAW_MANIFEST_INPUT_MAX_CHARS
+    completed, document, outputs = _dispatch_validator(
+        workflow,
+        tmp_path / "empty-edge",
+        mode="smoke",
+        revision_sha=sha,
+        manifest_path=padded_empty,
+        dispatch_sha=sha,
+    )
+    assert completed.returncode == 0
+    assert document["status"] == "valid"
+    assert outputs["manifest_path"] == ""
+    assert runner._validate_manifest_path(padded_empty, "smoke") is None
+
+    over_empty = padded_empty + " "
+    completed, document, outputs = _dispatch_validator(
+        workflow,
+        tmp_path / "empty-over",
+        mode="smoke",
+        revision_sha=sha,
+        manifest_path=over_empty,
+        dispatch_sha=sha,
+    )
+    assert completed.returncode != 0
+    assert "manifest_path_invalid" in document["error_codes"]
+    assert outputs == {}
+    with pytest.raises(runner.UsageError):
+        runner._validate_manifest_path(over_empty, "smoke")
+
+    long_path = "dir/" + "b" * 1021 + ".json"
+    assert len(long_path) <= runner.RAW_MANIFEST_INPUT_MAX_CHARS
+    assert len(long_path) > runner.STRIPPED_MANIFEST_PATH_MAX_CHARS
+    completed, document, outputs = _dispatch_validator(
+        workflow,
+        tmp_path / "manifest-trim-over",
+        mode="first-stage",
+        revision_sha=sha,
+        manifest_path=long_path,
+        dispatch_sha=sha,
+    )
+    assert completed.returncode != 0
+    assert "manifest_path_invalid" in document["error_codes"]
+    assert outputs == {}
+    with pytest.raises(runner.UsageError):
+        runner._validate_manifest_path(long_path, "first-stage")
 
 
 def test_qualification_compose_is_a_minimal_pin_preserving_override(

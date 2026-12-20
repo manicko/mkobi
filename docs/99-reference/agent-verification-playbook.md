@@ -1217,10 +1217,12 @@ Evidence rules:
 - Queued, skipped, cancelled, absent, stale, mismatched-revision or
   inaccessible evidence is not success. Never infer hosted proof from a local
   smoke; local runs are labelled `runner.class: local`. The run step
-  re-verifies a supplied suitability report against the current dispatch SHA,
-  both checkout heads and the workflow/run/attempt/ref/repository identity;
-  a stale or mismatched report fails closed with exit `2` before any smoke or
-  first-stage executor runs.
+  re-applies the live hosted-runner/dispatch checks and re-verifies a supplied
+  suitability report against the current dispatch SHA, each checkout's own
+  Git worktree root, both checkout heads and the
+  workflow/run/attempt/ref/repository identity; a stale, mismatched or
+  malformed report fails closed with exit `2` before any smoke or first-stage
+  executor runs.
 - A missing or unsuitable smoke blocks progression and returns to the Product
   Owner with the exact failure. A `first-stage` run with a missing 510
   manifest or cell scenario reports exit `4` with explicit blockers owned by

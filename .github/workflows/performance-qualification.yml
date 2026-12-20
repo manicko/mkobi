@@ -114,7 +114,7 @@ jobs:
           raw_revision = inputs.get("revision_sha")
           revision_ok = (
               isinstance(raw_revision, str)
-              and len(raw_revision) <= 128
+              and len(raw_revision) <= 4096
               and bool(re.fullmatch(r"[0-9a-f]{40}", raw_revision.strip()))
           )
           revision_sha = raw_revision.strip() if revision_ok else ""
@@ -156,28 +156,25 @@ jobs:
               return suffix is not None and len(filename) > len(suffix)
 
           raw_manifest = inputs.get("manifest_path", "")
-          manifest_path = (
-              raw_manifest.strip()
-              if isinstance(raw_manifest, str) and len(raw_manifest) <= 4096
-              else ""
+          manifest_raw_ok = (
+              isinstance(raw_manifest, str) and len(raw_manifest) <= 4096
           )
-          manifest_text_ok = (
-              isinstance(raw_manifest, str)
-              and len(raw_manifest) <= 4096
-              and len(manifest_path) <= 1024
-          )
+          manifest_path = raw_manifest.strip() if manifest_raw_ok else ""
+          manifest_trim_ok = manifest_raw_ok and len(manifest_path) <= 1024
           manifest_ok = True
-          if mode_ok and mode == "smoke":
-              if not manifest_text_ok or manifest_path:
+          if not manifest_raw_ok or not manifest_trim_ok:
+              manifest_ok = False
+              error_codes.append("manifest_path_invalid")
+              errors.append(
+                  "manifest_path exceeds the bounded raw or trimmed input length"
+              )
+          elif mode_ok and mode == "smoke":
+              if manifest_path:
                   manifest_ok = False
                   error_codes.append("manifest_path_unexpected")
                   errors.append("manifest_path is only valid for first-stage")
           elif mode_ok and mode == "first-stage":
-              manifest_ok = (
-                  manifest_text_ok
-                  and bool(manifest_path)
-                  and manifest_path_ok(manifest_path)
-              )
+              manifest_ok = bool(manifest_path) and manifest_path_ok(manifest_path)
               if not manifest_ok:
                   error_codes.append("manifest_path_invalid")
                   errors.append(
@@ -185,7 +182,7 @@ jobs:
                       ".json/.yaml/.yml path with ordinary non-hidden segments"
                   )
           else:
-              manifest_ok = manifest_text_ok and not manifest_path
+              manifest_ok = not manifest_path
           if revision_ok and dispatch_ok and revision_sha != dispatch_sha:
               error_codes.append("revision_dispatch_mismatch")
               errors.append("revision_sha must equal the dispatched GITHUB_SHA")

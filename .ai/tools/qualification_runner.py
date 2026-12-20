@@ -139,6 +139,13 @@ _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _RUN_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 _MANIFEST_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _MANIFEST_SUFFIXES = (".json", ".yaml", ".yml")
+
+# Raw input bounds shared with the workflow dispatch validator. Bounds apply
+# to the raw argument before trimming, so padded input cannot bypass them.
+RAW_MODE_MAX_CHARS = 64
+RAW_SHA_INPUT_MAX_CHARS = 4096
+RAW_MANIFEST_INPUT_MAX_CHARS = 4096
+STRIPPED_MANIFEST_PATH_MAX_CHARS = 1024
 _COMPOSE_VAR_RE = re.compile(
     r"^\$\{([A-Za-z_][A-Za-z0-9_]*)"
     r"(?:(:?-)([^}]*)|(:?\?)([^}]*))?\}$"
@@ -446,7 +453,12 @@ def _resolve_run_key(
 
 
 def _validate_sha(value: str, label: str) -> str:
-    normalized = (value or "").strip().lower()
+    if not isinstance(value, str) or len(value) > RAW_SHA_INPUT_MAX_CHARS:
+        raise UsageError(
+            f"{label} must be an exact 40-character hexadecimal SHA within the "
+            f"{RAW_SHA_INPUT_MAX_CHARS}-character raw input bound"
+        )
+    normalized = value.strip().lower()
     if not _SHA_RE.fullmatch(normalized):
         raise UsageError(f"{label} must be an exact 40-character hexadecimal SHA")
     return normalized
@@ -459,7 +471,7 @@ def _manifest_path_is_safe(raw: str) -> bool:
     (non-empty, non-hidden, non-traversal) segments and a ``.json``/``.yaml``/
     ``.yml`` filename that has a non-empty stem before the suffix.
     """
-    if not raw or len(raw) > 1024:
+    if not raw or len(raw) > STRIPPED_MANIFEST_PATH_MAX_CHARS:
         return False
     if raw.startswith("/") or "\\" in raw or ":" in raw:
         return False
@@ -480,7 +492,18 @@ def _manifest_path_is_safe(raw: str) -> bool:
 
 
 def _validate_manifest_path(value: str | None, mode: str) -> Path | None:
-    raw = (value or "").strip()
+    raw_value = value if value is not None else ""
+    if not isinstance(raw_value, str) or len(raw_value) > RAW_MANIFEST_INPUT_MAX_CHARS:
+        raise UsageError(
+            "--manifest raw input exceeds the "
+            f"{RAW_MANIFEST_INPUT_MAX_CHARS}-character bound"
+        )
+    raw = raw_value.strip()
+    if len(raw) > STRIPPED_MANIFEST_PATH_MAX_CHARS:
+        raise UsageError(
+            "--manifest exceeds the "
+            f"{STRIPPED_MANIFEST_PATH_MAX_CHARS}-character path bound"
+        )
     if mode == "smoke":
         if raw:
             raise UsageError("--manifest is only valid for --mode first-stage")
@@ -502,7 +525,14 @@ def validate_request(
     secret_factory: Callable[[], str],
 ) -> QualificationRequest:
     """Validate the bounded CLI shape before any process or service runs."""
-    mode = (getattr(argv, "mode", "") or "").strip()
+    raw_mode = getattr(argv, "mode", "")
+    if not isinstance(raw_mode, str) or len(raw_mode) > RAW_MODE_MAX_CHARS:
+        allowed = ", ".join(sorted(MODE_SETTINGS))
+        raise UsageError(
+            f"unsupported mode; approved modes: {allowed} (raw input bound "
+            f"{RAW_MODE_MAX_CHARS} characters)"
+        )
+    mode = raw_mode.strip()
     if mode not in MODE_SETTINGS:
         allowed = ", ".join(sorted(MODE_SETTINGS))
         raise UsageError(f"unsupported mode {mode!r}; approved modes: {allowed}")
@@ -1045,9 +1075,9 @@ def _probe_disk_usage(
     if usage is None:
         return {"available": False, "reason": "disk usage probe unavailable"}
     try:
-        free_bytes = int(getattr(usage, "free"))
-        total_bytes = int(getattr(usage, "total"))
-        used_bytes = int(getattr(usage, "used"))
+        free_bytes = int(usage.free)
+        total_bytes = int(usage.total)
+        used_bytes = int(usage.used)
     except (AttributeError, TypeError, ValueError):
         return {"available": False, "reason": "disk usage probe malformed"}
     return {
@@ -1058,15 +1088,52 @@ def _probe_disk_usage(
     }
 
 
+def _same_checkout_root(left: Path, right: Path) -> bool:
+    """Compare two checkout paths with Windows case normalization."""
+    try:
+        left_resolved = left.resolve()
+        right_resolved = right.resolve()
+    except OSError:
+        return False
+    if os.name == "nt":
+        return str(left_resolved).casefold() == str(right_resolved).casefold()
+    return left_resolved == right_resolved
+
+
 def _verify_git_head(
     deps: RunnerDeps, label: str, path: Path, expected_sha: str
 ) -> tuple[bool, str, str | None]:
     if not path.is_dir():
         return False, "", f"{label} directory is missing"
+    top_outcome = _run(
+        deps, ["git", "rev-parse", "--show-toplevel"], cwd=path, timeout=20
+    )
+    if not top_outcome.ok:
+        reason = top_outcome.unavailable or f"exit {top_outcome.returncode}"
+        return (
+            False,
+            "",
+            f"{label} is not a Git checkout root "
+            f"(git rev-parse --show-toplevel failed: {reason})",
+        )
+    toplevel_lines = [
+        line.strip() for line in top_outcome.stdout.splitlines() if line.strip()
+    ]
+    if not toplevel_lines or not _same_checkout_root(path, Path(toplevel_lines[0])):
+        return (
+            False,
+            "",
+            f"{label} is not its own Git checkout/worktree root "
+            "(git rev-parse --show-toplevel resolves to a parent repository)",
+        )
     outcome = _run(deps, ["git", "rev-parse", "HEAD"], cwd=path, timeout=20)
     if not outcome.ok:
         reason = outcome.unavailable or f"exit {outcome.returncode}"
-        return False, "", f"{label} git rev-parse failed ({reason})"
+        return (
+            False,
+            "",
+            f"{label} git rev-parse HEAD failed ({reason})",
+        )
     observed = outcome.stdout.strip().lower()
     if observed != expected_sha:
         return (
@@ -1164,45 +1231,9 @@ def _identity_verification(
     return revisions, checks, failures
 
 
-def _tool_version(
-    deps: RunnerDeps, argv: Sequence[str], timeout: float = 30.0
-) -> tuple[str | None, str | None]:
-    outcome = _run(deps, argv, timeout=timeout)
-    if not outcome.ok:
-        reason = outcome.unavailable or f"exit {outcome.returncode}"
-        return None, reason
-    lines = [line.strip() for line in outcome.stdout.splitlines() if line.strip()]
-    value = lines[0] if lines else ""
-    if not value:
-        return None, "empty version output"
-    return value[:200], None
-
-
-def collect_suitability(
-    request: QualificationRequest,
-    deps: RunnerDeps,
-) -> tuple[dict[str, Any], bool]:
-    """Measure the runner envelope and fail closed when the mode cannot fit."""
-    settings = MODE_SETTINGS[request.mode]
-    env = deps.env
-    checks: list[dict[str, Any]] = []
-    failures: list[str] = []
-
-    def check(
-        name: str,
-        passed: bool,
-        detail: str = "",
-        measured: Any = None,
-    ) -> None:
-        entry: dict[str, Any] = {"name": name, "passed": bool(passed)}
-        if detail:
-            entry["detail"] = detail
-        if measured is not None:
-            entry["measured"] = measured
-        checks.append(entry)
-        if not passed:
-            failures.append(f"{name}: {detail}" if detail else name)
-
+def _live_runner_context(
+    request: QualificationRequest, env: Mapping[str, str]
+) -> tuple[dict[str, Any], dict[str, Any], str]:
     github_actions = env.get("GITHUB_ACTIONS", "").lower() == "true"
     environment = env.get("RUNNER_ENVIRONMENT") or "unknown"
     if github_actions and environment == "github-hosted":
@@ -1233,14 +1264,44 @@ def collect_suitability(
         "sha": env.get("GITHUB_SHA"),
         "repository": env.get("GITHUB_REPOSITORY"),
     }
+    return runner, github, runner_class
+
+
+def _hosted_runner_eligibility_checks(
+    request: QualificationRequest, deps: RunnerDeps
+) -> tuple[list[dict[str, Any]], list[str], dict[str, Any], dict[str, Any]]:
+    """Live hosted-runner and dispatch eligibility checks shared by all paths."""
+    runner, github, runner_class = _live_runner_context(request, deps.env)
+    checks: list[dict[str, Any]] = []
+    failures: list[str] = []
+
+    def check(
+        name: str,
+        passed: bool,
+        detail: str = "",
+        measured: Any = None,
+    ) -> None:
+        entry: dict[str, Any] = {"name": name, "passed": bool(passed)}
+        if detail:
+            entry["detail"] = detail
+        if measured is not None:
+            entry["measured"] = measured
+        checks.append(entry)
+        if not passed:
+            failures.append(f"{name}: {detail}" if detail else name)
+
     if request.runner_policy == "hosted":
-        check("github_actions", github_actions, "GITHUB_ACTIONS must be true")
+        check(
+            "github_actions",
+            runner["github_actions"],
+            "GITHUB_ACTIONS must be true",
+        )
         check(
             "github_hosted_runner",
             runner_class == "github-hosted",
             "only the standard GitHub-hosted runner is approved; "
             "self-hosted or dedicated runners are not",
-            {"environment": environment},
+            {"environment": runner["environment"]},
         )
         check(
             "linux_x64_runner",
@@ -1279,6 +1340,68 @@ def collect_suitability(
                 "run_attempt": github["run_attempt"],
             },
         )
+        repository = github["repository"]
+        check(
+            "repository_identity",
+            isinstance(repository, str)
+            and "/" in repository
+            and repository.split("/", 1)[0].strip() != ""
+            and repository.split("/", 1)[1].strip() != "",
+            "GITHUB_REPOSITORY must identify the intended repository",
+            {"repository": repository},
+        )
+        check(
+            "dispatch_ref",
+            isinstance(github["ref"], str) and bool(github["ref"].strip()),
+            "GITHUB_REF must be present for a manual dispatch",
+            {"ref": github["ref"]},
+        )
+    return checks, failures, runner, github
+
+
+def _tool_version(
+    deps: RunnerDeps, argv: Sequence[str], timeout: float = 30.0
+) -> tuple[str | None, str | None]:
+    outcome = _run(deps, argv, timeout=timeout)
+    if not outcome.ok:
+        reason = outcome.unavailable or f"exit {outcome.returncode}"
+        return None, reason
+    lines = [line.strip() for line in outcome.stdout.splitlines() if line.strip()]
+    value = lines[0] if lines else ""
+    if not value:
+        return None, "empty version output"
+    return value[:200], None
+
+
+def collect_suitability(
+    request: QualificationRequest,
+    deps: RunnerDeps,
+) -> tuple[dict[str, Any], bool]:
+    """Measure the runner envelope and fail closed when the mode cannot fit."""
+    settings = MODE_SETTINGS[request.mode]
+    checks: list[dict[str, Any]] = []
+    failures: list[str] = []
+
+    def check(
+        name: str,
+        passed: bool,
+        detail: str = "",
+        measured: Any = None,
+    ) -> None:
+        entry: dict[str, Any] = {"name": name, "passed": bool(passed)}
+        if detail:
+            entry["detail"] = detail
+        if measured is not None:
+            entry["measured"] = measured
+        checks.append(entry)
+        if not passed:
+            failures.append(f"{name}: {detail}" if detail else name)
+
+    runner_checks, runner_failures, runner, github = (
+        _hosted_runner_eligibility_checks(request, deps)
+    )
+    checks.extend(runner_checks)
+    failures.extend(runner_failures)
     revisions, identity_checks, identity_failures = _identity_verification(
         request, deps
     )
@@ -3209,15 +3332,72 @@ def _load_suitability_report(
         ) from error
     if not isinstance(document, dict):
         raise UsageError("--suitability report must be a JSON object")
-    if document.get("schema_version") != SUITABILITY_SCHEMA_VERSION:
+
+    def require_dict(key: str) -> dict[str, Any]:
+        value = document.get(key)
+        if not isinstance(value, dict):
+            raise UsageError(f"--suitability report {key} must be an object")
+        return value
+
+    schema_version = document.get("schema_version")
+    if (
+        not isinstance(schema_version, str)
+        or schema_version != SUITABILITY_SCHEMA_VERSION
+    ):
         raise UsageError("--suitability report schema_version mismatch")
-    if document.get("mode") != request.mode:
+    mode = document.get("mode")
+    if not isinstance(mode, str) or mode != request.mode:
         raise UsageError("--suitability report mode does not match --mode")
-    revisions = document.get("revisions") or {}
-    if revisions.get("revision_sha") != request.revision_sha:
-        raise UsageError("--suitability report revision does not match the request")
-    if document.get("verdict") != "passed" or document.get("passed") is not True:
+    verdict = document.get("verdict")
+    if not isinstance(verdict, str) or verdict != "passed":
         raise UsageError("--suitability report did not pass")
+    if document.get("passed") is not True:
+        raise UsageError("--suitability report did not pass")
+    revisions = require_dict("revisions")
+    revision_sha = revisions.get("revision_sha")
+    if not isinstance(revision_sha, str) or revision_sha != request.revision_sha:
+        raise UsageError("--suitability report revision does not match the request")
+    origin = revisions.get("origin")
+    if not isinstance(origin, dict):
+        raise UsageError("--suitability report revisions.origin must be an object")
+    require_dict("runner")
+    require_dict("github")
+    budgets = require_dict("budgets")
+    for key in (
+        "scratch_budget_bytes",
+        "disk_free_bytes",
+        "free_floor_bytes",
+        "min_free_disk_bytes",
+        "min_scratch_bytes",
+        "max_scratch_bytes",
+    ):
+        value = budgets.get(key)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise UsageError(
+                f"--suitability report budgets.{key} must be an integer"
+            )
+    require_dict("resources")
+    production_parity = require_dict("production_parity")
+    for key in ("postgres_image", "redis_image", "override_sha256"):
+        if not isinstance(production_parity.get(key), str):
+            raise UsageError(
+                f"--suitability report production_parity.{key} must be a string"
+            )
+    if not isinstance(production_parity.get("limits"), dict):
+        raise UsageError("--suitability report production_parity.limits must be an object")
+    if not isinstance(production_parity.get("compose_sha256"), dict):
+        raise UsageError(
+            "--suitability report production_parity.compose_sha256 must be an object"
+        )
+    if not isinstance(production_parity.get("deviations"), list):
+        raise UsageError(
+            "--suitability report production_parity.deviations must be a list"
+        )
+    require_dict("tools")
+    if not isinstance(document.get("checks"), list):
+        raise UsageError("--suitability report checks must be a list")
+    if not isinstance(document.get("failures"), list):
+        raise UsageError("--suitability report failures must be a list")
     return document
 
 
@@ -3395,24 +3575,38 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
             _dump_result(output, document)
             _print_structured({"status": "unavailable", "error": str(error)})
             return EXIT_UNAVAILABLE
+        (
+            live_runner_checks,
+            live_runner_failures,
+            _live_runner,
+            _live_github,
+        ) = _hosted_runner_eligibility_checks(request, deps)
         current_revisions, identity_checks, identity_failures = (
             _identity_verification(request, deps)
         )
         report_checks, report_failures = _suitability_report_identity_problems(
             suitability, request, deps, current_revisions
         )
-        if identity_failures or report_failures:
-            combined_failures = [*identity_failures, *report_failures]
+        if live_runner_failures or identity_failures or report_failures:
+            combined_failures = [
+                *live_runner_failures,
+                *identity_failures,
+                *report_failures,
+            ]
             document = _result_for_unavailable(
                 request,
                 suitability,
-                "supplied suitability report does not match the current dispatch "
-                "and checkout identity",
+                "supplied suitability report does not pass the current live runner "
+                "and checkout identity checks",
             )
             document["failures"] = combined_failures or document["failures"]
             document["suitability_identity"] = {
                 "passed": False,
-                "checks": [*identity_checks, *report_checks],
+                "checks": [
+                    *live_runner_checks,
+                    *identity_checks,
+                    *report_checks,
+                ],
                 "revisions": current_revisions,
             }
             _dump_result(output, document)
@@ -3425,7 +3619,11 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
             return EXIT_UNAVAILABLE
         reverified_identity = {
             "passed": True,
-            "checks": [*identity_checks, *report_checks],
+            "checks": [
+                *live_runner_checks,
+                *identity_checks,
+                *report_checks,
+            ],
             "revisions": current_revisions,
             "runner_policy": request.runner_policy,
         }

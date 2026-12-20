@@ -8,6 +8,7 @@ the first-stage cell contract.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
 import json
@@ -137,6 +138,8 @@ class FakeHost:
         *,
         origin_head: str | None = None,
         workflow_head: str | None = None,
+        origin_toplevel: Path | None = None,
+        workflow_toplevel: Path | None = None,
         docker_root: str | None = "/var/lib/docker",
     ) -> None:
         self.layout = layout
@@ -145,6 +148,16 @@ class FakeHost:
         self.origin_head = origin_head if origin_head is not None else layout.revision
         self.workflow_head = (
             workflow_head if workflow_head is not None else layout.revision
+        )
+        self.origin_toplevel = (
+            Path(origin_toplevel).resolve()
+            if origin_toplevel is not None
+            else self.origin
+        )
+        self.workflow_toplevel = (
+            Path(workflow_toplevel).resolve()
+            if workflow_toplevel is not None
+            else self.repo
         )
         self.docker_root = docker_root
         self.calls: list[list[str]] = []
@@ -171,6 +184,12 @@ class FakeHost:
         self.cwds.append((args, cwd))
         if args[:2] == ["git", "rev-parse"]:
             target = Path(cwd).resolve() if cwd is not None else None
+            if "--show-toplevel" in args:
+                if target == self.origin:
+                    return 0, str(self.origin_toplevel) + "\n", ""
+                if target == self.repo:
+                    return 0, str(self.workflow_toplevel) + "\n", ""
+                return 1, "", "fatal: not a git repository"
             if target == self.origin:
                 return 0, self.origin_head + "\n", ""
             if target == self.repo:
@@ -616,6 +635,10 @@ def test_supplied_suitability_report_matching_identity_passes_smoke(
     assert document["status"] == "passed"
     assert document["suitability_identity"]["passed"] is True
     assert document["suitability_identity"]["runner_policy"] == "hosted"
+    assert any(
+        check["name"] == "github_hosted_runner" and check["passed"]
+        for check in document["suitability_identity"]["checks"]
+    )
     revision_checkouts = {
         Path(cwd).resolve()
         for call, cwd in run_host.cwds
@@ -824,6 +847,291 @@ def test_supplied_first_stage_suitability_report_matching_identity_reaches_manif
     assert document["status"] == "blocked"
     assert document["suitability_identity"]["passed"] is True
     assert len(document["blockers"]) == 5
+
+
+def test_nested_plain_directory_is_rejected_as_checkout_root(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    nested = layout.repo / "qualification-origin"
+    (nested / "docker").mkdir(parents=True)
+    shutil.copyfile(
+        layout.repo / "docker" / "docker-compose.yml",
+        nested / "docker" / "docker-compose.yml",
+    )
+
+    original_origin = layout.origin
+    try:
+        layout.origin = nested
+        fresh_host = FakeHost(layout, origin_toplevel=layout.repo)
+        fresh_deps, _ = _deps(runner, fresh_host)
+        fresh_output = layout.root / "suitability.json"
+        fresh_code = runner.main(
+            [
+                "suitability",
+                *_common_args(layout),
+                "--output",
+                str(fresh_output),
+            ],
+            deps=fresh_deps,
+        )
+        assert fresh_code == 2
+        fresh_document = json.loads(fresh_output.read_text(encoding="utf-8"))
+        assert fresh_document["verdict"] == "refused"
+        origin_check = next(
+            check
+            for check in fresh_document["checks"]
+            if check["name"] == "origin_revision"
+        )
+        assert origin_check["passed"] is False
+        assert "root" in origin_check["detail"].lower()
+        assert _compose_provisioning_calls(fresh_host) == []
+
+        layout.origin = original_origin
+        report_host = FakeHost(layout)
+        report_deps, _ = _deps(runner, report_host)
+        report_path = _write_suitability_report(
+            runner, layout, report_deps, name="nested-suitability.json"
+        )
+        layout.origin = nested
+        reused_host = FakeHost(layout, origin_toplevel=layout.repo)
+        reused_deps, _ = _deps(runner, reused_host)
+        reused_output = layout.root / "result.json"
+        reused_code = runner.main(
+            [
+                "run",
+                *_common_args(layout),
+                "--suitability",
+                str(report_path),
+                "--output",
+                str(reused_output),
+            ],
+            deps=reused_deps,
+        )
+        assert reused_code == 2
+        reused_document = json.loads(reused_output.read_text(encoding="utf-8"))
+        assert reused_document["status"] == "unavailable"
+        assert any(
+            "origin_revision" in failure for failure in reused_document["failures"]
+        )
+        assert _compose_provisioning_calls(reused_host) == []
+    finally:
+        layout.origin = original_origin
+
+
+def test_real_git_checkout_root_rejects_nested_directory_and_accepts_worktree(
+    runner: types.ModuleType, tmp_path: Path
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(cwd: Path, *args: str) -> str:
+        completed = subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        return completed.stdout.strip()
+
+    git(repo, "init", "-q")
+    git(repo, "config", "user.email", "qualification-test@example.invalid")
+    git(repo, "config", "user.name", "Qualification Test")
+    (repo / "file.txt").write_text("synthetic", encoding="utf-8")
+    git(repo, "add", "file.txt")
+    git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "init")
+    sha = git(repo, "rev-parse", "HEAD")
+    nested = repo / "plain" / "nested"
+    nested.mkdir(parents=True)
+    worktree = tmp_path / "worktree"
+    deps = runner.RunnerDeps()
+    try:
+        ok, head, reason = runner._verify_git_head(deps, "repo", repo, sha)
+        assert ok is True
+        assert head == sha
+        assert reason is None
+        nested_ok, _, nested_reason = runner._verify_git_head(
+            deps, "origin", nested, sha
+        )
+        assert nested_ok is False
+        assert nested_reason is not None
+        assert "root" in nested_reason.lower()
+        git(repo, "worktree", "add", "-q", "--detach", str(worktree), sha)
+        wt_ok, wt_head, wt_reason = runner._verify_git_head(
+            deps, "origin", worktree, sha
+        )
+        assert wt_ok is True
+        assert wt_head == sha
+        assert wt_reason is None
+    finally:
+        if worktree.exists():
+            subprocess.run(
+                ["git", "worktree", "remove", "--force", str(worktree)],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+
+
+def test_supplied_suitability_report_rejects_live_self_hosted_runner(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(runner, layout, report_deps)
+    run_host = FakeHost(layout)
+    run_deps, _ = _deps(
+        runner,
+        run_host,
+        env=_hosted_env(layout.revision, RUNNER_ENVIRONMENT="self-hosted"),
+    )
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout),
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=run_deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "unavailable"
+    failed = {
+        check["name"]
+        for check in document["suitability_identity"]["checks"]
+        if not check["passed"]
+    }
+    assert "github_hosted_runner" in failed
+    assert any("github_hosted_runner" in failure for failure in document["failures"])
+    assert _compose_provisioning_calls(run_host) == []
+
+
+def test_supplied_first_stage_report_self_hosted_blocks_before_manifest_load(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(
+        runner,
+        layout,
+        report_deps,
+        mode="first-stage",
+        manifest="missing-manifest.json",
+        name="first-stage-suitability.json",
+    )
+    run_host = FakeHost(layout)
+    run_deps, _ = _deps(
+        runner,
+        run_host,
+        env=_hosted_env(layout.revision, RUNNER_ENVIRONMENT="self-hosted"),
+    )
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            "missing-manifest.json",
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=run_deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "unavailable"
+    assert "blockers" not in document
+    assert any("github_hosted_runner" in failure for failure in document["failures"])
+    assert _compose_provisioning_calls(run_host) == []
+    assert not any(call[:1] == [sys.executable] for call in run_host.calls)
+
+
+def test_malformed_supplied_suitability_report_returns_structured_unavailable(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(
+        runner, layout, report_deps, name="valid-suitability.json"
+    )
+    base_report = json.loads(report_path.read_text(encoding="utf-8"))
+    mutations = [
+        lambda report: report.update({"revisions": []}),
+        lambda report: report.update({"revisions": ["not-a-dict"]}),
+        lambda report: report.update({"revisions": "wrong"}),
+        lambda report: report.update({"mode": []}),
+        lambda report: report.update({"schema_version": 123}),
+        lambda report: report.update({"verdict": {}}),
+        lambda report: report.update({"passed": "yes"}),
+        lambda report: report.update({"runner": []}),
+        lambda report: report.update({"github": []}),
+        lambda report: report.update({"budgets": []}),
+        lambda report: report["budgets"].update({"scratch_budget_bytes": []}),
+        lambda report: report["budgets"].update({"disk_free_bytes": "big"}),
+        lambda report: report.update({"resources": []}),
+        lambda report: report.update({"production_parity": []}),
+        lambda report: report.update({"tools": []}),
+        lambda report: report.update({"checks": {}}),
+        lambda report: report.update({"failures": {}}),
+        lambda report: report["revisions"].update({"origin": []}),
+        lambda report: report.update({"revisions": {"revision_sha": []}}),
+    ]
+    for index, mutate in enumerate(mutations):
+        malformed = copy.deepcopy(base_report)
+        mutate(malformed)
+        malformed_path = layout.root / f"malformed-{index}.json"
+        malformed_path.write_text(json.dumps(malformed), encoding="utf-8")
+        host = FakeHost(layout)
+        deps, _ = _deps(runner, host)
+        output = layout.root / f"malformed-result-{index}.json"
+        code = runner.main(
+            [
+                "run",
+                *_common_args(layout),
+                "--suitability",
+                str(malformed_path),
+                "--output",
+                str(output),
+            ],
+            deps=deps,
+        )
+        assert code == 2, index
+        document = json.loads(output.read_text(encoding="utf-8"))
+        assert document["status"] == "unavailable", index
+        assert document["failures"], index
+        assert _compose_provisioning_calls(host) == [], index
+
+
+def test_runner_raw_input_length_bounds(
+    runner: types.ModuleType,
+) -> None:
+    sha = "a" * 40
+    padded_sha = sha + " " * (runner.RAW_SHA_INPUT_MAX_CHARS - len(sha))
+    assert runner._validate_sha(padded_sha, "--revision-sha") == sha
+    with pytest.raises(runner.UsageError):
+        runner._validate_sha(padded_sha + " ", "--revision-sha")
+    manifest = "manifests/first-stage.json"
+    padded_manifest = (
+        " " * (runner.RAW_MANIFEST_INPUT_MAX_CHARS - len(manifest)) + manifest
+    )
+    assert runner._validate_manifest_path(padded_manifest, "first-stage") == Path(
+        manifest
+    )
+    with pytest.raises(runner.UsageError):
+        runner._validate_manifest_path(" " + padded_manifest, "first-stage")
+    padded_empty = " " * runner.RAW_MANIFEST_INPUT_MAX_CHARS
+    assert runner._validate_manifest_path(padded_empty, "smoke") is None
+    with pytest.raises(runner.UsageError):
+        runner._validate_manifest_path(padded_empty + " ", "smoke")
 
 
 @pytest.mark.parametrize(
