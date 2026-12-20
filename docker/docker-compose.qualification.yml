@@ -16,7 +16,10 @@
 # file only:
 #   * redirects the repository-relative `docker/secrets/redis_*` bind mounts to
 #     a run-scoped synthetic directory under `docker/secrets/qualification-...`
-#     so a disposable stack never reads a developer secret;
+#     so a disposable stack never reads a developer secret. The runner owns that
+#     host-private (0700) directory and writes the two read-only mounted files
+#     container-readable (0644) so the Redis Alpine `redis` user and non-root
+#     app/worker identity can read them;
 #   * tags every service with ownership labels so teardown can be proved by
 #     label and project filters without a daemon-global prune.
 #

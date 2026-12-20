@@ -95,34 +95,76 @@ jobs:
           dispatch_sha = os.environ.get("DISPATCH_SHA", "").strip().lower()
 
           errors = []
-          if mode not in ("smoke", "first-stage"):
+          error_codes = []
+          mode_ok = mode in ("smoke", "first-stage")
+          if not mode_ok:
+              error_codes.append("mode_invalid")
               errors.append("mode must be smoke or first-stage")
-          if not re.fullmatch(r"[0-9a-f]{40}", revision_sha):
-              errors.append("revision_sha must be an exact 40-character lowercase SHA")
-          if mode == "smoke" and manifest_path:
-              errors.append("manifest_path is only valid for first-stage")
-          if mode == "first-stage":
-              if not manifest_path:
-                  errors.append("manifest_path is required for first-stage")
-              elif (
-                  not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", manifest_path)
-                  or ".." in manifest_path.split("/")
-                  or not manifest_path.lower().endswith(
+          revision_ok = bool(re.fullmatch(r"[0-9a-f]{40}", revision_sha))
+          if not revision_ok:
+              error_codes.append("revision_sha_invalid")
+              errors.append(
+                  "revision_sha must be an exact 40-character lowercase SHA"
+              )
+          dispatch_ok = bool(re.fullmatch(r"[0-9a-f]{40}", dispatch_sha))
+          if not dispatch_ok:
+              error_codes.append("dispatch_sha_invalid")
+              errors.append(
+                  "dispatched GITHUB_SHA is not an exact 40-character lowercase SHA"
+              )
+          manifest_ok = True
+          if mode_ok and mode == "smoke":
+              if manifest_path:
+                  manifest_ok = False
+                  error_codes.append("manifest_path_unexpected")
+                  errors.append("manifest_path is only valid for first-stage")
+          elif mode_ok and mode == "first-stage":
+              manifest_ok = (
+                  bool(manifest_path)
+                  and bool(
+                      re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", manifest_path)
+                  )
+                  and ".." not in manifest_path.split("/")
+                  and manifest_path.lower().endswith(
                       (".json", ".yaml", ".yml")
                   )
-              ):
-                  errors.append("manifest_path must be a plain repo-relative path")
-          if revision_sha and dispatch_sha != revision_sha:
+              )
+              if not manifest_ok:
+                  error_codes.append("manifest_path_invalid")
+                  errors.append(
+                      "manifest_path must be a plain repo-relative "
+                      ".json/.yaml/.yml path"
+                  )
+          else:
+              manifest_ok = not manifest_path
+          if revision_ok and dispatch_ok and revision_sha != dispatch_sha:
+              error_codes.append("revision_dispatch_mismatch")
               errors.append("revision_sha must equal the dispatched GITHUB_SHA")
+          valid = not errors
           document = {
               "schema_version": "mkobi.qualification-dispatch/v1",
-              "mode": mode,
-              "revision_sha": revision_sha,
-              "manifest_path": manifest_path,
-              "dispatch_sha": dispatch_sha,
-              "status": "valid" if not errors else "invalid",
+              "status": "valid" if valid else "invalid",
+              "error_codes": error_codes,
               "errors": errors,
           }
+          if valid:
+              document.update({
+                  "mode": mode,
+                  "revision_sha": revision_sha,
+                  "manifest_path": manifest_path,
+                  "dispatch_sha": dispatch_sha,
+                  "manifest_binding": (
+                      "manifest_path is resolved in the exact revision checkout; "
+                      "the manifest does not embed its own commit SHA"
+                  ),
+              })
+          else:
+              document["checks"] = {
+                  "mode": mode_ok,
+                  "revision_sha": revision_ok,
+                  "manifest_path": manifest_ok,
+                  "dispatch_sha": dispatch_ok,
+              }
           destination.write_text(
               json.dumps(document, indent=2, sort_keys=True) + "\n",
               encoding="utf-8",
@@ -144,7 +186,9 @@ jobs:
 
       # Separate disposable origin pinned to the exact revision. The workflow
       # runner reads its own checkout for tooling; measured code/config comes
-      # from this origin only.
+      # from this origin only. A first-stage manifest path is resolved in this
+      # exact checkout and its file digest is recorded beside the checked-out
+      # revision; the manifest itself does not embed a commit SHA.
       - name: Check out the disposable revision origin
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -217,7 +261,9 @@ jobs:
 
       # Must run regardless of the main step outcome. The runner proves that
       # owned containers, volumes, networks, disposable database and scratch
-      # files are gone; a failed proof fails this step.
+      # files are gone; on an unproved teardown it retains the run-scoped env
+      # file/secret directory so this step can make another teardown attempt
+      # and prove absence. A failed proof fails this step.
       - name: Clean up qualification resources
         if: always()
         run: |

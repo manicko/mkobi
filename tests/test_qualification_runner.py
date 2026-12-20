@@ -8,6 +8,7 @@ the first-stage cell contract.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -57,6 +58,7 @@ class Layout:
         self.scratch = root / "scratch"
         (self.repo / "docker").mkdir(parents=True)
         (self.origin / "docker").mkdir(parents=True)
+        self.scratch.mkdir()
         shutil.copyfile(
             _REPO_ROOT / "docker" / "docker-compose.yml",
             self.repo / "docker" / "docker-compose.yml",
@@ -97,6 +99,35 @@ class SecretFactory:
         return value
 
 
+class DiskProbe:
+    """Injectable filesystem probe with mutable free space for stage tests."""
+
+    def __init__(
+        self,
+        *,
+        free: int = 10 * _GIB,
+        total: int = 32 * _GIB,
+        fail_tokens: set[str] | None = None,
+        free_by_token: dict[str, int] | None = None,
+    ) -> None:
+        self.free = free
+        self.total = total
+        self.fail_tokens = set(fail_tokens or ())
+        self.free_by_token = dict(free_by_token or {})
+        self.calls: list[Path] = []
+
+    def __call__(self, path: Path) -> Any:
+        self.calls.append(Path(path))
+        text = str(path).lower()
+        if any(token.lower() in text for token in self.fail_tokens):
+            raise OSError("simulated unreadable filesystem")
+        free = self.free
+        for token, value in self.free_by_token.items():
+            if token.lower() in text:
+                free = value
+        return _DiskUsage(total=self.total, used=self.total - free, free=free)
+
+
 class FakeHost:
     """Stateful process seam for git, docker, compose and synthetic psql/redis."""
 
@@ -106,6 +137,7 @@ class FakeHost:
         *,
         origin_head: str | None = None,
         workflow_head: str | None = None,
+        docker_root: str | None = "/var/lib/docker",
     ) -> None:
         self.layout = layout
         self.origin = layout.origin.resolve()
@@ -114,6 +146,7 @@ class FakeHost:
         self.workflow_head = (
             workflow_head if workflow_head is not None else layout.revision
         )
+        self.docker_root = docker_root
         self.calls: list[list[str]] = []
         self.cwds: list[tuple[list[str], Path | None]] = []
         self.db_created = False
@@ -122,6 +155,8 @@ class FakeHost:
         self.leftover = False
         self.wrong_correctness = False
         self.server_version_num = 180002
+        self.fail_compose_down = False
+        self.after_pull: Any = None
 
     def __call__(
         self,
@@ -146,6 +181,10 @@ class FakeHost:
             return 0, "uv 0.11.16\n", ""
         if args[:2] == ["docker", "version"]:
             return 0, "29.10.2\n", ""
+        if args[:3] == ["docker", "info", "--format"]:
+            if self.docker_root is None:
+                return 1, "", "docker info unavailable"
+            return 0, self.docker_root + "\n", ""
         if args[:3] == ["docker", "compose", "version"]:
             return 0, "Docker Compose version v2.40.0\n", ""
         if args[:1] == [sys.executable]:
@@ -177,7 +216,13 @@ class FakeHost:
         return 0, "", ""
 
     def _compose(self, args: list[str]) -> tuple[int, str, str]:
-        if "config" in args or "pull" in args or "up" in args or "down" in args:
+        if "pull" in args:
+            if self.after_pull is not None:
+                self.after_pull()
+            return 0, "", ""
+        if "down" in args and self.fail_compose_down:
+            return 1, "", "simulated compose down failure"
+        if "config" in args or "up" in args or "down" in args:
             return 0, "", ""
         if "ps" in args and "-q" in args:
             service = args[-1]
@@ -278,17 +323,18 @@ def _deps(
     *,
     env: Mapping[str, str] | None = None,
     free: int = 10 * _GIB,
+    disk_probe: DiskProbe | None = None,
     memory_total: int = 8 * _GIB,
     memory_available: int = 6 * _GIB,
     cpu: int | None = 2,
     duty: Any = None,
 ) -> tuple[Any, SecretFactory]:
     secrets = SecretFactory()
-    usage = _DiskUsage(total=32 * _GIB, used=32 * _GIB - free, free=free)
+    probe = disk_probe if disk_probe is not None else DiskProbe(free=free)
     active_env = env if env is not None else _hosted_env(host.layout.revision)
     deps = runner.RunnerDeps(
         process_runner=host,
-        disk_usage=lambda _path: usage,
+        disk_usage=probe,
         memory_reader=lambda: runner.MemoryInfo(memory_total, memory_available),
         cpu_counter=lambda: cpu,
         duty_cycle_reader=lambda: duty if duty is not None else _duty(runner),
@@ -343,7 +389,7 @@ def _common_args(
 
 
 def _valid_manifest_dict(
-    revision: str, *, cells: list[dict[str, Any]] | None = None
+    *, cells: list[dict[str, Any]] | None = None
 ) -> dict[str, Any]:
     if cells is None:
         cells = [
@@ -356,7 +402,6 @@ def _valid_manifest_dict(
     return {
         "schema_version": "mkobi.qualification-manifest/v1",
         "mode": "first-stage",
-        "revision_sha": revision,
         "budget_seconds": 3600,
         "recipe": {"name": "theiss-first-stage", "sha256": "b" * 64},
         "cells": cells,
@@ -389,7 +434,14 @@ def test_smoke_run_passes_and_writes_sanitized_result(
     assert result["github"]["ref"] == "refs/heads/main"
     assert result["manifest"]["recipe"]["sha256"]
     assert result["manifest_sha256"]
+    assert result["manifest_path"] is None
+    assert result["manifest_binding"]["checked_out_revision_sha"] == layout.revision
+    assert result["manifest_binding"]["manifest_sha256"] == result["manifest_sha256"]
     assert result["suitability"]["budgets"]["scratch_budget_bytes"] == 3 * _GIB
+    assert result["suitability"]["resources"]["disk"]["scratch"]["available"] is True
+    assert (
+        result["suitability"]["resources"]["disk"]["docker_data"]["available"] is True
+    )
     assert result["suitability"]["production_parity"]["limits"] == (
         runner.PRODUCTION_LIMITS
     )
@@ -404,7 +456,21 @@ def test_smoke_run_passes_and_writes_sanitized_result(
     assert run["metrics"]["queue_depth"] == 0
     assert run["metrics"]["database_size_bytes"] == 123456
     assert run["metrics"]["resident_memory_mib"]["db"]["mib"] == 64.5
-    assert run["metrics"]["storage"]["scratch_budget_bytes"] == 3 * _GIB
+    storage = run["metrics"]["storage"]
+    assert storage["scratch_budget_bytes"] == 3 * _GIB
+    assert storage["effective_scratch_budget_bytes"] == 3 * _GIB
+    assert storage["reserve_bytes"] == 6 * _GIB
+    assert storage["peak_used_bytes"]["scratch"] == 22 * _GIB
+    assert storage["peak_used_bytes"]["docker_data"] == 22 * _GIB
+    assert storage["minimum_free_bytes"]["scratch"] == 10 * _GIB
+    assert storage["minimum_free_bytes"]["docker_data"] == 10 * _GIB
+    assert [sample["stage"] for sample in storage["disk_samples"]] == [
+        "before_pull",
+        "after_pull",
+        "after_up",
+        "after_seed",
+        "end",
+    ]
     assert run["resources"]["project"] == "mkobi-qual-123456-2"
     assert run["resources"]["database_name"] == "qual_123456_2"
     assert run["resources"]["queue_name"] == "qual_123456_2"
@@ -430,6 +496,138 @@ def test_smoke_run_passes_and_writes_sanitized_result(
     assert "DATABASE__PASSWORD" not in artifact_text
     assert not (layout.scratch / "123456-2").exists()
     assert not (layout.repo / "docker" / "secrets" / "qualification-123456-2").exists()
+
+
+def test_disposable_redis_files_are_container_readable_and_env_stays_private(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    chmod_calls: list[tuple[str, int]] = []
+
+    def record_chmod(path: Any, mode: int) -> None:
+        chmod_calls.append((Path(path).name, mode))
+
+    monkeypatch.setattr(runner.os, "chmod", record_chmod)
+    output = layout.root / "result.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)], deps=deps
+    )
+    assert code == 0
+    assert ("redis.conf", runner.CONTAINER_READABLE_SECRET_MODE) in chmod_calls
+    assert ("redis_password", runner.CONTAINER_READABLE_SECRET_MODE) in chmod_calls
+    assert ("qualification.env", runner.PRIVATE_FILE_MODE) in chmod_calls
+    assert ("qualification-123456-2", 0o700) in chmod_calls
+    assert runner.CONTAINER_READABLE_SECRET_MODE == 0o644
+    assert runner.PRIVATE_FILE_MODE == 0o600
+    assert "redis.conf:ro" in (
+        layout.repo / "docker" / "docker-compose.qualification.yml"
+    ).read_text(encoding="utf-8")
+
+
+def test_suitability_fails_closed_when_docker_data_filesystem_unreadable(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    probe = DiskProbe(fail_tokens={"docker"})
+    deps, _ = _deps(runner, host, disk_probe=probe)
+    output = layout.root / "suitability.json"
+    code = runner.main(
+        ["suitability", *_common_args(layout), "--output", str(output)], deps=deps
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    check = next(
+        c for c in document["checks"] if c["name"] == "docker_data_disk_envelope"
+    )
+    assert check["passed"] is False
+    assert check["measured"]["available"] is False
+    assert check["measured"]["enforced"] is True
+    assert document["resources"]["disk"]["docker_data"]["available"] is False
+    assert document["resources"]["disk"]["docker_data"]["reason"]
+    assert _compose_provisioning_calls(host) == []
+
+
+def test_post_pull_disk_pressure_stops_the_smoke_before_start(
+    runner: types.ModuleType, layout: Layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = [
+        (
+            {"scratch": 5 * _GIB},
+            "disk_reserve_exceeded_scratch_at_after_pull",
+        ),
+        (
+            {"docker": 5 * _GIB},
+            "disk_reserve_exceeded_docker_data_at_after_pull",
+        ),
+        (
+            {"scratch": 6 * _GIB + 512 * _MIB},
+            "disk_scratch_headroom_below_minimum_at_after_pull",
+        ),
+    ]
+    for token_free, expected_failure in cases:
+        host = FakeHost(layout)
+        probe = DiskProbe(free=10 * _GIB)
+        deps, _ = _deps(runner, host, disk_probe=probe)
+
+        def pull_effect(
+            token_free: dict[str, int] = token_free, probe: DiskProbe = probe
+        ) -> None:
+            probe.free_by_token.update(token_free)
+
+        host.after_pull = pull_effect
+        output = layout.root / f"{expected_failure}.json"
+        code = runner.main(
+            ["run", *_common_args(layout), "--output", str(output)], deps=deps
+        )
+        assert code == 1
+        document = json.loads(output.read_text(encoding="utf-8"))
+        assert any(
+            expected_failure in failure for failure in document["run"]["failures"]
+        )
+        assert not any("up" in call for call in _compose_provisioning_calls(host))
+        assert document["run"]["cleanup"]["passed"] is True
+
+    host = FakeHost(layout)
+    probe = DiskProbe(free=10 * _GIB)
+    deps, _ = _deps(runner, host, disk_probe=probe)
+    host.after_pull = lambda: probe.free_by_token.update({
+        "scratch": 7 * _GIB + 512 * _MIB
+    })
+    monkeypatch.setattr(runner, "_directory_bytes", lambda _paths: 2 * _GIB)
+    output = layout.root / "scratch-allowance-exceeded.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)], deps=deps
+    )
+    assert code == 1
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert any(
+        "scratch_allowance_exceeded_at_after_pull" in failure
+        for failure in document["run"]["failures"]
+    )
+
+
+def test_post_pull_reading_shrinks_effective_scratch_budget(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    probe = DiskProbe(free=10 * _GIB)
+    deps, _ = _deps(runner, host, disk_probe=probe)
+    host.after_pull = lambda: setattr(probe, "free", 7 * _GIB + 512 * _MIB)
+    output = layout.root / "result.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)], deps=deps
+    )
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    storage = document["run"]["metrics"]["storage"]
+    assert storage["effective_scratch_budget_bytes"] == 1 * _GIB + 512 * _MIB
+    after_pull = next(
+        sample for sample in storage["disk_samples"] if sample["stage"] == "after_pull"
+    )
+    assert after_pull["scratch"]["free_bytes"] == 7 * _GIB + 512 * _MIB
 
 
 def test_suitability_fails_closed_on_measured_disk_floor(
@@ -528,8 +726,78 @@ def test_cleanup_leftover_fails_the_smoke(
     assert document["cleanup"]["passed"] is False
     assert "compose_cleanup_unproved" in document["cleanup"]["failures"]
     assert document["run"]["cleanup"]["passed"] is False
+    filesystem = document["run"]["cleanup"]["filesystem"]
+    assert filesystem["preserved_for_cleanup_retry"] is True
+    run_dir = layout.scratch / "123456-2"
+    secret_dir = layout.repo / "docker" / "secrets" / "qualification-123456-2"
+    assert (run_dir / "qualification.env").is_file()
+    assert secret_dir.is_dir()
     for value in secrets.values:
         assert value not in output.read_text(encoding="utf-8")
+    # The fallback cleanup step can now retry Compose teardown and prove absence.
+    host.leftover = False
+    retry_output = layout.root / "cleanup.json"
+    retry = runner.main(
+        [
+            "cleanup",
+            "--repo-root",
+            str(layout.repo),
+            "--scratch-root",
+            str(layout.scratch),
+            "--run-key",
+            "123456-2",
+            "--output",
+            str(retry_output),
+        ],
+        deps=deps,
+    )
+    assert retry == 0
+    retry_document = json.loads(retry_output.read_text(encoding="utf-8"))
+    assert retry_document["passed"] is True
+    assert retry_document["down"] == "removed"
+    assert not run_dir.exists()
+    assert not secret_dir.exists()
+
+
+def test_compose_down_failure_preserves_state_for_fallback_retry(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    host.fail_compose_down = True
+    deps, _ = _deps(runner, host)
+    output = layout.root / "result.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)], deps=deps
+    )
+    assert code == 1
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["run"]["cleanup"]["compose"]["status"] == "failed"
+    assert (
+        document["run"]["cleanup"]["filesystem"]["preserved_for_cleanup_retry"] is True
+    )
+    run_dir = layout.scratch / "123456-2"
+    secret_dir = layout.repo / "docker" / "secrets" / "qualification-123456-2"
+    assert (run_dir / "qualification.env").is_file()
+    assert secret_dir.is_dir()
+    host.fail_compose_down = False
+    retry_output = layout.root / "cleanup.json"
+    retry = runner.main(
+        [
+            "cleanup",
+            "--repo-root",
+            str(layout.repo),
+            "--scratch-root",
+            str(layout.scratch),
+            "--run-key",
+            "123456-2",
+            "--output",
+            str(retry_output),
+        ],
+        deps=deps,
+    )
+    assert retry == 0
+    assert not run_dir.exists()
+    assert not secret_dir.exists()
 
 
 def test_noise_rejection_fails_the_smoke_and_blocks_comparison(
@@ -635,6 +903,9 @@ def test_first_stage_missing_manifest_is_a_specific_blocker(
     assert code == 4
     document = json.loads(output.read_text(encoding="utf-8"))
     assert document["status"] == "blocked"
+    assert document["manifest_path"] == "manifest.json"
+    assert document["manifest_binding"]["manifest_path"] == "manifest.json"
+    assert document["manifest_binding"]["manifest_sha256"] is None
     assert document["blockers"][0]["code"] == "manifest_missing"
     assert document["blockers"][0]["owner"] == "510"
     assert not any(
@@ -663,7 +934,7 @@ def test_first_stage_manifest_contract_rejects_unapproved_scope(
 ) -> None:
     host = FakeHost(layout)
     deps, _ = _deps(runner, host)
-    document = _valid_manifest_dict(layout.revision)
+    document = _valid_manifest_dict()
     mutate(document)
     manifest_name = layout.write_manifest(document)
     output = layout.root / "result.json"
@@ -692,7 +963,7 @@ def test_first_stage_without_scenarios_reports_specific_cell_blockers(
 ) -> None:
     host = FakeHost(layout)
     deps, _ = _deps(runner, host)
-    manifest_name = layout.write_manifest(_valid_manifest_dict(layout.revision))
+    manifest_name = layout.write_manifest(_valid_manifest_dict())
     output = layout.root / "result.json"
     code = runner.main(
         [
@@ -709,6 +980,22 @@ def test_first_stage_without_scenarios_reports_specific_cell_blockers(
     document = json.loads(output.read_text(encoding="utf-8"))
     assert document["status"] == "blocked"
     assert document["capacity_claim"] == "none"
+    expected_manifest_sha = hashlib.sha256(
+        (layout.origin / manifest_name).read_bytes()
+    ).hexdigest()
+    assert document["manifest_path"] == manifest_name
+    assert document["manifest_sha256"] == expected_manifest_sha
+    assert document["manifest_binding"] == {
+        "checked_out_revision_sha": layout.revision,
+        "origin_head": layout.revision,
+        "workflow_sha": layout.revision,
+        "manifest_path": manifest_name,
+        "manifest_sha256": expected_manifest_sha,
+        "binding": (
+            "manifest file hashed from the exact checked-out revision; "
+            "manifest embeds no revision field"
+        ),
+    }
     assert len(document["blockers"]) == 5
     assert {blocker["cell"] for blocker in document["blockers"]} == set(
         runner.APPROVED_FIRST_STAGE_CELLS
@@ -732,6 +1019,9 @@ def test_first_stage_runs_manifest_declared_scenario_and_proves_cleanup(
         "import json, os\n"
         "from pathlib import Path\n"
         "cell = os.environ['MKOBI_QUALIFICATION_CELL']\n"
+        "context = json.loads(\n"
+        "    Path(os.environ['MKOBI_QUALIFICATION_CONTEXT']).read_text(encoding='utf-8')\n"
+        ")\n"
         "Path(os.environ['MKOBI_QUALIFICATION_OUTPUT']).write_text(json.dumps({\n"
         "  'schema_version': 'mkobi.qualification-cell/v1',\n"
         "  'cell': cell,\n"
@@ -740,6 +1030,13 @@ def test_first_stage_runs_manifest_declared_scenario_and_proves_cleanup(
         "    'env_file_exists': Path(os.environ['MKOBI_QUALIFICATION_ENV_FILE']).is_file(),\n"
         "    'context_exists': Path(os.environ['MKOBI_QUALIFICATION_CONTEXT']).is_file(),\n"
         "    'revision': os.environ['MKOBI_QUALIFICATION_REVISION_SHA'],\n"
+        "    'manifest_path': context['manifest_path'],\n"
+        "    'manifest_sha256': context['manifest_sha256'],\n"
+        "    'scratch_budget_bytes': context['disk_allowance']['scratch_budget_bytes'],\n"
+        "    'reserve_bytes': context['disk_allowance']['reserve_bytes'],\n"
+        "    'env_scratch_budget': int(os.environ['MKOBI_QUALIFICATION_SCRATCH_BUDGET_BYTES']),\n"
+        "    'env_disk_reserve': int(os.environ['MKOBI_QUALIFICATION_DISK_RESERVE_BYTES']),\n"
+        "    'env_manifest_path': os.environ['MKOBI_QUALIFICATION_MANIFEST_PATH'],\n"
         "  },\n"
         "  'oracles': {'passed': True},\n"
         "}), encoding='utf-8')\n"
@@ -755,9 +1052,10 @@ def test_first_stage_runs_manifest_declared_scenario_and_proves_cleanup(
         }
         for name in runner.APPROVED_FIRST_STAGE_CELLS
     ]
-    manifest_name = layout.write_manifest(
-        _valid_manifest_dict(layout.revision, cells=cells)
-    )
+    manifest_name = layout.write_manifest(_valid_manifest_dict(cells=cells))
+    expected_manifest_sha = hashlib.sha256(
+        (layout.origin / manifest_name).read_bytes()
+    ).hexdigest()
     output = layout.root / "result.json"
     code = runner.main(
         [
@@ -774,12 +1072,23 @@ def test_first_stage_runs_manifest_declared_scenario_and_proves_cleanup(
     document = json.loads(output.read_text(encoding="utf-8"))
     assert document["status"] == "passed"
     assert document["capacity_claim"] == "none"
+    assert document["manifest_path"] == manifest_name
+    assert document["manifest_sha256"] == expected_manifest_sha
+    assert document["manifest_binding"]["origin_head"] == layout.revision
+    assert document["manifest_binding"]["manifest_sha256"] == expected_manifest_sha
     assert len(document["cells"]) == 5
     for cell in document["cells"]:
         assert cell["status"] == "passed"
         assert cell["metrics"]["env_file_exists"] is True
         assert cell["metrics"]["context_exists"] is True
         assert cell["metrics"]["revision"] == layout.revision
+        assert cell["metrics"]["manifest_path"] == manifest_name
+        assert cell["metrics"]["manifest_sha256"] == expected_manifest_sha
+        assert cell["metrics"]["scratch_budget_bytes"] == 3 * _GIB
+        assert cell["metrics"]["reserve_bytes"] == 6 * _GIB
+        assert cell["metrics"]["env_scratch_budget"] == 3 * _GIB
+        assert cell["metrics"]["env_disk_reserve"] == 6 * _GIB
+        assert cell["metrics"]["env_manifest_path"] == manifest_name
         assert cell["oracles"] == {"passed": True}
         assert cell["cleanup"]["passed"] is True
     assert document["cleanup"]["passed"] is True

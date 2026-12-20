@@ -1128,9 +1128,7 @@ Docker host and is operator-run.
 
 ---
 
----
-
-## Recipe 16 — Performance qualification: PO-owned manual start and revision-pinned handoff
+## Recipe 16 - Performance qualification: PO-owned manual start and revision-pinned handoff
 
 **Purpose.** Start the approved hosted performance qualification lane as the
 Product Owner and hand off an identifiable, revision-pinned run to an agent
@@ -1165,7 +1163,10 @@ are in the [519 PO capacity decision](../../.ai/research/519-po-capacity-decisio
   is known.
 - For `first-stage`, the task 510 manifest is committed at that revision and
   its repo-relative path is known; its budget is in the approved 3600-5400
-  second range and it declares exactly the five approved cells.
+  second range and it declares exactly the five approved cells. The manifest
+  does not embed its own revision SHA: the run binds the exact checked-out
+  revision, `manifest_path` and the manifest file SHA-256, and an embedded
+  `revision_sha` field is rejected.
 
 **Start (Product Owner only).** From a Product Owner-authenticated GitHub
 session, open Actions → `performance-qualification` → Run workflow and select
@@ -1194,11 +1195,19 @@ The handoff record carries:
   `performance-qualification-<mode>-<run_id>-<run_attempt>` (7-day retention)
   and the SHA-256 of each present file: `dispatch.json`, `suitability.json`,
   `result.json`, `cleanup.json`;
-- suitability verdict and failures, `manifest_sha256`, noise status
+- suitability verdict and failures, `manifest_path` (for first-stage),
+  `manifest_sha256` and the checked-out revision binding, noise status
   (`stable`/`rejected`/`unavailable`), cleanup passed flag, and any blocker
   code with its owner;
-- runner class/image and observed usable disk from `suitability.json`; smoke
-  timings are labelled suitability evidence with `capacity_claim: none`.
+- runner class/image and observed usable disk from `suitability.json`,
+  including peak/minimum free values and the effective scratch budget from
+  `result.json`; smoke timings are labelled suitability evidence with
+  `capacity_claim: none`.
+- an unproved teardown must retain the run-scoped env file/secret directory
+  for the always-cleanup step; if cleanup still fails, record the failure
+  rather than reporting a clean run. Invalid dispatch inputs emit only
+  bounded error details and validation booleans in `dispatch.json`, never the
+  raw rejected values.
 
 Evidence rules:
 

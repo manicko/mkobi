@@ -988,7 +988,9 @@ The workflow is [performance-qualification.yml](../../.github/workflows/performa
   or `first-stage`), an exact 40-character lowercase `revision_sha` that must
   equal the dispatched `GITHUB_SHA`, and `manifest_path` (repo-relative,
   first-stage only; empty for smoke). Invalid mode, SHA or manifest shape is
-  rejected before checkout or tool setup.
+  rejected before checkout or tool setup; the uploaded `dispatch.json` then
+  carries only bounded error codes/messages and boolean validation checks, not
+  the rejected raw input values.
 - **Runner and permissions:** `ubuntu-24.04`, workflow-level
   `permissions: contents: read`, pinned action SHAs copied from `ci.yml`,
   `persist-credentials: false` on every checkout, a bounded `concurrency`
@@ -997,7 +999,10 @@ The workflow is [performance-qualification.yml](../../.github/workflows/performa
 - **Revision identity:** separate checkouts provide the workflow runner and a
   disposable origin pinned to `revision_sha`. The origin HEAD is verified
   against the requested SHA before any service starts. No previous revision is
-  checked out or compared.
+  checked out or compared. A first-stage manifest path is resolved in that
+  exact checkout; the manifest does **not** embed its own commit SHA, and run
+  evidence binds the checked-out revision SHA, `manifest_path` and the
+  manifest file's SHA-256 digest.
 - **Artifacts:** a single always-uploaded artifact with 7-day retention holds
   only sanitized `dispatch.json`, `suitability.json`, `result.json` and
   `cleanup.json`. No credential, raw response body, private dataset or `.env`
@@ -1018,12 +1023,16 @@ The suitability step records, before any service runs:
 
 - runner image/class (`RUNNER_ENVIRONMENT`, `ImageOS`, `ImageVersion`, OS,
   architecture), CPU count and total/available memory;
-- **observed usable disk after setup** and the derived scratch budget. The
-  runner reserves 6 GiB free, requires 1 GiB minimum scratch and caps scratch
-  at 3 GiB, with the effective budget `min(3 GiB, measured free - 6 GiB)`.
-  It fails closed with the measured and required values when the approved
-  mode cannot fit. The rejected 20 GiB free-space floor and 10 GiB temporary
-  storage proposal are not used;
+- **observed usable disk after setup** on both the scratch filesystem and the
+  Docker data-root filesystem (from `docker info --format
+  '{{.DockerRootDir}}'`), and the derived scratch budget. The runner reserves
+  6 GiB free on each measured filesystem, requires 1 GiB minimum scratch and
+  caps scratch at 3 GiB, with the effective budget
+  `min(3 GiB, measured free floor - 6 GiB)`. It fails closed with the measured
+  and required values when either filesystem cannot fit or the hosted Docker
+  data-root probe is unavailable; unavailable values are typed, never
+  invented. The rejected 20 GiB free-space floor and 10 GiB temporary storage
+  proposal are not used;
 - Docker server and Compose versions, Git, Python and (when present) uv;
 - the exact revision, workflow SHA, `github.workflow`, `github.run_id`,
   `github.run_attempt`, event, ref and repository;
@@ -1063,37 +1072,56 @@ verified from compose). It:
    **5 %**. A two-window host duty-cycle probe is recorded when `/proc/stat`
    is available; a shared runner is never assumed quiet, and smoke timings are
    never capacity evidence;
-5. records queue depth, disposable database size, one-shot `docker stats`
-   residency, scratch bytes and disk free before/after; unavailable values are
-   typed, never invented;
-6. drops the disposable database, runs `docker compose down -v
+5. samples both filesystems before pulls, after image pulls, after services
+   start, after the seed and at the end; records post-pull free space,
+   minimum free bytes, peak used bytes, owned-scratch high-water and the
+   effective scratch budget. It stops before starting services when a
+   measured filesystem falls below the 6 GiB reserve, headroom falls below the
+   1 GiB minimum, or owned scratch exceeds the measured allowance, and records
+   the exact failure; unavailable values are typed, never invented;
+6. records queue depth, disposable database size, one-shot `docker stats`
+   residency and scratch bytes; unavailable values are typed, never invented;
+7. drops the disposable database, runs `docker compose down -v
    --remove-orphans`, proves by project-label filters that no container,
    volume or network remains, removes the run scratch and synthetic secret
-   directory, and fails the run if any cleanup proof fails.
+   directory, and fails the run if any cleanup proof fails. If Compose absence
+   is unproved, the runner retains the run-scoped env file and synthetic secret
+   directory so the workflow's always-cleanup step can make another teardown
+   attempt and prove absence instead of skipping missing state.
 
 Synthetic credentials are generated per run and written only to run-scoped
-files; the result JSON and stdout never contain their values.
+files; the result JSON and stdout never contain their values. The host secret
+directory is private (`0700`); the two read-only Redis bind-mount files
+(`redis.conf` and `redis_password`) are written container-readable (`0644`)
+because the Redis 7.4 Alpine entrypoint drops to the `redis` user and the
+non-root app/worker identity reads the mounted raw password.
 
 ### First-stage mode contract (task 510)
 
 `--mode first-stage` validates a pinned manifest from the disposable origin
 before running any cell. The manifest uses
 `schema_version: mkobi.qualification-manifest/v1`, `mode: first-stage`,
-`revision_sha` matching the dispatch, `budget_seconds` in the approved
-**3600-5400** second range, a non-empty `recipe` with a full SHA-256, and
-exactly the five approved cells with their kinds: `baseline_1x` (read),
-`read_3x` (read), `fresh` (publication), `append` (publication) and
-`concurrent_load` (concurrency). Any extra cell (such as 10x, soak, export or
-a Cartesian matrix) or unapproved budget is refused with exit `3`.
+`budget_seconds` in the approved **3600-5400** second range, a non-empty
+`recipe` with a full SHA-256, and exactly the five approved cells with their
+kinds: `baseline_1x` (read), `read_3x` (read), `fresh` (publication),
+`append` (publication) and `concurrent_load` (concurrency). Any extra cell
+(such as 10x, soak, export or a Cartesian matrix), an unapproved budget or an
+embedded `revision_sha` field is refused with exit `3`: a committed manifest
+cannot carry its own final commit ID. Run evidence instead binds the exact
+checked-out revision SHA, `manifest_path` and the manifest file SHA-256.
 
 A cell may declare a bounded `scenario` command (argv list and optional
-`timeout_seconds`). The runner supplies a run-scoped context, enforces the
-remaining wall budget, validates the sanitized
-`mkobi.qualification-cell/v1` result and proves cleanup. A valid manifest
-whose cells have no scenario command reports each cell as a specific
-`blocked` entry (exit `4`, owner `510`); a missing manifest is likewise a
-`manifest_missing` blocker for 510. Task 520 does not implement or run a
-campaign, does not use retired legacy routes, and makes no 10x/30 s claim.
+`timeout_seconds`). The runner supplies a run-scoped context that includes the
+manifest path/digest and the **derived disk allowance** (reserve, minimum and
+maximum scratch, measured free floor, scratch budget and measured filesystem
+probes) plus matching context-bound environment variables, enforces the
+remaining wall budget, validates the sanitized `mkobi.qualification-cell/v1`
+result and proves cleanup. Task 510 enforces the measured disk allowance
+inside its cells. A valid manifest whose cells have no scenario command
+reports each cell as a specific `blocked` entry (exit `4`, owner `510`); a
+missing manifest is likewise a `manifest_missing` blocker for 510. Task 520
+does not implement or run a campaign, does not use retired legacy routes, and
+makes no 10x/30 s claim.
 
 ### Local reproduction
 

@@ -120,6 +120,15 @@ SMOKE_PROBE_EXPECTED_SUM = SMOKE_PROBE_ROWS * (SMOKE_PROBE_ROWS + 1) // 2
 MIB = 1024 * 1024
 GIB = 1024 * MIB
 
+# Host-run-only files (env/context) stay private. The two Redis bind-mount
+# sources must be readable by the intended container identity: the Redis 7.4
+# Alpine entrypoint drops to the `redis` user and only chowns paths under its
+# working directory, and the non-root app/worker user reads the mounted raw
+# password. The run-scoped secret directory remains host-private (0700) and
+# the synthetic values are never logged or uploaded.
+PRIVATE_FILE_MODE = 0o600
+CONTAINER_READABLE_SECRET_MODE = 0o644
+
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_UNAVAILABLE = 2
@@ -296,9 +305,10 @@ class FirstStageCell:
 
 @dataclass(frozen=True)
 class FirstStageManifest:
-    """Validated first-stage manifest plus its file digest."""
+    """Validated first-stage manifest plus its repo-relative path and digest."""
 
     document: dict[str, Any]
+    path: str
     sha256: str
     budget_seconds: int
     cells: tuple[FirstStageCell, ...]
@@ -318,6 +328,15 @@ class RevisionPlan:
     run_dir: Path
     staging_dir: Path
     env_file: Path
+
+
+@dataclass(frozen=True)
+class DiskTargets:
+    """Filesystems whose headroom the qualification envelope depends on."""
+
+    scratch: Path
+    docker_data: Path | None
+    docker_reason: str | None = None
 
 
 # --- Process and seam defaults ----------------------------------------------
@@ -957,6 +976,64 @@ def _existing_ancestor(path: Path, fallback: Path) -> Path:
         candidate = parent
 
 
+def _resolve_disk_targets(
+    request: QualificationRequest, deps: RunnerDeps
+) -> DiskTargets:
+    """Locate the scratch filesystem and the Docker data-root filesystem."""
+    scratch = _existing_ancestor(request.scratch_root, request.repo_root)
+    outcome = _run(
+        deps, ["docker", "info", "--format", "{{.DockerRootDir}}"], timeout=20
+    )
+    if not outcome.ok:
+        reason = outcome.unavailable or f"exit {outcome.returncode}"
+        return DiskTargets(scratch=scratch, docker_data=None, docker_reason=reason)
+    lines = [line.strip() for line in outcome.stdout.splitlines() if line.strip()]
+    raw = lines[0] if lines else ""
+    if not raw:
+        return DiskTargets(
+            scratch=scratch,
+            docker_data=None,
+            docker_reason="docker info returned no DockerRootDir",
+        )
+    candidate = Path(raw)
+    if not (raw.startswith("/") or candidate.is_absolute()):
+        return DiskTargets(
+            scratch=scratch,
+            docker_data=None,
+            docker_reason="DockerRootDir is not an absolute path",
+        )
+    return DiskTargets(scratch=scratch, docker_data=candidate)
+
+
+def _probe_disk_usage(
+    deps: RunnerDeps,
+    target: Path | None,
+    *,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """Measure one filesystem; absence is a typed unavailable record."""
+    if target is None:
+        return {"available": False, "reason": reason or "filesystem path unavailable"}
+    try:
+        usage = deps.disk_usage(target)
+    except Exception as error:  # noqa: BLE001 - unreadable filesystem is typed
+        return {"available": False, "reason": type(error).__name__}
+    if usage is None:
+        return {"available": False, "reason": "disk usage probe unavailable"}
+    try:
+        free_bytes = int(getattr(usage, "free"))
+        total_bytes = int(getattr(usage, "total"))
+        used_bytes = int(getattr(usage, "used"))
+    except (AttributeError, TypeError, ValueError):
+        return {"available": False, "reason": "disk usage probe malformed"}
+    return {
+        "available": True,
+        "free_bytes": free_bytes,
+        "total_bytes": total_bytes,
+        "used_bytes": used_bytes,
+    }
+
+
 def _verify_git_head(
     deps: RunnerDeps, label: str, path: Path, expected_sha: str
 ) -> tuple[bool, str, str | None]:
@@ -1146,11 +1223,11 @@ def collect_suitability(
 
     cpu_count = deps.cpu_counter()
     memory = deps.memory_reader()
-    disk_path = _existing_ancestor(request.scratch_root, request.repo_root)
-    try:
-        usage = deps.disk_usage(disk_path)
-    except OSError:
-        usage = None
+    disk_targets = _resolve_disk_targets(request, deps)
+    scratch_disk = _probe_disk_usage(deps, disk_targets.scratch)
+    docker_disk = _probe_disk_usage(
+        deps, disk_targets.docker_data, reason=disk_targets.docker_reason
+    )
     memory_dict = (
         {
             "total_bytes": memory.total_bytes,
@@ -1159,16 +1236,27 @@ def collect_suitability(
         if memory is not None
         else None
     )
-    disk_free = int(getattr(usage, "free", 0)) if usage is not None else None
-    disk_total = int(getattr(usage, "total", 0)) if usage is not None else None
-    disk_used = int(getattr(usage, "used", 0)) if usage is not None else None
+    scratch_free = (
+        scratch_disk["free_bytes"] if scratch_disk["available"] else None
+    )
+    docker_free = docker_disk["free_bytes"] if docker_disk["available"] else None
+    measured_frees = [
+        value for value in (scratch_free, docker_free) if value is not None
+    ]
+    free_floor = min(measured_frees) if measured_frees else None
     derived_scratch = (
         min(
             settings.max_scratch_bytes,
-            max(0, disk_free - settings.min_free_disk_bytes),
+            max(0, free_floor - settings.min_free_disk_bytes),
         )
-        if disk_free is not None
+        if free_floor is not None
         else None
+    )
+    scratch_free_label = (
+        f"{scratch_free // MIB} MiB" if scratch_free is not None else "unavailable"
+    )
+    docker_free_label = (
+        f"{docker_free // MIB} MiB" if docker_free is not None else "unavailable"
     )
     check(
         "cpu_envelope",
@@ -1196,25 +1284,62 @@ def collect_suitability(
     )
     check(
         "disk_envelope",
-        disk_free is not None
+        scratch_disk["available"]
+        and free_floor is not None
         and derived_scratch is not None
-        and disk_free >= settings.min_free_disk_bytes + settings.min_scratch_bytes
+        and free_floor >= settings.min_free_disk_bytes + settings.min_scratch_bytes
         and derived_scratch >= settings.min_scratch_bytes,
         (
             f"mode {request.mode} needs measured free disk >= "
             f"{settings.min_free_disk_bytes // MIB} MiB reserve + "
-            f"{settings.min_scratch_bytes // MIB} MiB minimum scratch; "
-            f"measured free is "
-            f"{(disk_free // MIB) if disk_free is not None else 'unavailable'} MiB"
+            f"{settings.min_scratch_bytes // MIB} MiB minimum scratch on the "
+            f"scratch and Docker data filesystems; scratch free is "
+            f"{scratch_free_label}, Docker data free is {docker_free_label}"
         ),
         {
-            "free_bytes": disk_free,
-            "total_bytes": disk_total,
-            "used_bytes": disk_used,
+            "free_bytes": free_floor,
+            "scratch_free_bytes": scratch_free,
+            "docker_free_bytes": docker_free,
             "reserve_bytes": settings.min_free_disk_bytes,
             "scratch_budget_bytes": derived_scratch,
             "min_scratch_bytes": settings.min_scratch_bytes,
             "max_scratch_bytes": settings.max_scratch_bytes,
+            "scratch_probe_available": scratch_disk["available"],
+            "docker_data_probe_available": docker_disk["available"],
+        },
+    )
+    docker_required = request.runner_policy == "hosted"
+    if docker_disk["available"] and docker_free is not None:
+        docker_disk_ok = (
+            docker_free
+            >= settings.min_free_disk_bytes + settings.min_scratch_bytes
+        )
+        docker_disk_detail = (
+            f"Docker data-root filesystem free is {docker_free_label}; "
+            f"reserve + minimum scratch requires "
+            f"{(settings.min_free_disk_bytes + settings.min_scratch_bytes) // MIB} MiB"
+        )
+    elif docker_required:
+        docker_disk_ok = False
+        docker_disk_detail = (
+            "Docker data-root filesystem probe unavailable: "
+            f"{docker_disk.get('reason', 'unknown')}"
+        )
+    else:
+        docker_disk_ok = True
+        docker_disk_detail = (
+            "local policy: Docker data-root filesystem unavailable; the scratch "
+            "filesystem governs and no capacity claim is allowed"
+        )
+    check(
+        "docker_data_disk_envelope",
+        docker_disk_ok,
+        docker_disk_detail,
+        {
+            "available": docker_disk["available"],
+            "free_bytes": docker_free,
+            "reason": docker_disk.get("reason"),
+            "enforced": docker_required,
         },
     )
 
@@ -1266,7 +1391,10 @@ def collect_suitability(
         "min_free_disk_bytes": settings.min_free_disk_bytes,
         "min_scratch_bytes": settings.min_scratch_bytes,
         "max_scratch_bytes": settings.max_scratch_bytes,
-        "disk_free_bytes": disk_free,
+        "disk_free_bytes": free_floor,
+        "free_floor_bytes": free_floor,
+        "scratch_free_bytes": scratch_free,
+        "docker_free_bytes": docker_free,
         "scratch_budget_bytes": derived_scratch,
         "min_memory_total_bytes": settings.min_memory_total_bytes,
         "min_memory_available_bytes": settings.min_memory_available_bytes,
@@ -1286,10 +1414,15 @@ def collect_suitability(
             "cpu_count": cpu_count,
             "memory": memory_dict,
             "disk": {
-                "path_label": "<scratch-filesystem>",
-                "free_bytes": disk_free,
-                "total_bytes": disk_total,
-                "used_bytes": disk_used,
+                "free_floor_bytes": free_floor,
+                "scratch": {
+                    **scratch_disk,
+                    "path_label": "<scratch-filesystem>",
+                },
+                "docker_data": {
+                    **docker_disk,
+                    "path_label": "<docker-data-filesystem>",
+                },
             },
         },
         "budgets": budgets,
@@ -1419,10 +1552,11 @@ def load_first_stage_manifest(request: QualificationRequest) -> FirstStageManife
         )
     if document.get("mode") != "first-stage":
         raise ManifestError("manifest mode must be 'first-stage'")
-    revision_value = str(document.get("revision_sha") or "").strip().lower()
-    if revision_value != request.revision_sha:
+    if "revision_sha" in document:
         raise ManifestError(
-            "manifest revision_sha does not match the dispatched revision"
+            "manifest must not embed revision_sha; the runner binds the "
+            "dispatched checked-out revision and the manifest path/file digest "
+            "in run evidence"
         )
     budget = document.get("budget_seconds")
     if (
@@ -1524,6 +1658,7 @@ def load_first_stage_manifest(request: QualificationRequest) -> FirstStageManife
         )
     return FirstStageManifest(
         document=document,
+        path=request.manifest.as_posix(),
         sha256=_sha256_bytes(raw),
         budget_seconds=budget,
         cells=tuple(cells),
@@ -1553,10 +1688,12 @@ def _build_revision_plan(
     )
 
 
-def _write_private_file(path: Path, content: str) -> None:
+def _write_private_file(
+    path: Path, content: str, *, mode: int = PRIVATE_FILE_MODE
+) -> None:
     path.write_text(content, encoding="utf-8")
     try:
-        os.chmod(path, 0o600)
+        os.chmod(path, mode)
     except OSError:
         pass
 
@@ -1706,10 +1843,17 @@ def _write_disposable_material(
         "ADMIN_PASSWORD": deps.secret_factory(),
         "CORS_ORIGINS": '["https://qualification.example.org"]',
     }
-    _write_private_file(plan.secret_dir / "redis_password", redis_password)
+    # The mounted Redis files must be readable by the container redis user
+    # after the Alpine entrypoint drops privileges; the directory stays 0700.
+    _write_private_file(
+        plan.secret_dir / "redis_password",
+        redis_password,
+        mode=CONTAINER_READABLE_SECRET_MODE,
+    )
     _write_private_file(
         plan.secret_dir / "redis.conf",
         f"dir /data\nrequirepass {redis_password}\n",
+        mode=CONTAINER_READABLE_SECRET_MODE,
     )
     _write_private_file(
         plan.env_file,
@@ -1791,19 +1935,95 @@ def _run_smoke(
         if deps.monotonic() > deadline:
             raise _RunAbort(f"wall_budget_exceeded_at_{stage}")
 
+    disk_targets = _resolve_disk_targets(request, deps)
+    disk_samples: list[dict[str, Any]] = []
+    disk_state: dict[str, Any] = {
+        "peak_used_bytes": {"scratch": None, "docker_data": None},
+        "minimum_free_bytes": {"scratch": None, "docker_data": None},
+        "peak_owned_scratch_bytes": 0,
+        "effective_scratch_budget_bytes": int(
+            suitability["budgets"]["scratch_budget_bytes"]
+        ),
+        "reserve_bytes": settings.min_free_disk_bytes,
+        "min_scratch_bytes": settings.min_scratch_bytes,
+    }
+
+    def sample_disk(stage: str) -> dict[str, Any]:
+        """Measure both filesystems and enforce reserve plus measured allowance."""
+        owned_bytes = _directory_bytes([plan.run_dir, plan.secret_dir])
+        scratch_probe = _probe_disk_usage(deps, disk_targets.scratch)
+        docker_probe = _probe_disk_usage(
+            deps, disk_targets.docker_data, reason=disk_targets.docker_reason
+        )
+        sample = {
+            "stage": stage,
+            "scratch": scratch_probe,
+            "docker_data": docker_probe,
+            "owned_scratch_bytes": owned_bytes,
+        }
+        disk_samples.append(sample)
+        measured: list[tuple[str, dict[str, Any]]] = []
+        if scratch_probe["available"]:
+            measured.append(("scratch", scratch_probe))
+        if docker_probe["available"]:
+            measured.append(("docker_data", docker_probe))
+        for label, probe in measured:
+            free = int(probe["free_bytes"])
+            used = int(probe["used_bytes"])
+            previous_min = disk_state["minimum_free_bytes"][label]
+            disk_state["minimum_free_bytes"][label] = (
+                free if previous_min is None else min(previous_min, free)
+            )
+            previous_peak = disk_state["peak_used_bytes"][label]
+            disk_state["peak_used_bytes"][label] = (
+                used if previous_peak is None else max(previous_peak, used)
+            )
+        disk_state["peak_owned_scratch_bytes"] = max(
+            int(disk_state["peak_owned_scratch_bytes"]), owned_bytes
+        )
+        if not scratch_probe["available"]:
+            raise _RunAbort(f"disk_probe_unavailable_scratch_at_{stage}")
+        if request.runner_policy == "hosted" and not docker_probe["available"]:
+            raise _RunAbort(f"disk_probe_unavailable_docker_data_at_{stage}")
+        for label, probe in measured:
+            if int(probe["free_bytes"]) < settings.min_free_disk_bytes:
+                raise _RunAbort(
+                    f"disk_reserve_exceeded_{label}_at_{stage}:"
+                    f"free={int(probe['free_bytes']) // MIB}MiB,"
+                    f"reserve={settings.min_free_disk_bytes // MIB}MiB"
+                )
+        headrooms = [
+            int(probe["free_bytes"]) - settings.min_free_disk_bytes
+            for _label, probe in measured
+        ]
+        if not headrooms:
+            raise _RunAbort(f"disk_headroom_unavailable_at_{stage}")
+        headroom = min(headrooms)
+        if headroom < settings.min_scratch_bytes:
+            raise _RunAbort(
+                f"disk_scratch_headroom_below_minimum_at_{stage}:"
+                f"headroom={headroom // MIB}MiB,"
+                f"minimum={settings.min_scratch_bytes // MIB}MiB"
+            )
+        allowed_now = min(
+            int(disk_state["effective_scratch_budget_bytes"]), headroom
+        )
+        if allowed_now < settings.min_scratch_bytes:
+            raise _RunAbort(
+                f"disk_scratch_allowance_below_minimum_at_{stage}:"
+                f"allowance={allowed_now // MIB}MiB"
+            )
+        disk_state["effective_scratch_budget_bytes"] = allowed_now
+        if owned_bytes > allowed_now:
+            raise _RunAbort(
+                f"scratch_allowance_exceeded_at_{stage}:"
+                f"owned={owned_bytes},allowance={allowed_now}"
+            )
+        return sample
+
     try:
         check_deadline("start")
-        before_usage = deps.disk_usage(
-            _existing_ancestor(request.scratch_root, request.repo_root)
-        )
-        free_before = int(getattr(before_usage, "free", 0))
-        if free_before < settings.min_free_disk_bytes + settings.min_scratch_bytes:
-            raise _RunAbort(
-                "disk_floor_before_run:"
-                f"free={free_before // MIB}MiB,"
-                "required="
-                f"{(settings.min_free_disk_bytes + settings.min_scratch_bytes) // MIB}MiB"
-            )
+        initial_disk = sample_disk("before_pull")
         plan.run_dir.mkdir(parents=True, exist_ok=True)
         plan.staging_dir.mkdir(parents=True, exist_ok=True)
         plan.secret_dir.mkdir(parents=True, exist_ok=False)
@@ -1827,6 +2047,7 @@ def _run_smoke(
             _run(deps, [*compose_argv, "pull", "db", "redis"], timeout=300),
         )
         check_deadline("after_pull")
+        sample_disk("after_pull")
         _record_step(
             steps,
             "compose_up",
@@ -1847,6 +2068,7 @@ def _run_smoke(
             ),
         )
         services_started = True
+        sample_disk("after_up")
 
         for service in ("db", "redis"):
             outcome = _run(deps, [*compose_argv, "ps", "-q", service], timeout=30)
@@ -1998,6 +2220,7 @@ def _run_smoke(
         }
         if not postgres_refused:
             raise _RunAbort("postgres_refusal_oracle_failed")
+        sample_disk("after_seed")
 
         warmups = int(settings.warmup_samples or 0)
         measured = int(settings.measured_samples or 0)
@@ -2119,10 +2342,8 @@ def _run_smoke(
                     or f"exit {stats_outcome.returncode}"
                 }
 
-        after_usage = deps.disk_usage(
-            _existing_ancestor(request.scratch_root, request.repo_root)
-        )
-        free_after = int(getattr(after_usage, "free", 0))
+        end_disk = sample_disk("end")
+        end_scratch = end_disk["scratch"]
         result["timings"]["statement_batches"] = probe_statement_batches
         result["metrics"] = {
             "queue_depth": int(queue_depth_raw),
@@ -2131,14 +2352,30 @@ def _run_smoke(
             "database_size_bytes": db_size_bytes,
             "resident_memory_mib": resident_memory,
             "storage": {
-                "disk_free_before_bytes": free_before,
-                "disk_free_after_bytes": free_after,
+                "disk_free_before_bytes": (
+                    initial_disk["scratch"].get("free_bytes")
+                    if initial_disk["scratch"]["available"]
+                    else None
+                ),
+                "disk_free_after_bytes": (
+                    end_scratch.get("free_bytes")
+                    if end_scratch["available"]
+                    else None
+                ),
                 "scratch_bytes": _directory_bytes(
                     [plan.run_dir, plan.secret_dir]
                 ),
                 "scratch_budget_bytes": suitability["budgets"][
                     "scratch_budget_bytes"
                 ],
+                "effective_scratch_budget_bytes": disk_state[
+                    "effective_scratch_budget_bytes"
+                ],
+                "reserve_bytes": settings.min_free_disk_bytes,
+                "scratch_high_water_bytes": disk_state["peak_owned_scratch_bytes"],
+                "peak_used_bytes": disk_state["peak_used_bytes"],
+                "minimum_free_bytes": disk_state["minimum_free_bytes"],
+                "disk_samples": disk_samples,
             },
             "postgres_statement_batches": probe_statement_batches,
             "sql_counts_scope": (
@@ -2163,6 +2400,7 @@ def _run_smoke(
             "failures": [],
             "passed": True,
         }
+        compose_absence_proved = True
         if db_created and env_written:
             drop_outcome = _run(
                 deps,
@@ -2264,6 +2502,7 @@ def _run_smoke(
                 for kind, outcome in leftovers.items()
             }
             compose_clean = down_outcome.ok and all(absent_map.values())
+            compose_absence_proved = compose_clean
             cleanup["compose"] = {
                 "status": "removed" if compose_clean else "failed",
                 "down_exit_code": down_outcome.returncode,
@@ -2273,22 +2512,45 @@ def _run_smoke(
             if not compose_clean:
                 cleanup["passed"] = False
                 cleanup["failures"].append("compose_cleanup_unproved")
-        for path in (plan.run_dir, plan.secret_dir):
-            try:
-                if path.exists():
-                    shutil.rmtree(path)
-            except OSError:
-                pass
-        run_dir_gone = not plan.run_dir.exists()
-        secrets_gone = not plan.secret_dir.exists()
-        cleanup["filesystem"] = {
-            "scratch_removed": run_dir_gone,
-            "secret_dir_removed": secrets_gone,
-            "secrets_written": secrets_written,
-        }
-        if not (run_dir_gone and secrets_gone):
+        if compose_absence_proved:
+            for path in (plan.run_dir, plan.secret_dir):
+                try:
+                    if path.exists():
+                        shutil.rmtree(path)
+                except OSError:
+                    pass
+            run_dir_gone = not plan.run_dir.exists()
+            secrets_gone = not plan.secret_dir.exists()
+            cleanup["filesystem"] = {
+                "scratch_removed": run_dir_gone,
+                "secret_dir_removed": secrets_gone,
+                "secrets_written": secrets_written,
+                "preserved_for_cleanup_retry": False,
+            }
+            if not (run_dir_gone and secrets_gone):
+                cleanup["passed"] = False
+                cleanup["failures"].append("filesystem_cleanup_unproved")
+        else:
+            # Keep the run-scoped env file and secret directory so the
+            # workflow's always-cleanup step can retry Compose teardown and
+            # prove absence instead of skipping an already-deleted state.
+            preserved = plan.run_dir.exists() or plan.secret_dir.exists()
+            cleanup["filesystem"] = {
+                "scratch_removed": not plan.run_dir.exists(),
+                "secret_dir_removed": not plan.secret_dir.exists(),
+                "secrets_written": secrets_written,
+                "preserved_for_cleanup_retry": preserved,
+                "reason": (
+                    "compose absence unproved; run-scoped env/secret state "
+                    "retained for fallback cleanup retry"
+                ),
+            }
             cleanup["passed"] = False
-            cleanup["failures"].append("filesystem_cleanup_unproved")
+            if not any(
+                failure == "compose_cleanup_unproved"
+                for failure in cleanup["failures"]
+            ):
+                cleanup["failures"].append("compose_cleanup_unproved")
         result["cleanup"] = cleanup
         if not cleanup["passed"]:
             result["status"] = "failed"
@@ -2323,7 +2585,19 @@ def _run_smoke(
         "suitability": suitability,
         "suitability_sha256": _canonical_sha256(suitability),
         "manifest": manifest,
+        "manifest_path": None,
         "manifest_sha256": manifest_sha,
+        "manifest_binding": {
+            "checked_out_revision_sha": request.revision_sha,
+            "workflow_sha": suitability.get("revisions", {}).get("workflow_sha"),
+            "manifest_path": None,
+            "manifest_sha256": manifest_sha,
+            "recipe_sha256": manifest["recipe"]["sha256"],
+            "binding": (
+                "generated runtime smoke manifest bound to the checked-out "
+                "revision and recipe digest"
+            ),
+        },
         "noise": noise,
         "run": result,
         "cleanup": {
@@ -2344,6 +2618,7 @@ def _run_cell_scenario(
     plan: RevisionPlan,
     cell: FirstStageCell,
     manifest: FirstStageManifest,
+    disk_allowance: Mapping[str, Any],
     deadline: float,
 ) -> dict[str, Any]:
     """Execute one manifest-declared scenario command for the revision.
@@ -2378,8 +2653,10 @@ def _run_cell_scenario(
         "origin_revision": request.revision_sha,
         "cell": cell.name,
         "cell_kind": cell.kind,
+        "manifest_path": manifest.path,
         "manifest_sha256": manifest.sha256,
         "budget_seconds": manifest.budget_seconds,
+        "disk_allowance": dict(disk_allowance),
         "resources": {
             "project": plan.project,
             "database_name": plan.database_name,
@@ -2411,6 +2688,17 @@ def _run_cell_scenario(
             "MKOBI_QUALIFICATION_PROJECT": plan.project,
             "MKOBI_QUALIFICATION_DATABASE": plan.database_name,
             "MKOBI_QUALIFICATION_QUEUE": plan.queue_name,
+            "MKOBI_QUALIFICATION_MANIFEST_PATH": manifest.path,
+            "MKOBI_QUALIFICATION_MANIFEST_SHA256": manifest.sha256,
+            "MKOBI_QUALIFICATION_DISK_RESERVE_BYTES": str(
+                disk_allowance["reserve_bytes"]
+            ),
+            "MKOBI_QUALIFICATION_SCRATCH_BUDGET_BYTES": str(
+                disk_allowance["scratch_budget_bytes"]
+            ),
+            "MKOBI_QUALIFICATION_DISK_FREE_FLOOR_BYTES": str(
+                disk_allowance.get("measured_free_floor_bytes")
+            ),
             "MKOBI_QUALIFICATION_ORIGIN": str(plan.origin),
             "MKOBI_QUALIFICATION_STAGING_DIR": str(plan.staging_dir),
             "MKOBI_QUALIFICATION_ENV_FILE": str(plan.env_file),
@@ -2538,6 +2826,22 @@ def _run_first_stage(
 ) -> tuple[int, dict[str, Any]]:
     deadline = deps.monotonic() + manifest.budget_seconds
     plan = _build_revision_plan(request)
+    settings = MODE_SETTINGS["first-stage"]
+    disk_state = suitability.get("resources", {}).get("disk", {})
+    disk_allowance = {
+        "reserve_bytes": settings.min_free_disk_bytes,
+        "min_scratch_bytes": settings.min_scratch_bytes,
+        "max_scratch_bytes": settings.max_scratch_bytes,
+        "measured_free_floor_bytes": suitability["budgets"].get("free_floor_bytes"),
+        "scratch_budget_bytes": suitability["budgets"].get("scratch_budget_bytes"),
+        "scratch_probe": disk_state.get("scratch", {}),
+        "docker_data_probe": disk_state.get("docker_data", {}),
+        "scope": (
+            "derived from observed usable disk at suitability; reserve and "
+            "scratch budget apply on the filesystems holding scratch and "
+            "Docker data"
+        ),
+    }
     cell_results: list[dict[str, Any]] = []
     blockers: list[dict[str, Any]] = []
     failures: list[str] = []
@@ -2583,7 +2887,7 @@ def _run_first_stage(
                 )
                 continue
             cell_result = _run_cell_scenario(
-                request, deps, plan, cell, manifest, deadline
+                request, deps, plan, cell, manifest, disk_allowance, deadline
             )
             cell_results.append(cell_result)
             if cell_result["status"] == "failed":
@@ -2628,7 +2932,21 @@ def _run_first_stage(
         "suitability": suitability,
         "suitability_sha256": _canonical_sha256(suitability),
         "manifest": manifest.document,
+        "manifest_path": manifest.path,
         "manifest_sha256": manifest.sha256,
+        "manifest_binding": {
+            "checked_out_revision_sha": request.revision_sha,
+            "origin_head": suitability.get("revisions", {})
+            .get("origin", {})
+            .get("head"),
+            "workflow_sha": suitability.get("revisions", {}).get("workflow_sha"),
+            "manifest_path": manifest.path,
+            "manifest_sha256": manifest.sha256,
+            "binding": (
+                "manifest file hashed from the exact checked-out revision; "
+                "manifest embeds no revision field"
+            ),
+        },
         "noise": {
             "rule": {
                 "source": ".ai/research/519-po-capacity-decision.md",
@@ -2731,19 +3049,40 @@ def _cleanup_project(
         if not absent:
             result["passed"] = False
             result["failures"].append(f"{project}:{kind}_present_or_unproved")
-    for path in (run_dir, secret_dir):
-        try:
-            if path.exists():
-                shutil.rmtree(path)
-        except OSError:
-            pass
-    result["filesystem"] = {
-        "scratch_removed": not run_dir.exists(),
-        "secret_dir_removed": not secret_dir.exists(),
-    }
-    if not all(result["filesystem"].values()):
+    resources_proved = (
+        result["down"] != "unproved"
+        and bool(result["absent"])
+        and all(result["absent"].values())
+    )
+    if resources_proved:
+        for path in (run_dir, secret_dir):
+            try:
+                if path.exists():
+                    shutil.rmtree(path)
+            except OSError:
+                pass
+        result["filesystem"] = {
+            "scratch_removed": not run_dir.exists(),
+            "secret_dir_removed": not secret_dir.exists(),
+            "preserved_for_cleanup_retry": False,
+        }
+        if not (
+            result["filesystem"]["scratch_removed"]
+            and result["filesystem"]["secret_dir_removed"]
+        ):
+            result["passed"] = False
+            result["failures"].append(f"{project}:filesystem_not_removed")
+    else:
+        result["filesystem"] = {
+            "scratch_removed": not run_dir.exists(),
+            "secret_dir_removed": not secret_dir.exists(),
+            "preserved_for_cleanup_retry": run_dir.exists() or secret_dir.exists(),
+            "reason": (
+                "compose absence unproved; run-scoped env/secret state retained "
+                "for fallback cleanup retry"
+            ),
+        }
         result["passed"] = False
-        result["failures"].append(f"{project}:filesystem_not_removed")
     if result["down"] == "unproved":
         result["passed"] = False
     return result
@@ -2890,6 +3229,19 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
             )
             result["status"] = "blocked"
             result["exit_code"] = EXIT_BLOCKED
+            result["manifest_path"] = (
+                request.manifest.as_posix() if request.manifest is not None else None
+            )
+            result["manifest_binding"] = {
+                "checked_out_revision_sha": request.revision_sha,
+                "origin_head": suitability.get("revisions", {})
+                .get("origin", {})
+                .get("head"),
+                "workflow_sha": suitability.get("revisions", {}).get("workflow_sha"),
+                "manifest_path": result["manifest_path"],
+                "manifest_sha256": None,
+                "binding": "manifest missing from the exact checked-out revision",
+            }
             result["blockers"] = [
                 {
                     "code": "manifest_missing",

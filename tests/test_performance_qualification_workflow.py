@@ -11,7 +11,10 @@ without running Actions or Docker.
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
 import re
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -204,6 +207,103 @@ def test_workflow_runs_suitability_then_mode_then_cleanup(
     assert "--revision-sha" in run_text
     assert "--suitability" in run_text
     assert 'args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")' in run_text
+
+
+def _dispatch_validator(
+    workflow: dict[str, Any],
+    tmp_path: Path,
+    *,
+    mode: str,
+    revision_sha: str,
+    manifest_path: str,
+    dispatch_sha: str,
+) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
+    step = next(
+        item
+        for item in _steps(workflow)
+        if "Validate dispatch inputs" in str(item.get("name", ""))
+    )
+    match = re.search(r"<<'PY'\n(.*?)\nPY(?:\n|$)", str(step["run"]), re.S)
+    assert match is not None
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    destination = tmp_path / "dispatch.json"
+    env = dict(os.environ)
+    env.update({
+        "INPUT_MODE": mode,
+        "INPUT_REVISION_SHA": revision_sha,
+        "INPUT_MANIFEST_PATH": manifest_path,
+        "DISPATCH_SHA": dispatch_sha,
+    })
+    completed = subprocess.run(
+        [sys.executable, "-c", match.group(1), str(destination)],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=30,
+        check=False,
+    )
+    return completed, json.loads(destination.read_text(encoding="utf-8"))
+
+
+def test_dispatch_validation_emits_only_validated_fields_and_bounded_errors(
+    workflow: dict[str, Any], tmp_path: Path
+) -> None:
+    sha = "a" * 40
+    completed, valid = _dispatch_validator(
+        workflow,
+        tmp_path / "valid",
+        mode="smoke",
+        revision_sha=sha,
+        manifest_path="",
+        dispatch_sha=sha,
+    )
+    assert completed.returncode == 0
+    assert valid["status"] == "valid"
+    assert valid["mode"] == "smoke"
+    assert valid["revision_sha"] == sha
+    assert valid["manifest_path"] == ""
+    assert valid["dispatch_sha"] == sha
+    assert "does not embed its own commit SHA" in valid["manifest_binding"]
+    assert valid["error_codes"] == []
+    assert valid["errors"] == []
+
+    invalid_dir = tmp_path / "invalid"
+    invalid_dir.mkdir()
+    completed, invalid = _dispatch_validator(
+        workflow,
+        invalid_dir,
+        mode="bad-mode-RAWMODE",
+        revision_sha="SHORTRAWTOKEN",
+        manifest_path="../../RAWMANIFEST.json",
+        dispatch_sha="not-a-sha-RAWDISPATCH",
+    )
+    assert completed.returncode != 0
+    raw = (
+        (invalid_dir / "dispatch.json").read_text(encoding="utf-8")
+        + completed.stdout
+        + completed.stderr
+    )
+    for token in ("RAWMODE", "SHORTRAWTOKEN", "RAWMANIFEST", "RAWDISPATCH"):
+        assert token not in raw
+    assert invalid["status"] == "invalid"
+    assert set(invalid) == {
+        "schema_version",
+        "status",
+        "error_codes",
+        "errors",
+        "checks",
+    }
+    assert set(invalid["checks"]) == {
+        "mode",
+        "revision_sha",
+        "manifest_path",
+        "dispatch_sha",
+    }
+    assert all(value is False for value in invalid["checks"].values())
+    assert all(
+        isinstance(error, str) and len(error) < 200 for error in invalid["errors"]
+    )
+    assert all(code in invalid["error_codes"] for code in invalid["error_codes"])
 
 
 def test_qualification_compose_is_a_minimal_pin_preserving_override(
