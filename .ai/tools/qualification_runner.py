@@ -55,6 +55,7 @@ import platform
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -1744,24 +1745,15 @@ def _validate_manifest_yaml_subset(text: str) -> None:
 
     try:
         for event in yaml.parse(text, Loader=yaml.SafeLoader):
-            if isinstance(event, yaml.AliasEvent):
-                raise ManifestError(
-                    "manifest YAML anchors and aliases are not supported"
-                )
             if (
-                isinstance(
-                    event,
-                    (
-                        yaml.MappingStartEvent,
-                        yaml.SequenceStartEvent,
-                        yaml.ScalarEvent,
-                    ),
-                )
-                and getattr(event, "anchor", None) is not None
+                isinstance(event, yaml.AliasEvent)
+                or getattr(event, "anchor", None) is not None
             ):
                 raise ManifestError(
                     "manifest YAML anchors and aliases are not supported"
                 )
+            if getattr(event, "tag", None) == "tag:yaml.org,2002:merge":
+                raise ManifestError("manifest YAML merge keys are not supported")
             if isinstance(event, yaml.MappingStartEvent):
                 enter_node()
                 stack.append(["map", True])
@@ -1770,12 +1762,8 @@ def _validate_manifest_yaml_subset(text: str) -> None:
                 stack.append(["seq", False])
             elif isinstance(event, yaml.ScalarEvent):
                 is_key = bool(stack and stack[-1][0] == "map" and stack[-1][1])
-                tag = getattr(event, "tag", None)
                 style = getattr(event, "style", None)
-                if is_key and (
-                    tag == "tag:yaml.org,2002:merge"
-                    or (style is None and event.value == "<<")
-                ):
+                if is_key and style is None and event.value == "<<":
                     raise ManifestError("manifest YAML merge keys are not supported")
                 enter_node()
             elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
@@ -2140,21 +2128,24 @@ def _parse_memory_mib(raw: str) -> float | None:
     return None
 
 
-def _directory_bytes(paths: Sequence[Path]) -> int:
+def _directory_bytes(paths: Sequence[Path]) -> tuple[int | None, str | None]:
     total = 0
     for root in paths:
         try:
-            if not root.exists():
+            try:
+                root_stat = root.stat()
+            except FileNotFoundError:
                 continue
-            if root.is_file():
-                total += root.stat().st_size
+            if stat.S_ISREG(root_stat.st_mode):
+                total += root_stat.st_size
                 continue
             for item in root.rglob("*"):
-                if item.is_file():
-                    total += item.stat().st_size
+                item_stat = item.stat()
+                if stat.S_ISREG(item_stat.st_mode):
+                    total += item_stat.st_size
         except OSError:
-            continue
-    return total
+            return None, "owned_scratch_metadata_unavailable"
+    return total, None
 
 
 def _artifact_encoded_size(rendered: str) -> int:
@@ -2180,7 +2171,7 @@ def _minimal_result_document() -> dict[str, Any]:
 
 def _compact_result_document(document: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(document, Mapping) or (
-        "cells" not in document and "cleanup" not in document
+        "cells" not in document and "cleanup" not in document and "run" not in document
     ):
         return _minimal_result_document()
     allowed = (
@@ -2194,56 +2185,113 @@ def _compact_result_document(document: Mapping[str, Any]) -> dict[str, Any]:
         "manifest_sha256",
         "manifest_binding",
         "noise",
-        "cleanup",
         "blockers",
         "failures",
         "failure_codes",
     )
     compact: dict[str, Any] = {key: document[key] for key in allowed if key in document}
+    cleanup = document.get("cleanup")
+    if isinstance(cleanup, Mapping):
+        compact["cleanup"] = cleanup
+    run = document.get("run")
+    if isinstance(run, Mapping):
+        compact_run: dict[str, Any] = {}
+        for key in (
+            "status",
+            "failures",
+            "cleanup",
+            "refusals",
+            "correctness",
+            "timings",
+            "production_parity",
+            "resources",
+        ):
+            if key in run:
+                compact_run[key] = run[key]
+        metrics = run.get("metrics")
+        if isinstance(metrics, Mapping):
+            compact_metrics: dict[str, Any] = {}
+            if "storage" in metrics:
+                compact_metrics["storage"] = metrics["storage"]
+            omitted_metrics = sorted(key for key in metrics if key != "storage")
+            if omitted_metrics:
+                compact_metrics["truncated_fields"] = omitted_metrics
+            compact_run["metrics"] = compact_metrics
+        omitted_run = sorted(key for key in run if key not in compact_run)
+        if omitted_run:
+            compact_run["truncated_fields"] = omitted_run
+        compact["run"] = compact_run
     cells = document.get("cells")
     if isinstance(cells, list):
-        compact["cells"] = [
-            {
+        compact_cells: list[dict[str, Any]] = []
+        for cell in cells:
+            if not isinstance(cell, Mapping):
+                continue
+            entry = {
                 key: cell[key]
                 for key in ("cell", "cell_kind", "status", "failures", "cleanup")
-                if isinstance(cell, Mapping) and key in cell
+                if key in cell
             }
-            for cell in cells
-        ]
+            omitted_cell = sorted(key for key in cell if key not in entry)
+            if omitted_cell:
+                entry["truncated_fields"] = omitted_cell
+            compact_cells.append(entry)
+        compact["cells"] = compact_cells
     compact["status"] = "failed"
     compact["exit_code"] = EXIT_FAILED
     failures = compact.get("failures")
     failure_list = list(failures) if isinstance(failures, list) else []
     failure_list.append("result_artifact_truncated")
     compact["failures"] = failure_list
+    compact["truncated"] = True
+    compact["truncation_note"] = (
+        "result artifact compacted to bounded evidence; cell statuses and "
+        "cleanup/disk history preserved"
+    )
     return compact
+
+
+def _render_within_cap(document: Any, max_bytes: int) -> tuple[str | None, bool]:
+    """Stream pretty JSON and stop as soon as the encoded artifact exceeds cap."""
+    encoder = json.JSONEncoder(
+        indent=2,
+        sort_keys=True,
+        allow_nan=False,
+        ensure_ascii=True,
+    )
+    chunks: list[str] = []
+    raw_size = 0
+    newline_count = 0
+    newline_extra = (len(os.linesep) - 1) if os.linesep != "\n" else 0
+    try:
+        for chunk in encoder.iterencode(document):
+            raw_size += len(chunk)
+            newline_count += chunk.count("\n")
+            projected = raw_size + 1 + (newline_count + 1) * newline_extra
+            if projected > max_bytes:
+                return None, False
+            chunks.append(chunk)
+    except (TypeError, ValueError, RecursionError, OverflowError, MemoryError):
+        return None, False
+    rendered = "".join(chunks)
+    final_size = raw_size + 1 + (newline_count + 1) * newline_extra
+    if final_size > max_bytes:
+        return None, False
+    return rendered, True
 
 
 def _dump_result(path: Path | None, document: Mapping[str, Any]) -> bool:
     if path is None:
         return True
-    try:
-        rendered = json.dumps(document, indent=2, sort_keys=True, allow_nan=False)
-        serialized = _artifact_encoded_size(rendered) <= MAX_RESULT_ARTIFACT_BYTES
-    except (TypeError, ValueError, RecursionError, OverflowError, MemoryError):
-        rendered = ""
-        serialized = False
+    rendered, serialized = _render_within_cap(document, MAX_RESULT_ARTIFACT_BYTES)
     if not serialized:
-        try:
-            compact = _compact_result_document(document)
-            compact_rendered = json.dumps(
-                compact, indent=2, sort_keys=True, allow_nan=False
-            )
-            if _artifact_encoded_size(compact_rendered) <= MAX_RESULT_ARTIFACT_BYTES:
-                rendered = compact_rendered
-            else:
-                rendered = json.dumps(
-                    _minimal_result_document(),
-                    indent=2,
-                    sort_keys=True,
-                    allow_nan=False,
-                )
-        except (TypeError, ValueError, RecursionError, OverflowError, MemoryError):
+        compact = _compact_result_document(document)
+        compact_rendered, compact_ok = _render_within_cap(
+            compact, MAX_RESULT_ARTIFACT_BYTES
+        )
+        if compact_ok and compact_rendered is not None:
+            rendered = compact_rendered
+        else:
             rendered = json.dumps(
                 _minimal_result_document(),
                 indent=2,
@@ -2253,7 +2301,7 @@ def _dump_result(path: Path | None, document: Mapping[str, Any]) -> bool:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(rendered + "\n", encoding="utf-8")
-    except OSError:
+    except (OSError, ValueError, TypeError, UnicodeError):
         return False
     return serialized
 
@@ -2379,6 +2427,8 @@ def _run_smoke(
         "minimum_free_bytes": {"scratch": None, "docker_data": None},
         "peak_owned_scratch_bytes": 0,
         "current_owned_scratch_bytes": 0,
+        "owned_scratch_accounting": "complete",
+        "owned_scratch_error": None,
         "effective_scratch_budget_bytes": int(
             suitability["budgets"]["scratch_budget_bytes"]
         ),
@@ -2408,6 +2458,8 @@ def _run_smoke(
             "reserve_bytes": settings.min_free_disk_bytes,
             "min_scratch_bytes": settings.min_scratch_bytes,
             "scratch_high_water_bytes": disk_state["peak_owned_scratch_bytes"],
+            "owned_scratch_accounting": disk_state["owned_scratch_accounting"],
+            "owned_scratch_error": disk_state["owned_scratch_error"],
             "peak_used_bytes": dict(disk_state["peak_used_bytes"]),
             "minimum_free_bytes": dict(disk_state["minimum_free_bytes"]),
             "disk_samples": list(disk_samples),
@@ -2421,7 +2473,7 @@ def _run_smoke(
 
     def sample_disk(stage: str) -> dict[str, Any]:
         """Measure both filesystems and enforce reserve plus measured allowance."""
-        owned_bytes = _directory_bytes([plan.run_dir, plan.secret_dir])
+        owned_bytes, owned_error = _directory_bytes([plan.run_dir, plan.secret_dir])
         scratch_probe = _probe_disk_usage(deps, disk_targets.scratch)
         docker_probe = _probe_disk_usage(
             deps, disk_targets.docker_data, reason=disk_targets.docker_reason
@@ -2431,6 +2483,10 @@ def _run_smoke(
             "scratch": scratch_probe,
             "docker_data": docker_probe,
             "owned_scratch_bytes": owned_bytes,
+            "owned_scratch_accounting": (
+                "complete" if owned_error is None else "unavailable"
+            ),
+            "owned_scratch_error": owned_error,
         }
         disk_samples.append(sample)
         measured: list[tuple[str, dict[str, Any]]] = []
@@ -2449,6 +2505,13 @@ def _run_smoke(
             disk_state["peak_used_bytes"][label] = (
                 used if previous_peak is None else max(previous_peak, used)
             )
+        if owned_error is not None or owned_bytes is None:
+            disk_state["owned_scratch_accounting"] = "unavailable"
+            disk_state["owned_scratch_error"] = owned_error
+            result["metrics"]["storage"] = storage_history()
+            raise _RunAbort(f"scratch_accounting_unavailable_at_{stage}")
+        disk_state["owned_scratch_accounting"] = "complete"
+        disk_state["owned_scratch_error"] = None
         disk_state["peak_owned_scratch_bytes"] = max(
             int(disk_state["peak_owned_scratch_bytes"]), owned_bytes
         )
@@ -3279,24 +3342,25 @@ def _run_first_stage(
     cell_results: list[dict[str, Any]] = []
     blockers: list[dict[str, Any]] = []
     failures: list[str] = []
-    material_prepared = False
     cleanup_result: dict[str, Any] = {
         "passed": True,
         "failures": [],
         "note": "no disposable services started",
     }
     any_scenario = any(cell.scenario is not None for cell in manifest.cells)
-    if any_scenario:
-        plan.run_dir.mkdir(parents=True, exist_ok=True)
-        plan.staging_dir.mkdir(parents=True, exist_ok=True)
-        plan.secret_dir.mkdir(parents=True, exist_ok=False)
-        try:
-            os.chmod(plan.secret_dir, 0o700)
-        except OSError:
-            pass
-        _write_disposable_material(request, plan, deps)
-        material_prepared = True
+    setup_started = False
+    setup_error_code: str | None = None
     try:
+        if any_scenario:
+            setup_started = True
+            plan.run_dir.mkdir(parents=True, exist_ok=True)
+            plan.staging_dir.mkdir(parents=True, exist_ok=True)
+            plan.secret_dir.mkdir(parents=True, exist_ok=False)
+            try:
+                os.chmod(plan.secret_dir, 0o700)
+            except OSError:
+                pass
+            _write_disposable_material(request, plan, deps)
         for cell in manifest.cells:
             if cell.scenario is None:
                 blockers.append({
@@ -3329,8 +3393,13 @@ def _run_first_stage(
                     "owner": "510",
                     "detail": "scenario command reported a blocked cell",
                 })
+    except Exception as error:  # noqa: BLE001 - cleanup and structured evidence
+        setup_error_code = (
+            "filesystem_error" if isinstance(error, OSError) else "unexpected_error"
+        )
+        failures.append(setup_error_code)
     finally:
-        if material_prepared:
+        if setup_started:
             cleanup_result = _cleanup_project(
                 request.repo_root, request.scratch_root, request.run_key, deps
             )
@@ -3395,6 +3464,8 @@ def _run_first_stage(
         "cleanup": cleanup_result,
         "failures": failures,
     }
+    if setup_error_code is not None:
+        result["error_code"] = setup_error_code
     return exit_code, result
 
 
@@ -4304,20 +4375,38 @@ def _resolve_output_path(value: str | None) -> tuple[Path | None, bool]:
         return Path(value), False
 
 
+def _direct_failure_payload(code: str) -> str:
+    return (
+        "{\n"
+        '  "capacity_claim": "none",\n'
+        f'  "error_code": "{code}",\n'
+        '  "exit_code": 1,\n'
+        f'  "failures": ["{code}"],\n'
+        f'  "generated_at": "{_now_iso()}",\n'
+        '  "mode": null,\n'
+        f'  "schema_version": "{SCHEMA_VERSION}",\n'
+        '  "status": "failed"\n'
+        "}\n"
+    )
+
+
+def _write_direct_failure_artifact(output: Path | None, code: str) -> bool:
+    if output is None:
+        return True
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(_direct_failure_payload(code), encoding="utf-8")
+        return True
+    except Exception:  # noqa: BLE001 - guarded failure emitter
+        return False
+
+
 def _emit_output_path_failure(output: Path | None) -> int:
-    document = {
-        "schema_version": SCHEMA_VERSION,
-        "generated_at": _now_iso(),
-        "mode": None,
-        "status": "failed",
-        "exit_code": EXIT_FAILED,
-        "capacity_claim": "none",
-        "failures": ["output_path_unresolved"],
-    }
-    _dump_result(output, document)
+    _write_direct_failure_artifact(output, "output_path_unresolved")
     _print_structured({
         "status": "failed",
         "exit_code": EXIT_FAILED,
+        "error_code": "output_path_unresolved",
         "failures": ["output_path_unresolved"],
     })
     return EXIT_FAILED
@@ -4380,17 +4469,7 @@ def _sanitized_suitability_refusal(
 
 
 def _emit_handler_failure(output: Path | None, code: str) -> int:
-    document = {
-        "schema_version": SCHEMA_VERSION,
-        "generated_at": _now_iso(),
-        "mode": None,
-        "status": "failed",
-        "exit_code": EXIT_FAILED,
-        "capacity_claim": "none",
-        "error_code": code,
-        "failures": [code],
-    }
-    _dump_result(output, document)
+    _write_direct_failure_artifact(output, code)
     _print_structured({
         "status": "failed",
         "exit_code": EXIT_FAILED,
@@ -4823,13 +4902,22 @@ def main(
     deps: RunnerDeps | None = None,
 ) -> int:
     """CLI entry point; tests inject seams through ``deps``."""
-    active_deps = deps or RunnerDeps()
-    parser = _build_parser()
     try:
+        active_deps = deps or RunnerDeps()
+        parser = _build_parser()
         args = parser.parse_args(list(argv) if argv is not None else None)
     except UsageError as error:
         _print_structured({"status": "invalid", "error": str(error)})
         return EXIT_USAGE
+    except Exception as error:  # noqa: BLE001 - bootstrap boundary
+        code = "filesystem_error" if isinstance(error, OSError) else "bootstrap_error"
+        _print_structured({
+            "status": "failed",
+            "exit_code": EXIT_FAILED,
+            "error_code": code,
+            "failures": [code],
+        })
+        return EXIT_FAILED
     if args.command == "suitability":
         return _handle_suitability(args, active_deps)
     if args.command == "run":

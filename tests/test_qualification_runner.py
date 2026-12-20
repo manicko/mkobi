@@ -1864,7 +1864,7 @@ def test_post_pull_disk_pressure_stops_the_smoke_before_start(
     host.after_pull = lambda: probe.free_by_token.update({
         "scratch": 7 * _GIB + 512 * _MIB
     })
-    monkeypatch.setattr(runner, "_directory_bytes", lambda _paths: 2 * _GIB)
+    monkeypatch.setattr(runner, "_directory_bytes", lambda _paths: (2 * _GIB, None))
     output = layout.root / "scratch-allowance-exceeded.json"
     code = runner.main(
         ["run", *_common_args(layout), "--output", str(output)], deps=deps
@@ -4059,14 +4059,385 @@ def test_result_fallback_preserves_cells_and_teardown_evidence(
     assert artifact["exit_code"] == 1
     assert "result_artifact_truncated" in artifact["failures"]
     assert artifact["cleanup"] == {"passed": True, "failures": []}
-    assert artifact["cells"] == [
-        {
-            "cell": "baseline_1x",
-            "cell_kind": "read",
-            "status": "passed",
-            "cleanup": {"passed": True, "checks": {"scratch_removed": True}},
-        }
+    assert artifact["truncated"] is True
+    assert len(artifact["cells"]) == 1
+    assert artifact["cells"][0]["cell"] == "baseline_1x"
+    assert artifact["cells"][0]["cell_kind"] == "read"
+    assert artifact["cells"][0]["status"] == "passed"
+    assert artifact["cells"][0]["cleanup"] == {
+        "passed": True,
+        "checks": {"scratch_removed": True},
+    }
+    assert "metrics" in artifact["cells"][0]["truncated_fields"]
+
+
+def test_smoke_incomplete_scratch_accounting_fails_closed(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_root = (layout.scratch / "123456-2").resolve()
+    original_rglob = Path.rglob
+
+    def deny_rglob(self: Path, pattern: str, *args: Any, **kwargs: Any) -> Any:
+        if self.resolve() == run_root:
+            raise PermissionError("simulated scratch metadata denial")
+        return original_rglob(self, pattern, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "rglob", deny_rglob)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "scratch-accounting-error.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    assert code == 1
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert any(
+        "scratch_accounting_unavailable_at_after_pull" in failure
+        for failure in document["failures"]
+    )
+    storage = document["run"]["metrics"]["storage"]
+    assert storage["owned_scratch_accounting"] == "unavailable"
+    assert storage["owned_scratch_error"] == "owned_scratch_metadata_unavailable"
+    assert [sample["stage"] for sample in storage["disk_samples"]] == [
+        "before_pull",
+        "after_pull",
     ]
+    after_pull = storage["disk_samples"][1]
+    assert after_pull["owned_scratch_bytes"] is None
+    assert after_pull["owned_scratch_accounting"] == "unavailable"
+    assert after_pull["owned_scratch_error"] == "owned_scratch_metadata_unavailable"
+    assert document["cleanup"]["passed"] is True
+    assert document["run"]["cleanup"]["passed"] is True
+    assert not run_root.exists()
+    assert not (layout.repo / "docker" / "secrets" / "qualification-123456-2").exists()
+
+
+@pytest.mark.parametrize(
+    "key_yaml",
+    [
+        "extra:\n  ? !!merge {a: 1}\n  : value\n",
+        "extra:\n  ? !!merge [a, b]\n  : value\n",
+    ],
+)
+def test_manifest_yaml_explicit_merge_tags_on_collection_keys_rejected(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    key_yaml: str,
+) -> None:
+    executed: list[bool] = []
+    original_run = runner._run_first_stage
+
+    def spy_run(*args: Any, **kwargs: Any) -> Any:
+        executed.append(True)
+        return original_run(*args, **kwargs)
+
+    constructed: list[bool] = []
+    original_safe_load = runner.yaml.safe_load
+
+    def spy_safe_load(*args: Any, **kwargs: Any) -> Any:
+        constructed.append(True)
+        return original_safe_load(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "_run_first_stage", spy_run)
+    monkeypatch.setattr(runner.yaml, "safe_load", spy_safe_load)
+    manifest_text = yaml.safe_dump(_valid_manifest_dict(), sort_keys=False) + key_yaml
+    (layout.origin / "manifest.yaml").write_text(manifest_text, encoding="utf-8")
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "explicit-merge-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            "manifest.yaml",
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 3
+    assert executed == []
+    assert constructed == []
+    assert "Traceback" not in captured.out + captured.err
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["status"] == "invalid"
+    assert result["failures"] == ["manifest YAML merge keys are not supported"]
+    assert not any(
+        "up" in call for call in host.calls if call[:2] == ["docker", "compose"]
+    )
+
+
+def test_result_fallback_preserves_smoke_cleanup_and_disk_history(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner, "MAX_RESULT_ARTIFACT_BYTES", 6000)
+    output = layout.root / "smoke-compact-result.json"
+    detailed_cleanup = {
+        "database": {"status": "dropped", "absent_verified": True},
+        "compose": {
+            "status": "removed",
+            "absent": {"containers": True, "volumes": True, "networks": True},
+        },
+        "filesystem": {
+            "scratch_removed": True,
+            "secret_dir_removed": True,
+            "preserved_for_cleanup_retry": False,
+        },
+        "failures": [],
+        "passed": True,
+    }
+    storage = {
+        "scratch_high_water_bytes": 123,
+        "owned_scratch_accounting": "complete",
+        "disk_samples": [
+            {"stage": "before_pull", "owned_scratch_bytes": 0},
+            {"stage": "end", "owned_scratch_bytes": 123},
+        ],
+        "sample_count": 2,
+    }
+    document = {
+        "schema_version": runner.SCHEMA_VERSION,
+        "generated_at": "2026-12-20T00:00:00Z",
+        "mode": "smoke",
+        "status": "passed",
+        "exit_code": 0,
+        "capacity_claim": "none",
+        "suitability": {"big": "x" * 100000},
+        "manifest": {"big": "x" * 10000},
+        "cleanup": {"passed": True, "failures": []},
+        "run": {
+            "status": "passed",
+            "failures": [],
+            "cleanup": detailed_cleanup,
+            "metrics": {
+                "storage": storage,
+                "queue_depth": 0,
+                "resident_memory_mib": {},
+            },
+            "timings": {"x": 1},
+            "refusals": {},
+            "correctness": {},
+            "production_parity": {},
+            "resources": {},
+            "steps": ["x"] * 100,
+        },
+        "failures": [],
+    }
+    ok = runner._dump_result(output, document)
+    assert ok is False
+    assert output.stat().st_size <= 6000
+    artifact = json.loads(output.read_text(encoding="utf-8"))
+    assert artifact["truncated"] is True
+    assert artifact["status"] == "failed"
+    assert artifact["exit_code"] == 1
+    assert "result_artifact_truncated" in artifact["failures"]
+    assert artifact["cleanup"] == {"passed": True, "failures": []}
+    assert artifact["run"]["cleanup"] == detailed_cleanup
+    assert artifact["run"]["metrics"]["storage"] == storage
+    assert "steps" in artifact["run"]["truncated_fields"]
+    assert "suitability" not in artifact
+    assert "manifest" not in artifact
+
+
+def test_result_fallback_preserves_all_five_cell_statuses_and_cleanup(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner, "MAX_RESULT_ARTIFACT_BYTES", 8000)
+    output = layout.root / "five-cells-compact.json"
+    cells = [
+        {
+            "cell": name,
+            "cell_kind": runner.FIRST_STAGE_CELL_KINDS[name],
+            "status": "passed",
+            "metrics": {"huge": "x" * 70000},
+            "cleanup": {"passed": True, "checks": {"scratch_removed": True}},
+            "failures": [],
+        }
+        for name in runner.APPROVED_FIRST_STAGE_CELLS
+    ]
+    document = {
+        "schema_version": runner.SCHEMA_VERSION,
+        "generated_at": "2026-12-20T00:00:00Z",
+        "mode": "first-stage",
+        "status": "passed",
+        "exit_code": 0,
+        "capacity_claim": "none",
+        "manifest": {"big": "x" * 100000},
+        "cells": cells,
+        "cleanup": {"passed": True, "failures": []},
+        "failures": [],
+    }
+    ok = runner._dump_result(output, document)
+    assert ok is False
+    assert output.stat().st_size <= 8000
+    artifact = json.loads(output.read_text(encoding="utf-8"))
+    assert artifact["truncated"] is True
+    assert len(artifact["cells"]) == 5
+    for index, name in enumerate(runner.APPROVED_FIRST_STAGE_CELLS):
+        assert artifact["cells"][index]["cell"] == name
+        assert artifact["cells"][index]["status"] == "passed"
+        assert artifact["cells"][index]["cleanup"] == {
+            "passed": True,
+            "checks": {"scratch_removed": True},
+        }
+        assert "metrics" in artifact["cells"][index]["truncated_fields"]
+
+
+def test_result_renderer_streams_and_aborts_oversized_document(
+    runner: types.ModuleType,
+) -> None:
+    document = {
+        "cells": [
+            {"metrics": {"values": [0] * 20000}, "cleanup": {"passed": True}}
+            for _ in range(5)
+        ],
+        "cleanup": {"passed": True},
+    }
+    rendered, ok = runner._render_within_cap(document, 1000)
+    assert rendered is None
+    assert ok is False
+
+
+def test_parser_default_path_resolution_error_is_structured(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    original_resolve = Path.resolve
+
+    def deny_resolve(self: Path, *args: Any, **kwargs: Any) -> Path:
+        if self.name == "qualification_runner.py":
+            raise PermissionError("simulated parser default path denial")
+        return original_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", deny_resolve)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    code = runner.main(["run", "--mode", "smoke"], deps=deps)
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    summary = json.loads(captured.out.strip().splitlines()[-1])
+    assert summary["status"] == "failed"
+    assert summary["exit_code"] == 1
+    assert summary["error_code"] == "filesystem_error"
+    assert summary["failures"] == ["filesystem_error"]
+
+
+@pytest.mark.parametrize("failure_mode", ["shared_writer", "write_text"])
+def test_failure_emitter_does_not_depend_on_failing_result_writer(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure_mode: str,
+) -> None:
+    output = layout.root / f"failure-emitter-{failure_mode}.json"
+
+    def failing_collect(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("simulated handler failure")
+
+    monkeypatch.setattr(runner, "collect_suitability", failing_collect)
+    if failure_mode == "shared_writer":
+
+        def failing_dump(path: Path | None, document: Mapping[str, Any]) -> bool:
+            raise ValueError("simulated shared writer failure")
+
+        monkeypatch.setattr(runner, "_dump_result", failing_dump)
+    else:
+        original_write_text = Path.write_text
+
+        def failing_write_text(self: Path, *args: Any, **kwargs: Any) -> int:
+            if self.resolve() == output.resolve():
+                raise ValueError("simulated result write failure")
+            return original_write_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "write_text", failing_write_text)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    summary = json.loads(captured.out.strip().splitlines()[-1])
+    assert summary["status"] == "failed"
+    assert summary["error_code"] == "unexpected_error"
+    if failure_mode == "shared_writer":
+        artifact = json.loads(output.read_text(encoding="utf-8"))
+        assert artifact["status"] == "failed"
+        assert artifact["exit_code"] == 1
+        assert artifact["error_code"] == "unexpected_error"
+        assert artifact["failures"] == ["unexpected_error"]
+
+
+def test_first_stage_partial_setup_failure_cleans_up_and_keeps_evidence(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manifest_name = _scenario_manifest(
+        runner,
+        layout,
+        "import os\nfrom pathlib import Path\nPath(os.environ['MKOBI_QUALIFICATION_OUTPUT']).write_text('{}', encoding='utf-8')\n",
+    )
+    secret_dir = (
+        layout.repo / "docker" / "secrets" / "qualification-123456-2"
+    ).resolve()
+    redis_conf = (secret_dir / "redis.conf").resolve()
+    original_write_text = Path.write_text
+
+    def deny_write_text(self: Path, *args: Any, **kwargs: Any) -> int:
+        if self.resolve() == redis_conf:
+            raise PermissionError("simulated redis.conf write denial")
+        return original_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", deny_write_text)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "partial-setup-failure.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert document["exit_code"] == 1
+    assert document["error_code"] == "filesystem_error"
+    assert document["failures"] == ["filesystem_error"]
+    assert document["cleanup"]["passed"] is True
+    assert document["cleanup"]["filesystem"]["scratch_removed"] is True
+    assert document["cleanup"]["filesystem"]["secret_dir_removed"] is True
+    assert not (layout.scratch / "123456-2").exists()
+    assert not secret_dir.exists()
+    assert not redis_conf.exists()
+    assert not (secret_dir / "redis_password").exists()
 
 
 # --- Pure helpers -----------------------------------------------------------

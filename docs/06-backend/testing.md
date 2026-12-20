@@ -1062,13 +1062,20 @@ scenario keys or values; parity parser diagnostics are static as well.
 First-stage manifests are read at most 512 KiB + 1, parsed with
 non-finite/overflow rejection, the same depth/integer/expanded-size bounds and
 metadata-error handling, and restricted to a strict JSON-compatible YAML
-subset: anchors/aliases and merge keys (`<<`) are rejected from the event
-stream before construction, so expansion bombs cannot form. Retained manifest
-contribution is prechecked against a bounded pretty-serialized size, and the
-result writer measures actual encoded bytes including final newline and
-line-ending translation; an oversized/unserializable result falls back to a
-bounded compact artifact preserving cell/teardown evidence when present, or a
-minimal static `result_serialization_failed` artifact, with nonzero exit.
+subset: anchors, aliases and any merge tag/plain merge key (`<<`) on any
+scalar, sequence, mapping or key are rejected from the event stream before
+construction, so expansion bombs cannot form. Retained manifest contribution
+is prechecked against a bounded pretty-serialized size, and the result writer
+streams rendering against the strict encoded-byte cap (including final newline
+and line-ending translation) instead of producing a full oversized pretty
+document. An oversized/unserializable result falls back to a bounded compact
+artifact preserving all cell statuses and detailed cleanup/evidence categories
+(database, Compose, filesystem, disk history and owned-scratch accounting)
+with deterministic `truncated_fields` labeling, or to a minimal static
+`result_serialization_failed` artifact only when needed, with nonzero exit.
+Owned-scratch accounting treats metadata failures as typed unavailable and
+fails the disk allowance sample closed at that stage while retaining prior
+samples, teardown evidence and cleanup proof.
 Scenario result files are read at most 1 MiB + 1, parsed with non-finite
 rejection and the same depth/integer/expanded bounds before any payload is
 accepted; payload keys are ignored unless schema, cell and status checks
@@ -1076,13 +1083,17 @@ match. Metadata access, cleanup/teardown metadata and subprocess output
 decoding use structured results (bytes are captured and decoded strictly in
 the parent); a malformed manifest returns structured invalid evidence while a
 malformed scenario result fails the cell with cleanup evidence. Output-path
-resolution failures emit `output_path_unresolved`; parser errors emit fixed
-static diagnostics without echoing unknown options; remaining unexpected
+resolution failures emit `output_path_unresolved`; parser/bootstrap default
+path errors emit bounded static failures without traceback; parser errors emit
+fixed static diagnostics without echoing unknown options; remaining unexpected
 filesystem or handler exceptions have a top-level structured boundary
-(`filesystem_error`/`unexpected_error`) with bounded artifact and nonzero
-exit. The standalone suitability summary reports `output_written: false` for
-writer failure. Result, manifest and context JSON serialization forbids
-non-finite tokens. Dispatch validation and the runner share the same raw input length
+(`filesystem_error`/`unexpected_error`) using a guarded direct failure emitter
+independent of the shared result writer, with bounded artifact and nonzero
+exit. First-stage local setup runs inside cleanup `try/finally` so partial
+setup failures remove created files/dirs and retain cleanup evidence. The
+standalone suitability summary reports `output_written: false` for writer
+failure. Result, manifest and context JSON serialization forbids non-finite
+tokens. Dispatch validation and the runner share the same raw input length
 bounds (mode 64, revision 4096, manifest 4096 raw / 1024 trimmed) applied
 before trimming, and one manifest-path rule: a bounded relative POSIX
 `.json`/`.yaml`/`.yml` path with ordinary non-hidden segments and a non-empty
