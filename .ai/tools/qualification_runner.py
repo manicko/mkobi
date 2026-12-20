@@ -2073,7 +2073,13 @@ def _record_step(
 def _parse_inspect_limits(stdout: str) -> dict[str, Any] | None:
     try:
         payload = json.loads(stdout.strip())
-    except json.JSONDecodeError:
+    except (
+        json.JSONDecodeError,
+        ValueError,
+        RecursionError,
+        MemoryError,
+        OverflowError,
+    ):
         return None
     if not isinstance(payload, dict):
         return None
@@ -2082,7 +2088,7 @@ def _parse_inspect_limits(stdout: str) -> dict[str, Any] | None:
         cpu_quota = int(payload.get("cpu_quota") or 0)
         cpu_period = int(payload.get("cpu_period") or 0)
         memory = int(payload.get("memory") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if nano_cpus > 0:
         cpus = nano_cpus / 1_000_000_000
@@ -2090,17 +2096,28 @@ def _parse_inspect_limits(stdout: str) -> dict[str, Any] | None:
         cpus = cpu_quota / cpu_period
     else:
         cpus = 0.0
+    if not math.isfinite(cpus):
+        return None
+    status = payload.get("status")
+    if status is not None and not isinstance(status, str):
+        return None
     return {
         "cpus": round(cpus, 6),
         "memory_bytes": memory,
-        "status": payload.get("status"),
+        "status": status,
     }
 
 
 def _parse_explain_execution_ms(stdout: str) -> float | None:
     try:
         payload = json.loads(stdout.strip())
-    except (json.JSONDecodeError, ValueError):
+    except (
+        json.JSONDecodeError,
+        ValueError,
+        RecursionError,
+        MemoryError,
+        OverflowError,
+    ):
         return None
     if isinstance(payload, list):
         payload = payload[0] if payload else None
@@ -2108,7 +2125,9 @@ def _parse_explain_execution_ms(stdout: str) -> float | None:
         return None
     value = payload.get("Execution Time")
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
+        parsed = float(value)
+        if math.isfinite(parsed):
+            return parsed
     return None
 
 
@@ -2122,9 +2141,10 @@ def _parse_memory_mib(raw: str) -> float | None:
     ):
         if usage.endswith(suffix):
             try:
-                return float(usage[: -len(suffix)].strip()) * factor
+                parsed = float(usage[: -len(suffix)].strip()) * factor
             except ValueError:
                 return None
+            return parsed if math.isfinite(parsed) else None
     return None
 
 
@@ -2139,10 +2159,16 @@ def _directory_bytes(paths: Sequence[Path]) -> tuple[int | None, str | None]:
             if stat.S_ISREG(root_stat.st_mode):
                 total += root_stat.st_size
                 continue
-            for item in root.rglob("*"):
-                item_stat = item.stat()
-                if stat.S_ISREG(item_stat.st_mode):
-                    total += item_stat.st_size
+            stack = [root]
+            while stack:
+                current = stack.pop()
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        entry_stat = entry.stat(follow_symlinks=False)
+                        if stat.S_ISDIR(entry_stat.st_mode):
+                            stack.append(Path(entry.path))
+                        elif stat.S_ISREG(entry_stat.st_mode):
+                            total += entry_stat.st_size
         except OSError:
             return None, "owned_scratch_metadata_unavailable"
     return total, None
@@ -2169,6 +2195,41 @@ def _minimal_result_document() -> dict[str, Any]:
     }
 
 
+def _json_safe_evidence(value: Any, *, depth: int = 0) -> tuple[Any, list[str]]:
+    if depth > 64:
+        return {"unavailable": "depth_limit"}, ["depth_limit"]
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return value, []
+    if isinstance(value, int):
+        if value >= _STRUCTURED_INT_MAGNITUDE or value <= -_STRUCTURED_INT_MAGNITUDE:
+            return {"unavailable": "int_range"}, ["int_range"]
+        return value, []
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return {"unavailable": "non_finite"}, ["non_finite"]
+        return value, []
+    if isinstance(value, Mapping):
+        safe_map: dict[str, Any] = {}
+        reasons: list[str] = []
+        for key, child in value.items():
+            if not isinstance(key, str):
+                reasons.append("non_string_key")
+                continue
+            safe_child, child_reasons = _json_safe_evidence(child, depth=depth + 1)
+            safe_map[key] = safe_child
+            reasons.extend(child_reasons)
+        return safe_map, reasons
+    if isinstance(value, (list, tuple)):
+        safe_list: list[Any] = []
+        reasons: list[str] = []
+        for child in value:
+            safe_child, child_reasons = _json_safe_evidence(child, depth=depth + 1)
+            safe_list.append(safe_child)
+            reasons.extend(child_reasons)
+        return safe_list, reasons
+    return {"unavailable": "unsupported_type"}, ["unsupported_type"]
+
+
 def _compact_result_document(document: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(document, Mapping) or (
         "cells" not in document and "cleanup" not in document and "run" not in document
@@ -2189,13 +2250,24 @@ def _compact_result_document(document: Mapping[str, Any]) -> dict[str, Any]:
         "failures",
         "failure_codes",
     )
-    compact: dict[str, Any] = {key: document[key] for key in allowed if key in document}
+    compact: dict[str, Any] = {}
+    top_truncated: list[str] = []
+    for key in allowed:
+        if key in document:
+            safe_value, reasons = _json_safe_evidence(document[key])
+            compact[key] = safe_value
+            if reasons:
+                top_truncated.append(key)
     cleanup = document.get("cleanup")
     if isinstance(cleanup, Mapping):
-        compact["cleanup"] = cleanup
+        safe_cleanup, cleanup_reasons = _json_safe_evidence(cleanup)
+        compact["cleanup"] = safe_cleanup
+        if cleanup_reasons:
+            top_truncated.append("cleanup")
     run = document.get("run")
     if isinstance(run, Mapping):
         compact_run: dict[str, Any] = {}
+        run_truncated: list[str] = []
         for key in (
             "status",
             "failures",
@@ -2207,17 +2279,27 @@ def _compact_result_document(document: Mapping[str, Any]) -> dict[str, Any]:
             "resources",
         ):
             if key in run:
-                compact_run[key] = run[key]
+                safe_value, reasons = _json_safe_evidence(run[key])
+                compact_run[key] = safe_value
+                if reasons:
+                    run_truncated.append(key)
         metrics = run.get("metrics")
         if isinstance(metrics, Mapping):
             compact_metrics: dict[str, Any] = {}
+            metrics_truncated: list[str] = []
             if "storage" in metrics:
-                compact_metrics["storage"] = metrics["storage"]
+                safe_storage, storage_reasons = _json_safe_evidence(metrics["storage"])
+                compact_metrics["storage"] = safe_storage
+                if storage_reasons:
+                    metrics_truncated.append("storage")
             omitted_metrics = sorted(key for key in metrics if key != "storage")
-            if omitted_metrics:
-                compact_metrics["truncated_fields"] = omitted_metrics
+            combined_metrics = sorted(set(omitted_metrics) | set(metrics_truncated))
+            if combined_metrics:
+                compact_metrics["truncated_fields"] = combined_metrics
             compact_run["metrics"] = compact_metrics
-        omitted_run = sorted(key for key in run if key not in compact_run)
+        omitted_run = sorted(
+            set(key for key in run if key not in compact_run) | set(run_truncated)
+        )
         if omitted_run:
             compact_run["truncated_fields"] = omitted_run
         compact["run"] = compact_run
@@ -2227,12 +2309,17 @@ def _compact_result_document(document: Mapping[str, Any]) -> dict[str, Any]:
         for cell in cells:
             if not isinstance(cell, Mapping):
                 continue
-            entry = {
-                key: cell[key]
-                for key in ("cell", "cell_kind", "status", "failures", "cleanup")
-                if key in cell
-            }
-            omitted_cell = sorted(key for key in cell if key not in entry)
+            entry: dict[str, Any] = {}
+            cell_truncated: list[str] = []
+            for key in ("cell", "cell_kind", "status", "failures", "cleanup"):
+                if key in cell:
+                    safe_value, reasons = _json_safe_evidence(cell[key])
+                    entry[key] = safe_value
+                    if reasons:
+                        cell_truncated.append(key)
+            omitted_cell = sorted(
+                set(key for key in cell if key not in entry) | set(cell_truncated)
+            )
             if omitted_cell:
                 entry["truncated_fields"] = omitted_cell
             compact_cells.append(entry)
@@ -2243,6 +2330,8 @@ def _compact_result_document(document: Mapping[str, Any]) -> dict[str, Any]:
     failure_list = list(failures) if isinstance(failures, list) else []
     failure_list.append("result_artifact_truncated")
     compact["failures"] = failure_list
+    if top_truncated:
+        compact["truncated_fields"] = sorted(set(top_truncated))
     compact["truncated"] = True
     compact["truncation_note"] = (
         "result artifact compacted to bounded evidence; cell statuses and "
@@ -2378,6 +2467,9 @@ def _run_smoke(
     settings = MODE_SETTINGS[request.mode]
     deadline = deps.monotonic() + settings.wall_budget_seconds
     plan = _build_revision_plan(request)
+    for path in (plan.run_dir, plan.staging_dir, plan.secret_dir, plan.env_file):
+        if _path_state(path) is True:
+            raise FileExistsError("run namespace already exists")
     result = _smoke_result_skeleton(plan, manifest_sha)
     failures: list[str] = result["failures"]
     steps: list[dict[str, Any]] = result["steps"]
@@ -2754,6 +2846,7 @@ def _run_smoke(
         warmups = int(settings.warmup_samples or 0)
         measured = int(settings.measured_samples or 0)
         durations: list[float] = []
+        unavailable_timing_samples = 0
         for index in range(warmups + measured):
             check_deadline("timings")
             timing_outcome = psql(plan.database_name, _smoke_recipe()["query"])
@@ -2764,7 +2857,8 @@ def _run_smoke(
             )
             execution_ms = _parse_explain_execution_ms(timing_outcome.stdout)
             if execution_ms is None:
-                raise _RunAbort("timing_parse_failed")
+                unavailable_timing_samples += 1
+                continue
             if index >= warmups:
                 durations.append(execution_ms)
         stats = run_stats(durations)
@@ -2775,7 +2869,14 @@ def _run_smoke(
             "samples_ms": [round(value, 3) for value in durations],
             "stats": stats,
             "statement_batches": 0,
+            "unavailable_samples": unavailable_timing_samples,
+            "unavailable_labels": (
+                ["timing_parse_failed"] if unavailable_timing_samples else []
+            ),
         }
+        if unavailable_timing_samples:
+            failures.append("timing_parse_failed")
+            result["status"] = "failed"
 
         redis_ping = _run(
             deps,
@@ -2888,7 +2989,8 @@ def _run_smoke(
             "residency_scope": "one-shot docker stats sample; not a peak counter",
         }
         result["steps"] = steps
-        result["status"] = "passed"
+        if not failures:
+            result["status"] = "passed"
     except _RunAbort as error:
         failures.append(str(error))
         result["status"] = "failed"
@@ -3349,13 +3451,31 @@ def _run_first_stage(
     }
     any_scenario = any(cell.scenario is not None for cell in manifest.cells)
     setup_started = False
+    owns_run_dir = False
+    owns_staging_dir = False
+    owns_secret_dir = False
+    scenario_started = False
+    setup_cleanup_only = False
     setup_error_code: str | None = None
     try:
         if any_scenario:
+            if any(
+                _path_state(path) is not False
+                for path in (
+                    plan.run_dir,
+                    plan.staging_dir,
+                    plan.secret_dir,
+                    plan.env_file,
+                )
+            ):
+                raise FileExistsError("run namespace already exists")
             setup_started = True
-            plan.run_dir.mkdir(parents=True, exist_ok=True)
-            plan.staging_dir.mkdir(parents=True, exist_ok=True)
+            plan.run_dir.mkdir(parents=True, exist_ok=False)
+            owns_run_dir = True
+            plan.staging_dir.mkdir(parents=True, exist_ok=False)
+            owns_staging_dir = True
             plan.secret_dir.mkdir(parents=True, exist_ok=False)
+            owns_secret_dir = True
             try:
                 os.chmod(plan.secret_dir, 0o700)
             except OSError:
@@ -3380,6 +3500,7 @@ def _run_first_stage(
                     "status": "blocked",
                 })
                 continue
+            scenario_started = True
             cell_result = _run_cell_scenario(
                 request, deps, plan, cell, manifest, disk_allowance, deadline
             )
@@ -3398,8 +3519,21 @@ def _run_first_stage(
             "filesystem_error" if isinstance(error, OSError) else "unexpected_error"
         )
         failures.append(setup_error_code)
+        if not scenario_started:
+            setup_cleanup_only = True
     finally:
-        if setup_started:
+        if setup_cleanup_only:
+            cleanup_result = _cleanup_owned_setup_paths(
+                plan,
+                owns_run_dir=owns_run_dir,
+                owns_staging_dir=owns_staging_dir,
+                owns_secret_dir=owns_secret_dir,
+            )
+            if not cleanup_result["passed"]:
+                failures.extend(
+                    f"cleanup:{item}" for item in cleanup_result["failures"]
+                )
+        elif setup_started:
             cleanup_result = _cleanup_project(
                 request.repo_root, request.scratch_root, request.run_key, deps
             )
@@ -3478,6 +3612,51 @@ def _path_state(path: Path) -> bool | None:
         return path.exists()
     except OSError:
         return None
+
+
+def _cleanup_owned_setup_paths(
+    plan: RevisionPlan,
+    *,
+    owns_run_dir: bool,
+    owns_staging_dir: bool,
+    owns_secret_dir: bool,
+) -> dict[str, Any]:
+    entries = (
+        ("run_dir", plan.run_dir, owns_run_dir),
+        ("staging_dir", plan.staging_dir, owns_staging_dir),
+        ("secret_dir", plan.secret_dir, owns_secret_dir),
+    )
+    removed: dict[str, bool] = {}
+    failures: list[str] = []
+    for name, path, owned in entries:
+        if owned:
+            try:
+                shutil.rmtree(path)
+            except OSError:
+                pass
+            state = _path_state(path)
+            removed[name] = state is False
+            if state is not False:
+                failures.append(f"{name}_removal_unproved")
+        else:
+            removed[name] = _path_state(path) is False
+    return {
+        "database": {"status": "not_created"},
+        "compose": {"status": "not_required"},
+        "filesystem": {
+            "scratch_removed": removed["run_dir"],
+            "staging_removed": removed["staging_dir"],
+            "secret_dir_removed": removed["secret_dir"],
+            "owned_paths": [name for name, _path, owned in entries if owned],
+            "preserved_for_cleanup_retry": False,
+        },
+        "failures": failures,
+        "passed": not failures,
+        "note": (
+            "partial setup cleanup removed only invocation-owned paths; "
+            "no services started"
+        ),
+    }
 
 
 def _cleanup_project(

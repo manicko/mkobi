@@ -1071,11 +1071,20 @@ and line-ending translation) instead of producing a full oversized pretty
 document. An oversized/unserializable result falls back to a bounded compact
 artifact preserving all cell statuses and detailed cleanup/evidence categories
 (database, Compose, filesystem, disk history and owned-scratch accounting)
-with deterministic `truncated_fields` labeling, or to a minimal static
-`result_serialization_failed` artifact only when needed, with nonzero exit.
-Owned-scratch accounting treats metadata failures as typed unavailable and
-fails the disk allowance sample closed at that stage while retaining prior
-samples, teardown evidence and cleanup proof.
+with deterministic `truncated_fields` labeling; non-finite parsed timing and
+metric samples are converted to typed unavailable labels at ingestion, and the
+compact fallback JSON-sanitizes preserved evidence (replacing non-finite or
+unsupported values with typed labels and marking the affected fields) so no
+evidence category is silently dropped. All JSON serialization forbids raw
+`NaN`/`Infinity`. Owned-scratch accounting traverses directories with
+propagating `os.scandir` enumeration and direct stat checks; any enumeration
+or metadata failure is typed unavailable and fails the disk allowance sample
+closed at that stage while retaining prior samples, teardown evidence and
+cleanup proof. First-stage setup tracks namespace ownership: a pre-existing
+run/secret/env namespace fails structured without using or removing
+pre-existing paths, while partial setup failures remove only invocation-owned
+paths even when Docker absence probes are unavailable; the smoke lane rejects
+pre-existing namespace collisions before setup.
 Scenario result files are read at most 1 MiB + 1, parsed with non-finite
 rejection and the same depth/integer/expanded bounds before any payload is
 accepted; payload keys are ignored unless schema, cell and status checks
