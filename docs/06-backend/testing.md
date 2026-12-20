@@ -1038,14 +1038,24 @@ name, run ID, run attempt, event, ref, SHA and repository must also match the
 current run. A stale, mismatched or malformed report fails closed with exit
 `2` and a structured unavailable result before any executor or manifest loader
 runs. Report loading reads at most 2 MiB + 1 byte before rejecting an oversized
-report and stores bounded static `error_code` values for missing, unreadable,
-over-size, invalid-UTF-8, invalid or non-finite JSON (including decoder
+report, enforces a 64-level depth bound on the full retained document
+(including extra fields) before identity checks or execution, and stores
+bounded static `error_code` values for missing, unreadable, over-size,
+too-deep, invalid-UTF-8, invalid or non-finite JSON (including decoder
 recursion and integer-conversion-limit failures), non-object and schema
-failures, and every nested mapping that execution consumes (`resources.disk`
+failures. Every nested mapping that execution consumes (`resources.disk`
 probes and memory/CPU, budgets, production-parity limits/deviations/declared
 image and limit mappings, runner, github, revisions, tools, checks and
-failures) is type-validated first; declared image entries are strings and
-declared service limits are finite `cpus` numbers with integer `memory_bytes`.
+failures) is type-validated first; declared image entries are strings,
+declared service limits are finite `cpus` numbers with integer `memory_bytes`,
+and unknown keys in those maps are refused. Schema diagnostics use fixed field
+labels and never echo report-controlled keys or values. First-stage manifests
+are read at most 512 KiB + 1, parsed with non-finite/overflow rejection and the
+same 64-level depth bound; scenario result files are read at most 1 MiB + 1,
+parsed with non-finite rejection and a depth bound before metrics are
+accepted. A malformed manifest returns structured invalid evidence and a
+malformed scenario result fails the cell; any late result-serialization
+failure writes a minimal static `result_serialization_failed` artifact.
 Result, manifest and context JSON serialization forbids non-finite tokens.
 Dispatch validation and the runner share the same raw input length
 bounds (mode 64, revision 4096, manifest 4096 raw / 1024 trimmed) applied
