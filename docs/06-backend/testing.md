@@ -1037,27 +1037,35 @@ checkout heads. The report's workflow revision, runner policy/class, workflow
 name, run ID, run attempt, event, ref, SHA and repository must also match the
 current run. A stale, mismatched or malformed report fails closed with exit
 `2` and a structured unavailable result before any executor or manifest loader
-runs. Report loading reads at most 2 MiB + 1 byte before rejecting an oversized
-report, enforces a 64-level depth bound on the full retained document
-(including extra fields) before identity checks or execution, and stores
-bounded static `error_code` values for missing, unreadable, over-size,
-too-deep, invalid-UTF-8, invalid or non-finite JSON (including decoder
-recursion and integer-conversion-limit failures), non-object and schema
-failures. Every nested mapping that execution consumes (`resources.disk`
-probes and memory/CPU, budgets, production-parity limits/deviations/declared
-image and limit mappings, runner, github, revisions, tools, checks and
-failures) is type-validated first; declared image entries are strings,
-declared service limits are finite `cpus` numbers with integer `memory_bytes`,
-and unknown keys in those maps are refused. Schema diagnostics use fixed field
-labels and never echo report-controlled keys or values. First-stage manifests
-are read at most 512 KiB + 1, parsed with non-finite/overflow rejection and the
-same 64-level depth bound; scenario result files are read at most 1 MiB + 1,
-parsed with non-finite rejection and a depth bound before metrics are
-accepted. A malformed manifest returns structured invalid evidence and a
-malformed scenario result fails the cell; any late result-serialization
-failure writes a minimal static `result_serialization_failed` artifact.
-Result, manifest and context JSON serialization forbids non-finite tokens.
-Dispatch validation and the runner share the same raw input length
+runs. Rejected identity evidence is sanitized to fixed check labels, booleans
+and failure codes without embedding the supplied report or raw identity
+values. Report loading reads at most 2 MiB + 1 byte before rejecting an
+oversized report, enforces a 64-level depth bound and a serialization integer
+range bound on the full retained document (including extra fields) before
+identity checks or execution, and stores bounded static `error_code` values
+for missing, unreadable, over-size, too-deep, invalid-UTF-8, invalid or
+non-finite JSON (including decoder recursion and integer-conversion-limit
+failures), non-object and schema failures. Every nested mapping that execution
+consumes (`resources.disk` probes and memory/CPU, budgets, production-parity
+limits/deviations/declared image and limit mappings, runner, github,
+revisions, tools, checks and failures) is type-validated first; declared image
+entries are strings, declared service limits are finite `cpus` numbers with
+integer `memory_bytes`, and unknown keys in those maps are refused. Schema and
+validation diagnostics use fixed field labels/indices and never echo rejected
+report, manifest or scenario keys or values. First-stage manifests are read at
+most 512 KiB + 1, parsed with non-finite/overflow rejection, the same
+depth/integer bounds and metadata-error handling; shallow acyclic YAML aliases
+are accepted while true cycles are refused. Scenario result files are read at
+most 1 MiB + 1, parsed with non-finite rejection and the same depth/integer
+bounds before any payload is accepted; payload keys are ignored unless schema,
+cell and status checks match. Metadata access and subprocess decode failures
+return structured results, and a malformed manifest returns structured invalid
+evidence while a malformed scenario result fails the cell with cleanup
+evidence. Any late result-serialization failure writes a minimal static
+`result_serialization_failed` artifact and propagates a nonzero exit; the
+standalone suitability summary reports `output_written: false` for writer
+failure. Result, manifest and context JSON serialization forbids non-finite
+tokens. Dispatch validation and the runner share the same raw input length
 bounds (mode 64, revision 4096, manifest 4096 raw / 1024 trimmed) applied
 before trimming, and one manifest-path rule: a bounded relative POSIX
 `.json`/`.yaml`/`.yml` path with ordinary non-hidden segments and a non-empty

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _RUNNER_PATH = _REPO_ROOT / ".ai" / "tools" / "qualification_runner.py"
@@ -437,6 +438,27 @@ def _nested_value(depth: int, leaf: Any = "leaf") -> Any:
     for _ in range(depth):
         value = [value]
     return value
+
+
+def _scenario_manifest(
+    runner: types.ModuleType,
+    layout: Layout,
+    script: str,
+    *,
+    name: str = "manifest.json",
+) -> str:
+    cells = [
+        {
+            "name": cell_name,
+            "kind": runner.FIRST_STAGE_CELL_KINDS[cell_name],
+            "scenario": {
+                "command": [sys.executable, "-c", script],
+                "timeout_seconds": 30,
+            },
+        }
+        for cell_name in runner.APPROVED_FIRST_STAGE_CELLS
+    ]
+    return layout.write_manifest(_valid_manifest_dict(cells=cells), name=name)
 
 
 def _valid_manifest_dict(
@@ -2553,6 +2575,627 @@ def test_cleanup_subcommand_is_idempotent_and_proves_absence(
         "volumes": True,
         "networks": True,
     }
+
+
+@pytest.mark.parametrize("literal", ["0x" + "f" * 3800, "9" * 3800])
+def test_first_stage_yaml_huge_integer_rejected_before_execution(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    literal: str,
+) -> None:
+    executed: list[bool] = []
+    original_run = runner._run_first_stage
+
+    def spy_run(*args: Any, **kwargs: Any) -> Any:
+        executed.append(True)
+        return original_run(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "_run_first_stage", spy_run)
+    base = yaml.safe_dump(_valid_manifest_dict(), sort_keys=False)
+    (layout.origin / "manifest.yaml").write_text(
+        base + f"extra: {literal}\n", encoding="utf-8"
+    )
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            "manifest.yaml",
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 3
+    assert executed == []
+    artifact = output.read_text(encoding="utf-8")
+    assert literal[:32] not in artifact + captured.out + captured.err
+    assert len(artifact) < 20000
+    result = json.loads(artifact)
+    assert result["status"] == "invalid"
+    assert result["failures"] == [
+        "manifest contains an integer beyond the serialization bound"
+    ]
+    assert not any(
+        "up" in call for call in host.calls if call[:2] == ["docker", "compose"]
+    )
+    assert not any(call[:1] == [sys.executable] for call in host.calls)
+
+
+def test_first_stage_manifest_metadata_error_is_structured(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    executed: list[bool] = []
+    original_run = runner._run_first_stage
+
+    def spy_run(*args: Any, **kwargs: Any) -> Any:
+        executed.append(True)
+        return original_run(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "_run_first_stage", spy_run)
+    manifest_path = (layout.origin / "manifest.json").resolve()
+    manifest_path.write_text(json.dumps(_valid_manifest_dict()), encoding="utf-8")
+    original_is_file = Path.is_file
+
+    def deny_is_file(self: Path) -> bool:
+        if self.resolve() == manifest_path:
+            raise PermissionError("simulated manifest metadata denial")
+        return original_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", deny_is_file)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            "manifest.json",
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 3
+    assert "Traceback" not in captured.out + captured.err
+    assert executed == []
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["status"] == "invalid"
+    assert result["failures"] == ["manifest is unreadable"]
+    assert not any(
+        "up" in call for call in host.calls if call[:2] == ["docker", "compose"]
+    )
+
+
+def test_first_stage_scenario_result_metadata_error_is_structured(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    script = (
+        "import json, os\n"
+        "from pathlib import Path\n"
+        "cell = os.environ['MKOBI_QUALIFICATION_CELL']\n"
+        "Path(os.environ['MKOBI_QUALIFICATION_OUTPUT']).write_text(\n"
+        "    json.dumps({\n"
+        "        'schema_version': 'mkobi.qualification-cell/v1',\n"
+        "        'cell': cell,\n"
+        "        'status': 'passed',\n"
+        "        'metrics': {'ok': True},\n"
+        "    }), encoding='utf-8'\n"
+        ")\n"
+    )
+    manifest_name = _scenario_manifest(runner, layout, script)
+    scratch_run_root = (layout.scratch / "123456-2").resolve()
+    original_is_file = Path.is_file
+
+    def deny_is_file(self: Path) -> bool:
+        resolved = self.resolve()
+        if self.name == "result.json" and scratch_run_root in resolved.parents:
+            raise PermissionError("simulated scenario metadata denial")
+        return original_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", deny_is_file)
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 1
+    assert output.is_file()
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert len(document["cells"]) == 5
+    for cell in document["cells"]:
+        assert cell["status"] == "failed"
+        assert "scenario_result_unreadable" in cell["failures"]
+        assert cell["cleanup"]["passed"] is True
+    assert len([call for call in host.calls if call[:1] == [sys.executable]]) == 5
+    assert document["cleanup"]["passed"] is True
+
+
+def test_first_stage_scenario_subprocess_decode_error_is_structured(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    original_process = deps.process_runner
+
+    def decode_failing_process(
+        argv: Sequence[str],
+        cwd: Path | None,
+        env: Mapping[str, str] | None,
+        timeout: float | None,
+    ) -> tuple[int, str, str]:
+        if argv and argv[0] == sys.executable:
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "simulated decode failure")
+        return original_process(argv, cwd, env, timeout)
+
+    deps.process_runner = decode_failing_process
+    manifest_name = _scenario_manifest(
+        runner,
+        layout,
+        "import os\nfrom pathlib import Path\nPath(os.environ['MKOBI_QUALIFICATION_OUTPUT']).write_text('{}', encoding='utf-8')\n",
+    )
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 1
+    assert output.is_file()
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert len(document["cells"]) == 5
+    for cell in document["cells"]:
+        assert cell["status"] == "failed"
+        assert "scenario_unavailable:process_decode_error" in cell["failures"]
+        assert cell["cleanup"]["passed"] is True
+    assert document["cleanup"]["passed"] is True
+
+
+def test_first_stage_manifest_reader_is_bounded_and_rejects_oversized(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    executed: list[bool] = []
+    original_run = runner._run_first_stage
+
+    def spy_run(*args: Any, **kwargs: Any) -> Any:
+        executed.append(True)
+        return original_run(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "_run_first_stage", spy_run)
+    target = (layout.origin / "manifest.json").resolve()
+    target.write_bytes(
+        json.dumps(_valid_manifest_dict()).encode("utf-8")
+        + b" " * (runner.MAX_MANIFEST_BYTES + 1)
+    )
+    read_sizes: list[int] = []
+    original_open = Path.open
+
+    class TrackingReader:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def __enter__(self) -> TrackingReader:
+            return self
+
+        def __exit__(self, *exc: Any) -> None:
+            self._inner.close()
+
+        def read(self, size: int = -1) -> bytes:
+            read_sizes.append(size)
+            return self._inner.read(size)
+
+    def tracking_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+        handle = original_open(self, *args, **kwargs)
+        if self.resolve() == target:
+            return TrackingReader(handle)
+        return handle
+
+    monkeypatch.setattr(Path, "open", tracking_open)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            "manifest.json",
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 3
+    assert executed == []
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["status"] == "invalid"
+    assert result["failures"] == ["manifest exceeds the 512 KiB bound"]
+    assert read_sizes == [runner.MAX_MANIFEST_BYTES + 1]
+
+
+def test_scenario_result_reader_is_bounded(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = (layout.root / "scenario-result.json").resolve()
+    target.write_bytes(b"{}" + b" " * (runner.MAX_SCENARIO_RESULT_BYTES + 1))
+    read_sizes: list[int] = []
+    original_open = Path.open
+
+    class TrackingReader:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def __enter__(self) -> TrackingReader:
+            return self
+
+        def __exit__(self, *exc: Any) -> None:
+            self._inner.close()
+
+        def read(self, size: int = -1) -> bytes:
+            read_sizes.append(size)
+            return self._inner.read(size)
+
+    def tracking_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+        handle = original_open(self, *args, **kwargs)
+        if self.resolve() == target:
+            return TrackingReader(handle)
+        return handle
+
+    monkeypatch.setattr(Path, "open", tracking_open)
+    parsed, failure = runner._load_scenario_result(target)
+    assert parsed is None
+    assert failure == "scenario_result_too_large"
+    assert read_sizes == [runner.MAX_SCENARIO_RESULT_BYTES + 1]
+
+
+def test_suitability_report_metadata_error_is_structured(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report_path = (layout.root / "report.json").resolve()
+    report_path.write_text("{}", encoding="utf-8")
+    original_is_file = Path.is_file
+
+    def deny_is_file(self: Path) -> bool:
+        if self.resolve() == report_path:
+            raise PermissionError("simulated report metadata denial")
+        return original_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", deny_is_file)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout),
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "unavailable"
+    assert document["error_code"] == "suitability_report_unreadable"
+    assert host.calls == []
+
+
+def test_manifest_unapproved_cell_name_never_echoes(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    executed: list[bool] = []
+    original_run = runner._run_first_stage
+
+    def spy_run(*args: Any, **kwargs: Any) -> Any:
+        executed.append(True)
+        return original_run(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "_run_first_stage", spy_run)
+    sentinel = "s" * 32768 + "-cell"
+    document = _valid_manifest_dict()
+    document["cells"][0]["name"] = sentinel
+    manifest_name = layout.write_manifest(document)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 3
+    assert executed == []
+    artifact = output.read_text(encoding="utf-8")
+    assert sentinel not in artifact + captured.out + captured.err
+    assert len(artifact) < 20000
+    result = json.loads(artifact)
+    assert result["status"] == "invalid"
+    assert result["failures"]
+    assert "cells[0]" in result["failures"][0]
+    assert sentinel not in result["failures"][0]
+    assert not any(
+        "up" in call for call in host.calls if call[:2] == ["docker", "compose"]
+    )
+    assert not any(call[:1] == [sys.executable] for call in host.calls)
+
+
+def test_first_stage_scenario_wrong_schema_does_not_copy_metrics(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    script = (
+        "import json, os\n"
+        "from pathlib import Path\n"
+        "cell = os.environ['MKOBI_QUALIFICATION_CELL']\n"
+        "payload = {\n"
+        "    'schema_version': 'mkobi.qualification-cell/wrong',\n"
+        "    'cell': cell,\n"
+        "    'status': 'passed',\n"
+        "    'metrics': {'sentinel': 'z' * 32768},\n"
+        "}\n"
+        "Path(os.environ['MKOBI_QUALIFICATION_OUTPUT']).write_text(\n"
+        "    json.dumps(payload), encoding='utf-8'\n"
+        ")\n"
+    )
+    manifest_name = _scenario_manifest(runner, layout, script)
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    sentinel = "z" * 32768
+    assert code == 1
+    artifact = output.read_text(encoding="utf-8")
+    assert sentinel not in artifact + captured.out + captured.err
+    assert len(artifact) < 20000
+    document = json.loads(artifact)
+    assert document["status"] == "failed"
+    assert len(document["cells"]) == 5
+    for cell in document["cells"]:
+        assert cell["status"] == "failed"
+        assert "scenario_result_schema_mismatch" in cell["failures"]
+        assert "metrics" not in cell
+        assert cell["cleanup"]["passed"] is True
+    assert document["cleanup"]["passed"] is True
+    assert len([call for call in host.calls if call[:1] == [sys.executable]]) == 5
+
+
+@pytest.mark.parametrize("mode", ["smoke", "first-stage"])
+def test_identity_rejection_artifact_is_sanitized_and_bounded(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+) -> None:
+    sentinel = "i" * 32768 + "-identity"
+    manifest_name = layout.write_manifest(_valid_manifest_dict())
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(
+        runner,
+        layout,
+        report_deps,
+        mode=mode,
+        manifest=manifest_name if mode == "first-stage" else None,
+        name=f"{mode}-identity-valid.json",
+    )
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    report["github"]["run_id"] = sentinel
+    malformed_path = layout.root / f"{mode}-stale-identity.json"
+    malformed_path.write_text(json.dumps(report), encoding="utf-8")
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / f"{mode}-stale-identity-result.json"
+    args = [
+        "run",
+        *_common_args(layout, mode=mode),
+        "--suitability",
+        str(malformed_path),
+        "--output",
+        str(output),
+    ]
+    if mode == "first-stage":
+        args.extend(["--manifest", manifest_name])
+    code = runner.main(args, deps=deps)
+    captured = capsys.readouterr()
+    assert code == 2
+    artifact = output.read_text(encoding="utf-8")
+    assert sentinel not in artifact + captured.out + captured.err
+    assert len(artifact) < 8192
+    document = json.loads(artifact)
+    assert document["status"] == "unavailable"
+    assert "suitability" not in document
+    assert document["suitability_identity"]["passed"] is False
+    assert "report_github_identity" in document["suitability_identity"]["failure_codes"]
+    assert any("report_github_identity" in failure for failure in document["failures"])
+    assert _compose_provisioning_calls(host) == []
+    assert not any(call[:1] == [sys.executable] for call in host.calls)
+
+
+def test_suitability_handler_propagates_artifact_serialization_failure(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "suitability.json"
+    original_dump = runner._dump_result
+
+    def forcing_dump(path: Path | None, document: Mapping[str, Any]) -> bool:
+        return original_dump(path, {**dict(document), "unserializable": object()})
+
+    monkeypatch.setattr(runner, "_dump_result", forcing_dump)
+    code = runner.main(
+        ["suitability", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    lines = [line for line in captured.out.splitlines() if line.strip()]
+    summary = json.loads(lines[-1])
+    assert summary["output_written"] is False
+    artifact = json.loads(output.read_text(encoding="utf-8"))
+    assert artifact["status"] == "failed"
+    assert artifact["exit_code"] == 1
+    assert artifact["failures"] == ["result_serialization_failed"]
+
+
+def test_cleanup_handler_propagates_artifact_serialization_failure(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "cleanup.json"
+    original_dump = runner._dump_result
+
+    def forcing_dump(path: Path | None, document: Mapping[str, Any]) -> bool:
+        return original_dump(path, {**dict(document), "unserializable": object()})
+
+    monkeypatch.setattr(runner, "_dump_result", forcing_dump)
+    code = runner.main(
+        [
+            "cleanup",
+            "--repo-root",
+            str(layout.repo),
+            "--scratch-root",
+            str(layout.scratch),
+            "--run-key",
+            "123456-2",
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 1
+    artifact = json.loads(output.read_text(encoding="utf-8"))
+    assert artifact["status"] == "failed"
+    assert artifact["exit_code"] == 1
+    assert artifact["failures"] == ["result_serialization_failed"]
+
+
+def test_first_stage_yaml_alias_is_accepted_and_cycle_is_rejected(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    shared = [1, 2]
+    manifest_document = _valid_manifest_dict()
+    manifest_document["extra_a"] = shared
+    manifest_document["extra_b"] = shared
+    alias_text = yaml.safe_dump(manifest_document, sort_keys=False)
+    assert "&" in alias_text and "*" in alias_text
+    (layout.origin / "alias.yaml").write_text(alias_text, encoding="utf-8")
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "alias-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            "alias.yaml",
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 4
+    alias_result = json.loads(output.read_text(encoding="utf-8"))
+    assert alias_result["status"] == "blocked"
+    assert alias_result["manifest"]["extra_a"] == [1, 2]
+    assert alias_result["manifest"]["extra_b"] == [1, 2]
+
+    cycle_text = (
+        yaml.safe_dump(_valid_manifest_dict(), sort_keys=False)
+        + "extra: &loop [*loop]\n"
+    )
+    (layout.origin / "cycle.yaml").write_text(cycle_text, encoding="utf-8")
+    cycle_host = FakeHost(layout)
+    cycle_deps, _ = _deps(runner, cycle_host)
+    cycle_output = layout.root / "cycle-result.json"
+    cycle_code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            "cycle.yaml",
+            "--output",
+            str(cycle_output),
+        ],
+        deps=cycle_deps,
+    )
+    assert cycle_code == 3
+    cycle_result = json.loads(cycle_output.read_text(encoding="utf-8"))
+    assert cycle_result["status"] == "invalid"
+    assert cycle_result["failures"] == ["manifest contains a cyclic structure"]
+    assert not any(
+        "up" in call for call in cycle_host.calls if call[:2] == ["docker", "compose"]
+    )
+    assert not any(call[:1] == [sys.executable] for call in cycle_host.calls)
 
 
 # --- Pure helpers -----------------------------------------------------------

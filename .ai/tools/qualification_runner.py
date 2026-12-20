@@ -152,6 +152,7 @@ MAX_MANIFEST_BYTES = 512 * 1024
 MAX_MANIFEST_DEPTH = 64
 MAX_SCENARIO_RESULT_BYTES = 1024 * 1024
 MAX_SCENARIO_RESULT_DEPTH = 64
+MAX_STRUCTURED_INT_BITS = 4096
 _COMPOSE_VAR_RE = re.compile(
     r"^\$\{([A-Za-z_][A-Za-z0-9_]*)"
     r"(?:(:?-)([^}]*)|(:?\?)([^}]*))?\}$"
@@ -391,6 +392,8 @@ def _run(
         returncode, stdout, stderr = deps.process_runner(list(argv), cwd, env, timeout)
     except subprocess.TimeoutExpired:
         return CommandOutcome(None, unavailable="timeout")
+    except UnicodeError:
+        return CommandOutcome(None, unavailable="process_decode_error")
     except OSError as error:
         return CommandOutcome(None, unavailable=type(error).__name__)
     return CommandOutcome(
@@ -547,7 +550,7 @@ def validate_request(
     mode = raw_mode.strip()
     if mode not in MODE_SETTINGS:
         allowed = ", ".join(sorted(MODE_SETTINGS))
-        raise UsageError(f"unsupported mode {mode!r}; approved modes: {allowed}")
+        raise UsageError(f"unsupported mode; approved modes: {allowed}")
     revision_sha = _validate_sha(getattr(argv, "revision_sha", ""), "--revision-sha")
     workflow_sha_raw = getattr(argv, "workflow_sha", None)
     workflow_sha = (
@@ -562,7 +565,11 @@ def validate_request(
     origin = Path(origin_raw).resolve()
     manifest = _validate_manifest_path(getattr(argv, "manifest", None), mode)
     repo_root = Path(getattr(argv, "repo_root", "") or "").resolve()
-    if not repo_root.is_dir():
+    try:
+        repo_root_is_dir = repo_root.is_dir()
+    except OSError:
+        repo_root_is_dir = False
+    if not repo_root_is_dir:
         raise UsageError("--repo-root must be an existing checkout directory")
     scratch_root = Path(getattr(argv, "scratch_root", "") or "").resolve()
     run_key = _resolve_run_key(getattr(argv, "run_key", None), env, secret_factory)
@@ -1721,6 +1728,8 @@ def _parse_first_stage_document(raw: bytes, suffix: str) -> dict[str, Any]:
             "depth": "exceeds the bounded nesting depth",
             "non_finite": "contains non-finite numbers",
             "non_string_key": "keys must be strings",
+            "int_range": "contains an integer beyond the serialization bound",
+            "cycle": "contains a cyclic structure",
         }.get(problem, "contains unsupported value types")
         raise ManifestError(f"manifest {detail}")
     return document
@@ -1739,7 +1748,11 @@ def load_first_stage_manifest(request: QualificationRequest) -> FirstStageManife
     target = (root / request.manifest).resolve()
     if root not in target.parents:
         raise ManifestError("manifest path escapes the disposable origin")
-    if not target.is_file():
+    try:
+        target_is_file = target.is_file()
+    except OSError as error:
+        raise ManifestError("manifest is unreadable") from error
+    if not target_is_file:
         raise FileNotFoundError(str(request.manifest))
     try:
         with target.open("rb") as handle:
@@ -1792,20 +1805,23 @@ def load_first_stage_manifest(request: QualificationRequest) -> FirstStageManife
     seen: set[str] = set()
     for index, cell in enumerate(cells_raw):
         if not isinstance(cell, dict):
-            raise ManifestError(f"cells[{index}] must be a mapping")
+            raise ManifestError(f"manifest cells[{index}] must be a mapping")
         name = cell.get("name")
         if not isinstance(name, str) or name not in FIRST_STAGE_CELL_KINDS:
             raise ManifestError(
-                f"cells[{index}] uses unapproved cell name {name!r}; approved "
+                f"manifest cells[{index}] uses an unapproved cell name; approved "
                 f"cells are {', '.join(APPROVED_FIRST_STAGE_CELLS)}"
             )
         if name in seen:
-            raise ManifestError(f"duplicate approved cell {name!r}")
+            raise ManifestError(
+                f"manifest cells[{index}] duplicates an earlier approved cell"
+            )
         seen.add(name)
         kind = cell.get("kind")
         if kind != FIRST_STAGE_CELL_KINDS[name]:
             raise ManifestError(
-                f"cell {name!r} must declare kind {FIRST_STAGE_CELL_KINDS[name]!r}"
+                f"manifest cells[{index}] must declare kind "
+                f"{FIRST_STAGE_CELL_KINDS[name]!r}"
             )
         samples = cell.get("samples")
         if samples is not None and (
@@ -1814,12 +1830,14 @@ def load_first_stage_manifest(request: QualificationRequest) -> FirstStageManife
             or not 1 <= samples <= 30
         ):
             raise ManifestError(
-                f"cell {name!r} samples must be an integer between 1 and 30"
+                f"manifest cells[{index}] samples must be an integer between 1 and 30"
             )
         scenario = cell.get("scenario")
         if scenario is not None:
             if not isinstance(scenario, dict):
-                raise ManifestError(f"cell {name!r} scenario must be a mapping")
+                raise ManifestError(
+                    f"manifest cells[{index}] scenario must be a mapping"
+                )
             command = scenario.get("command")
             if (
                 not isinstance(command, list)
@@ -1831,7 +1849,8 @@ def load_first_stage_manifest(request: QualificationRequest) -> FirstStageManife
                 )
             ):
                 raise ManifestError(
-                    f"cell {name!r} scenario.command must be a bounded argv list"
+                    f"manifest cells[{index}] scenario.command must be a bounded "
+                    "argv list"
                 )
             timeout = scenario.get("timeout_seconds")
             if timeout is not None and (
@@ -1840,7 +1859,8 @@ def load_first_stage_manifest(request: QualificationRequest) -> FirstStageManife
                 or not 1 <= timeout <= budget
             ):
                 raise ManifestError(
-                    f"cell {name!r} scenario.timeout_seconds must be within budget"
+                    f"manifest cells[{index}] scenario.timeout_seconds must be "
+                    "within budget"
                 )
             scenario = {
                 "command": list(command),
@@ -2956,27 +2976,30 @@ def _run_cell_scenario(
     if scenario_result_failure is not None:
         result["failures"].append(scenario_result_failure)
     if parsed is not None:
-        if parsed.get("schema_version") != CELL_RESULT_SCHEMA_VERSION:
-            result["failures"].append("scenario_result_schema_mismatch")
-        if parsed.get("cell") != cell.name:
-            result["failures"].append("scenario_result_cell_mismatch")
+        schema_ok = parsed.get("schema_version") == CELL_RESULT_SCHEMA_VERSION
+        cell_ok = parsed.get("cell") == cell.name
         cell_status = parsed.get("status")
-        if cell_status not in ("passed", "failed", "blocked"):
+        status_ok = cell_status in ("passed", "failed", "blocked")
+        if not schema_ok:
+            result["failures"].append("scenario_result_schema_mismatch")
+        if not cell_ok:
+            result["failures"].append("scenario_result_cell_mismatch")
+        if not status_ok:
             result["failures"].append("scenario_result_status_invalid")
-        else:
+        if schema_ok and cell_ok and status_ok:
             result["status"] = cell_status
-        allowed = {
-            "metrics",
-            "oracles",
-            "timings",
-            "resource",
-            "notes",
-            "blockers",
-            "noise",
-        }
-        for key in allowed:
-            if key in parsed:
-                result[key] = parsed[key]
+            allowed = {
+                "metrics",
+                "oracles",
+                "timings",
+                "resource",
+                "notes",
+                "blockers",
+                "noise",
+            }
+            for key in allowed:
+                if key in parsed:
+                    result[key] = parsed[key]
     if result["failures"]:
         result["status"] = "failed"
     cleanup_checks: dict[str, Any] = {}
@@ -3695,45 +3718,74 @@ def _parse_finite_json_text(text: str) -> Any:
 
 
 def _structured_value_problem(value: Any, *, max_depth: int) -> str | None:
-    """Return a static reason when a parsed structure exceeds execution bounds."""
-    stack: list[tuple[Any, int]] = [(value, 1)]
-    seen: set[int] = set()
-    while stack:
-        item, depth = stack.pop()
+    """Return a static reason when a parsed structure exceeds execution bounds.
+
+    Shared acyclic references are allowed; only references to an active
+    ancestor are rejected as cycles. Subtree results are memoized so alias
+    reuse cannot expand the traversal exponentially.
+    """
+    active: set[int] = set()
+    memo: dict[int, tuple[str | None, int]] = {}
+
+    def visit(item: Any, depth: int) -> tuple[str | None, int]:
         if depth > max_depth:
-            return "depth"
+            return "depth", 1
         if isinstance(item, bool) or item is None or isinstance(item, str):
-            continue
+            return None, 1
         if isinstance(item, int):
-            continue
+            if item.bit_length() > MAX_STRUCTURED_INT_BITS:
+                return "int_range", 1
+            return None, 1
         if isinstance(item, float):
-            if not math.isfinite(item):
-                return "non_finite"
-            continue
-        if isinstance(item, dict):
-            if id(item) in seen:
-                return "cycle"
-            seen.add(id(item))
-            for key, child in item.items():
-                if not isinstance(key, str):
-                    return "non_string_key"
-                stack.append((child, depth + 1))
-            continue
-        if isinstance(item, list):
-            if id(item) in seen:
-                return "cycle"
-            seen.add(id(item))
-            for child in item:
-                stack.append((child, depth + 1))
-            continue
-        return "unsupported_type"
-    return None
+            return (None if math.isfinite(item) else "non_finite"), 1
+        if isinstance(item, (dict, list)):
+            ident = id(item)
+            if ident in active:
+                return "cycle", 1
+            if ident in memo:
+                problem, height = memo[ident]
+                if problem is not None:
+                    return problem, height
+                if depth + height - 1 > max_depth:
+                    return "depth", height
+                return None, height
+            active.add(ident)
+            height = 1
+            problem: str | None = None
+            if isinstance(item, dict):
+                for key, child in item.items():
+                    if not isinstance(key, str):
+                        problem = "non_string_key"
+                        break
+                    child_problem, child_height = visit(child, depth + 1)
+                    if child_problem is not None:
+                        problem = child_problem
+                        break
+                    height = max(height, 1 + child_height)
+            else:
+                for child in item:
+                    child_problem, child_height = visit(child, depth + 1)
+                    if child_problem is not None:
+                        problem = child_problem
+                        break
+                    height = max(height, 1 + child_height)
+            active.discard(ident)
+            memo[ident] = (problem, height)
+            return problem, height
+        return "unsupported_type", 1
+
+    problem, _height = visit(value, 1)
+    return problem
 
 
 def _load_scenario_result(
     output_path: Path,
 ) -> tuple[dict[str, Any] | None, str | None]:
-    if not output_path.is_file():
+    try:
+        output_is_file = output_path.is_file()
+    except OSError:
+        return None, "scenario_result_unreadable"
+    if not output_is_file:
         return None, "scenario_result_missing"
     try:
         with output_path.open("rb") as handle:
@@ -3763,7 +3815,13 @@ def _load_scenario_result(
 def _load_suitability_report(
     path: Path, request: QualificationRequest
 ) -> dict[str, Any]:
-    if not path.is_file():
+    try:
+        report_is_file = path.is_file()
+    except OSError as error:
+        raise SuitabilityReportError(
+            "suitability_report_unreadable", "--suitability report is unreadable"
+        ) from error
+    if not report_is_file:
         raise SuitabilityReportError(
             "suitability_report_not_found", "--suitability report does not exist"
         )
@@ -3932,6 +3990,23 @@ def _suitability_report_identity_problems(
     return checks, failures
 
 
+def _complete_artifact(
+    output: Path | None,
+    document: Mapping[str, Any],
+    *,
+    exit_code: int,
+    stdout_document: Mapping[str, Any],
+) -> int:
+    if not _dump_result(output, document):
+        _print_structured({
+            "status": "failed",
+            "failures": ["result_serialization_failed"],
+        })
+        return EXIT_FAILED
+    _print_structured(stdout_document)
+    return exit_code
+
+
 def _handle_suitability(args: argparse.Namespace, deps: RunnerDeps) -> int:
     try:
         request = validate_request(
@@ -3942,16 +4017,22 @@ def _handle_suitability(args: argparse.Namespace, deps: RunnerDeps) -> int:
         return EXIT_USAGE
     suitability, passed = collect_suitability(request, deps)
     output = Path(args.output).resolve() if args.output else None
-    _dump_result(output, suitability)
+    output_written = False
+    artifact_ok = True
+    if output is not None:
+        artifact_ok = _dump_result(output, suitability)
+        output_written = artifact_ok
     summary = {
         "schema_version": SUITABILITY_SCHEMA_VERSION,
         "mode": request.mode,
         "verdict": suitability["verdict"],
         "failures": suitability["failures"],
         "budgets": suitability["budgets"],
-        "output_written": output is not None,
+        "output_written": output_written,
     }
     _print_structured(summary)
+    if not artifact_ok:
+        return EXIT_FAILED
     return EXIT_OK if passed else EXIT_UNAVAILABLE
 
 
@@ -3962,19 +4043,20 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
             args, env=deps.env, secret_factory=deps.secret_factory
         )
     except UsageError as error:
-        _dump_result(
+        document = {
+            "schema_version": SCHEMA_VERSION,
+            "generated_at": _now_iso(),
+            "status": "invalid",
+            "exit_code": EXIT_USAGE,
+            "capacity_claim": "none",
+            "failures": [str(error)],
+        }
+        return _complete_artifact(
             output,
-            {
-                "schema_version": SCHEMA_VERSION,
-                "generated_at": _now_iso(),
-                "status": "invalid",
-                "exit_code": EXIT_USAGE,
-                "capacity_claim": "none",
-                "failures": [str(error)],
-            },
+            document,
+            exit_code=EXIT_USAGE,
+            stdout_document={"status": "invalid", "error": str(error)},
         )
-        _print_structured({"status": "invalid", "error": str(error)})
-        return EXIT_USAGE
 
     suitability: dict[str, Any] | None = None
     reverified_identity: dict[str, Any] | None = None
@@ -3987,13 +4069,16 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
             document["mode"] = request.mode
             document["error_code"] = error.code
             document["error_codes"] = [error.code]
-            _dump_result(output, document)
-            _print_structured({
-                "status": "unavailable",
-                "error_code": error.code,
-                "error": str(error),
-            })
-            return EXIT_UNAVAILABLE
+            return _complete_artifact(
+                output,
+                document,
+                exit_code=EXIT_UNAVAILABLE,
+                stdout_document={
+                    "status": "unavailable",
+                    "error_code": error.code,
+                    "error": str(error),
+                },
+            )
         except (OSError, ValueError):
             document = _result_for_unavailable(
                 None, None, "--suitability report path is unreadable"
@@ -4001,13 +4086,16 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
             document["mode"] = request.mode
             document["error_code"] = "suitability_report_unreadable"
             document["error_codes"] = ["suitability_report_unreadable"]
-            _dump_result(output, document)
-            _print_structured({
-                "status": "unavailable",
-                "error_code": "suitability_report_unreadable",
-                "error": "--suitability report path is unreadable",
-            })
-            return EXIT_UNAVAILABLE
+            return _complete_artifact(
+                output,
+                document,
+                exit_code=EXIT_UNAVAILABLE,
+                stdout_document={
+                    "status": "unavailable",
+                    "error_code": "suitability_report_unreadable",
+                    "error": "--suitability report path is unreadable",
+                },
+            )
         (
             live_runner_checks,
             live_runner_failures,
@@ -4021,33 +4109,41 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
             suitability, request, deps, current_revisions
         )
         if live_runner_failures or identity_failures or report_failures:
-            combined_failures = [
-                *live_runner_failures,
-                *identity_failures,
-                *report_failures,
+            all_checks = [*live_runner_checks, *identity_checks, *report_checks]
+            sanitized_checks = [
+                {
+                    "name": str(entry.get("name", "check")),
+                    "passed": bool(entry.get("passed")),
+                }
+                for entry in all_checks
+                if isinstance(entry, Mapping)
+            ]
+            failure_codes = [
+                entry["name"] for entry in sanitized_checks if not entry["passed"]
             ]
             document = _result_for_unavailable(
                 request,
-                suitability,
+                None,
                 "supplied suitability report does not pass the current live runner "
                 "and checkout identity checks",
             )
-            document["failures"] = combined_failures or document["failures"]
+            document["failures"] = failure_codes or [
+                "suitability_report_identity_rejected"
+            ]
             document["suitability_identity"] = {
                 "passed": False,
-                "checks": [
-                    *live_runner_checks,
-                    *identity_checks,
-                    *report_checks,
-                ],
-                "revisions": current_revisions,
+                "checks": sanitized_checks,
+                "failure_codes": failure_codes,
             }
-            _dump_result(output, document)
-            _print_structured({
-                "status": "unavailable",
-                "failures": document["failures"],
-            })
-            return EXIT_UNAVAILABLE
+            return _complete_artifact(
+                output,
+                document,
+                exit_code=EXIT_UNAVAILABLE,
+                stdout_document={
+                    "status": "unavailable",
+                    "failures": document["failures"],
+                },
+            )
         reverified_identity = {
             "passed": True,
             "checks": [
@@ -4064,12 +4160,15 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
             document = _result_for_unavailable(
                 request, suitability, "suitability refused the run"
             )
-            _dump_result(output, document)
-            _print_structured({
-                "status": "unavailable",
-                "failures": suitability["failures"],
-            })
-            return EXIT_UNAVAILABLE
+            return _complete_artifact(
+                output,
+                document,
+                exit_code=EXIT_UNAVAILABLE,
+                stdout_document={
+                    "status": "unavailable",
+                    "failures": suitability["failures"],
+                },
+            )
 
     if request.mode == "smoke":
         exit_code, result = _run_smoke(request, deps, suitability)
@@ -4080,8 +4179,7 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
             result = _result_for_unavailable(
                 request,
                 suitability,
-                f"first-stage manifest {request.manifest} is missing from the "
-                "disposable origin",
+                "first-stage manifest is missing from the disposable origin",
             )
             result["status"] = "blocked"
             result["exit_code"] = EXIT_BLOCKED
@@ -4104,17 +4202,19 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
                     "code": "manifest_missing",
                     "owner": "510",
                     "detail": (
-                        f"manifest {request.manifest} is not present at the "
-                        "dispatched revision; task 510 owns the pinned "
-                        "first-stage manifest"
+                        "manifest is not present at the dispatched revision; "
+                        "task 510 owns the pinned first-stage manifest"
                     ),
                 }
             ]
             if reverified_identity is not None:
                 result["suitability_identity"] = reverified_identity
-            _dump_result(output, result)
-            _print_structured({"status": "blocked", "blockers": result["blockers"]})
-            return EXIT_BLOCKED
+            return _complete_artifact(
+                output,
+                result,
+                exit_code=EXIT_BLOCKED,
+                stdout_document={"status": "blocked", "blockers": result["blockers"]},
+            )
         except ManifestError as error:
             document = {
                 "schema_version": SCHEMA_VERSION,
@@ -4129,9 +4229,12 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
             }
             if reverified_identity is not None:
                 document["suitability_identity"] = reverified_identity
-            _dump_result(output, document)
-            _print_structured({"status": "invalid", "error": str(error)})
-            return EXIT_USAGE
+            return _complete_artifact(
+                output,
+                document,
+                exit_code=EXIT_USAGE,
+                stdout_document={"status": "invalid", "error": str(error)},
+            )
         exit_code, result = _run_first_stage(request, deps, suitability, manifest)
 
     if reverified_identity is not None:
@@ -4163,17 +4266,24 @@ def _handle_cleanup(args: argparse.Namespace, deps: RunnerDeps) -> int:
         return EXIT_USAGE
     repo_root = Path(args.repo_root).resolve()
     scratch_root = Path(args.scratch_root).resolve()
-    if not repo_root.is_dir():
+    try:
+        repo_root_is_dir = repo_root.is_dir()
+    except OSError:
+        repo_root_is_dir = False
+    if not repo_root_is_dir:
         _print_structured({"status": "invalid", "error": "invalid --repo-root"})
         return EXIT_USAGE
     document = _cleanup_project(repo_root, scratch_root, run_key_raw, deps)
     output = Path(args.output).resolve() if args.output else None
-    _dump_result(output, document)
-    _print_structured({
-        "status": "clean" if document["passed"] else "failed",
-        "failures": document["failures"],
-    })
-    return EXIT_OK if document["passed"] else EXIT_FAILED
+    return _complete_artifact(
+        output,
+        document,
+        exit_code=EXIT_OK if document["passed"] else EXIT_FAILED,
+        stdout_document={
+            "status": "clean" if document["passed"] else "failed",
+            "failures": document["failures"],
+        },
+    )
 
 
 # --- Argument parser --------------------------------------------------------
