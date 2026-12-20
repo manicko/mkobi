@@ -1,7 +1,7 @@
 id: '520'
 title: Prepare approved GitHub Actions benchmark qualification workflow
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PERF-03
@@ -130,3 +130,55 @@ amendments:
     their recorded gates. No criteria, targets, decisions, dependencies, closed records, new tasks
     or edges changed. The earlier continuation amendment stays as recorded history; this entry
     supersedes its pre-PO review requirement.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-20
+  revision: f7cd7e583293a04670004c2811415e78daa29e3e
+  evidence:
+    - >-
+      Hosted smoke on the exact revision: repository manicko/mkobi, workflow
+      performance-qualification (.github/workflows/performance-qualification.yml),
+      event workflow_dispatch, ref/branch main, dispatched/head SHA
+      f7cd7e583293a04670004c2811415e78daa29e3e, run ID 50656923356, run attempt 1,
+      run URL https://github.com/manicko/mkobi/actions/runs/50656923356, actor and
+      triggering actor manicko, started 2026-12-20T17:29:29Z, completed
+      2026-12-20T17:30:20Z, status completed, conclusion success. Job id
+      156310853758 on ubuntu-24.04 (runner GitHub Actions 1000000791) concluded
+      success; every validation, checkout, uv, toolchain, env, install,
+      suitability, run, cleanup and upload step succeeded.
+    - >-
+      Artifact evidence: performance-qualification-smoke-50656923356-1, id
+      17378796211, size 8227 bytes, API digest
+      sha256:dd303d6d3c641b3d7d319b86d6d7bf65f43d15eb3335f2d482376d72ad1bb373,
+      not expired. Extracted into scratch .ai/tmp/521/run-50656923356/ with
+      SHA-256 dispatch.json
+      caec3f671a06b02a7b61adedd98fabfec7374c7530516203f41bcdebb8b8cc35 (502 bytes),
+      suitability.json
+      f22a2b23c2cc34a41cd9bf4e179f9a5428a251c1d7f9c0425c3353a1dda29251 (9622 bytes),
+      result.json
+      780f2937846027aa0a6a389e9f2093cf776fe57e5a32b0ae36803d506d288d62 (31540 bytes);
+      the present file set is exactly dispatch.json, suitability.json and
+      result.json (smoke cleanup is recorded inside result.json in this run).
+    - >-
+      Smoke content summary: suitability verdict passed (github-hosted runner,
+      Linux ubuntu24 image 20261129.29.1, python 3.12.3), mode smoke, dispatch
+      status valid, revision binding matches
+      f7cd7e583293a04670004c2811415e78daa29e3e; synthetic correctness oracle
+      2000 rows / 2001000 sum passed; refusals passed (PostgreSQL
+      division-by-zero, Redis wrong auth); PostgreSQL version_num 180006 with
+      production limits; cleanup passed true (database dropped, compose removed,
+      owned filesystem paths removed and absence verified); 7 measured timing
+      samples and 2 warmups with the 5% A/A noise rule passed (drift ~1.1%);
+      capacity_claim none, so this smoke is suitability evidence and not capacity
+      evidence; no full matrix and no 10x claim.
+    - >-
+      Implementation and local evidence on the current rebased history:
+      implementation/fix commits for 520 run from 4b3e7f9d through 69a4e388 (for
+      example 617efe70, ce7bc968, d1631d8d, 122fc110, cc8010bc, 4b716e50,
+      b766c6bc, 7e12f0a2, e98c5d99, 6e38f173, c2f1e30b, 0764ef6c, 24be39b2,
+      12e6a788, 332343e8, 5aad2f5e, 69a4e388), with the final
+      workflow/runner/tests/docs at tree f7cd7e58; 245 targeted host and
+      container tests, config-check offline, roadmap-check, lint, typecheck and
+      ruff check/format; independent Validator review-18 recorded ACCEPTED WITH
+      ADVISORIES; no full benchmark was conducted by 520.
