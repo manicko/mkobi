@@ -152,7 +152,18 @@ MAX_MANIFEST_BYTES = 512 * 1024
 MAX_MANIFEST_DEPTH = 64
 MAX_SCENARIO_RESULT_BYTES = 1024 * 1024
 MAX_SCENARIO_RESULT_DEPTH = 64
-MAX_STRUCTURED_INT_BITS = 4096
+# Structured integers stay below Python's minimum configurable decimal
+# int-to-string limit (640 digits), including sign margin, so accepted
+# evidence always serializes even with a reduced active limit.
+MAX_STRUCTURED_INT_DIGITS = 512
+_STRUCTURED_INT_MAGNITUDE = 10**MAX_STRUCTURED_INT_DIGITS
+MAX_MANIFEST_EXPANDED_BYTES = MAX_MANIFEST_BYTES
+MAX_MANIFEST_EXPANDED_NODES = 100_000
+MAX_SUITABILITY_REPORT_EXPANDED_BYTES = 2 * MAX_SUITABILITY_REPORT_BYTES
+MAX_SUITABILITY_REPORT_EXPANDED_NODES = 1_000_000
+MAX_SCENARIO_RESULT_EXPANDED_BYTES = 2 * MAX_SCENARIO_RESULT_BYTES
+MAX_SCENARIO_RESULT_EXPANDED_NODES = 500_000
+MAX_RESULT_ARTIFACT_BYTES = 16 * 1024 * 1024
 _COMPOSE_VAR_RE = re.compile(
     r"^\$\{([A-Za-z_][A-Za-z0-9_]*)"
     r"(?:(:?-)([^}]*)|(:?\?)([^}]*))?\}$"
@@ -372,11 +383,12 @@ def _default_process_runner(
         cwd=str(cwd) if cwd is not None else None,
         env=dict(env) if env is not None else None,
         capture_output=True,
-        text=True,
         timeout=timeout,
         check=False,
     )
-    return completed.returncode, completed.stdout, completed.stderr
+    stdout = (completed.stdout or b"").decode("utf-8")
+    stderr = (completed.stderr or b"").decode("utf-8")
+    return completed.returncode, stdout, stderr
 
 
 def _run(
@@ -562,16 +574,25 @@ def validate_request(
     origin_raw = getattr(argv, "origin", "") or ""
     if not str(origin_raw).strip():
         raise UsageError("--origin is required")
-    origin = Path(origin_raw).resolve()
+    try:
+        origin = Path(origin_raw).resolve()
+    except OSError as error:
+        raise UsageError("--origin must be a resolvable path") from error
     manifest = _validate_manifest_path(getattr(argv, "manifest", None), mode)
-    repo_root = Path(getattr(argv, "repo_root", "") or "").resolve()
+    try:
+        repo_root = Path(getattr(argv, "repo_root", "") or "").resolve()
+    except OSError as error:
+        raise UsageError("--repo-root must be a resolvable path") from error
     try:
         repo_root_is_dir = repo_root.is_dir()
     except OSError:
         repo_root_is_dir = False
     if not repo_root_is_dir:
         raise UsageError("--repo-root must be an existing checkout directory")
-    scratch_root = Path(getattr(argv, "scratch_root", "") or "").resolve()
+    try:
+        scratch_root = Path(getattr(argv, "scratch_root", "") or "").resolve()
+    except OSError as error:
+        raise UsageError("--scratch-root must be a resolvable path") from error
     run_key = _resolve_run_key(getattr(argv, "run_key", None), env, secret_factory)
     return QualificationRequest(
         mode=mode,
@@ -1110,7 +1131,11 @@ def _same_checkout_root(left: Path, right: Path) -> bool:
 def _verify_git_head(
     deps: RunnerDeps, label: str, path: Path, expected_sha: str
 ) -> tuple[bool, str, str | None]:
-    if not path.is_dir():
+    try:
+        path_is_dir = path.is_dir()
+    except OSError:
+        path_is_dir = False
+    if not path_is_dir:
         return False, "", f"{label} directory is missing"
     top_outcome = _run(
         deps, ["git", "rev-parse", "--show-toplevel"], cwd=path, timeout=20
@@ -1146,7 +1171,7 @@ def _verify_git_head(
         return (
             False,
             observed,
-            f"{label} HEAD {observed or 'empty'} does not match {expected_sha}",
+            f"{label} HEAD does not match the expected revision",
         )
     return True, observed, None
 
@@ -1185,7 +1210,6 @@ def _identity_verification(
             "revision_matches_dispatch_sha",
             request.revision_sha == env_sha_norm,
             "--revision-sha does not match the dispatched GITHUB_SHA",
-            {"revision_sha": request.revision_sha, "github_sha": env_sha_norm},
         )
     elif request.runner_policy == "hosted":
         check(
@@ -1198,7 +1222,6 @@ def _identity_verification(
             "workflow_sha_matches_github_sha",
             request.workflow_sha == env_sha_norm,
             "--workflow-sha does not match GITHUB_SHA",
-            {"workflow_sha": request.workflow_sha, "github_sha": env_sha_norm},
         )
     workflow_sha = request.workflow_sha or env_sha_norm
     if workflow_sha is not None:
@@ -1207,10 +1230,10 @@ def _identity_verification(
             bool(_SHA_RE.fullmatch(workflow_sha)),
             "workflow revision must be an exact 40-character SHA",
         )
-        ok, observed, reason = _verify_git_head(
+        ok, _observed, reason = _verify_git_head(
             deps, "workflow checkout", request.repo_root, workflow_sha
         )
-        check("workflow_checkout_revision", ok, reason or "", {"head": observed})
+        check("workflow_checkout_revision", ok, reason or "")
     elif request.runner_policy == "hosted":
         check(
             "workflow_sha_exact",
@@ -1220,19 +1243,14 @@ def _identity_verification(
     origin_ok, origin_head, origin_reason = _verify_git_head(
         deps, "qualification origin", request.origin, request.revision_sha
     )
-    check(
-        "origin_revision",
-        origin_ok,
-        origin_reason or "",
-        {"requested_sha": request.revision_sha, "head": origin_head},
-    )
+    check("origin_revision", origin_ok, origin_reason or "")
     revisions = {
         "revision_sha": request.revision_sha,
         "workflow_sha": workflow_sha,
         "origin": {
             "requested_sha": request.revision_sha,
             "verified": origin_ok,
-            "head": origin_head,
+            "head": origin_head if origin_ok else "",
         },
     }
     return revisions, checks, failures
@@ -1722,7 +1740,12 @@ def _parse_first_stage_document(raw: bytes, suffix: str) -> dict[str, Any]:
         raise ManifestError(f"manifest is not valid finite {kind}") from error
     if not isinstance(document, dict):
         raise ManifestError("manifest must be a JSON/YAML mapping")
-    problem = _structured_value_problem(document, max_depth=MAX_MANIFEST_DEPTH)
+    problem = _structured_value_problem(
+        document,
+        max_depth=MAX_MANIFEST_DEPTH,
+        max_expanded_bytes=MAX_MANIFEST_EXPANDED_BYTES,
+        max_expanded_nodes=MAX_MANIFEST_EXPANDED_NODES,
+    )
     if problem is not None:
         detail = {
             "depth": "exceeds the bounded nesting depth",
@@ -1730,6 +1753,7 @@ def _parse_first_stage_document(raw: bytes, suffix: str) -> dict[str, Any]:
             "non_string_key": "keys must be strings",
             "int_range": "contains an integer beyond the serialization bound",
             "cycle": "contains a cyclic structure",
+            "expanded": "exceeds the expanded size bound",
         }.get(problem, "contains unsupported value types")
         raise ManifestError(f"manifest {detail}")
     return document
@@ -2050,6 +2074,8 @@ def _dump_result(path: Path | None, document: Mapping[str, Any]) -> bool:
         return True
     try:
         rendered = json.dumps(document, indent=2, sort_keys=True, allow_nan=False)
+        if len(rendered) > MAX_RESULT_ARTIFACT_BYTES:
+            raise ValueError("result artifact exceeds the bounded size")
         serialized = True
     except (TypeError, ValueError, RecursionError, OverflowError, MemoryError):
         rendered = json.dumps(
@@ -3201,6 +3227,14 @@ def _run_first_stage(
 # --- Cleanup command --------------------------------------------------------
 
 
+def _path_state(path: Path) -> bool | None:
+    """Return path existence, or None when metadata cannot be read."""
+    try:
+        return path.exists()
+    except OSError:
+        return None
+
+
 def _cleanup_project(
     repo_root: Path, scratch_root: Path, run_key: str, deps: RunnerDeps
 ) -> dict[str, Any]:
@@ -3218,7 +3252,13 @@ def _cleanup_project(
         "passed": True,
         "failures": [],
     }
-    if env_file.is_file():
+    try:
+        env_file_present = env_file.is_file()
+    except OSError:
+        env_file_present = False
+        result["down"] = "unproved"
+        result["failures"].append(f"{project}:compose_down_unproved")
+    if env_file_present:
         argv = [
             "docker",
             "compose",
@@ -3285,27 +3325,33 @@ def _cleanup_project(
     )
     if resources_proved:
         for path in (run_dir, secret_dir):
-            try:
-                if path.exists():
+            state = _path_state(path)
+            if state:
+                try:
                     shutil.rmtree(path)
-            except OSError:
-                pass
+                except OSError:
+                    pass
+        scratch_removed = _path_state(run_dir) is False
+        secret_removed = _path_state(secret_dir) is False
         result["filesystem"] = {
-            "scratch_removed": not run_dir.exists(),
-            "secret_dir_removed": not secret_dir.exists(),
+            "scratch_removed": scratch_removed,
+            "secret_dir_removed": secret_removed,
             "preserved_for_cleanup_retry": False,
         }
-        if not (
-            result["filesystem"]["scratch_removed"]
-            and result["filesystem"]["secret_dir_removed"]
-        ):
+        if not (scratch_removed and secret_removed):
             result["passed"] = False
             result["failures"].append(f"{project}:filesystem_not_removed")
     else:
+        run_state = _path_state(run_dir)
+        secret_state = _path_state(secret_dir)
+        metadata_known = run_state is not None and secret_state is not None
+        scratch_removed = run_state is False if metadata_known else False
+        secret_removed = secret_state is False if metadata_known else False
+        preserved = (run_state or secret_state) if metadata_known else True
         result["filesystem"] = {
-            "scratch_removed": not run_dir.exists(),
-            "secret_dir_removed": not secret_dir.exists(),
-            "preserved_for_cleanup_retry": run_dir.exists() or secret_dir.exists(),
+            "scratch_removed": scratch_removed,
+            "secret_dir_removed": secret_removed,
+            "preserved_for_cleanup_retry": bool(preserved),
             "reason": (
                 "compose absence unproved; run-scoped env/secret state retained "
                 "for fallback cleanup retry"
@@ -3717,64 +3763,106 @@ def _parse_finite_json_text(text: str) -> Any:
     )
 
 
-def _structured_value_problem(value: Any, *, max_depth: int) -> str | None:
+def _structured_value_problem(
+    value: Any,
+    *,
+    max_depth: int,
+    max_expanded_bytes: int = 2 * 1024 * 1024,
+    max_expanded_nodes: int = 1_000_000,
+) -> str | None:
     """Return a static reason when a parsed structure exceeds execution bounds.
 
     Shared acyclic references are allowed; only references to an active
-    ancestor are rejected as cycles. Subtree results are memoized so alias
-    reuse cannot expand the traversal exponentially.
+    ancestor are rejected as cycles. Subtree depth, expanded-byte and
+    expanded-node results are memoized per object, so references are charged
+    each time they appear without expanding the traversal exponentially.
     """
     active: set[int] = set()
-    memo: dict[int, tuple[str | None, int]] = {}
+    memo: dict[int, tuple[str | None, int, int, int]] = {}
 
-    def visit(item: Any, depth: int) -> tuple[str | None, int]:
+    def visit(item: Any, depth: int) -> tuple[str | None, int, int, int]:
         if depth > max_depth:
-            return "depth", 1
-        if isinstance(item, bool) or item is None or isinstance(item, str):
-            return None, 1
+            return "depth", 1, 0, 0
+        if isinstance(item, bool):
+            return None, 1, 5, 1
+        if item is None:
+            return None, 1, 4, 1
+        if isinstance(item, str):
+            return None, 1, len(json.dumps(item, ensure_ascii=True)), 1
         if isinstance(item, int):
-            if item.bit_length() > MAX_STRUCTURED_INT_BITS:
-                return "int_range", 1
-            return None, 1
+            if item >= _STRUCTURED_INT_MAGNITUDE or item <= -_STRUCTURED_INT_MAGNITUDE:
+                return "int_range", 1, 0, 0
+            digits = (abs(item).bit_length() * 30103) // 100000 + 1
+            return None, 1, digits + (1 if item < 0 else 0), 1
         if isinstance(item, float):
-            return (None if math.isfinite(item) else "non_finite"), 1
+            if not math.isfinite(item):
+                return "non_finite", 1, 0, 0
+            return None, 1, 24, 1
         if isinstance(item, (dict, list)):
             ident = id(item)
             if ident in active:
-                return "cycle", 1
+                return "cycle", 1, 0, 0
             if ident in memo:
-                problem, height = memo[ident]
+                problem, height, expanded_bytes, expanded_nodes = memo[ident]
                 if problem is not None:
-                    return problem, height
+                    return problem, height, expanded_bytes, expanded_nodes
                 if depth + height - 1 > max_depth:
-                    return "depth", height
-                return None, height
+                    return "depth", height, expanded_bytes, expanded_nodes
+                if (
+                    expanded_bytes > max_expanded_bytes
+                    or expanded_nodes > max_expanded_nodes
+                ):
+                    return "expanded", height, expanded_bytes, expanded_nodes
+                return None, height, expanded_bytes, expanded_nodes
             active.add(ident)
             height = 1
+            expanded_bytes = 2
+            expanded_nodes = 1
             problem: str | None = None
             if isinstance(item, dict):
                 for key, child in item.items():
                     if not isinstance(key, str):
                         problem = "non_string_key"
                         break
-                    child_problem, child_height = visit(child, depth + 1)
+                    key_bytes = len(json.dumps(key, ensure_ascii=True)) + 1
+                    child_problem, child_height, child_bytes, child_nodes = visit(
+                        child, depth + 1
+                    )
                     if child_problem is not None:
                         problem = child_problem
                         break
                     height = max(height, 1 + child_height)
+                    expanded_bytes += key_bytes + child_bytes + 1
+                    expanded_nodes += 1 + child_nodes
+                    if (
+                        expanded_bytes > max_expanded_bytes
+                        or expanded_nodes > max_expanded_nodes
+                    ):
+                        problem = "expanded"
+                        break
             else:
                 for child in item:
-                    child_problem, child_height = visit(child, depth + 1)
+                    child_problem, child_height, child_bytes, child_nodes = visit(
+                        child, depth + 1
+                    )
                     if child_problem is not None:
                         problem = child_problem
                         break
                     height = max(height, 1 + child_height)
+                    expanded_bytes += child_bytes + 1
+                    expanded_nodes += child_nodes
+                    if (
+                        expanded_bytes > max_expanded_bytes
+                        or expanded_nodes > max_expanded_nodes
+                    ):
+                        problem = "expanded"
+                        break
             active.discard(ident)
-            memo[ident] = (problem, height)
-            return problem, height
-        return "unsupported_type", 1
+            memo[ident] = (problem, height, expanded_bytes, expanded_nodes)
+            return problem, height, expanded_bytes, expanded_nodes
+        return "unsupported_type", 1, 0, 0
 
-    problem, _height = visit(value, 1)
+    problem, _height, _expanded_bytes, _expanded_nodes = visit(value, 1)
     return problem
 
 
@@ -3804,7 +3892,12 @@ def _load_scenario_result(
         return None, "scenario_result_unparseable"
     if not isinstance(loaded, dict):
         return None, "scenario_result_unparseable"
-    problem = _structured_value_problem(loaded, max_depth=MAX_SCENARIO_RESULT_DEPTH)
+    problem = _structured_value_problem(
+        loaded,
+        max_depth=MAX_SCENARIO_RESULT_DEPTH,
+        max_expanded_bytes=MAX_SCENARIO_RESULT_EXPANDED_BYTES,
+        max_expanded_nodes=MAX_SCENARIO_RESULT_EXPANDED_NODES,
+    )
     if problem == "depth":
         return None, "scenario_result_too_deep"
     if problem is not None:
@@ -3857,12 +3950,20 @@ def _load_suitability_report(
             "--suitability report must be a JSON object",
         )
     problem = _structured_value_problem(
-        document, max_depth=MAX_SUITABILITY_REPORT_DEPTH
+        document,
+        max_depth=MAX_SUITABILITY_REPORT_DEPTH,
+        max_expanded_bytes=MAX_SUITABILITY_REPORT_EXPANDED_BYTES,
+        max_expanded_nodes=MAX_SUITABILITY_REPORT_EXPANDED_NODES,
     )
     if problem == "depth":
         raise SuitabilityReportError(
             "suitability_report_too_deep",
             "--suitability report exceeds the bounded nesting depth",
+        )
+    if problem == "expanded":
+        raise SuitabilityReportError(
+            "suitability_report_too_large",
+            "--suitability report exceeds the expanded size bound",
         )
     if problem is not None:
         raise SuitabilityReportError(
@@ -4007,7 +4108,51 @@ def _complete_artifact(
     return exit_code
 
 
+def _sanitize_checks(entries: Any) -> list[dict[str, Any]]:
+    if not isinstance(entries, (list, tuple)):
+        return []
+    return [
+        {
+            "name": str(entry.get("name", "check")),
+            "passed": bool(entry.get("passed")),
+        }
+        for entry in entries
+        if isinstance(entry, Mapping)
+    ]
+
+
+def _resolve_output_path(value: str | None) -> tuple[Path | None, bool]:
+    if not value:
+        return None, True
+    try:
+        return Path(value).resolve(), True
+    except OSError:
+        return Path(value), False
+
+
+def _emit_output_path_failure(output: Path | None) -> int:
+    document = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _now_iso(),
+        "mode": None,
+        "status": "failed",
+        "exit_code": EXIT_FAILED,
+        "capacity_claim": "none",
+        "failures": ["output_path_unresolved"],
+    }
+    _dump_result(output, document)
+    _print_structured({
+        "status": "failed",
+        "exit_code": EXIT_FAILED,
+        "failures": ["output_path_unresolved"],
+    })
+    return EXIT_FAILED
+
+
 def _handle_suitability(args: argparse.Namespace, deps: RunnerDeps) -> int:
+    output, output_ok = _resolve_output_path(args.output)
+    if not output_ok:
+        return _emit_output_path_failure(output)
     try:
         request = validate_request(
             args, env=deps.env, secret_factory=deps.secret_factory
@@ -4016,7 +4161,6 @@ def _handle_suitability(args: argparse.Namespace, deps: RunnerDeps) -> int:
         _print_structured({"status": "invalid", "error": str(error)})
         return EXIT_USAGE
     suitability, passed = collect_suitability(request, deps)
-    output = Path(args.output).resolve() if args.output else None
     output_written = False
     artifact_ok = True
     if output is not None:
@@ -4037,7 +4181,9 @@ def _handle_suitability(args: argparse.Namespace, deps: RunnerDeps) -> int:
 
 
 def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
-    output = Path(args.output).resolve() if args.output else None
+    output, output_ok = _resolve_output_path(args.output)
+    if not output_ok:
+        return _emit_output_path_failure(output)
     try:
         request = validate_request(
             args, env=deps.env, secret_factory=deps.secret_factory
@@ -4157,16 +4303,23 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
     else:
         suitability, passed = collect_suitability(request, deps)
         if not passed:
+            sanitized_checks = _sanitize_checks(suitability.get("checks"))
+            failure_codes = [
+                entry["name"] for entry in sanitized_checks if not entry["passed"]
+            ]
             document = _result_for_unavailable(
-                request, suitability, "suitability refused the run"
+                request, None, "suitability refused the run"
             )
+            document["failures"] = failure_codes or ["suitability_refused"]
+            document["failure_codes"] = failure_codes
+            document["suitability_checks"] = sanitized_checks
             return _complete_artifact(
                 output,
                 document,
                 exit_code=EXIT_UNAVAILABLE,
                 stdout_document={
                     "status": "unavailable",
-                    "failures": suitability["failures"],
+                    "failures": document["failures"],
                 },
             )
 
@@ -4260,12 +4413,19 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
 
 
 def _handle_cleanup(args: argparse.Namespace, deps: RunnerDeps) -> int:
+    output, output_ok = _resolve_output_path(args.output)
+    if not output_ok:
+        return _emit_output_path_failure(output)
     run_key_raw = str(getattr(args, "run_key", "") or "").strip().lower()
     if not _RUN_KEY_RE.fullmatch(run_key_raw):
         _print_structured({"status": "invalid", "error": "invalid --run-key"})
         return EXIT_USAGE
-    repo_root = Path(args.repo_root).resolve()
-    scratch_root = Path(args.scratch_root).resolve()
+    try:
+        repo_root = Path(args.repo_root).resolve()
+        scratch_root = Path(args.scratch_root).resolve()
+    except OSError:
+        _print_structured({"status": "invalid", "error": "invalid cleanup paths"})
+        return EXIT_USAGE
     try:
         repo_root_is_dir = repo_root.is_dir()
     except OSError:
@@ -4274,7 +4434,6 @@ def _handle_cleanup(args: argparse.Namespace, deps: RunnerDeps) -> int:
         _print_structured({"status": "invalid", "error": "invalid --repo-root"})
         return EXIT_USAGE
     document = _cleanup_project(repo_root, scratch_root, run_key_raw, deps)
-    output = Path(args.output).resolve() if args.output else None
     return _complete_artifact(
         output,
         document,
@@ -4291,7 +4450,7 @@ def _handle_cleanup(args: argparse.Namespace, deps: RunnerDeps) -> int:
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # pragma: no cover - argparse API
-        raise UsageError(message)
+        raise UsageError("invalid command-line arguments")
 
 
 def _add_common(parser: argparse.ArgumentParser) -> None:
