@@ -51,9 +51,6 @@ env:
   # A CI clone is a normal checkout; pin the empty values the compiler relies on.
   COMPOSE_PROFILES: ""
   COMPOSE_ENV_FILES: ""
-  QUALIFICATION_MODE: ${{ inputs.mode }}
-  QUALIFICATION_REVISION_SHA: ${{ inputs.revision_sha }}
-  QUALIFICATION_MANIFEST_PATH: ${{ inputs.manifest_path }}
   QUALIFICATION_RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
 
 defaults:
@@ -69,14 +66,13 @@ jobs:
     timeout-minutes: 120
     steps:
       # Runs before checkout or tool setup so an invalid mode/SHA/manifest shape
-      # can never consume a hosted runner slot. The sanitized dispatch record
-      # is always written so the always-uploaded artifact explains early exits.
+      # can never consume a hosted runner slot. Raw dispatch inputs are read
+      # from the workflow event payload inside this validator, never
+      # interpolated into step env/run. Only validated values are emitted as
+      # step outputs for downstream steps. The sanitized dispatch record is
+      # always written so the always-uploaded artifact explains early exits.
       - name: Validate dispatch inputs
-        env:
-          INPUT_MODE: ${{ inputs.mode }}
-          INPUT_REVISION_SHA: ${{ inputs.revision_sha }}
-          INPUT_MANIFEST_PATH: ${{ inputs.manifest_path }}
-          DISPATCH_SHA: ${{ github.sha }}
+        id: dispatch
         run: |
           set -euo pipefail
           out="${RUNNER_TEMP}/qualification"
@@ -89,45 +85,71 @@ jobs:
           from pathlib import Path
 
           destination = Path(sys.argv[1])
-          mode = os.environ.get("INPUT_MODE", "").strip()
-          revision_sha = os.environ.get("INPUT_REVISION_SHA", "").strip()
-          manifest_path = os.environ.get("INPUT_MANIFEST_PATH", "").strip()
-          dispatch_sha = os.environ.get("DISPATCH_SHA", "").strip().lower()
-
           errors = []
           error_codes = []
-          mode_ok = mode in ("smoke", "first-stage")
+          inputs = {}
+          try:
+              event_path = os.environ.get("GITHUB_EVENT_PATH", "")
+              payload = json.loads(Path(event_path).read_text(encoding="utf-8"))
+              if not isinstance(payload, dict):
+                  raise ValueError("event payload is not a mapping")
+              raw_inputs = payload.get("inputs")
+              if isinstance(raw_inputs, dict):
+                  inputs = raw_inputs
+          except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError):
+              error_codes.append("event_payload_unavailable")
+              errors.append("dispatch event payload is unavailable")
+
+          raw_mode = inputs.get("mode")
+          mode_ok = (
+              isinstance(raw_mode, str)
+              and len(raw_mode) <= 64
+              and raw_mode.strip() in ("smoke", "first-stage")
+          )
+          mode = raw_mode.strip() if mode_ok else ""
           if not mode_ok:
               error_codes.append("mode_invalid")
               errors.append("mode must be smoke or first-stage")
-          revision_ok = bool(re.fullmatch(r"[0-9a-f]{40}", revision_sha))
+
+          raw_revision = inputs.get("revision_sha")
+          revision_ok = (
+              isinstance(raw_revision, str)
+              and len(raw_revision) <= 128
+              and bool(re.fullmatch(r"[0-9a-f]{40}", raw_revision.strip()))
+          )
+          revision_sha = raw_revision.strip() if revision_ok else ""
           if not revision_ok:
               error_codes.append("revision_sha_invalid")
-              errors.append(
-                  "revision_sha must be an exact 40-character lowercase SHA"
-              )
+              errors.append("revision_sha must be an exact 40-character lowercase SHA")
+
+          dispatch_sha = os.environ.get("GITHUB_SHA", "").strip().lower()
           dispatch_ok = bool(re.fullmatch(r"[0-9a-f]{40}", dispatch_sha))
           if not dispatch_ok:
               error_codes.append("dispatch_sha_invalid")
               errors.append(
                   "dispatched GITHUB_SHA is not an exact 40-character lowercase SHA"
               )
+
+          raw_manifest = inputs.get("manifest_path", "")
+          manifest_text_ok = (
+              isinstance(raw_manifest, str) and len(raw_manifest) <= 1024
+          )
+          manifest_path = raw_manifest.strip() if manifest_text_ok else ""
           manifest_ok = True
           if mode_ok and mode == "smoke":
-              if manifest_path:
+              if not manifest_text_ok or manifest_path:
                   manifest_ok = False
                   error_codes.append("manifest_path_unexpected")
                   errors.append("manifest_path is only valid for first-stage")
           elif mode_ok and mode == "first-stage":
               manifest_ok = (
-                  bool(manifest_path)
+                  manifest_text_ok
+                  and bool(manifest_path)
                   and bool(
                       re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", manifest_path)
                   )
                   and ".." not in manifest_path.split("/")
-                  and manifest_path.lower().endswith(
-                      (".json", ".yaml", ".yml")
-                  )
+                  and manifest_path.lower().endswith((".json", ".yaml", ".yml"))
               )
               if not manifest_ok:
                   error_codes.append("manifest_path_invalid")
@@ -136,7 +158,7 @@ jobs:
                       ".json/.yaml/.yml path"
                   )
           else:
-              manifest_ok = not manifest_path
+              manifest_ok = manifest_text_ok and not manifest_path
           if revision_ok and dispatch_ok and revision_sha != dispatch_sha:
               error_codes.append("revision_dispatch_mismatch")
               errors.append("revision_sha must equal the dispatched GITHUB_SHA")
@@ -169,13 +191,22 @@ jobs:
               json.dumps(document, indent=2, sort_keys=True) + "\n",
               encoding="utf-8",
           )
-          if errors:
+          if valid:
+              output_path = os.environ.get("GITHUB_OUTPUT")
+              if output_path:
+                  with open(output_path, "a", encoding="utf-8") as handle:
+                      handle.write(f"mode={mode}\n")
+                      handle.write(f"revision_sha={revision_sha}\n")
+                      handle.write(f"manifest_path={manifest_path}\n")
+                      handle.write(f"dispatch_sha={dispatch_sha}\n")
+              print(
+                  f"Qualification dispatch accepted: mode={mode} "
+                  f"revision={revision_sha}"
+              )
+          else:
               for error in errors:
                   print(f"::error::{error}")
               sys.exit(1)
-          print(
-              f"Qualification dispatch accepted: mode={mode} revision={revision_sha}"
-          )
           PY
 
       - name: Check out the workflow revision
@@ -193,7 +224,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: ${{ github.repository }}
-          ref: ${{ inputs.revision_sha }}
+          ref: ${{ steps.dispatch.outputs.revision_sha }}
           path: qualification-origin
           persist-credentials: false
           fetch-depth: 1
@@ -226,20 +257,33 @@ jobs:
       # parity. Fails closed when the approved mode cannot fit; no cap, timeout
       # or floor is relaxed.
       - name: Suitability and boot check
+        env:
+          QUALIFICATION_MODE: ${{ steps.dispatch.outputs.mode }}
+          QUALIFICATION_REVISION_SHA: ${{ steps.dispatch.outputs.revision_sha }}
+          QUALIFICATION_MANIFEST_PATH: ${{ steps.dispatch.outputs.manifest_path }}
         run: |
           set -euo pipefail
-          uv run --no-sync python .ai/tools/qualification_runner.py suitability \
-            --mode "${QUALIFICATION_MODE}" \
-            --revision-sha "${QUALIFICATION_REVISION_SHA}" \
-            --workflow-sha "${GITHUB_SHA}" \
-            --origin qualification-origin \
-            --runner-policy hosted \
-            --repo-root "${GITHUB_WORKSPACE}" \
-            --scratch-root "${RUNNER_TEMP}/qualification/work" \
-            --run-key "${QUALIFICATION_RUN_KEY}" \
+          args=(
+            --mode "${QUALIFICATION_MODE}"
+            --revision-sha "${QUALIFICATION_REVISION_SHA}"
+            --workflow-sha "${GITHUB_SHA}"
+            --origin qualification-origin
+            --runner-policy hosted
+            --repo-root "${GITHUB_WORKSPACE}"
+            --scratch-root "${RUNNER_TEMP}/qualification/work"
+            --run-key "${QUALIFICATION_RUN_KEY}"
             --output "${RUNNER_TEMP}/qualification/suitability.json"
+          )
+          if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then
+            args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")
+          fi
+          uv run --no-sync python .ai/tools/qualification_runner.py suitability "${args[@]}"
 
       - name: Run approved qualification mode
+        env:
+          QUALIFICATION_MODE: ${{ steps.dispatch.outputs.mode }}
+          QUALIFICATION_REVISION_SHA: ${{ steps.dispatch.outputs.revision_sha }}
+          QUALIFICATION_MANIFEST_PATH: ${{ steps.dispatch.outputs.manifest_path }}
         run: |
           set -euo pipefail
           args=(
@@ -282,7 +326,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: performance-qualification-${{ inputs.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: performance-qualification-${{ steps.dispatch.outputs.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/qualification/dispatch.json
             ${{ runner.temp }}/qualification/suitability.json

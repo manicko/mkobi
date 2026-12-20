@@ -1178,6 +1178,9 @@ the intended ref. Supply the bounded inputs:
 | `revision_sha` | exact 40-hex SHA of the intended ref; must equal the dispatched `github.sha` |
 | `manifest_path` | empty for `smoke`; repo-relative manifest path for `first-stage` |
 
+The workflow validator reads raw dispatch inputs from the event payload and
+emits only validated values as step outputs; checkout, suitability (including
+the first-stage manifest path), run and artifact naming consume those outputs.
 Record immediately, from the authenticated run: repository, workflow name
 (`performance-qualification`), ref, dispatched `revision_sha` / `github.sha`,
 mode, `manifest_path` (when present), run ID, run attempt, run URL and the

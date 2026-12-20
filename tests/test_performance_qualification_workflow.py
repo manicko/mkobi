@@ -198,15 +198,78 @@ def test_workflow_runs_suitability_then_mode_then_cleanup(
     ]
     assert len(cleanup_steps) == 1
     assert cleanup_steps[0].get("if") == "always()"
-    run_text = _step_run_texts(workflow)
-    assert "qualification_runner.py suitability" in run_text
-    assert "qualification_runner.py run" in run_text
-    assert "qualification_runner.py cleanup" in run_text
-    assert "--runner-policy hosted" in run_text
-    assert "--origin qualification-origin" in run_text
-    assert "--revision-sha" in run_text
-    assert "--suitability" in run_text
-    assert 'args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")' in run_text
+    suitability = next(
+        step for step in steps if "Suitability and boot check" in step.get("name", "")
+    )
+    run_step = next(
+        step
+        for step in steps
+        if "Run approved qualification mode" in step.get("name", "")
+    )
+    for step in (suitability, run_step):
+        run_text = str(step["run"])
+        assert "--runner-policy hosted" in run_text
+        assert "--origin qualification-origin" in run_text
+        assert "--revision-sha" in run_text
+        assert 'if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then' in run_text
+        assert 'args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")' in run_text
+        env = step["env"]
+        assert env["QUALIFICATION_MODE"] == "${{ steps.dispatch.outputs.mode }}"
+        assert (
+            env["QUALIFICATION_REVISION_SHA"]
+            == "${{ steps.dispatch.outputs.revision_sha }}"
+        )
+        assert (
+            env["QUALIFICATION_MANIFEST_PATH"]
+            == "${{ steps.dispatch.outputs.manifest_path }}"
+        )
+    assert (
+        'uv run --no-sync python .ai/tools/qualification_runner.py suitability "${args[@]}"'
+        in suitability["run"]
+    )
+    assert (
+        'uv run --no-sync python .ai/tools/qualification_runner.py run "${args[@]}"'
+        in run_step["run"]
+    )
+    assert "--suitability" in run_step["run"]
+    assert "qualification_runner.py cleanup" in cleanup_steps[0]["run"]
+    dispatch_step = next(
+        step for step in steps if "Validate dispatch inputs" in step.get("name", "")
+    )
+    assert dispatch_step.get("id") == "dispatch"
+    assert not dispatch_step.get("env")
+    origin_checkout = next(
+        step for step in steps if "disposable revision origin" in step.get("name", "")
+    )
+    assert (
+        origin_checkout["with"]["ref"] == "${{ steps.dispatch.outputs.revision_sha }}"
+    )
+    upload = next(
+        step
+        for step in steps
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+    )
+    assert "${{ steps.dispatch.outputs.mode }}" in upload["with"]["name"]
+
+
+def test_workflow_has_no_raw_dispatch_input_interpolation(
+    workflow: dict[str, Any],
+) -> None:
+    text = _WORKFLOW_PATH.read_text(encoding="utf-8")
+    raw_expression = re.compile(r"\$\{\{\s*(?:inputs\.|github\.event\.inputs)")
+    assert not raw_expression.search(text)
+    for step in _steps(workflow):
+        for value in step.get("env", {}).values():
+            assert not raw_expression.search(str(value))
+        run_text = str(step.get("run", ""))
+        assert not raw_expression.search(run_text)
+        assert "github.event.inputs" not in run_text
+    job_env = _job(workflow).get("env", {})
+    for value in job_env.values():
+        assert not raw_expression.search(str(value))
+    workflow_env = workflow.get("env", {})
+    for value in workflow_env.values():
+        assert not raw_expression.search(str(value))
 
 
 def _dispatch_validator(
@@ -217,7 +280,7 @@ def _dispatch_validator(
     revision_sha: str,
     manifest_path: str,
     dispatch_sha: str,
-) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
+) -> tuple[subprocess.CompletedProcess[str], dict[str, Any], dict[str, str]]:
     step = next(
         item
         for item in _steps(workflow)
@@ -226,13 +289,24 @@ def _dispatch_validator(
     match = re.search(r"<<'PY'\n(.*?)\nPY(?:\n|$)", str(step["run"]), re.S)
     assert match is not None
     tmp_path.mkdir(parents=True, exist_ok=True)
+    event_path = tmp_path / "event.json"
+    event_path.write_text(
+        json.dumps({
+            "inputs": {
+                "mode": mode,
+                "revision_sha": revision_sha,
+                "manifest_path": manifest_path,
+            }
+        }),
+        encoding="utf-8",
+    )
     destination = tmp_path / "dispatch.json"
+    github_output = tmp_path / "github-output.txt"
     env = dict(os.environ)
     env.update({
-        "INPUT_MODE": mode,
-        "INPUT_REVISION_SHA": revision_sha,
-        "INPUT_MANIFEST_PATH": manifest_path,
-        "DISPATCH_SHA": dispatch_sha,
+        "GITHUB_EVENT_PATH": str(event_path),
+        "GITHUB_SHA": dispatch_sha,
+        "GITHUB_OUTPUT": str(github_output),
     })
     completed = subprocess.run(
         [sys.executable, "-c", match.group(1), str(destination)],
@@ -242,14 +316,20 @@ def _dispatch_validator(
         timeout=30,
         check=False,
     )
-    return completed, json.loads(destination.read_text(encoding="utf-8"))
+    outputs: dict[str, str] = {}
+    if github_output.is_file():
+        for line in github_output.read_text(encoding="utf-8").splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                outputs[key] = value
+    return completed, json.loads(destination.read_text(encoding="utf-8")), outputs
 
 
 def test_dispatch_validation_emits_only_validated_fields_and_bounded_errors(
     workflow: dict[str, Any], tmp_path: Path
 ) -> None:
     sha = "a" * 40
-    completed, valid = _dispatch_validator(
+    completed, valid, outputs = _dispatch_validator(
         workflow,
         tmp_path / "valid",
         mode="smoke",
@@ -266,10 +346,36 @@ def test_dispatch_validation_emits_only_validated_fields_and_bounded_errors(
     assert "does not embed its own commit SHA" in valid["manifest_binding"]
     assert valid["error_codes"] == []
     assert valid["errors"] == []
+    assert outputs == {
+        "mode": "smoke",
+        "revision_sha": sha,
+        "manifest_path": "",
+        "dispatch_sha": sha,
+    }
+
+    completed_ft, valid_ft, outputs_ft = _dispatch_validator(
+        workflow,
+        tmp_path / "valid-first-stage",
+        mode="first-stage",
+        revision_sha=sha,
+        manifest_path="manifests/first-stage.json",
+        dispatch_sha=sha,
+    )
+    assert completed_ft.returncode == 0
+    assert valid_ft["status"] == "valid"
+    assert valid_ft["mode"] == "first-stage"
+    assert valid_ft["manifest_path"] == "manifests/first-stage.json"
+    assert outputs_ft["manifest_path"] == "manifests/first-stage.json"
+    assert set(outputs_ft) == {
+        "mode",
+        "revision_sha",
+        "manifest_path",
+        "dispatch_sha",
+    }
 
     invalid_dir = tmp_path / "invalid"
     invalid_dir.mkdir()
-    completed, invalid = _dispatch_validator(
+    completed, invalid, outputs_invalid = _dispatch_validator(
         workflow,
         invalid_dir,
         mode="bad-mode-RAWMODE",
@@ -278,13 +384,16 @@ def test_dispatch_validation_emits_only_validated_fields_and_bounded_errors(
         dispatch_sha="not-a-sha-RAWDISPATCH",
     )
     assert completed.returncode != 0
+    output_file = invalid_dir / "github-output.txt"
     raw = (
         (invalid_dir / "dispatch.json").read_text(encoding="utf-8")
         + completed.stdout
         + completed.stderr
+        + (output_file.read_text(encoding="utf-8") if output_file.is_file() else "")
     )
     for token in ("RAWMODE", "SHORTRAWTOKEN", "RAWMANIFEST", "RAWDISPATCH"):
         assert token not in raw
+    assert outputs_invalid == {}
     assert invalid["status"] == "invalid"
     assert set(invalid) == {
         "schema_version",

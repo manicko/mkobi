@@ -1941,12 +1941,48 @@ def _run_smoke(
         "peak_used_bytes": {"scratch": None, "docker_data": None},
         "minimum_free_bytes": {"scratch": None, "docker_data": None},
         "peak_owned_scratch_bytes": 0,
+        "current_owned_scratch_bytes": 0,
         "effective_scratch_budget_bytes": int(
             suitability["budgets"]["scratch_budget_bytes"]
         ),
         "reserve_bytes": settings.min_free_disk_bytes,
         "min_scratch_bytes": settings.min_scratch_bytes,
     }
+
+    def storage_history() -> dict[str, Any]:
+        """Current sampled storage history; kept even when a later stage fails."""
+        before_free = None
+        after_free = None
+        if disk_samples:
+            first_scratch = disk_samples[0].get("scratch", {})
+            last_scratch = disk_samples[-1].get("scratch", {})
+            if first_scratch.get("available"):
+                before_free = first_scratch.get("free_bytes")
+            if last_scratch.get("available"):
+                after_free = last_scratch.get("free_bytes")
+        return {
+            "disk_free_before_bytes": before_free,
+            "disk_free_after_bytes": after_free,
+            "scratch_bytes": disk_state["current_owned_scratch_bytes"],
+            "scratch_budget_bytes": suitability["budgets"]["scratch_budget_bytes"],
+            "effective_scratch_budget_bytes": disk_state[
+                "effective_scratch_budget_bytes"
+            ],
+            "reserve_bytes": settings.min_free_disk_bytes,
+            "min_scratch_bytes": settings.min_scratch_bytes,
+            "scratch_high_water_bytes": disk_state["peak_owned_scratch_bytes"],
+            "peak_used_bytes": dict(disk_state["peak_used_bytes"]),
+            "minimum_free_bytes": dict(disk_state["minimum_free_bytes"]),
+            "disk_samples": list(disk_samples),
+            "last_sample_stage": (
+                disk_samples[-1]["stage"] if disk_samples else None
+            ),
+            "sample_count": len(disk_samples),
+        }
+
+    # Populate storage history incrementally so a failed smoke keeps every
+    # sample and allowance value measured up to the abort.
+    result["metrics"]["storage"] = storage_history()
 
     def sample_disk(stage: str) -> dict[str, Any]:
         """Measure both filesystems and enforce reserve plus measured allowance."""
@@ -1981,6 +2017,8 @@ def _run_smoke(
         disk_state["peak_owned_scratch_bytes"] = max(
             int(disk_state["peak_owned_scratch_bytes"]), owned_bytes
         )
+        disk_state["current_owned_scratch_bytes"] = owned_bytes
+        result["metrics"]["storage"] = storage_history()
         if not scratch_probe["available"]:
             raise _RunAbort(f"disk_probe_unavailable_scratch_at_{stage}")
         if request.runner_policy == "hosted" and not docker_probe["available"]:
@@ -2014,6 +2052,7 @@ def _run_smoke(
                 f"allowance={allowed_now // MIB}MiB"
             )
         disk_state["effective_scratch_budget_bytes"] = allowed_now
+        result["metrics"]["storage"] = storage_history()
         if owned_bytes > allowed_now:
             raise _RunAbort(
                 f"scratch_allowance_exceeded_at_{stage}:"
@@ -2023,7 +2062,7 @@ def _run_smoke(
 
     try:
         check_deadline("start")
-        initial_disk = sample_disk("before_pull")
+        sample_disk("before_pull")
         plan.run_dir.mkdir(parents=True, exist_ok=True)
         plan.staging_dir.mkdir(parents=True, exist_ok=True)
         plan.secret_dir.mkdir(parents=True, exist_ok=False)
@@ -2342,8 +2381,7 @@ def _run_smoke(
                     or f"exit {stats_outcome.returncode}"
                 }
 
-        end_disk = sample_disk("end")
-        end_scratch = end_disk["scratch"]
+        sample_disk("end")
         result["timings"]["statement_batches"] = probe_statement_batches
         result["metrics"] = {
             "queue_depth": int(queue_depth_raw),
@@ -2351,32 +2389,7 @@ def _run_smoke(
             "database_name": plan.database_name,
             "database_size_bytes": db_size_bytes,
             "resident_memory_mib": resident_memory,
-            "storage": {
-                "disk_free_before_bytes": (
-                    initial_disk["scratch"].get("free_bytes")
-                    if initial_disk["scratch"]["available"]
-                    else None
-                ),
-                "disk_free_after_bytes": (
-                    end_scratch.get("free_bytes")
-                    if end_scratch["available"]
-                    else None
-                ),
-                "scratch_bytes": _directory_bytes(
-                    [plan.run_dir, plan.secret_dir]
-                ),
-                "scratch_budget_bytes": suitability["budgets"][
-                    "scratch_budget_bytes"
-                ],
-                "effective_scratch_budget_bytes": disk_state[
-                    "effective_scratch_budget_bytes"
-                ],
-                "reserve_bytes": settings.min_free_disk_bytes,
-                "scratch_high_water_bytes": disk_state["peak_owned_scratch_bytes"],
-                "peak_used_bytes": disk_state["peak_used_bytes"],
-                "minimum_free_bytes": disk_state["minimum_free_bytes"],
-                "disk_samples": disk_samples,
-            },
+            "storage": storage_history(),
             "postgres_statement_batches": probe_statement_batches,
             "sql_counts_scope": (
                 "runner-issued psql statement batches for the synthetic probe; "
@@ -3351,6 +3364,11 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--run-key", default=None)
     parser.add_argument("--output", default=None)
+    parser.add_argument(
+        "--manifest",
+        default=None,
+        help="First-stage repo-relative manifest path (validated in the exact origin)",
+    )
 
 
 def _build_parser() -> _Parser:
@@ -3366,7 +3384,6 @@ def _build_parser() -> _Parser:
     _add_common(suitability)
     run = subparsers.add_parser("run")
     _add_common(run)
-    run.add_argument("--manifest", default=None)
     run.add_argument("--suitability", default=None)
     cleanup = subparsers.add_parser("cleanup")
     cleanup.add_argument(

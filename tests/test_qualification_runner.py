@@ -157,6 +157,7 @@ class FakeHost:
         self.server_version_num = 180002
         self.fail_compose_down = False
         self.after_pull: Any = None
+        self.after_seed: Any = None
 
     def __call__(
         self,
@@ -246,6 +247,8 @@ class FakeHost:
         if "FROM pg_database WHERE datname" in sql:
             return 0, ("0\n" if self.db_dropped else "1\n"), ""
         if sql.startswith("CREATE TABLE"):
+            if self.after_seed is not None:
+                self.after_seed()
             return 0, "", ""
         if sql == "SELECT count(*), sum(value) FROM qualification_probe":
             if self.wrong_correctness:
@@ -525,6 +528,82 @@ def test_disposable_redis_files_are_container_readable_and_env_stays_private(
     assert "redis.conf:ro" in (
         layout.repo / "docker" / "docker-compose.qualification.yml"
     ).read_text(encoding="utf-8")
+
+
+def test_suitability_first_stage_accepts_manifest_and_smoke_rejects_it(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "suitability-first-stage.json"
+    code = runner.main(
+        [
+            "suitability",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            "manifest.json",
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["mode"] == "first-stage"
+    assert document["verdict"] == "passed"
+    assert document["passed"] is True
+    assert _compose_provisioning_calls(host) == []
+    missing_manifest = runner.main(
+        ["suitability", *_common_args(layout, mode="first-stage")], deps=deps
+    )
+    assert missing_manifest == 3
+    smoke_with_manifest = runner.main(
+        [
+            "suitability",
+            *_common_args(layout, mode="smoke"),
+            "--manifest",
+            "manifest.json",
+        ],
+        deps=deps,
+    )
+    assert smoke_with_manifest == 3
+
+
+def test_failed_smoke_retains_disk_history_until_failure(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    probe = DiskProbe(free=10 * _GIB)
+    deps, _ = _deps(runner, host, disk_probe=probe)
+    host.after_seed = lambda: probe.free_by_token.update({"scratch": 5 * _GIB})
+    output = layout.root / "result.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)], deps=deps
+    )
+    assert code == 1
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert any(
+        "disk_reserve_exceeded_scratch_at_after_seed" in failure
+        for failure in document["run"]["failures"]
+    )
+    storage = document["run"]["metrics"]["storage"]
+    assert [sample["stage"] for sample in storage["disk_samples"]] == [
+        "before_pull",
+        "after_pull",
+        "after_up",
+        "after_seed",
+    ]
+    assert storage["last_sample_stage"] == "after_seed"
+    assert storage["sample_count"] == 4
+    assert storage["reserve_bytes"] == 6 * _GIB
+    assert storage["min_scratch_bytes"] == 1 * _GIB
+    assert storage["scratch_budget_bytes"] == 3 * _GIB
+    assert storage["effective_scratch_budget_bytes"] == 3 * _GIB
+    assert storage["disk_free_after_bytes"] == 5 * _GIB
+    assert storage["minimum_free_bytes"]["scratch"] == 5 * _GIB
+    assert storage["minimum_free_bytes"]["docker_data"] == 10 * _GIB
+    assert storage["peak_used_bytes"]["scratch"] == 27 * _GIB
+    assert document["run"]["cleanup"]["passed"] is True
 
 
 def test_suitability_fails_closed_when_docker_data_filesystem_unreadable(

@@ -988,9 +988,13 @@ The workflow is [performance-qualification.yml](../../.github/workflows/performa
   or `first-stage`), an exact 40-character lowercase `revision_sha` that must
   equal the dispatched `GITHUB_SHA`, and `manifest_path` (repo-relative,
   first-stage only; empty for smoke). Invalid mode, SHA or manifest shape is
-  rejected before checkout or tool setup; the uploaded `dispatch.json` then
-  carries only bounded error codes/messages and boolean validation checks, not
-  the rejected raw input values.
+  rejected before checkout or tool setup. Raw dispatch inputs are read from the
+  workflow event payload inside the validator, never interpolated into step
+  environment or commands; only validated values are emitted as step outputs
+  and consumed by checkout, suitability, run and artifact naming. The uploaded
+  `dispatch.json` then carries only bounded error codes/messages and boolean
+  validation checks, not the rejected raw input values. For `first-stage`, the
+  validated manifest path is passed to both `suitability` and `run`.
 - **Runner and permissions:** `ubuntu-24.04`, workflow-level
   `permissions: contents: read`, pinned action SHAs copied from `ci.yml`,
   `persist-credentials: false` on every checkout, a bounded `concurrency`
@@ -1075,7 +1079,9 @@ verified from compose). It:
 5. samples both filesystems before pulls, after image pulls, after services
    start, after the seed and at the end; records post-pull free space,
    minimum free bytes, peak used bytes, owned-scratch high-water and the
-   effective scratch budget. It stops before starting services when a
+   effective scratch budget incrementally in `metrics.storage`, so a failed
+   smoke keeps every sample, allowance and reserve value measured up to the
+   abort beside its failure reason. It stops before starting services when a
    measured filesystem falls below the 6 GiB reserve, headroom falls below the
    1 GiB minimum, or owned scratch exceeds the measured allowance, and records
    the exact failure; unavailable values are typed, never invented;
@@ -1110,7 +1116,10 @@ embedded `revision_sha` field is refused with exit `3`: a committed manifest
 cannot carry its own final commit ID. Run evidence instead binds the exact
 checked-out revision SHA, `manifest_path` and the manifest file SHA-256.
 
-A cell may declare a bounded `scenario` command (argv list and optional
+The validated first-stage manifest path is passed to the suitability step and
+the run step, so suitability reaches its probes instead of failing request
+validation; the run step validates the manifest contract before executing a
+cell. A cell may declare a bounded `scenario` command (argv list and optional
 `timeout_seconds`). The runner supplies a run-scoped context that includes the
 manifest path/digest and the **derived disk allowance** (reserve, minimum and
 maximum scratch, measured free floor, scratch budget and measured filesystem
