@@ -338,12 +338,14 @@ jobs:
           set -euo pipefail
           run_dir="${RUNNER_TEMP}/qualification/work/${QUALIFICATION_RUN_KEY}"
           secret_dir="docker/secrets/qualification-${QUALIFICATION_RUN_KEY}"
-          if [ -f "${run_dir}/qualification.env" ] || [ -d "${secret_dir}" ]; then
+          if [ -f "${run_dir}/.qualification-ownership.json" ] || [ -f "${secret_dir}/.qualification-ownership.json" ]; then
             uv run --no-sync python .ai/tools/qualification_runner.py cleanup \
               --repo-root "${GITHUB_WORKSPACE}" \
               --scratch-root "${RUNNER_TEMP}/qualification/work" \
               --run-key "${QUALIFICATION_RUN_KEY}" \
               --output "${RUNNER_TEMP}/qualification/cleanup.json"
+          else
+            echo "no invocation-owned qualification namespace marker; cleanup skipped"
           fi
 
       - name: Upload sanitized qualification artifacts

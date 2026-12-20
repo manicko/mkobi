@@ -70,6 +70,8 @@ import yaml
 SCHEMA_VERSION = "mkobi.qualification-result/v1"
 SUITABILITY_SCHEMA_VERSION = "mkobi.qualification-suitability/v1"
 MANIFEST_SCHEMA_VERSION = "mkobi.qualification-manifest/v1"
+OWNERSHIP_SCHEMA_VERSION = "mkobi.qualification-ownership/v1"
+OWNERSHIP_MARKER_NAME = ".qualification-ownership.json"
 CELL_RESULT_SCHEMA_VERSION = "mkobi.qualification-cell/v1"
 CELL_CONTEXT_SCHEMA_VERSION = "mkobi.qualification-cell-context/v1"
 
@@ -158,6 +160,7 @@ MAX_SCENARIO_RESULT_DEPTH = 64
 # evidence always serializes even with a reduced active limit.
 MAX_STRUCTURED_INT_DIGITS = 512
 _STRUCTURED_INT_MAGNITUDE = 10**MAX_STRUCTURED_INT_DIGITS
+MAX_SAFE_METRIC_INT = (1 << 63) - 1
 MAX_MANIFEST_EXPANDED_BYTES = MAX_MANIFEST_BYTES
 MAX_MANIFEST_EXPANDED_NODES = 100_000
 MAX_SUITABILITY_REPORT_EXPANDED_BYTES = 2 * MAX_SUITABILITY_REPORT_BYTES
@@ -964,32 +967,66 @@ def _median(values: Sequence[float]) -> float:
     middle = count // 2
     if count % 2:
         return ordered[middle]
-    return (ordered[middle - 1] + ordered[middle]) / 2.0
+    return ordered[middle - 1] / 2.0 + ordered[middle] / 2.0
 
 
 def run_stats(durations_ms: Sequence[float]) -> dict[str, Any]:
     """Nearest-rank p95, median, spread and half-to-half A/A drift."""
-    ordered = sorted(float(value) for value in durations_ms)
+    ordered: list[float] = []
+    for value in durations_ms:
+        try:
+            parsed = float(value)
+        except (OverflowError, TypeError, ValueError):
+            return {
+                "count": len(durations_ms),
+                "unavailable": "timing_statistics_unavailable",
+            }
+        if not math.isfinite(parsed) or parsed < 0:
+            return {
+                "count": len(durations_ms),
+                "unavailable": "timing_statistics_unavailable",
+            }
+        ordered.append(parsed)
+    ordered.sort()
     count = len(ordered)
     if count == 0:
         return {"count": 0}
-    rank = math.ceil(0.95 * count)
-    median_all = _median(ordered)
-    half = count // 2
-    first = ordered[:half]
-    second = ordered[half:] if count % 2 == 0 else ordered[half + 1 :]
-    drift = None
-    if first and second and median_all > 0:
-        drift = abs(_median(second) - _median(first)) / median_all
-    return {
-        "count": count,
-        "median_ms": round(median_all, 3),
-        "p95_ms": round(ordered[rank - 1], 3),
-        "min_ms": round(ordered[0], 3),
-        "max_ms": round(ordered[-1], 3),
-        "spread_ms": round(ordered[-1] - ordered[0], 3),
-        "aa_median_drift_fraction": (round(drift, 6) if drift is not None else None),
-    }
+    try:
+        rank = math.ceil(0.95 * count)
+        median_all = _median(ordered)
+        half = count // 2
+        first = ordered[:half]
+        second = ordered[half:] if count % 2 == 0 else ordered[half + 1 :]
+        drift = None
+        if first and second and median_all > 0:
+            drift = abs(_median(second) - _median(first)) / median_all
+        stats = {
+            "count": count,
+            "median_ms": round(median_all, 3),
+            "p95_ms": round(ordered[rank - 1], 3),
+            "min_ms": round(ordered[0], 3),
+            "max_ms": round(ordered[-1], 3),
+            "spread_ms": round(ordered[-1] - ordered[0], 3),
+            "aa_median_drift_fraction": (
+                round(drift, 6) if drift is not None else None
+            ),
+        }
+    except (OverflowError, ValueError, ZeroDivisionError):
+        return {
+            "count": count,
+            "unavailable": "timing_statistics_unavailable",
+        }
+    for value in stats.values():
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and not math.isfinite(float(value))
+        ):
+            return {
+                "count": count,
+                "unavailable": "timing_statistics_unavailable",
+            }
+    return stats
 
 
 def evaluate_noise(
@@ -2035,6 +2072,103 @@ def _write_private_file(
         pass
 
 
+def _ownership_marker_document(
+    *,
+    run_key: str,
+    repo_root: Path,
+    scratch_root: Path,
+    env: Mapping[str, str],
+) -> dict[str, Any]:
+    run_id = env.get("GITHUB_RUN_ID")
+    attempt = env.get("GITHUB_RUN_ATTEMPT")
+    workflow_sha = env.get("GITHUB_SHA")
+    material = "\n".join((
+        OWNERSHIP_SCHEMA_VERSION,
+        run_key,
+        str(repo_root),
+        str(scratch_root),
+        run_id or "",
+        attempt or "",
+        workflow_sha or "",
+    ))
+    return {
+        "schema_version": OWNERSHIP_SCHEMA_VERSION,
+        "namespace": run_key,
+        "run_key": run_key,
+        "github_run_id": run_id,
+        "github_run_attempt": attempt,
+        "workflow_sha": workflow_sha,
+        "owner_token": _sha256_bytes(material.encode("utf-8")),
+    }
+
+
+def _write_ownership_marker(
+    plan: RevisionPlan,
+    request: QualificationRequest,
+    deps: RunnerDeps,
+) -> None:
+    payload = _ownership_marker_document(
+        run_key=request.run_key,
+        repo_root=request.repo_root,
+        scratch_root=request.scratch_root,
+        env=deps.env,
+    )
+    content = json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    for directory in (plan.run_dir, plan.secret_dir):
+        _write_private_file(directory / OWNERSHIP_MARKER_NAME, content)
+
+
+def _read_ownership_marker(path: Path) -> dict[str, Any] | None:
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(64 * 1024 + 1)
+        if len(raw) > 64 * 1024:
+            return None
+        document = json.loads(raw.decode("utf-8"))
+    except (
+        OSError,
+        UnicodeDecodeError,
+        ValueError,
+        RecursionError,
+        MemoryError,
+        OverflowError,
+    ):
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def _cleanup_ownership_state(
+    run_dir: Path,
+    secret_dir: Path,
+    run_key: str,
+    repo_root: Path,
+    scratch_root: Path,
+    deps: RunnerDeps,
+) -> str:
+    run_exists = _path_state(run_dir)
+    secret_exists = _path_state(secret_dir)
+    if run_exists is None or secret_exists is None:
+        return "metadata_unavailable"
+    if not run_exists and not secret_exists:
+        return "no_namespace"
+    expected = _ownership_marker_document(
+        run_key=run_key,
+        repo_root=repo_root,
+        scratch_root=scratch_root,
+        env=deps.env,
+    )
+    markers: list[dict[str, Any] | None] = []
+    if run_exists:
+        markers.append(_read_ownership_marker(run_dir / OWNERSHIP_MARKER_NAME))
+    if secret_exists:
+        markers.append(_read_ownership_marker(secret_dir / OWNERSHIP_MARKER_NAME))
+    if any(marker is None for marker in markers):
+        return "unowned"
+    if any(marker != expected for marker in markers):
+        return "mismatch"
+    return "owned"
+
+
 def _compose_argv(request: QualificationRequest, plan: RevisionPlan) -> list[str]:
     return [
         "docker",
@@ -2090,12 +2224,20 @@ def _parse_inspect_limits(stdout: str) -> dict[str, Any] | None:
         memory = int(payload.get("memory") or 0)
     except (TypeError, ValueError, OverflowError):
         return None
-    if nano_cpus > 0:
-        cpus = nano_cpus / 1_000_000_000
-    elif cpu_quota > 0 and cpu_period > 0:
-        cpus = cpu_quota / cpu_period
-    else:
-        cpus = 0.0
+    if any(
+        abs(value) > MAX_SAFE_METRIC_INT
+        for value in (nano_cpus, cpu_quota, cpu_period, memory)
+    ):
+        return None
+    try:
+        if nano_cpus > 0:
+            cpus = nano_cpus / 1_000_000_000
+        elif cpu_quota > 0 and cpu_period > 0:
+            cpus = cpu_quota / cpu_period
+        else:
+            cpus = 0.0
+    except (OverflowError, ValueError, ZeroDivisionError):
+        return None
     if not math.isfinite(cpus):
         return None
     status = payload.get("status")
@@ -2106,6 +2248,23 @@ def _parse_inspect_limits(stdout: str) -> dict[str, Any] | None:
         "memory_bytes": memory,
         "status": status,
     }
+
+
+def _parse_nonnegative_int_metric(
+    text: str, *, max_value: int = MAX_SAFE_METRIC_INT
+) -> tuple[int | None, str | None]:
+    stripped = text.strip()
+    if not stripped or not stripped.isdigit():
+        return None, "unparseable"
+    if len(stripped) > 20:
+        return None, "out_of_range"
+    try:
+        value = int(stripped)
+    except (ValueError, OverflowError):
+        return None, "unparseable"
+    if value < 0 or value > max_value:
+        return None, "out_of_range"
+    return value, None
 
 
 def _parse_explain_execution_ms(stdout: str) -> float | None:
@@ -2125,8 +2284,11 @@ def _parse_explain_execution_ms(stdout: str) -> float | None:
         return None
     value = payload.get("Execution Time")
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        parsed = float(value)
-        if math.isfinite(parsed):
+        try:
+            parsed = float(value)
+        except (OverflowError, ValueError):
+            return None
+        if math.isfinite(parsed) and parsed >= 0:
             return parsed
     return None
 
@@ -2230,6 +2392,12 @@ def _json_safe_evidence(value: Any, *, depth: int = 0) -> tuple[Any, list[str]]:
     return {"unavailable": "unsupported_type"}, ["unsupported_type"]
 
 
+def _safe_field_label(key: Any, index: int) -> str:
+    if isinstance(key, str) and key:
+        return key
+    return f"<{type(key).__name__}:{index}>"
+
+
 def _compact_result_document(document: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(document, Mapping) or (
         "cells" not in document and "cleanup" not in document and "run" not in document
@@ -2292,14 +2460,21 @@ def _compact_result_document(document: Mapping[str, Any]) -> dict[str, Any]:
                 compact_metrics["storage"] = safe_storage
                 if storage_reasons:
                     metrics_truncated.append("storage")
-            omitted_metrics = sorted(key for key in metrics if key != "storage")
+            omitted_metrics = sorted(
+                _safe_field_label(key, index)
+                for index, key in enumerate(metrics)
+                if key != "storage"
+            )
             combined_metrics = sorted(set(omitted_metrics) | set(metrics_truncated))
             if combined_metrics:
                 compact_metrics["truncated_fields"] = combined_metrics
             compact_run["metrics"] = compact_metrics
-        omitted_run = sorted(
-            set(key for key in run if key not in compact_run) | set(run_truncated)
-        )
+        omitted_run_labels = [
+            _safe_field_label(key, index)
+            for index, key in enumerate(run)
+            if key not in compact_run
+        ]
+        omitted_run = sorted(set(omitted_run_labels) | set(run_truncated))
         if omitted_run:
             compact_run["truncated_fields"] = omitted_run
         compact["run"] = compact_run
@@ -2317,9 +2492,12 @@ def _compact_result_document(document: Mapping[str, Any]) -> dict[str, Any]:
                     entry[key] = safe_value
                     if reasons:
                         cell_truncated.append(key)
-            omitted_cell = sorted(
-                set(key for key in cell if key not in entry) | set(cell_truncated)
-            )
+            omitted_cell_labels = [
+                _safe_field_label(key, index)
+                for index, key in enumerate(cell)
+                if key not in entry
+            ]
+            omitted_cell = sorted(set(omitted_cell_labels) | set(cell_truncated))
             if omitted_cell:
                 entry["truncated_fields"] = omitted_cell
             compact_cells.append(entry)
@@ -2651,9 +2829,10 @@ def _run_smoke(
     try:
         check_deadline("start")
         sample_disk("before_pull")
-        plan.run_dir.mkdir(parents=True, exist_ok=True)
-        plan.staging_dir.mkdir(parents=True, exist_ok=True)
+        plan.run_dir.mkdir(parents=True, exist_ok=False)
+        plan.staging_dir.mkdir(parents=True, exist_ok=False)
         plan.secret_dir.mkdir(parents=True, exist_ok=False)
+        _write_ownership_marker(plan, request, deps)
         try:
             os.chmod(plan.secret_dir, 0o700)
         except OSError:
@@ -2732,7 +2911,11 @@ def _run_smoke(
             _record_step(steps, f"inspect_{service}", outcome)
             parsed = _parse_inspect_limits(outcome.stdout)
             if parsed is None:
-                raise _RunAbort(f"{service}_limits_unparseable")
+                failures.append(f"{service}_limits_unparseable")
+                observed_limits[service] = {
+                    "unavailable": f"{service}_limits_unparseable"
+                }
+                continue
             observed_limits[service] = parsed
             expected = PRODUCTION_LIMITS[service]
             if abs(float(parsed["cpus"]) - float(expected["cpus"])) > 1e-6 or int(
@@ -2862,6 +3045,16 @@ def _run_smoke(
             if index >= warmups:
                 durations.append(execution_ms)
         stats = run_stats(durations)
+        unavailable_labels: list[str] = []
+        if unavailable_timing_samples:
+            unavailable_labels.append("timing_parse_failed")
+        if "unavailable" in stats:
+            unavailable_timing_samples += len(durations)
+            unavailable_labels.append(str(stats["unavailable"]))
+        for label in unavailable_labels:
+            failures.append(label)
+        if unavailable_labels:
+            result["status"] = "failed"
         result["timings"] = {
             "scope": "synthetic suitability smoke; not capacity evidence",
             "warmup_samples": warmups,
@@ -2870,13 +3063,8 @@ def _run_smoke(
             "stats": stats,
             "statement_batches": 0,
             "unavailable_samples": unavailable_timing_samples,
-            "unavailable_labels": (
-                ["timing_parse_failed"] if unavailable_timing_samples else []
-            ),
+            "unavailable_labels": unavailable_labels,
         }
-        if unavailable_timing_samples:
-            failures.append("timing_parse_failed")
-            result["status"] = "failed"
 
         redis_ping = _run(
             deps,
@@ -2910,8 +3098,14 @@ def _run_smoke(
         )
         _record_step(steps, "redis_queue_depth", queue_outcome)
         queue_depth_raw = queue_outcome.stdout.strip()
-        if not queue_depth_raw.isdigit():
-            raise _RunAbort("redis_queue_depth_unparseable")
+        queue_depth_parsed, queue_depth_error = _parse_nonnegative_int_metric(
+            queue_depth_raw
+        )
+        if queue_depth_error is not None:
+            queue_depth_value: Any = {"unavailable": f"queue_depth_{queue_depth_error}"}
+            failures.append(f"queue_depth_{queue_depth_error}")
+        else:
+            queue_depth_value = queue_depth_parsed
         wrong_auth = _run(
             deps,
             [
@@ -2943,7 +3137,12 @@ def _run_smoke(
         )
         _record_step(steps, "database_size", db_size_outcome)
         db_size_text = db_size_outcome.stdout.strip()
-        db_size_bytes = int(db_size_text) if db_size_text.isdigit() else None
+        db_size_parsed, db_size_error = _parse_nonnegative_int_metric(db_size_text)
+        if db_size_error is not None:
+            database_size_value: Any = {"unavailable": f"database_size_{db_size_error}"}
+            failures.append(f"database_size_{db_size_error}")
+        else:
+            database_size_value = db_size_parsed
 
         resident_memory: dict[str, Any] = {}
         for service, identifier in (("db", db_id), ("redis", redis_id)):
@@ -2975,10 +3174,10 @@ def _run_smoke(
         sample_disk("end")
         result["timings"]["statement_batches"] = probe_statement_batches
         result["metrics"] = {
-            "queue_depth": int(queue_depth_raw),
+            "queue_depth": queue_depth_value,
             "queue_name": plan.queue_name,
             "database_name": plan.database_name,
-            "database_size_bytes": db_size_bytes,
+            "database_size_bytes": database_size_value,
             "resident_memory_mib": resident_memory,
             "storage": storage_history(),
             "postgres_statement_batches": probe_statement_batches,
@@ -3228,6 +3427,8 @@ def _run_cell_scenario(
     manifest: FirstStageManifest,
     disk_allowance: Mapping[str, Any],
     deadline: float,
+    *,
+    mark_process_started: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Execute one manifest-declared scenario command for the revision.
 
@@ -3317,6 +3518,8 @@ def _run_cell_scenario(
             "MKOBI_QUALIFICATION_REPO_ROOT": str(request.repo_root),
         },
     )
+    if mark_process_started is not None:
+        mark_process_started()
     started = deps.monotonic()
     outcome = _run(deps, command, cwd=plan.origin, env=env, timeout=timeout)
     elapsed_ms = round((deps.monotonic() - started) * 1000.0, 3)
@@ -3457,6 +3660,11 @@ def _run_first_stage(
     scenario_started = False
     setup_cleanup_only = False
     setup_error_code: str | None = None
+
+    def mark_process_started() -> None:
+        nonlocal scenario_started
+        scenario_started = True
+
     try:
         if any_scenario:
             if any(
@@ -3476,6 +3684,7 @@ def _run_first_stage(
             owns_staging_dir = True
             plan.secret_dir.mkdir(parents=True, exist_ok=False)
             owns_secret_dir = True
+            _write_ownership_marker(plan, request, deps)
             try:
                 os.chmod(plan.secret_dir, 0o700)
             except OSError:
@@ -3500,9 +3709,15 @@ def _run_first_stage(
                     "status": "blocked",
                 })
                 continue
-            scenario_started = True
             cell_result = _run_cell_scenario(
-                request, deps, plan, cell, manifest, disk_allowance, deadline
+                request,
+                deps,
+                plan,
+                cell,
+                manifest,
+                disk_allowance,
+                deadline,
+                mark_process_started=mark_process_started,
             )
             cell_results.append(cell_result)
             if cell_result["status"] == "failed":
@@ -3522,7 +3737,7 @@ def _run_first_stage(
         if not scenario_started:
             setup_cleanup_only = True
     finally:
-        if setup_cleanup_only:
+        if setup_cleanup_only or (setup_started and not scenario_started):
             cleanup_result = _cleanup_owned_setup_paths(
                 plan,
                 owns_run_dir=owns_run_dir,
@@ -4946,13 +5161,56 @@ def _handle_cleanup_inner(
     if not repo_root_is_dir:
         _print_structured({"status": "invalid", "error": "invalid --repo-root"})
         return EXIT_USAGE
+    run_dir = scratch_root / run_key_raw
+    secret_dir = repo_root / "docker" / "secrets" / f"qualification-{run_key_raw}"
+    ownership = _cleanup_ownership_state(
+        run_dir=run_dir,
+        secret_dir=secret_dir,
+        run_key=run_key_raw,
+        repo_root=repo_root,
+        scratch_root=scratch_root,
+        deps=deps,
+    )
+    if ownership not in ("owned", "no_namespace"):
+        failures = [f"namespace_ownership_{ownership}"]
+        document = {
+            "run_key": run_key_raw,
+            "project": f"mkobi-qual-{run_key_raw}",
+            "down": "not_required",
+            "absent": {},
+            "filesystem": {
+                "scratch_removed": _path_state(run_dir) is False,
+                "secret_dir_removed": _path_state(secret_dir) is False,
+                "preserved_for_cleanup_retry": False,
+                "ownership": ownership,
+            },
+            "ownership": ownership,
+            "passed": False,
+            "failures": failures,
+            "note": (
+                "namespace ownership is not proved for this invocation; "
+                "pre-existing resources were left untouched"
+            ),
+        }
+        return _complete_artifact(
+            output,
+            document,
+            exit_code=EXIT_FAILED,
+            stdout_document={
+                "status": "failed",
+                "ownership": ownership,
+                "failures": failures,
+            },
+        )
     document = _cleanup_project(repo_root, scratch_root, run_key_raw, deps)
+    document["ownership"] = ownership
     return _complete_artifact(
         output,
         document,
         exit_code=EXIT_OK if document["passed"] else EXIT_FAILED,
         stdout_document={
             "status": "clean" if document["passed"] else "failed",
+            "ownership": ownership,
             "failures": document["failures"],
         },
     )

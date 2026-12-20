@@ -289,7 +289,12 @@ def test_workflow_runs_suitability_then_mode_then_cleanup(
         in run_step["run"]
     )
     assert '--output "${RUNNER_TEMP}/qualification/result.json"' in run_step["run"]
-    assert "qualification_runner.py cleanup" in cleanup_steps[0]["run"]
+    cleanup_run = cleanup_steps[0]["run"]
+    assert "qualification_runner.py cleanup" in cleanup_run
+    assert "${run_dir}/.qualification-ownership.json" in cleanup_run
+    assert "${secret_dir}/.qualification-ownership.json" in cleanup_run
+    assert 'if [ -f "${run_dir}/qualification.env" ]' not in cleanup_run
+    assert '|| [ -d "${secret_dir}" ]' not in cleanup_run
     dispatch_step = next(
         step for step in steps if "Validate dispatch inputs" in step.get("name", "")
     )

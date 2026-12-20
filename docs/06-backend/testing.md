@@ -1071,20 +1071,39 @@ and line-ending translation) instead of producing a full oversized pretty
 document. An oversized/unserializable result falls back to a bounded compact
 artifact preserving all cell statuses and detailed cleanup/evidence categories
 (database, Compose, filesystem, disk history and owned-scratch accounting)
-with deterministic `truncated_fields` labeling; non-finite parsed timing and
-metric samples are converted to typed unavailable labels at ingestion, and the
-compact fallback JSON-sanitizes preserved evidence (replacing non-finite or
-unsupported values with typed labels and marking the affected fields) so no
-evidence category is silently dropped. All JSON serialization forbids raw
-`NaN`/`Infinity`. Owned-scratch accounting traverses directories with
-propagating `os.scandir` enumeration and direct stat checks; any enumeration
-or metadata failure is typed unavailable and fails the disk allowance sample
-closed at that stage while retaining prior samples, teardown evidence and
-cleanup proof. First-stage setup tracks namespace ownership: a pre-existing
-run/secret/env namespace fails structured without using or removing
-pre-existing paths, while partial setup failures remove only invocation-owned
-paths even when Docker absence probes are unavailable; the smoke lane rejects
-pre-existing namespace collisions before setup.
+with deterministic `truncated_fields` labeling; non-string writer keys are
+converted to bounded static labels before sorting that field list, just as
+retained values are sanitized, so mixed key types cannot abort the fallback.
+Non-finite parsed timing and metric samples are converted to typed unavailable
+labels at ingestion, and the compact fallback JSON-sanitizes preserved
+evidence (replacing non-finite or unsupported values with typed labels and
+marking the affected fields) so no evidence category is silently dropped. All
+parsed numeric metrics (PostgreSQL execution timing, Docker inspect CPU and
+memory values, disposable database size and Redis queue depth) reject
+non-finite or out-of-range conversions with a typed unavailable reason, and
+derived timing statistics/drift are guarded against overflow and non-finite
+values so remaining stages and the final disk sample still run with explicit
+reason labels. All JSON serialization forbids raw `NaN`/`Infinity`.
+Owned-scratch accounting traverses directories with propagating `os.scandir`
+enumeration and direct stat checks; any enumeration or metadata failure is
+typed unavailable and fails the disk allowance sample closed at that stage
+while retaining prior samples, teardown evidence and cleanup proof.
+First-stage setup tracks namespace ownership: a pre-existing run/secret/env
+namespace fails structured without using or removing pre-existing paths, while
+partial setup failures remove only invocation-owned paths even when Docker
+absence probes are unavailable; the smoke lane rejects pre-existing namespace
+collisions before setup. A scenario-start flag is set only after its context
+file is written, immediately before launching any scenario process, so a
+pre-process failure (such as a denied `context.json` write) uses local
+ownership cleanup removing invocation-created env/context/password/scratch
+files even when Docker absence probing is unavailable. After exclusive
+namespace acquisition each invocation writes an ownership marker carrying the
+run key, run id/attempt, workflow SHA and owner token; the fallback cleanup
+command verifies that marker against the current run and refuses an unowned or
+mismatched namespace without touching pre-existing resources, while the
+workflow cleanup step enters only when a marker is present. A normal run whose
+Compose teardown was unproved retains the marker with the env/secret state so
+the fallback retry still works.
 Scenario result files are read at most 1 MiB + 1, parsed with non-finite
 rejection and the same depth/integer/expanded bounds before any payload is
 accepted; payload keys are ignored unless schema, cell and status checks
@@ -1176,9 +1195,12 @@ verified from compose). It:
    --remove-orphans`, proves by project-label filters that no container,
    volume or network remains, removes the run scratch and synthetic secret
    directory, and fails the run if any cleanup proof fails. If Compose absence
-   is unproved, the runner retains the run-scoped env file and synthetic secret
-   directory so the workflow's always-cleanup step can make another teardown
-   attempt and prove absence instead of skipping missing state.
+   is unproved, the runner retains the run-scoped env file, synthetic secret
+   directory and invocation ownership marker so the workflow's always-cleanup
+   step - entering only when the marker is present - can verify ownership for
+   this run, make another teardown attempt and prove absence instead of
+   skipping missing state; an unowned or mismatched namespace is refused
+   without touching pre-existing resources.
 
 Synthetic credentials are generated per run and written only to run-scoped
 files; the result JSON and stdout never contain their values. The host secret

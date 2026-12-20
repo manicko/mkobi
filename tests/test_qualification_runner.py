@@ -2048,6 +2048,8 @@ def test_compose_down_failure_preserves_state_for_fallback_retry(
     secret_dir = layout.repo / "docker" / "secrets" / "qualification-123456-2"
     assert (run_dir / "qualification.env").is_file()
     assert secret_dir.is_dir()
+    assert (run_dir / runner.OWNERSHIP_MARKER_NAME).is_file()
+    assert (secret_dir / runner.OWNERSHIP_MARKER_NAME).is_file()
     host.fail_compose_down = False
     retry_output = layout.root / "cleanup.json"
     retry = runner.main(
@@ -4633,6 +4635,454 @@ def test_first_stage_reused_namespace_collision_leaves_existing_files_untouched(
     assert not any(call[:2] == ["docker", "ps"] for call in host.calls)
 
 
+@pytest.mark.parametrize("mode", ["smoke", "first-stage"])
+def test_fallback_cleanup_refuses_collision_namespace_without_touching_files(
+    runner: types.ModuleType,
+    layout: Layout,
+    mode: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manifest_name = (
+        _scenario_manifest(runner, layout, "raise SystemExit(0)\n")
+        if mode == "first-stage"
+        else None
+    )
+    run_root = layout.scratch / "123456-2"
+    run_root.mkdir(parents=True)
+    env_file = run_root / "qualification.env"
+    env_file.write_text("PRE_EXISTING_ENV=1\n", encoding="utf-8")
+    marker = run_root / "pre-existing.txt"
+    marker.write_text("keep", encoding="utf-8")
+    secret_dir = layout.repo / "docker" / "secrets" / "qualification-123456-2"
+    secret_dir.mkdir(parents=True)
+    secret_marker = secret_dir / "redis_password"
+    secret_marker.write_text("preexisting-password", encoding="utf-8")
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / f"{mode}-collision-run.json"
+    args = ["run", *_common_args(layout, mode=mode)]
+    if manifest_name is not None:
+        args.extend(["--manifest", manifest_name])
+    args.extend(["--output", str(output)])
+    code = runner.main(args, deps=deps)
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    assert not (run_root / runner.OWNERSHIP_MARKER_NAME).exists()
+    assert not (secret_dir / runner.OWNERSHIP_MARKER_NAME).exists()
+    assert env_file.read_text(encoding="utf-8") == "PRE_EXISTING_ENV=1\n"
+    assert marker.read_text(encoding="utf-8") == "keep"
+    assert secret_marker.read_text(encoding="utf-8") == "preexisting-password"
+    calls_before_cleanup = len(host.calls)
+    cleanup_output = layout.root / f"{mode}-collision-cleanup.json"
+    cleanup_code = runner.main(
+        [
+            "cleanup",
+            "--repo-root",
+            str(layout.repo),
+            "--scratch-root",
+            str(layout.scratch),
+            "--run-key",
+            "123456-2",
+            "--output",
+            str(cleanup_output),
+        ],
+        deps=deps,
+    )
+    captured_cleanup = capsys.readouterr()
+    assert cleanup_code == 1
+    assert "Traceback" not in captured_cleanup.out + captured_cleanup.err
+    cleanup_document = json.loads(cleanup_output.read_text(encoding="utf-8"))
+    assert cleanup_document["passed"] is False
+    assert cleanup_document["ownership"] == "unowned"
+    assert cleanup_document["down"] == "not_required"
+    assert cleanup_document["failures"] == ["namespace_ownership_unowned"]
+    assert host.calls[calls_before_cleanup:] == []
+    assert env_file.read_text(encoding="utf-8") == "PRE_EXISTING_ENV=1\n"
+    assert marker.read_text(encoding="utf-8") == "keep"
+    assert secret_marker.read_text(encoding="utf-8") == "preexisting-password"
+    assert run_root.is_dir()
+    assert secret_dir.is_dir()
+
+
+def test_cleanup_refuses_mismatched_ownership_marker_without_compose_down(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(
+        runner, host, env=_hosted_env(layout.revision, GITHUB_RUN_ATTEMPT="2")
+    )
+    run_root = layout.scratch / "123456-2"
+    run_root.mkdir(parents=True)
+    run_root.joinpath("qualification.env").write_text(
+        "QUALIFICATION_RUN_KEY=123456-2\n", encoding="utf-8"
+    )
+    secret_dir = layout.repo / "docker" / "secrets" / "qualification-123456-2"
+    secret_dir.mkdir(parents=True)
+    marker_document = runner._ownership_marker_document(
+        run_key="123456-2",
+        repo_root=layout.repo.resolve(),
+        scratch_root=layout.scratch.resolve(),
+        env=deps.env,
+    )
+    marker_text = json.dumps(marker_document, sort_keys=True) + "\n"
+    for directory in (run_root, secret_dir):
+        (directory / runner.OWNERSHIP_MARKER_NAME).write_text(
+            marker_text, encoding="utf-8"
+        )
+    other_deps, _ = _deps(
+        runner, host, env=_hosted_env(layout.revision, GITHUB_RUN_ATTEMPT="3")
+    )
+    output = layout.root / "cleanup-mismatch.json"
+    code = runner.main(
+        [
+            "cleanup",
+            "--repo-root",
+            str(layout.repo),
+            "--scratch-root",
+            str(layout.scratch),
+            "--run-key",
+            "123456-2",
+            "--output",
+            str(output),
+        ],
+        deps=other_deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["passed"] is False
+    assert document["ownership"] == "mismatch"
+    assert document["failures"] == ["namespace_ownership_mismatch"]
+    assert document["down"] == "not_required"
+    assert host.calls == []
+    assert run_root.is_dir()
+    assert secret_dir.is_dir()
+    assert (run_root / runner.OWNERSHIP_MARKER_NAME).is_file()
+    assert (secret_dir / runner.OWNERSHIP_MARKER_NAME).is_file()
+
+
+def test_first_stage_context_write_denial_cleans_owned_paths_before_process(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manifest_name = _scenario_manifest(
+        runner,
+        layout,
+        "from pathlib import Path\nimport os\n"
+        "Path(os.environ['MKOBI_QUALIFICATION_OUTPUT']).write_text('{}', "
+        "encoding='utf-8')\n",
+    )
+    first_cell = runner.APPROVED_FIRST_STAGE_CELLS[0]
+    context_path = (layout.scratch / "123456-2" / first_cell / "context.json").resolve()
+    original_write_text = Path.write_text
+
+    def deny_context_write(self: Path, *args: Any, **kwargs: Any) -> int:
+        if self.resolve() == context_path:
+            raise PermissionError("simulated context.json write denial")
+        return original_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", deny_context_write)
+    host = FakeHost(layout)
+    host.leftover = True
+    deps, _ = _deps(runner, host)
+    output = layout.root / "context-write-denial.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert document["error_code"] == "filesystem_error"
+    assert document["failures"] == ["filesystem_error"]
+    assert document["cleanup"]["passed"] is True
+    filesystem = document["cleanup"]["filesystem"]
+    assert filesystem["owned_paths"] == ["run_dir", "staging_dir", "secret_dir"]
+    assert filesystem["scratch_removed"] is True
+    assert filesystem["secret_dir_removed"] is True
+    assert filesystem["preserved_for_cleanup_retry"] is False
+    run_root = layout.scratch / "123456-2"
+    secret_dir = layout.repo / "docker" / "secrets" / "qualification-123456-2"
+    assert not run_root.exists()
+    assert not secret_dir.exists()
+    assert not any(call[:1] == [sys.executable] for call in host.calls)
+    assert not any(call[:2] == ["docker", "ps"] for call in host.calls)
+    assert not any(
+        "down" in call for call in host.calls if call[:2] == ["docker", "compose"]
+    )
+
+
+def test_smoke_401_digit_execution_time_is_unavailable_and_retains_end_sample(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    original_psql = host._psql
+
+    def patched_psql(sql: str) -> tuple[int, str, str]:
+        if "EXPLAIN (ANALYZE, FORMAT JSON)" in sql:
+            return 0, '[{"Execution Time": ' + "9" * 401 + "}]", ""
+        return original_psql(sql)
+
+    host._psql = patched_psql
+    deps, _ = _deps(runner, host)
+    output = layout.root / "huge-timing.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)], deps=deps
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert any("timing_parse_failed" in failure for failure in document["failures"])
+    timings = document["run"]["timings"]
+    assert timings["samples_ms"] == []
+    assert timings["unavailable_samples"] == (
+        runner.SMOKE_WARMUP_SAMPLES + runner.SMOKE_MEASURED_SAMPLES
+    )
+    storage = document["run"]["metrics"]["storage"]
+    assert [sample["stage"] for sample in storage["disk_samples"]] == [
+        "before_pull",
+        "after_pull",
+        "after_up",
+        "after_seed",
+        "end",
+    ]
+    assert document["run"]["cleanup"]["passed"] is True
+
+
+def test_smoke_oversized_inspect_cpu_is_unavailable_and_retains_end_sample(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    original_inspect = host._inspect
+
+    def patched_inspect(args: list[str]) -> tuple[int, str, str]:
+        if args[-1].startswith("db"):
+            return (
+                0,
+                json.dumps({
+                    "nano_cpus": 10**400,
+                    "memory": 1_073_741_824,
+                    "cpu_quota": 0,
+                    "cpu_period": 0,
+                    "status": "running",
+                }),
+                "",
+            )
+        return original_inspect(args)
+
+    host._inspect = patched_inspect
+    deps, _ = _deps(runner, host)
+    output = layout.root / "oversized-inspect-cpu.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)], deps=deps
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert "db_limits_unparseable" in document["failures"]
+    observed = document["run"]["production_parity"]["observed_limits"]
+    assert observed["db"] == {"unavailable": "db_limits_unparseable"}
+    storage = document["run"]["metrics"]["storage"]
+    assert storage["disk_samples"][-1]["stage"] == "end"
+    assert document["run"]["cleanup"]["passed"] is True
+
+
+def test_smoke_finite_overflowing_timing_drift_is_unavailable_without_compaction(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    original_psql = host._psql
+    measured_values = [1e-308, 1e-308, 1e-308, 1e-308, 1e308, 1e308, 1e308]
+    calls = {"count": 0}
+
+    def patched_psql(sql: str) -> tuple[int, str, str]:
+        if "EXPLAIN (ANALYZE, FORMAT JSON)" in sql:
+            index = calls["count"]
+            calls["count"] += 1
+            if index < runner.SMOKE_WARMUP_SAMPLES:
+                value = 1.0
+            else:
+                value = measured_values[index - runner.SMOKE_WARMUP_SAMPLES]
+            return 0, json.dumps([{"Execution Time": value}]), ""
+        return original_psql(sql)
+
+    host._psql = patched_psql
+    deps, _ = _deps(runner, host)
+    output = layout.root / "overflow-timing-drift.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)], deps=deps
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    artifact_text = output.read_text(encoding="utf-8")
+    assert "Infinity" not in artifact_text
+    assert "NaN" not in artifact_text
+    document = json.loads(artifact_text)
+    assert document["status"] == "failed"
+    assert document.get("truncated") is not True
+    timings = document["run"]["timings"]
+    assert timings["stats"] == {
+        "count": 7,
+        "unavailable": "timing_statistics_unavailable",
+    }
+    assert timings["unavailable_samples"] == 7
+    assert timings["unavailable_labels"] == ["timing_statistics_unavailable"]
+    assert len(timings["samples_ms"]) == 7
+    assert document["run"]["metrics"]["storage"]["disk_samples"][-1]["stage"] == "end"
+    assert document["run"]["cleanup"]["passed"] is True
+
+
+def test_smoke_non_finite_database_size_is_typed_unavailable(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    original_psql = host._psql
+
+    def patched_psql(sql: str) -> tuple[int, str, str]:
+        if "pg_database_size" in sql:
+            return 0, "NaN\n", ""
+        return original_psql(sql)
+
+    host._psql = patched_psql
+    deps, _ = _deps(runner, host)
+    output = layout.root / "non-finite-db-size.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)], deps=deps
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert "database_size_unparseable" in document["failures"]
+    metrics = document["run"]["metrics"]
+    assert metrics["database_size_bytes"] == {
+        "unavailable": "database_size_unparseable"
+    }
+    assert metrics["storage"]["disk_samples"][-1]["stage"] == "end"
+    assert document["run"]["cleanup"]["passed"] is True
+
+
+def test_smoke_non_finite_queue_depth_continues_to_end_sample(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    original_redis = host._redis
+
+    def patched_redis(command: str) -> tuple[int, str, str]:
+        if "LLEN" in command:
+            return 0, "Infinity\n", ""
+        return original_redis(command)
+
+    host._redis = patched_redis
+    deps, _ = _deps(runner, host)
+    output = layout.root / "non-finite-queue-depth.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)], deps=deps
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert "queue_depth_unparseable" in document["failures"]
+    metrics = document["run"]["metrics"]
+    assert metrics["queue_depth"] == {"unavailable": "queue_depth_unparseable"}
+    assert metrics["storage"]["disk_samples"][-1]["stage"] == "end"
+    assert document["run"]["cleanup"]["passed"] is True
+
+
+def test_compact_writer_sanitizes_mixed_metric_keys_and_preserves_evidence(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner, "MAX_RESULT_ARTIFACT_BYTES", 6000)
+    output = layout.root / "compact-mixed-keys.json"
+    detailed_cleanup = {
+        "database": {"status": "dropped", "absent_verified": True},
+        "compose": {
+            "status": "removed",
+            "absent": {"containers": True, "volumes": True, "networks": True},
+        },
+        "filesystem": {
+            "scratch_removed": True,
+            "secret_dir_removed": True,
+            "preserved_for_cleanup_retry": False,
+        },
+        "failures": [],
+        "passed": True,
+    }
+    storage = {
+        "owned_scratch_accounting": "complete",
+        "disk_samples": [{"stage": "end", "owned_scratch_bytes": 1}],
+        "sample_count": 1,
+    }
+    document = {
+        "schema_version": runner.SCHEMA_VERSION,
+        "generated_at": "2026-12-20T00:00:00Z",
+        "mode": "smoke",
+        "status": "failed",
+        "exit_code": 1,
+        "capacity_claim": "none",
+        "suitability": {"big": "x" * 100000},
+        "cleanup": {"passed": True, "failures": []},
+        "run": {
+            "status": "failed",
+            "failures": [],
+            "cleanup": detailed_cleanup,
+            "metrics": {
+                "storage": storage,
+                7: "non-string metric key",
+                "huge_field": "y" * 100000,
+            },
+        },
+        "failures": [],
+    }
+    ok = runner._dump_result(output, document)
+    assert ok is False
+    artifact_text = output.read_text(encoding="utf-8")
+    artifact = json.loads(artifact_text)
+    assert artifact["truncated"] is True
+    assert artifact["run"]["cleanup"] == detailed_cleanup
+    assert artifact["run"]["metrics"]["storage"] == storage
+    truncated = artifact["run"]["metrics"]["truncated_fields"]
+    assert all(isinstance(item, str) for item in truncated)
+    assert truncated == sorted(truncated)
+    assert "huge_field" in truncated
+    assert any(item.startswith("<int:") for item in truncated)
+
+
 # --- Pure helpers -----------------------------------------------------------
 
 
@@ -4672,6 +5122,30 @@ def test_meminfo_and_inspect_parsers() -> None:
     }
     assert module._parse_explain_execution_ms('[{"Execution Time": 12.5}]') == 12.5
     assert module._parse_memory_mib("64.5MiB / 1GiB") == 64.5
+
+
+def test_numeric_parsers_reject_overflow_and_non_finite_values() -> None:
+    module = _load_runner()
+    huge = "9" * 401
+    assert module._parse_explain_execution_ms(f'[{{"Execution Time": {huge}}}]') is None
+    assert (
+        module._parse_inspect_limits(
+            json.dumps({
+                "nano_cpus": 10**400,
+                "memory": 1024,
+                "cpu_quota": 0,
+                "cpu_period": 0,
+                "status": "running",
+            })
+        )
+        is None
+    )
+    assert module._parse_nonnegative_int_metric("NaN") == (None, "unparseable")
+    assert module._parse_nonnegative_int_metric(huge) == (None, "out_of_range")
+    assert module.run_stats([1e-308] * 4 + [1e308] * 3) == {
+        "count": 7,
+        "unavailable": "timing_statistics_unavailable",
+    }
 
 
 def test_noise_rule_rejects_more_than_five_percent_drift(
