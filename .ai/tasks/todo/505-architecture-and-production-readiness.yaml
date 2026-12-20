@@ -103,5 +103,16 @@ batch_context:
       .ai/tasks/validation/486-batch-acceptance.md); the satisfied blocked_by 486 gate is removed.
       The coordinated Tech Lead dispatches the first member 506; 512 follows only after 505
       integrated acceptance.'
+  - revision: 3ad7a53da208251202dbda439c1fca8369a49e1d
+    note: >-
+      PO clarification 2026-12-20 (REPLAN PERF-03/PERF-04); 519 decision recorded at 6057cdde in
+      tidy-circuit. Clarification of AC2-AC4, not a new acceptance gate: audit, correct
+      evidenced waste, then measure the corrected integrated revision and independently record a
+      reproducible baseline. No required whole-system old/new run or speedup claim. Local
+      before/after evidence for specific fixes remains valid. Follow the bounded 519
+      authorization, report actual values and unknown/unmet targets separately. Qualify only
+      measured scope; a valid baseline is not proof of all production targets. 362 remains
+      blocked and its product criteria are unchanged. Preserve all closed members and their
+      evidence; apply the revised pending 510/520/511 requirements before dispatch.
 unblocked: After independently accepted integrated closure of 486, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.

@@ -33,9 +33,11 @@ files:
   - type: contract
     name: Release and recurring performance qualification
 acceptance_criteria:
-- Scheduled full qualification explicitly covers authorized 1x/3x/10x, cardinality, concurrent users, upload/read,
-  repeated APPEND and bounded sustained load; retain p95/throughput/resources, exact results and reference comparisons.
-  Release qualification uses same runner and explicit approved ref; never auto-deploy or mutate production.
+- Scheduled/release qualification covers the justified, PO-approved scale, cardinality and concurrency envelope using
+  the same runner/reference; add heavier upload/read, repeated APPEND or sustained scenarios when evidence justifies
+  their cost and the PO authorizes the scope. Do not treat the rejected 507 full matrix as authorized or mandatory
+  on each release. Retain valid latency/throughput/resources, exact results and reference comparisons. Report
+  unmeasured axes and product target misses separately. Release uses an approved ref; never auto-deploy or mutate production.
 - Define schedule and manual operator dispatch with a limited runner/resource/time/cost budget, isolation, serialized
   heavyweight measurements, artifact retention, cleanup and alert owner. Do not duplicate PR triggers or create
   a separate framework. If hosted runner access or schedule activation requires PO, keep the exact owned blocker
@@ -55,3 +57,13 @@ documentation_impact:
     action: Document full scheduled and release qualification versus PR lanes.
   - path: docs/10-deployment/deployment.md
     action: Record release qualification trigger, outcome and operator responsibility.
+amendments:
+- actor: planner
+  date: '2026-12-20'
+  field: scope_and_acceptance
+  rationale: |-
+    PO clarification 2026-12-20 (REPLAN PERF-03/PERF-04); 519 decision recorded at 6057cdde in tidy-circuit. Keep heavier scheduled/release qualification separate, proportionate and explicitly approved. No revival of the rejected full matrix by default.
+    Original text preserved for traceability:
+    - Scheduled full qualification explicitly covers authorized 1x/3x/10x, cardinality, concurrent users, upload/read,
+      repeated APPEND and bounded sustained load; retain p95/throughput/resources, exact results and reference comparisons.
+      Release qualification uses same runner and explicit approved ref; never auto-deploy or mutate production.

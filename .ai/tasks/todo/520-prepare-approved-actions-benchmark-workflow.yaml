@@ -33,14 +33,17 @@ files:
   - type: contract
     name: Reuse existing callable workload and sanitized metrics
 acceptance_criteria:
-- Implement a bounded qualification lane capable of running matched base and candidate on the same runner, using
-  separate disposable origins and identical manifests, configuration and resource limits. Record runner image/class,
-  CPU/memory, environment drift, samples, checksums, actual revision, run/attempt ID, wall/CPU/SQL/queue/RSS/storage
-  metrics and correctness. A shared hosted runner is not assumed quiet.
-- Select explicit workflow_dispatch from PO or an explicitly approved narrow push/PR trigger; no automatic expensive
-  runs on every push, no unbounded retry, no duplication of PR workflow, no workflow dispatch using the agent read
-  token. Show how a PO push to an open PR or approved trigger results in an identifiable run. Use read-only workflow
-  permissions, no private dataset, no credential in logs, bounded artifact retention and reliable cleanup.
+- Implement the smallest bounded lane to run the corrected revision alone with a pinned manifest, disposable origin,
+  production-matched configuration and resource limits. No checkout/run of a previous revision or comparison engine
+  is required in PERF-03; keep the callable runner reusable by 515. Record runner image/class, CPU/memory, observed
+  usable disk after setup, environment drift, samples, checksums, actual revision, run/attempt ID, relevant wall/CPU/
+  SQL/queue/RSS/storage metrics and correctness. Smoke verifies suitability for the approved 60-90 minute stage,
+  using measured disk bounds, not the rejected 20 GiB floor or 10 GiB temp budget. A shared runner is not assumed quiet.
+- Use the explicit PO manual workflow_dispatch on the intended ref after PO push and any required branch-protection
+  approval, as authorized by 519; no automatic expensive runs on every push, no unbounded retry, no duplication of
+  PR CI, no workflow dispatch using the agent read token. Identify actual run and exact ref/revision. A PR/push trigger
+  requires separate approval. Use read-only workflow permissions, no private dataset, no credential in logs,
+  bounded artifact retention and reliable cleanup.
 - A bounded synthetic smoke demonstrates runner prerequisites, manifest, exit statuses, logs and sanitized artifacts.
   Full qualification remains 510 and requires PO authorization. If no approved runner/trigger or hosted permission,
   record exact blocker; never report hosted proof from local smoke.
@@ -56,3 +59,18 @@ documentation_impact:
     action: Document approved qualification workflow, event, runner and local reproduction.
   - path: docs/99-reference/agent-verification-playbook.md
     action: Document PO-owned workflow start and revision-pinned evidence handoff.
+amendments:
+- actor: planner
+  date: '2026-12-20'
+  field: scope_and_acceptance
+  rationale: |-
+    PO clarification 2026-12-20 (REPLAN PERF-03/PERF-04); 519 decision recorded at 6057cdde in tidy-circuit. The initial baseline needs one pinned corrected revision. Matched comparisons are implemented in 515; retain PO manual dispatch, read-only access, smoke and cleanup requirements.
+    Original text preserved for traceability:
+    - Implement a bounded qualification lane capable of running matched base and candidate on the same runner, using
+      separate disposable origins and identical manifests, configuration and resource limits. Record runner image/class,
+      CPU/memory, environment drift, samples, checksums, actual revision, run/attempt ID, wall/CPU/SQL/queue/RSS/storage
+      metrics and correctness. A shared hosted runner is not assumed quiet.
+    - Select explicit workflow_dispatch from PO or an explicitly approved narrow push/PR trigger; no automatic expensive
+      runs on every push, no unbounded retry, no duplication of PR workflow, no workflow dispatch using the agent read
+      token. Show how a PO push to an open PR or approved trigger results in an identifiable run. Use read-only workflow
+      permissions, no private dataset, no credential in logs, bounded artifact retention and reliable cleanup.

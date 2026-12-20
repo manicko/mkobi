@@ -11,6 +11,21 @@ performance quickly detectable. Register this separate milestone and one DeepSee
 independent acceptance. Reuse the qualified PERF-03 baseline rather than inventing a parallel benchmark framework.
 The objective's source and criteria are in the ledger; PERF-R, DIA, ADR-009 and existing error/semantic rules remain.
 
+## PO clarification / REPLAN — 2026-12-20
+
+PERF-03 establishes a reproducible protected baseline of the current corrected revision; PERF-04 is where future
+changes are compared with that reference (and matched base/candidate when needed for regression detection and
+calibration). The goal is to detect deterioration early, not to require continuous speedups. Keep the approved baseline
+fixed until an independently reviewed, explicitly authorized reseed; do not let successive small changes hide drift.
+Fast deterministic architecture and code-quality guards run on every PR. Runtime tests run only for potentially
+performance-impacting changes, with conservative coverage for shared/unknown changes and a recorded non-impact skip
+policy. Select minimal representative workloads, reuse the 510 runner/manifest and justify heavier periodic/release
+qualification within a separately approved cost and resource envelope; the rejected four-hour matrix is not a default.
+Distinguish regression detection from absolute product SLO attainment: recording a baseline miss does not pass or
+amend its owning requirement. Actual regression, missing required evidence, bad correctness or unauthorized reference
+changes remain failures. 513/515/516/522 specify this routing and comparison contract; 518 independently demonstrates
+both failure detection and economical selection. Preserve the existing dependencies, objective and independent gate.
+
 ## Tools and gate design
 
 513 inventories and pilots current checks before comparing off-the-shelf tools. Evaluate actual coverage, runtime,
@@ -27,9 +42,9 @@ should gain a permanent guard whenever feasible. Prove negative controls, not me
 
 ## Performance regression gate
 
-515 uses matched base/candidate repeated measurements and a separately protected approved reference to prevent
-cumulative drift; absolute existing target violations, real performance/resource regressions and missing evidence
-are not passes. Existing reference and measurements are used, not rewritten to make a gate green. Separate
+515 uses the protected approved reference and matched base/candidate comparisons for regression detection and
+calibration. Report absolute existing target violations independently, and reject real performance/resource
+regressions or missing required evidence. Existing reference and measurements are used, not rewritten to make a gate green. Separate
 structural counters, bounded API-first PR cases, full scale/capacity campaigns and rendered evidence where needed.
 
 ## CI integration
@@ -43,7 +58,8 @@ needed, choose only a narrow explicit approved trigger. Agents read evidence wit
 
 ## Scheduled and release qualification workflow
 
-522 extends the approved 520 performance workflow and 515 runner for recurring full-scale and release qualification.
+522 extends the approved 520 performance workflow and 515 runner for justified, separately authorized scheduled
+and release scale/concurrency qualification.
 Use PO-approved schedule, permitted refs, manual workflow_dispatch and runner/time/storage/cost limits. Separate
 heavy qualification from bounded PR checks; reuse the same runner and reference. No deploy side effect. Capture
 exact Actions revision, run and attempt via 521; require operator action on missed/failed required runs. Hosted

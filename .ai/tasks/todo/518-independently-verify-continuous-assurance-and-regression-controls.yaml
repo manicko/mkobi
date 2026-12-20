@@ -23,8 +23,11 @@ validate_gate: pending
 pass_criteria:
 - AC1-AC5 evidence mapped in one independent report including clean positive control and deliberately failing controls
   for each gate family, actual CI failure and no hidden skip.
-- Verify candidate/base/approved-reference comparison, deterministic and noisy timing behavior, approval/exception
-  policy, full workload scheduling and resource lifecycle. Separate structural proof from measured throughput.
+- Verify protected-baseline and matched candidate/base regression comparisons, deterministic and noisy timing behavior,
+  approved exception/reseed policy, impact-based selection (including safe non-impact skip and unknown/shared changes),
+  scheduled/release approved scope and resource lifecycle. Demonstrate that slow cumulative drift is detected, that
+  known absolute product misses remain visible independently of regression verdicts, and that rejected/unmeasured
+  heavier workloads are not claimed as capacity proof. Separate structural proof from measured throughput.
 - Check all registered templates and existing PERF/DIA/Managed-only invariants, production signal availability and
   alert/recovery on staging. No acceptance with unresolved missing CI enforcement, unauthorized threshold update
   or mandatory false pass.
@@ -55,3 +58,12 @@ verifies:
 - '516'
 - '517'
 - '522'
+amendments:
+- actor: planner
+  date: '2026-12-20'
+  field: scope_and_acceptance
+  rationale: |-
+    PO clarification 2026-12-20 (REPLAN PERF-03/PERF-04); 519 decision recorded at 6057cdde in tidy-circuit. Validate detection and cost-aware selection rather than speedup or indiscriminate heavy testing.
+    Original text preserved for traceability:
+    - Verify candidate/base/approved-reference comparison, deterministic and noisy timing behavior, approval/exception
+      policy, full workload scheduling and resource lifecycle. Separate structural proof from measured throughput.

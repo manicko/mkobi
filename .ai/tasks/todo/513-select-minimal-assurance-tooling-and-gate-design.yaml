@@ -41,9 +41,12 @@ acceptance_criteria:
 - Choose one minimal toolchain and canonical entry points with trade-offs and explicitly rejected alternatives.
   New dependencies, external CI services, paid tools, additional runners and undefined policy thresholds require
   owner approval.
-- Define impact routing, noise calibration, measurement/CI resource budget, absolute and cumulative relative thresholds,
-  history retention, reference reseed authority and fail/inconclusive states. Preserve existing mandatory targets;
-  no new threshold is claimed accepted without authorization.
+- Define the smallest effective impact routing, noise calibration, measurement/CI resource budget, absolute and
+  cumulative relative thresholds, history retention, reference reseed authority and fail/inconclusive states. Use
+  deterministic gates on all PRs; justify runtime tests only for changes that may affect performance, default to the
+  bounded relevant suite on unknown/shared changes, and justify heavier scheduled/release coverage separately.
+  Distinguish baseline-relative regression verdicts from existing absolute product targets; report known misses
+  to their owners, never silently bless them or redefine the baseline. No new threshold is accepted without authorization.
 - Define production telemetry and alerts using actual existing instrumentation first, without unbounded labels,
   secrets, or a duplicate metrics stack. Record findings, verdict and dispositions.
 - Compare existing ci.yml PR/manual-dispatch and dependency-maintenance.yml scheduled lanes with 520 qualification
@@ -56,3 +59,13 @@ acceptance_evidence:
 tests_to_run: []
 documentation_impact:
   no_impact_reason: Research only; owning gates document selected behavior.
+amendments:
+- actor: planner
+  date: '2026-12-20'
+  field: scope_and_acceptance
+  rationale: |-
+    PO clarification 2026-12-20 (REPLAN PERF-03/PERF-04); 519 decision recorded at 6057cdde in tidy-circuit. Select a minimal sustainable gate design, not an exhaustive performance campaign for every change.
+    Original text preserved for traceability:
+    - Define impact routing, noise calibration, measurement/CI resource budget, absolute and cumulative relative thresholds,
+      history retention, reference reseed authority and fail/inconclusive states. Preserve existing mandatory targets;
+      no new threshold is claimed accepted without authorization.

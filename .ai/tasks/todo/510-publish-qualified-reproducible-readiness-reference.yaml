@@ -13,11 +13,11 @@ depends_on:
 source_reference: .ai/plans/111-architecture-production-readiness.md
 source_section: Final reference and operating envelope
 source_findings: []
-description: Run the bounded 507 matrix as actually approved by PO at 519, after the accepted corrections. Prefer
-  a matched GitHub Actions experiment if selected, recording runner class, allocation, image, competing load and
-  repeatability; a shared hosted runner is not presumed noise-free. If PO refuses or has not approved the environment,
-  scope or target, do not run the full qualification. Create a durable small machine-readable reference in the owning
-  test/benchmark fixture location, with deterministic public/synthetic corpus recipe, checksums, environment and
+description: Measure the corrected integrated revision only, after the accepted corrections, on the approved standard
+  GitHub-hosted Actions runner after 520 suitability smoke and PO dispatch. Establish the initial reference, not a
+  speedup claim. Record runner class, allocation, image, competing load and repeatability; a shared hosted runner is
+  not presumed noise-free. Respect the actual 519 decision; no broader qualification without PO authorization.
+  Create a durable small machine-readable reference in the owning test/benchmark fixture location, with deterministic public/synthetic corpus recipe, checksums, environment and
   candidate revision; keep private/large raw inputs and transient evidence out of git. Record reproducible commands,
   measured bounds, explicit target and noise policy in existing docs.
 batch_parent: '505'
@@ -35,15 +35,22 @@ files:
   - type: contract
     name: Measured operating envelope
 acceptance_criteria:
-- Report matched before/after at each measured stage and approved scope, separately report actual 10x/30 s status
-  if authorized, cardinality-axis refusal, existing DIA thresholds, correctness and resource limits. Qualify only
-  the PO-approved envelope; do not certify a failed, missing or unauthorized mandatory axis. 362 stays blocked until
-  its own PO-approved continuation.
-- Store baseline artifact and schema with environment/fixture/workload/result identities, p50/p95 and uncertainty
-  where valid, CPU/memory/storage/SQL/counter limits and target provenance. Establish reproducibility within observed
-  noise; no automatic rebasing or approval by the measured agent.
-- Document bounded supported load and unknown/unmet dimensions, sustainable queue and storage headroom, safe operator
-  runbook, resource lifecycle and reproduction; old historical evidence stays labeled.
+- Measure the corrected revision in the PO-approved first stage only (60-90 minutes; representative 1x, 3x read,
+  FRESH, APPEND and one concurrent-load scenario; no Cartesian matrix or 10x campaign). Use live Managed routes,
+  deterministic exact output oracles, and production-matched configuration or explicitly report parity gaps. Record
+  actual latency, throughput, relevant stage/query counts and resource usage; identify unavailable or unmeasured axes.
+  Use the minimum repeat samples needed for a reproducible reference, record noise and uncertainty and never invent
+  p95 from insufficient samples. Neither a whole-system before/after run nor any minimum speedup is required.
+  Report existing DIA/200 ms and OBJ-011 10x/30 s target status and exact cardinality refusal when measured, with
+  unapplied or unmeasured axes explicit; an honest baseline is not a pass of a product target.
+  362 stays blocked until its own explicit PO continuation. No unapproved workload or resource expansion.
+- Store the protected baseline artifact and schema with exact revision, environment/fixture/workload/result identities,
+  sample counts and timing distribution (p50/p95 where valid), uncertainty, CPU/memory/storage/SQL/counter limits and
+  target provenance. Establish repeatability on the same corrected revision; use existing suitable instrumentation,
+  fix retired route shapes only as necessary to reach live Managed paths. No automatic rebasing or approval by the
+  measured agent. Hand the reference and reproduction contract to 515; comparison against future revisions belongs there.
+- Document measured load and unknown/unmet dimensions, observed queue/storage headroom (do not extrapolate sustainable
+  capacity from a short run), safe operator runbook, resource lifecycle and reproduction; old historical evidence stays labeled.
 - For the approved Actions environment, capture the exact 520 workflow run/attempt and pinned artifacts via the
   read-only 521 procedure after the PO push/dispatch. Report any hosted-source blocker, and do not infer a hosted
   measurement from local tests.
@@ -67,3 +74,22 @@ amendments:
   field: scope_and_acceptance
   rationale: 520 and 521 precede final campaign when approved. A PO-approved alternative requires a replan; no silent
     skip or read-token dispatch.
+- actor: planner
+  date: '2026-12-20'
+  field: scope_and_acceptance
+  rationale: |-
+    PO clarification 2026-12-20 (REPLAN PERF-03/PERF-04); 519 decision recorded at 6057cdde in tidy-circuit. Replace mandatory old/new qualification with a single-revision initial reference. The recorded 519 first-stage authorization and all independent product target obligations stand.
+    Original text preserved for traceability:
+    description: Run the bounded 507 matrix as actually approved by PO at 519, after the accepted corrections. Prefer
+      a matched GitHub Actions experiment if selected, recording runner class, allocation, image, competing load and
+      repeatability; a shared hosted runner is not presumed noise-free. If PO refuses or has not approved the environment,
+      scope or target, do not run the full qualification.
+    - Report matched before/after at each measured stage and approved scope, separately report actual 10x/30 s status
+      if authorized, cardinality-axis refusal, existing DIA thresholds, correctness and resource limits. Qualify only
+      the PO-approved envelope; do not certify a failed, missing or unauthorized mandatory axis. 362 stays blocked until
+      its own PO-approved continuation.
+    - Store baseline artifact and schema with environment/fixture/workload/result identities, p50/p95 and uncertainty
+      where valid, CPU/memory/storage/SQL/counter limits and target provenance. Establish reproducibility within observed
+      noise; no automatic rebasing or approval by the measured agent.
+    - Document bounded supported load and unknown/unmet dimensions, sustainable queue and storage headroom, safe operator
+      runbook, resource lifecycle and reproduction; old historical evidence stays labeled.

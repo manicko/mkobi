@@ -12,10 +12,11 @@ depends_on:
 source_reference: .ai/plans/111-architecture-production-readiness.md
 source_section: Integrated acceptance
 source_findings: []
-description: Codex independently checks the integrated candidate against OBJ-032/C1-C4 using the 519 PO-approved
-  scope and 507/510 recipe. Regenerate outputs and repeat authorized representative scale, cardinality and bounded
-  concurrent/soak workloads. Capture reusable independent evidence for 362; its existing 10x requirement remains
-  independently gated and cannot be changed here.
+description: Codex independently checks the architecture audit, focused corrections/dispositions and the initial
+  reference against OBJ-032/C1-C4 using the 519 PO-approved scope and 510 recipe. Verify exact outputs and reproduce
+  representative approved cells on the corrected integrated revision (not the old revision), within approved budget.
+  No mandatory speedup or broader/full matrix; independently report whether the reference is valid, and separately
+  any unmet or unmeasured product target. Task 362 and its existing 10x requirement remain independently gated.
 batch_parent: '505'
 verification_owner: Codex
 validate_gate: pending
@@ -26,9 +27,11 @@ pass_criteria:
   existing target is not a pass and remains an owner-disposed residual; production readiness only applies to the
   explicitly accepted measured envelope. No 503, truncated data, partial result or structural witness substitutes
   for successful throughput.
-- Confirm reference reproducibility and matched resource envelope, independent p95/timing evidence, complete parity
-  and no unauthorized performance/semantic changes. State separately which operational load is measured and which
-  remains unknown.
+- Confirm reference reproducibility on the corrected revision, pinned comparable resource envelope, timing evidence
+  and valid sample statistics, exact outputs and no unauthorized semantic changes. Verify that measured limits and
+  known gaps are recorded with owners. No aggregate speedup test or older-revision run is required. A reliable
+  measured baseline can pass as a reference without implying full production capacity or changing existing gates;
+  missing required reference evidence is not a pass. State explicitly which load/targets are unmeasured or unmet.
 verification_steps:
 - Pin the integrated candidate and reproduce the cited evidence independently; run checks below on the actual owning
   path, not mocks alone.
@@ -55,3 +58,17 @@ verifies:
 - '510'
 - '520'
 - '521'
+amendments:
+- actor: planner
+  date: '2026-12-20'
+  field: scope_and_acceptance
+  rationale: |-
+    PO clarification 2026-12-20 (REPLAN PERF-03/PERF-04); 519 decision recorded at 6057cdde in tidy-circuit. Independent verification concerns audit completeness, correctness and baseline reproducibility; do not repeat the rejected matrix or require whole-system speedup. Preserve all verification members added in tidy-circuit (including 523/524).
+    Original text preserved for traceability:
+    description: Codex independently checks the integrated candidate against OBJ-032/C1-C4 using the 519 PO-approved
+      scope and 507/510 recipe. Regenerate outputs and repeat authorized representative scale, cardinality and bounded
+      concurrent/soak workloads. Capture reusable independent evidence for 362; its existing 10x requirement remains
+      independently gated and cannot be changed here.
+    - Confirm reference reproducibility and matched resource envelope, independent p95/timing evidence, complete parity
+      and no unauthorized performance/semantic changes. State separately which operational load is measured and which
+      remains unknown.

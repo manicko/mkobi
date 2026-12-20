@@ -95,6 +95,17 @@ batch_context:
     note: PO confirmed agent GH_READ_TOKEN and requests dedicated workflow tasks. Existing PR CI 516 is narrowed
       to fast/required PR checks; 522 owns scheduled and release full qualification, reusing 520/515. Codex 518
       verifies actual hosted logs and run identity.
+  - revision: 3ad7a53da208251202dbda439c1fca8369a49e1d
+    note: >-
+      PO clarification 2026-12-20 (REPLAN PERF-03/PERF-04); 519 decision recorded at 6057cdde in
+      tidy-circuit. PERF-03 seeds a protected, independently reproduced current-revision
+      baseline. PERF-04 owns cross-revision regression detection: cheap deterministic checks on
+      every PR, targeted bounded performance comparisons only for performance-relevant changes
+      (unknown/shared changes default to all bounded relevant cases). Compare to the fixed
+      baseline and use matched base/candidate runs for regression detection/calibration; keep
+      absolute product target verdicts separate from regression verdicts. Heavy
+      scheduled/release cases remain PO-approved and justified, not a compulsory four-hour
+      campaign or routine PR test. No silent baseline drift.
 blocked_by:
 - '505'
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent

@@ -21,6 +21,39 @@ TRR-R7, TRR-R10, TRR-R13–TRR-R15, ADR-009 or the existing 10x/30 s requirement
 and [template cutover](109-managed-dashboard-template-cutover.md). Historical timing is not a current benchmark.
 Existing task 504 and gate 382 own options performance; 486 owns the Managed cutover. Do not duplicate these.
 
+## PO clarification / REPLAN — 2026-12-20
+
+This amendment governs remaining work and interpretation of integrated AC2-AC4; the original admission, audit and
+completed members remain historical evidence. PO clarification: audit architecture, remove evidenced unnecessary
+operations, dead/duplicate or inefficient code, then establish the actual baseline of the corrected system.
+**No aggregate speedup claim, whole-system old/new comparison, or minimum improvement is required in PERF-03.**
+Focused before/after measurements remain useful for a specific correction when justified; do not rerun completed work.
+
+519 was closed in tidy-circuit at `6057cdde`, with the PO authorizing a limited first stage (60–90 minutes,
+representative 1x, 3x read, FRESH, APPEND, one concurrent-load case), standard hosted Actions after suitability smoke,
+measured usable disk bounds, PO manual dispatch and read-only agent evidence. The four-hour matrix, 10x qualification,
+20 GiB free disk/10 GiB temporary proposal and broader axes are **not authorized**. No Cartesian matrix or compulsory
+old-revision run. Use the existing decision report on integration; do not redo 519 or rewrite its closure. The earlier proposal for matched qualification and a full campaign is superseded for the initial reference.
+Corrected-revision repeatability and valid statistics within budget suffice.
+
+520: smoke and minimal single-revision hosted callable runner; 521: read-only actual run evidence; 510: measure
+only authorized cells on the corrected revision via live Managed endpoints, pin fixture/configuration/runner, exact
+output, stage metrics, sample counts/variability and limits, and publish the versioned protected reference;
+511: independently verify audit dispositions, corrections, exactness and representative reproducibility within scope.
+Re-use already closed 506–509/523/524 and the 519 decision. No new tasks or dependencies. Codex reports independently
+whether the baseline is reproducible and which absolute targets are met, missed or unmeasured. Initial baseline
+acceptance is distinct from certification of full production capacity; preserve all controlling product gates including
+DAI-01 and OBJ-011 10x/30 s, and keep 362 blocked until explicit PO continuation. 512/515 own future cross-revision
+comparisons to detect material and cumulative regressions. None of these clarifications authorizes relaxing existing
+product constraints or running extra cells. Further scope/runner expansion needs PO approval.
+
+**Handoff:** Tech Lead integrates this planning commit before starting remaining slices and has Codex independently
+review the amended pending task requirements against the closed 519 evidence. If a slice has since been dispatched,
+stop it at the safe boundary, preserve its evidence and replan the unstarted remainder with the owner; never rewrite
+a dispatched or closed record in place. Owner: DeepSeek Tech Lead; trigger: integration of this commit; next action:
+520 bounded smoke, then 521, 510 and 511. Approved objective text and dependencies remain unchanged, as the admitted
+criteria already require measured scope, remediation and a reproducible reference, not a speedup.
+
 ## Architecture census
 
 506 traces the current shared pipeline across all registered templates and every principal user workflow; concrete
@@ -60,10 +93,9 @@ requires an alternative/replan or bounded deferral, not an accepted capacity cla
 
 ## Hosted benchmark qualification workflow
 
-520 prepares the smallest approved Actions workflow after PO decision 519 for matched benchmark runs. Reuse
-existing pinned actions, Compose, workload and manifest; use manual PO dispatch or a specifically approved narrow
-push/PR trigger, never an expensive broad push trigger. If PO opts for a different runner, REPLAN rather than
-building an unused workflow. Bounded smoke only; 510 owns the approved full campaign.
+520 prepares the smallest approved Actions workflow after PO decision 519 for single-revision baseline measurement. Reuse
+existing pinned actions, Compose, workload and manifest; use the 519-approved manual PO dispatch, never an expensive broad push trigger. If PO opts for a different runner, REPLAN rather than
+building an unused workflow. Bounded smoke only; 510 owns the approved limited first-stage measurement.
 
 ## Agent Actions evidence
 
@@ -74,9 +106,10 @@ exists, identify the missing trigger and owner. No evidence is a blocker, not gr
 
 ## Final reference and operating envelope
 
-510 runs only the approved campaign. Establish measured operating envelope with a durable, small reference manifest,
-synthetic dataset recipe, versioned expected outputs and exact environment/configuration, resource limits, sampling
-and noise policy. Independently compare full user paths, 1x/3x/10x and cardinality/concurrency/soak as authorized.
+510 runs only the approved first stage on the corrected integrated revision. Establish the measured reference with a
+durable, small manifest, synthetic dataset recipe, versioned expected outputs, exact environment/configuration,
+resource limits, sampling and noise policy. Measure the five authorized workloads; other axes remain unmeasured
+unless separately authorized. No old-revision comparison or speedup condition.
 The 30 s 10x product requirement stays in OBJ-011 unless the PO formally amends it. An unmet target is visibly
 unmet even when an approved smaller operating envelope is characterized; 362 remains independently blocked until
 its PO disposition. Never lower caps or truncate output to make a run green.

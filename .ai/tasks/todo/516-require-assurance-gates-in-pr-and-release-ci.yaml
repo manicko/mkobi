@@ -32,9 +32,12 @@ files:
   - type: contract
     name: Gate and baseline/exception authority
 acceptance_criteria:
-- Each PR runs deterministic checks and appropriate bounded regression scenarios; unknown/shared changes run complete
-  bounded suite. Preserve existing required handle names and CI permission model; actual required status is fail
-  on detected violation, missing/inconclusive evidence, invalid reference or skipped required case.
+- Each PR runs deterministic architecture/quality checks. Run bounded performance comparisons only for changes
+  that can affect performance (hot paths, storage/query, shared code, dependencies, configuration or unknown impact);
+  unknown/shared changes run the complete relevant bounded suite. Permit explicitly proven non-impact changes
+  (e.g. documentation only) to skip runtime with recorded reason, not to skip deterministic checks. Preserve required
+  handles and CI permissions; detected regression, missing/inconclusive required evidence, invalid reference or
+  unauthorized skip fails the gate.
 - Use the existing pull_request trigger for an open PR, with workflow_dispatch as approved. Do not add a redundant
   broad push trigger; if PO intends push without PR, document the narrowly scoped event/approval that actually triggers
   it. Preserve current branch protection handles and read-only workflow permissions. A PO push is not itself proof
@@ -67,3 +70,12 @@ amendments:
     criterion: Schedule full-scale and release runs using the same callable suite and pinned bounded environment;
     record teardown, runtime/storage budget, result retention and alert owner. A hosted configuration or runner
     access blocker remains explicitly owned, not a false green.'
+- actor: planner
+  date: '2026-12-20'
+  field: scope_and_acceptance
+  rationale: |-
+    PO clarification 2026-12-20 (REPLAN PERF-03/PERF-04); 519 decision recorded at 6057cdde in tidy-circuit. Target runtime regression checks at important changes; guard all PRs cheaply and prevent hidden skips.
+    Original text preserved for traceability:
+    - Each PR runs deterministic checks and appropriate bounded regression scenarios; unknown/shared changes run complete
+      bounded suite. Preserve existing required handle names and CI permission model; actual required status is fail
+      on detected violation, missing/inconclusive evidence, invalid reference or skipped required case.
