@@ -1,0 +1,243 @@
+id: '519'
+title: Obtain PO capacity and benchmark environment decision
+type: research
+status: done
+priority: high
+risk: low
+roadmap_milestone: PERF-03
+objective: OBJ-032
+executor: Codex
+depends_on:
+- '508'
+- '509'
+source_reference: .ai/plans/111-architecture-production-readiness.md
+source_section: Post-audit PO decision
+source_findings:
+- A-365-10X-CAPACITY
+- OI-3
+description: Codex, independently of DeepSeek, reviews 506/507 evidence and the actual completed corrections 508/509
+  (including any EXTEND members). Prepare a concise PO decision brief and explicitly ask the Product Owner questions
+  after audit and correction, before authorizing any full load campaign. This task is a decision gate, not a capacity
+  measurement or permission to change product requirements.
+batch_parent: '505'
+acceptance_criteria:
+- Present current actual measured/diagnostic numbers, exact remaining bottlenecks, uncertainty, costs and expected
+  value of a full benchmark. Distinguish historical 10x measurements, current targeted diagnostics and unknown final
+  capacity.
+- 'Compare GitHub Actions hosted runner, dedicated/self-hosted runner and exclusive controlled local run: repeatability,
+  resource parity, isolation, cache/disk variability, cost/limits, secrets, teardown and feasibility. Prefer Actions
+  if evidence supports independence from local host; propose matched base/candidate on same runner and a noise rejection
+  rule. Do not provision services or launch a full campaign without approval.'
+- 'Ask PO to decide: (1) approved target and acceptable measured operating envelope, leaving OBJ-011/C1 10x/30 s
+  and C2 unchanged unless explicitly amended; (2) workload scale/cardinality, concurrency, soak, resource/time/cost
+  bounds; (3) runner choice and authorization for qualification; (4) whether/how task 362 and the historical OBJ-007/C6
+  proof reference should be amended after a later measured result.'
+- Record the PO response verbatim with authority, date, exact scope and decisions. For absent/declined approval,
+  keep 510 and 362 blocked with named PO continuation; for changed requirements use plan-tasks REPLAN and attributed
+  criterion amendments, never weaken them silently. Only release 510 for the explicitly authorized method and scope.
+- Ask PO to approve whether Actions uses explicit manual workflow_dispatch by PO or a narrowly approved push/PR
+  event, permitted refs, runner cost and runtime. GH_READ_TOKEN is a read-only evidence credential supplied by PO;
+  verify actual access in 521 and never use it for workflow mutations. Identify required PO push/dispatch and any
+  branch protection approval.
+acceptance_evidence:
+- '.ai/research/519-po-capacity-decision.md: independent decision brief, actual user questions and PO answer, approved/declined
+  scope and continuation. No invented answer or self-approval.'
+tests_to_run: []
+documentation_impact:
+  no_impact_reason: Decision preparation only; final scope and reference docs are owned by 510; approved normative
+    changes require the decision register.
+amendments:
+- actor: planner
+  date: '2026-12-19'
+  field: scope_and_acceptance
+  rationale: PO confirmed presence of GH_READ_TOKEN in system environment; this enables evidence reads, not write
+    or dispatch authority. 520 and 521 own workflow preparation and access checks.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-20
+  revision: b0e9bf128feaef47c118c98268b5c79199956c33
+  evidence:
+    - >-
+      Independent Codex decision report .ai/research/519-po-capacity-decision.md
+      recorded at revision b0e9bf128feaef47c118c98268b5c79199956c33 (SHA-256
+      d02089f91ce9f197738668a9371f6e84c552525b451c259eecc3afa9b3d4cfbf),
+      signed Codex independently of DeepSeek, 2026-12-20, observed HEAD
+      b0e9bf128feaef47c118c98268b5c79199956c33. The report records the Product
+      Owner authority, the verbatim PO answers, the approved limited first stage,
+      the deferred/declined items, runner qualification, ordered continuation
+      and a residual disposition for every material finding. Its evidence
+      reviewed task 519, plan 111, the prior 519 brief, 506/507 reports,
+      508/509/523/524 closure evidence, 508 diagnostic output, 365/390
+      historical profiles, the objective registry and downstream task records
+      read-only; no tests, services or workloads were launched and no
+      production code, test, task record, plan, roadmap or Git state was changed
+      by the report. Its recorded verdict is research_verdict: go.
+    - >-
+      Actual Product Owner decision recorded verbatim in the report: authority
+      Product Owner, decision date 2026-12-20. Q1 selected: "Keep 10x/30 s; run
+      campaign". Q2 typed answer is preserved verbatim in the original Russian
+      with an English translation: keep 200 ms p95 for filters and the original
+      10x/30 s requirement for now, revisiting targets only after reliable
+      measurements; approve a limited first stage with a 60-90 minute budget
+      measuring 1x, reads at 3x, FRESH, APPEND and one concurrent-load scenario
+      without a Cartesian matrix product and repeating heavy operations only
+      when needed to confirm a result; use a standard GitHub-hosted Actions
+      runner after a short suitability check, without procuring a dedicated
+      runner in advance, setting disk limits from actually available space; keep
+      task 362 blocked until results and a separate PO decision; provide a
+      PO-controlled start for the load workflow with agents reading results
+      through GH_READ_TOKEN; keep repeated APPEND queries for now, optimizing
+      only with demonstrated material impact while preserving confirmation
+      correctness; retain the agreed rebuild-options bounded deferral; avoid a
+      monolithic testing system and use PR checks, comparative benchmarks for
+      significant architecture changes, and full load testing before release or
+      increased operational load, with four hours as an unapproved upper limit
+      for one one-off campaign until the limited first stage produces results.
+      Q3 selected: "GitHub Actions hosted (adjust disk bound)". Q4 selected:
+      "Keep 362 blocked; keep proof ref". Q5 selected: "Manual workflow_dispatch
+      by PO". Q6 selected: "Accept current bounded repeat". No answer was
+      invented and no self-approval occurred.
+    - >-
+      Approved limited first-stage scope and deferred or declined items:
+      retained targets are 200 ms p95 for filters, OBJ-011/C1 at 10x/30 s and
+      OBJ-011/C2 truthful cardinality refusal with exact counters; the full
+      campaign remains deferred and current 10x/30 s capacity is unverified.
+      Approved first stage is bounded to 60-90 minutes covering 1x, read at 3x,
+      FRESH, APPEND and one concurrent-load scenario on a standard
+      GitHub-hosted Actions runner after a short suitability check, with disk
+      limits derived from measured usable space; the PO owns the required push,
+      any branch-protection approval and manual workflow_dispatch, agents read
+      evidence through read-only GH_READ_TOKEN and have no authority to push,
+      dispatch or rerun hosted jobs. Task 362 stays blocked, the historical
+      OBJ-007/C6 task 365 proof reference is retained, A-506-OVERLAP-REPEAT and
+      TRR-R15 accept the current bounded repeat, and A-506-REBUILD-OPTIONS
+      retains its bounded deferral. Not approved: the full four-hour matrix,
+      its proposed 10 GiB temporary storage and 20 GiB free-disk bounds, the
+      proposed five-minute sustained cell, dedicated or self-hosted runner
+      procurement, hosted runs without PO action, changes to OBJ-011/C1 or
+      OBJ-007/C6, release of task 362, and a TRR-R15 optimization follow-up
+      now. Local and bounded diagnostic results confer no capacity
+      qualification.
+    - >-
+      Material finding dispositions, all recorded in residual_items exactly as
+      in the report: A-365-10X-CAPACITY -> bounded_deferred, Product Owner
+      (retain OBJ-011/C1 10x/30 s; re-enter full 10x qualification and target
+      revision through 519 after reliable first-stage results; review by
+      2027-01-15); OI-3 -> new task, DeepSeek implementor (existing task 510
+      carries the approved first-stage qualification after 520 and 521; full
+      capacity remains open under A-365-10X-CAPACITY); V-9 -> verified_no_change,
+      Codex (507 fixed uniform dimension cardinality and bounded chart fixture;
+      keep row-volume and dimension/period growth evidence distinct);
+      A-506-OVERLAP-REPEAT -> accepted_as_bound, Product Owner (exact wording
+      "Accept current bounded repeat"; Q2 item 6 supplies reconsideration
+      condition); TRR-R15 -> accepted_as_bound, Product Owner (same accepted
+      wording; preserve confirmation correctness); A-506-REBUILD-OPTIONS ->
+      bounded_deferred, tech-lead (retain rebuild_options and its
+      dashboard_filter_values write for the mandatory cardinality refusal and
+      legacy effective-filter readers; re-enter when that read path retires;
+      review by 2027-01-15); A-507-RUNNER-DECISION -> new task, DeepSeek
+      implementor (existing 520 qualifies standard GitHub-hosted Actions with
+      measured disk bounds and manual PO dispatch; 521 verifies read-only
+      evidence before 510); A-507-UNMEASURED-AXES -> bounded_deferred, Product
+      Owner (defer the full matrix, four-hour budget and any target revision;
+      re-enter through 519 after reliable limited first-stage results; review by
+      2027-01-15); A-507-OPTIONS-P95-MISS -> pending_decision, tech-lead (decide
+      the options access path or a bounded deferral through existing 382/504
+      DAI-01, unblocking a scoped change and remeasurement against 200 ms p95);
+      A-507-CHART-DUPLICATE-COSTS -> verified_no_change, Codex (508
+      implementation e607fafd and closure 4d143fc4 verify G03 4->3, G05 6->4,
+      full 22->19, 19 matching canonical response hashes); A-507-CONFIG-PARITY
+      -> reopen 510, DeepSeek implementor (pin production PostgreSQL 18 and
+      resource limits and report measured gaps, carrying forward 520
+      suitability evidence); A-507-LOAD-PROFILE-LEGACY-ROUTES -> reopen 510,
+      DeepSeek implementor (use live Managed routes and response parsing while
+      preserving sanitized metrics and explicit unavailable values);
+      362-continuation -> pending_decision, Product Owner (after first-stage
+      results decide explicitly whether 362 may continue, which can release
+      Codex verification only after independent integrated 505 acceptance);
+      OBJ-007/C6-proof-reference -> pending_decision, Product Owner (retain the
+      task 365 reference now; after first-stage results decide separately
+      whether independently verified evidence warrants an attributed
+      proof-reference amendment). The report id "OBJ-007/C6-proof-reference" is
+      recorded as the schema-valid residual id "OBJ-007-C6-proof-reference"
+      because ResidualItemRecord.id refuses '/'; its disposition, owner and
+      detail are unchanged from the report. Every source_findings id
+      (A-365-10X-CAPACITY, OI-3) has an entry. No finding is closed merely by
+      this move.
+    - >-
+      Decision-gate honesty and scope record: 519 is a research decision gate;
+      no tests, services or benchmark workloads were run by 519; 507/508
+      diagnostics and 365/390 historical figures are recorded evidence only, and
+      local or bounded diagnostic results confer no capacity qualification. No
+      requirement text or dependent task record was amended by this closure:
+      OBJ-011/C1, OBJ-011/C2, OBJ-007/C6, task 362 and its block, and batch
+      members 505, 510, 511, 512, 520 and 521 keep their recorded scope and
+      state. documentation_impact remains no_impact_reason (decision
+      preparation only; final scope and reference docs are owned by 510;
+      approved normative changes require the decision register). No production
+      source, test, migration, schema or configuration changed; the only
+      tracked changes are the report addition, the 519 queue move,
+      docs/ROADMAP.md and the roadmap pin in tests/test_roadmap_render.py. The
+      closure commit re-renders docs/ROADMAP.md and re-pins LIVE_REGION_SHA256
+      in the same commit; .\Makefile.ps1 roadmap-check exited 0 and
+      uv run --no-sync pytest tests/test_roadmap_render.py
+      tests/test_check_task_move.py -q --no-cov passed.
+research_verdict: go
+residual_items:
+  - id: A-365-10X-CAPACITY
+    disposition: bounded_deferred
+    owner: Product Owner
+    detail: "Retain OBJ-011/C1 at 10×/30 s. Re-enter full 10× qualification and any target revision through 519 after reliable first-stage results. Review by 2027-01-15."
+  - id: OI-3
+    disposition: new task
+    owner: DeepSeek implementor
+    detail: "Existing task 510 carries the approved first-stage qualification after 520 and 521. Full capacity remains open under A-365-10X-CAPACITY."
+  - id: V-9
+    disposition: verified_no_change
+    owner: Codex
+    detail: "507 at ce798106 documents fixed, uniform dimension cardinality and a bounded chart fixture. Keep row-volume and dimension/period growth evidence distinct."
+  - id: A-506-OVERLAP-REPEAT
+    disposition: accepted_as_bound
+    owner: Product Owner
+    detail: 'Exact accepted wording: "Accept current bounded repeat". Q2 item 6 in .ai/research/519-po-capacity-decision.md supplies the condition for reconsideration.'
+  - id: TRR-R15
+    disposition: accepted_as_bound
+    owner: Product Owner
+    detail: 'Exact accepted wording: "Accept current bounded repeat". See Q6 and Q2 item 6 in .ai/research/519-po-capacity-decision.md. Preserve confirmation correctness.'
+  - id: A-506-REBUILD-OPTIONS
+    disposition: bounded_deferred
+    owner: tech-lead
+    detail: "Retain rebuild_options and dashboard_filter_values for the mandatory cardinality refusal and legacy effective-filter readers. Re-enter when that read path retires. Review by 2027-01-15."
+  - id: A-507-RUNNER-DECISION
+    disposition: new task
+    owner: DeepSeek implementor
+    detail: "Existing task 520 qualifies standard GitHub-hosted Actions with measured disk bounds and manual PO dispatch. Task 521 verifies read-only evidence before 510."
+  - id: A-507-UNMEASURED-AXES
+    disposition: bounded_deferred
+    owner: Product Owner
+    detail: "Defer the full matrix, four-hour budget, and any target revision. Re-enter through 519 after reliable limited first-stage results. Review by 2027-01-15."
+  - id: A-507-OPTIONS-P95-MISS
+    disposition: pending_decision
+    owner: tech-lead
+    detail: "Decide the options access path or a bounded deferral through existing 382/504 DAI-01. The decision unblocks a scoped change and remeasurement against 200 ms p95."
+  - id: A-507-CHART-DUPLICATE-COSTS
+    disposition: verified_no_change
+    owner: Codex
+    detail: "508 implementation e607fafd and closure 4d143fc4 verify G03 4→3, G05 6→4, full 22→19, and 19 matching canonical response hashes. No further duplicate-cost correction is called for by this finding."
+  - id: A-507-CONFIG-PARITY
+    disposition: reopen 510
+    owner: DeepSeek implementor
+    detail: "Existing 510 parity obligation. Pin production PostgreSQL 18 and resource limits and report any measured gaps. Carry forward 520 suitability evidence."
+  - id: A-507-LOAD-PROFILE-LEGACY-ROUTES
+    disposition: reopen 510
+    owner: DeepSeek implementor
+    detail: "Existing 510 harness obligation. Use live Managed routes and response parsing, preserving sanitized metrics and explicit unavailable values."
+  - id: '362-continuation'
+    disposition: pending_decision
+    owner: Product Owner
+    detail: "After first-stage results, decide explicitly whether 362 may continue. This can release Codex verification only after independent integrated 505 acceptance."
+  - id: 'OBJ-007-C6-proof-reference'
+    disposition: pending_decision
+    owner: Product Owner
+    detail: "Retain the task 365 reference now. After first-stage results, decide separately whether later independently verified evidence warrants an attributed proof-reference amendment."
