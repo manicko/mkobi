@@ -3139,7 +3139,7 @@ def test_cleanup_handler_propagates_artifact_serialization_failure(
     assert artifact["failures"] == ["result_serialization_failed"]
 
 
-def test_first_stage_yaml_alias_is_accepted_and_cycle_is_rejected(
+def test_first_stage_yaml_anchors_aliases_and_cycle_are_rejected(
     runner: types.ModuleType, layout: Layout
 ) -> None:
     shared = [1, 2]
@@ -3163,11 +3163,16 @@ def test_first_stage_yaml_alias_is_accepted_and_cycle_is_rejected(
         ],
         deps=deps,
     )
-    assert code == 4
+    assert code == 3
     alias_result = json.loads(output.read_text(encoding="utf-8"))
-    assert alias_result["status"] == "blocked"
-    assert alias_result["manifest"]["extra_a"] == [1, 2]
-    assert alias_result["manifest"]["extra_b"] == [1, 2]
+    assert alias_result["status"] == "invalid"
+    assert alias_result["failures"] == [
+        "manifest YAML anchors and aliases are not supported"
+    ]
+    assert not any(
+        "up" in call for call in host.calls if call[:2] == ["docker", "compose"]
+    )
+    assert not any(call[:1] == [sys.executable] for call in host.calls)
 
     cycle_text = (
         yaml.safe_dump(_valid_manifest_dict(), sort_keys=False)
@@ -3191,11 +3196,144 @@ def test_first_stage_yaml_alias_is_accepted_and_cycle_is_rejected(
     assert cycle_code == 3
     cycle_result = json.loads(cycle_output.read_text(encoding="utf-8"))
     assert cycle_result["status"] == "invalid"
-    assert cycle_result["failures"] == ["manifest contains a cyclic structure"]
+    assert cycle_result["failures"] == [
+        "manifest YAML anchors and aliases are not supported"
+    ]
     assert not any(
         "up" in call for call in cycle_host.calls if call[:2] == ["docker", "compose"]
     )
     assert not any(call[:1] == [sys.executable] for call in cycle_host.calls)
+
+
+def test_first_stage_yaml_merge_key_bomb_rejected_pre_execution(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    executed: list[bool] = []
+    original_run = runner._run_first_stage
+
+    def spy_run(*args: Any, **kwargs: Any) -> Any:
+        executed.append(True)
+        return original_run(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "_run_first_stage", spy_run)
+    merge_lines = [
+        "merged:",
+        "  <<: {a: 1, b: 2, c: 3}",
+    ]
+    merge_text = (
+        yaml.safe_dump(_valid_manifest_dict(), sort_keys=False)
+        + "\n".join(merge_lines)
+        + "\n"
+    )
+    assert len(merge_text.encode("utf-8")) < 1024
+    (layout.origin / "merge.yaml").write_text(merge_text, encoding="utf-8")
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "merge-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            "merge.yaml",
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 3
+    assert executed == []
+    artifact = output.read_text(encoding="utf-8")
+    assert len(artifact) < 20000
+    assert "Traceback" not in captured.out + captured.err
+    result = json.loads(artifact)
+    assert result["status"] == "invalid"
+    assert result["failures"] == ["manifest YAML merge keys are not supported"]
+    assert not any(
+        "up" in call for call in host.calls if call[:2] == ["docker", "compose"]
+    )
+    assert not any(call[:1] == [sys.executable] for call in host.calls)
+
+
+def test_large_alias_style_manifest_cannot_produce_oversized_result(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    executed: list[bool] = []
+    original_run = runner._run_first_stage
+
+    def spy_run(*args: Any, **kwargs: Any) -> Any:
+        executed.append(True)
+        return original_run(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "_run_first_stage", spy_run)
+    shared_value = "y" * 4000
+    extra_lines = ["shared: &shared", f"  - {shared_value}"]
+    extra_lines.extend(f"alias_{index}: *shared" for index in range(300))
+    manifest_text = (
+        yaml.safe_dump(_valid_manifest_dict(), sort_keys=False)
+        + "\n".join(extra_lines)
+        + "\n"
+    )
+    (layout.origin / "alias-bomb.yaml").write_text(manifest_text, encoding="utf-8")
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "alias-bomb-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            "alias-bomb.yaml",
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 3
+    assert executed == []
+    assert output.stat().st_size < 20000
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["status"] == "invalid"
+    assert result["failures"] == ["manifest YAML anchors and aliases are not supported"]
+    assert not any(
+        "up" in call for call in host.calls if call[:2] == ["docker", "compose"]
+    )
+
+
+def test_accepted_manifest_result_fits_retained_bound_with_newline_accounting(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    manifest_document = _valid_manifest_dict()
+    manifest_document["extra_note"] = "line one\nline two\n"
+    manifest_document["extra_unicode"] = "caf\u00e9"
+    manifest_name = layout.write_manifest(manifest_document)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "accepted-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 4
+    artifact_text = output.read_text(encoding="utf-8")
+    document = json.loads(artifact_text)
+    assert document["status"] == "blocked"
+    rendered = json.dumps(document, indent=2, sort_keys=True, allow_nan=False)
+    assert output.stat().st_size == runner._artifact_encoded_size(rendered)
+    assert output.stat().st_size <= runner.MAX_RESULT_ARTIFACT_BYTES
 
 
 @pytest.mark.parametrize("literal", ["0x" + "f" * 800, "9" * 800])
@@ -3302,7 +3440,7 @@ def test_manifest_alias_expanded_size_is_bounded(
     assert len(artifact) < 20000
     result = json.loads(artifact)
     assert result["status"] == "invalid"
-    assert result["failures"] == ["manifest exceeds the expanded size bound"]
+    assert result["failures"] == ["manifest YAML anchors and aliases are not supported"]
     assert not any(
         "up" in call for call in host.calls if call[:2] == ["docker", "compose"]
     )
@@ -3590,6 +3728,345 @@ def test_result_artifact_size_bound_writes_minimal_failure(
     artifact = json.loads(output.read_text(encoding="utf-8"))
     assert artifact["status"] == "failed"
     assert artifact["failures"] == ["result_serialization_failed"]
+
+
+@pytest.mark.parametrize("handler", ["suitability", "run"])
+def test_scratch_ancestor_metadata_error_is_structured(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    handler: str,
+) -> None:
+    scratch_path = layout.scratch.resolve()
+    original_exists = Path.exists
+
+    def deny_exists(self: Path) -> bool:
+        if self.resolve() == scratch_path:
+            raise PermissionError("simulated scratch metadata denial")
+        return original_exists(self)
+
+    monkeypatch.setattr(Path, "exists", deny_exists)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / f"{handler}-scratch-error.json"
+    if handler == "suitability":
+        args = ["suitability", *_common_args(layout), "--output", str(output)]
+    else:
+        args = ["run", *_common_args(layout), "--output", str(output)]
+    code = runner.main(args, deps=deps)
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    artifact = json.loads(output.read_text(encoding="utf-8"))
+    assert artifact["status"] == "failed"
+    assert artifact["exit_code"] == 1
+    assert artifact["error_code"] == "filesystem_error"
+    assert artifact["failures"] == ["filesystem_error"]
+    summary = json.loads(captured.out.strip().splitlines()[-1])
+    assert summary["status"] == "failed"
+    assert summary["error_code"] == "filesystem_error"
+
+
+def test_first_stage_manifest_resolution_metadata_error_is_structured(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target = (layout.origin / "manifest.json").resolve()
+    target.write_text(json.dumps(_valid_manifest_dict()), encoding="utf-8")
+    original_resolve = Path.resolve
+
+    def deny_resolve(self: Path, *args: Any, **kwargs: Any) -> Path:
+        if str(self) == str(target):
+            raise PermissionError("simulated manifest resolution denial")
+        return original_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", deny_resolve)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "manifest-resolution-error.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            "manifest.json",
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 3
+    assert "Traceback" not in captured.out + captured.err
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["status"] == "invalid"
+    assert result["failures"] == ["manifest is unreadable"]
+    assert not any(
+        "up" in call for call in host.calls if call[:2] == ["docker", "compose"]
+    )
+    assert not any(call[:1] == [sys.executable] for call in host.calls)
+
+
+def test_smoke_teardown_metadata_error_is_structured(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run_dir = (layout.scratch / "123456-2").resolve()
+    original_exists = Path.exists
+
+    def deny_exists(self: Path) -> bool:
+        if self.resolve() == run_dir:
+            raise PermissionError("simulated smoke teardown metadata denial")
+        return original_exists(self)
+
+    monkeypatch.setattr(Path, "exists", deny_exists)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "smoke-teardown-error.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["status"] == "failed"
+    assert result["cleanup"]["passed"] is False
+    assert "filesystem_cleanup_unproved" in result["cleanup"]["failures"]
+    assert output.stat().st_size < 100000
+
+
+def test_first_stage_cell_teardown_metadata_error_is_structured(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    script = (
+        "import json, os\n"
+        "from pathlib import Path\n"
+        "cell = os.environ['MKOBI_QUALIFICATION_CELL']\n"
+        "Path(os.environ['MKOBI_QUALIFICATION_OUTPUT']).write_text(\n"
+        "    json.dumps({\n"
+        "        'schema_version': 'mkobi.qualification-cell/v1',\n"
+        "        'cell': cell,\n"
+        "        'status': 'passed',\n"
+        "        'metrics': {'ok': True},\n"
+        "    }), encoding='utf-8'\n"
+        ")\n"
+    )
+    manifest_name = _scenario_manifest(runner, layout, script)
+    scratch_run_root = (layout.scratch / "123456-2").resolve()
+    cell_names = set(runner.APPROVED_FIRST_STAGE_CELLS)
+    original_exists = Path.exists
+
+    def deny_exists(self: Path) -> bool:
+        if self.parent.resolve() == scratch_run_root and self.name in cell_names:
+            raise PermissionError("simulated cell teardown metadata denial")
+        return original_exists(self)
+
+    monkeypatch.setattr(Path, "exists", deny_exists)
+    output = layout.root / "cell-teardown-error.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert len(document["cells"]) == 5
+    for cell in document["cells"]:
+        assert cell["status"] == "failed"
+        assert "cell_cleanup_unproved" in cell["failures"]
+        assert cell["cleanup"]["passed"] is False
+    assert document["cleanup"]["passed"] is True
+
+
+@pytest.mark.parametrize("handler", ["suitability", "run", "cleanup"])
+def test_generic_unexpected_handler_exception_is_structured(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    handler: str,
+) -> None:
+    sentinel = "unexpected-handler-exception-sentinel"
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError(sentinel)
+
+    if handler == "cleanup":
+        monkeypatch.setattr(runner, "_cleanup_project", boom)
+        args = [
+            "cleanup",
+            "--repo-root",
+            str(layout.repo),
+            "--scratch-root",
+            str(layout.scratch),
+            "--run-key",
+            "123456-2",
+        ]
+    else:
+        monkeypatch.setattr(runner, "collect_suitability", boom)
+        args = [handler, *_common_args(layout)]
+    output = layout.root / f"{handler}-unexpected-error.json"
+    args.extend(["--output", str(output)])
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    code = runner.main(args, deps=deps)
+    captured = capsys.readouterr()
+    assert code == 1
+    artifact_text = output.read_text(encoding="utf-8")
+    assert sentinel not in artifact_text + captured.out + captured.err
+    assert "Traceback" not in captured.out + captured.err
+    artifact = json.loads(artifact_text)
+    assert artifact["status"] == "failed"
+    assert artifact["exit_code"] == 1
+    assert artifact["error_code"] == "unexpected_error"
+    assert artifact["failures"] == ["unexpected_error"]
+
+
+@pytest.mark.parametrize(
+    ("env_field", "failing_check"),
+    [
+        ("GITHUB_SHA", "revision_matches_dispatch_sha"),
+        ("GITHUB_WORKFLOW", "workflow_identity"),
+    ],
+)
+def test_standalone_suitability_identity_sentinels_are_sanitized(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+    env_field: str,
+    failing_check: str,
+) -> None:
+    env_value = (
+        "s" * 32768 + "-sha" if env_field == "GITHUB_SHA" else "w" * 32768 + "-workflow"
+    )
+    host = FakeHost(layout)
+    deps, _ = _deps(
+        runner,
+        host,
+        env=_hosted_env(layout.revision, **{env_field: env_value}),
+    )
+    output = layout.root / f"suitability-{env_field}.json"
+    code = runner.main(
+        ["suitability", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    artifact = output.read_text(encoding="utf-8")
+    assert env_value not in artifact + captured.out + captured.err
+    assert len(artifact) < 8192
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(artifact)
+    assert document["verdict"] == "refused"
+    assert document["passed"] is False
+    assert failing_check in document["failure_codes"]
+    assert "github" not in document
+    assert "runner" not in document
+    assert "revisions" not in document
+
+
+def test_standalone_suitability_parity_memory_sentinel_is_sanitized(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    sentinel = "memory-" + "m" * 32768
+    for root in (layout.repo, layout.origin):
+        compose_path = root / "docker" / "docker-compose.yml"
+        text = compose_path.read_text(encoding="utf-8")
+        original = '"${DB_MEMORY_BYTES:-1073741824}"'
+        assert original in text
+        compose_path.write_text(
+            text.replace(original, f'"{sentinel}"', 1), encoding="utf-8"
+        )
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "suitability-parity-memory.json"
+    code = runner.main(
+        ["suitability", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    artifact = output.read_text(encoding="utf-8")
+    assert sentinel not in artifact + captured.out + captured.err
+    assert len(artifact) < 8192
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(artifact)
+    assert document["verdict"] == "refused"
+    assert document["passed"] is False
+    assert any(
+        "unrecognised memory value" in failure for failure in document["failures"]
+    )
+    assert any(
+        check["name"] == "production_parity" and check["passed"] is False
+        for check in document["checks"]
+    )
+
+
+def test_result_fallback_preserves_cells_and_teardown_evidence(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner, "MAX_RESULT_ARTIFACT_BYTES", 2000)
+    output = layout.root / "compact-result.json"
+    document = {
+        "schema_version": runner.SCHEMA_VERSION,
+        "generated_at": "2026-12-20T00:00:00Z",
+        "mode": "first-stage",
+        "status": "passed",
+        "exit_code": 0,
+        "capacity_claim": "none",
+        "manifest": {"big": "x" * 50000},
+        "cells": [
+            {
+                "cell": "baseline_1x",
+                "cell_kind": "read",
+                "status": "passed",
+                "metrics": {"big": "x" * 5000},
+                "cleanup": {"passed": True, "checks": {"scratch_removed": True}},
+            }
+        ],
+        "cleanup": {"passed": True, "failures": []},
+        "failures": [],
+    }
+    ok = runner._dump_result(output, document)
+    assert ok is False
+    artifact = json.loads(output.read_text(encoding="utf-8"))
+    assert artifact["status"] == "failed"
+    assert artifact["exit_code"] == 1
+    assert "result_artifact_truncated" in artifact["failures"]
+    assert artifact["cleanup"] == {"passed": True, "failures": []}
+    assert artifact["cells"] == [
+        {
+            "cell": "baseline_1x",
+            "cell_kind": "read",
+            "status": "passed",
+            "cleanup": {"passed": True, "checks": {"scratch_removed": True}},
+        }
+    ]
 
 
 # --- Pure helpers -----------------------------------------------------------

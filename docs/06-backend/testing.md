@@ -1039,40 +1039,50 @@ current run. A stale, mismatched or malformed report fails closed with exit
 `2` and a structured unavailable result before any executor or manifest loader
 runs. Rejected identity evidence is sanitized to fixed check labels, booleans
 and failure codes without embedding the supplied report or raw identity
-values; fresh Git HEAD/identity diagnostics are likewise fixed-label and
-fresh `run` refusals omit raw suitability content. Report loading reads at most
-2 MiB + 1 byte before rejecting an oversized report, enforces a 64-level depth
-bound, a 512-decimal-digit integer bound (below Python's minimum configurable
-640-digit int-string limit, including sign margin) and expanded-byte/node
-budgets on the full retained document (including extra fields) before identity
-checks or execution, and stores bounded static `error_code` values for
-missing, unreadable, over-size, too-deep, invalid-UTF-8, invalid or non-finite
-JSON (including decoder recursion and integer-conversion-limit failures),
-non-object and schema failures. Every nested mapping that execution consumes
-(`resources.disk` probes and memory/CPU, budgets, production-parity
-limits/deviations/declared image and limit mappings, runner, github,
-revisions, tools, checks and failures) is type-validated first; declared image
-entries are strings, declared service limits are finite `cpus` numbers with
-integer `memory_bytes`, and unknown keys in those maps are refused. Schema and
-validation diagnostics use fixed field labels/indices and never echo rejected
-report, manifest or scenario keys or values. First-stage manifests are read at
-most 512 KiB + 1, parsed with non-finite/overflow rejection, the same
-depth/integer/expanded-size bounds and metadata-error handling; shallow
-acyclic YAML aliases are accepted while true cycles are refused. Scenario
-result files are read at most 1 MiB + 1, parsed with non-finite rejection and
-the same depth/integer/expanded bounds before any payload is accepted; payload
-keys are ignored unless schema, cell and status checks match. Metadata access,
-cleanup metadata and subprocess output decoding use structured results (bytes
-are captured and decoded strictly in the parent); a malformed manifest returns
-structured invalid evidence while a malformed scenario result fails the cell
-with cleanup evidence. Output-path resolution failures in every handler emit a
-structured `output_path_unresolved` failure artifact and nonzero exit; parser
-errors emit fixed static diagnostics without echoing unknown options. Any late
-result-serialization or result-artifact size failure writes a minimal static
-`result_serialization_failed` artifact and propagates a nonzero exit; the
-standalone suitability summary reports `output_written: false` for writer
-failure. Result, manifest and context JSON serialization forbids non-finite
-tokens. Dispatch validation and the runner share the same raw input length
+values; fresh Git HEAD/identity diagnostics are likewise fixed-label, fresh
+`run` refusals omit raw suitability content, and standalone suitability
+refusals keep only fixed check labels/booleans, budget/resource numbers and
+static failure details (no raw env, Compose parity or rejected values).
+Report loading reads at most 2 MiB + 1 byte before rejecting an oversized
+report, enforces a 64-level depth bound, a 512-decimal-digit integer bound
+(below Python's minimum configurable 640-digit int-string limit, including
+sign margin) and expanded-byte/node budgets on the full retained document
+(including extra fields) before identity checks or execution, and stores
+bounded static `error_code` values for missing, unreadable, over-size,
+too-deep, invalid-UTF-8, invalid or non-finite JSON (including decoder
+recursion and integer-conversion-limit failures), non-object and schema
+failures. Every nested mapping that execution consumes (`resources.disk`
+probes and memory/CPU, budgets, production-parity limits/deviations/declared
+image and limit mappings, runner, github, revisions, tools, checks and
+failures) is type-validated first; declared image entries are strings,
+declared service limits are finite `cpus` numbers with integer `memory_bytes`,
+and unknown keys in those maps are refused. Schema and validation diagnostics
+use fixed field labels/indices and never echo rejected report, manifest or
+scenario keys or values; parity parser diagnostics are static as well.
+First-stage manifests are read at most 512 KiB + 1, parsed with
+non-finite/overflow rejection, the same depth/integer/expanded-size bounds and
+metadata-error handling, and restricted to a strict JSON-compatible YAML
+subset: anchors/aliases and merge keys (`<<`) are rejected from the event
+stream before construction, so expansion bombs cannot form. Retained manifest
+contribution is prechecked against a bounded pretty-serialized size, and the
+result writer measures actual encoded bytes including final newline and
+line-ending translation; an oversized/unserializable result falls back to a
+bounded compact artifact preserving cell/teardown evidence when present, or a
+minimal static `result_serialization_failed` artifact, with nonzero exit.
+Scenario result files are read at most 1 MiB + 1, parsed with non-finite
+rejection and the same depth/integer/expanded bounds before any payload is
+accepted; payload keys are ignored unless schema, cell and status checks
+match. Metadata access, cleanup/teardown metadata and subprocess output
+decoding use structured results (bytes are captured and decoded strictly in
+the parent); a malformed manifest returns structured invalid evidence while a
+malformed scenario result fails the cell with cleanup evidence. Output-path
+resolution failures emit `output_path_unresolved`; parser errors emit fixed
+static diagnostics without echoing unknown options; remaining unexpected
+filesystem or handler exceptions have a top-level structured boundary
+(`filesystem_error`/`unexpected_error`) with bounded artifact and nonzero
+exit. The standalone suitability summary reports `output_written: false` for
+writer failure. Result, manifest and context JSON serialization forbids
+non-finite tokens. Dispatch validation and the runner share the same raw input length
 bounds (mode 64, revision 4096, manifest 4096 raw / 1024 trimmed) applied
 before trimming, and one manifest-path rule: a bounded relative POSIX
 `.json`/`.yaml`/`.yml` path with ordinary non-hidden segments and a non-empty

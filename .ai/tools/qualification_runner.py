@@ -163,6 +163,7 @@ MAX_SUITABILITY_REPORT_EXPANDED_BYTES = 2 * MAX_SUITABILITY_REPORT_BYTES
 MAX_SUITABILITY_REPORT_EXPANDED_NODES = 1_000_000
 MAX_SCENARIO_RESULT_EXPANDED_BYTES = 2 * MAX_SCENARIO_RESULT_BYTES
 MAX_SCENARIO_RESULT_EXPANDED_NODES = 500_000
+MAX_MANIFEST_RETAINED_BYTES = 2 * 1024 * 1024
 MAX_RESULT_ARTIFACT_BYTES = 16 * 1024 * 1024
 _COMPOSE_VAR_RE = re.compile(
     r"^\$\{([A-Za-z_][A-Za-z0-9_]*)"
@@ -657,24 +658,37 @@ def _parse_memory_bytes(value: Any) -> int:
     if isinstance(resolved, int):
         return resolved
     if isinstance(resolved, float):
+        if not math.isfinite(resolved):
+            raise ValueError("unrecognised memory value")
         return int(resolved)
     text = str(resolved).strip()
-    if text.isdigit():
-        return int(text)
-    match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*([kmgt]?)i?b?", text, re.I)
-    if not match:
-        raise ValueError(f"unrecognised memory value {text!r}")
-    number = float(match.group(1))
-    unit = match.group(2).lower()
-    factor = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3, "t": 1024**4}.get(unit)
-    if factor is None:
-        raise ValueError(f"unrecognised memory unit {unit!r}")
-    return int(number * factor)
+    try:
+        if text.isdigit():
+            return int(text)
+        match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*([kmgt]?)i?b?", text, re.I)
+        if not match:
+            raise ValueError("unrecognised memory value")
+        number = float(match.group(1))
+        unit = match.group(2).lower()
+        factor = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3, "t": 1024**4}.get(unit)
+        if factor is None:
+            raise ValueError("unrecognised memory unit")
+        if not math.isfinite(number):
+            raise ValueError("unrecognised memory value")
+        return int(number * factor)
+    except (ValueError, OverflowError) as error:
+        raise ValueError("unrecognised memory value") from error
 
 
 def _parse_cpus(value: Any) -> float:
     resolved = _resolve_compose_default(value)
-    return float(str(resolved).strip())
+    try:
+        parsed = float(str(resolved).strip())
+    except (TypeError, ValueError) as error:
+        raise ValueError("unrecognised CPU value") from error
+    if not math.isfinite(parsed):
+        raise ValueError("unrecognised CPU value")
+    return parsed
 
 
 def _extract_declared_limits(service: Mapping[str, Any]) -> dict[str, Any]:
@@ -742,15 +756,12 @@ def _check_override_preserves_production_pins(path: Path) -> list[str]:
     if not isinstance(services, dict):
         return ["qualification override has no services mapping"]
     forbidden = {"image", "build", "deploy", "mem_limit", "memswap_limit"}
-    for name, body in services.items():
+    for body in services.values():
         if not isinstance(body, dict):
             continue
         violated = sorted(forbidden & set(body))
         if violated:
-            problems.append(
-                f"qualification override alters {name} pin/limit keys: "
-                + ", ".join(violated)
-            )
+            problems.append("qualification override alters pin/limit keys")
     return problems
 
 
@@ -1050,7 +1061,11 @@ def evaluate_noise(
 def _existing_ancestor(path: Path, fallback: Path) -> Path:
     candidate = path
     while True:
-        if candidate.exists():
+        try:
+            exists = candidate.exists()
+        except OSError as error:
+            raise OSError("scratch path metadata unavailable") from error
+        if exists:
             return candidate
         parent = candidate.parent
         if parent == candidate:
@@ -1719,25 +1734,93 @@ def build_smoke_manifest(
 # --- First-stage manifest contract ------------------------------------------
 
 
+def _validate_manifest_yaml_subset(text: str) -> None:
+    """Reject YAML anchors/aliases and merge keys before any construction."""
+    stack: list[list[Any]] = []
+
+    def enter_node() -> None:
+        if stack and stack[-1][0] == "map":
+            stack[-1][1] = not bool(stack[-1][1])
+
+    try:
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.AliasEvent):
+                raise ManifestError(
+                    "manifest YAML anchors and aliases are not supported"
+                )
+            if (
+                isinstance(
+                    event,
+                    (
+                        yaml.MappingStartEvent,
+                        yaml.SequenceStartEvent,
+                        yaml.ScalarEvent,
+                    ),
+                )
+                and getattr(event, "anchor", None) is not None
+            ):
+                raise ManifestError(
+                    "manifest YAML anchors and aliases are not supported"
+                )
+            if isinstance(event, yaml.MappingStartEvent):
+                enter_node()
+                stack.append(["map", True])
+            elif isinstance(event, yaml.SequenceStartEvent):
+                enter_node()
+                stack.append(["seq", False])
+            elif isinstance(event, yaml.ScalarEvent):
+                is_key = bool(stack and stack[-1][0] == "map" and stack[-1][1])
+                tag = getattr(event, "tag", None)
+                style = getattr(event, "style", None)
+                if is_key and (
+                    tag == "tag:yaml.org,2002:merge"
+                    or (style is None and event.value == "<<")
+                ):
+                    raise ManifestError("manifest YAML merge keys are not supported")
+                enter_node()
+            elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                if stack:
+                    stack.pop()
+    except ManifestError:
+        raise
+    except (
+        yaml.YAMLError,
+        RecursionError,
+        MemoryError,
+        OverflowError,
+        ValueError,
+    ) as error:
+        raise ManifestError("manifest is not valid finite YAML") from error
+
+
 def _parse_first_stage_document(raw: bytes, suffix: str) -> dict[str, Any]:
     kind = "JSON" if suffix.lower() == ".json" else "YAML"
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
         raise ManifestError("manifest is not valid UTF-8") from error
-    try:
-        if suffix.lower() == ".json":
+    if suffix.lower() == ".json":
+        try:
             document = _parse_finite_json_text(text)
-        else:
+        except (
+            ValueError,
+            RecursionError,
+            MemoryError,
+            OverflowError,
+        ) as error:
+            raise ManifestError(f"manifest is not valid finite {kind}") from error
+    else:
+        _validate_manifest_yaml_subset(text)
+        try:
             document = yaml.safe_load(text)
-    except (
-        ValueError,
-        RecursionError,
-        MemoryError,
-        OverflowError,
-        yaml.YAMLError,
-    ) as error:
-        raise ManifestError(f"manifest is not valid finite {kind}") from error
+        except (
+            ValueError,
+            RecursionError,
+            MemoryError,
+            OverflowError,
+            yaml.YAMLError,
+        ) as error:
+            raise ManifestError(f"manifest is not valid finite {kind}") from error
     if not isinstance(document, dict):
         raise ManifestError("manifest must be a JSON/YAML mapping")
     problem = _structured_value_problem(
@@ -1768,8 +1851,11 @@ def load_first_stage_manifest(request: QualificationRequest) -> FirstStageManife
     """
     if request.manifest is None:
         raise ManifestError("first-stage requires --manifest")
-    root = request.origin.resolve()
-    target = (root / request.manifest).resolve()
+    try:
+        root = request.origin.resolve()
+        target = (root / request.manifest).resolve()
+    except OSError as error:
+        raise ManifestError("manifest is unreadable") from error
     if root not in target.parents:
         raise ManifestError("manifest path escapes the disposable origin")
     try:
@@ -1903,6 +1989,20 @@ def load_first_stage_manifest(request: QualificationRequest) -> FirstStageManife
         raise ManifestError(
             "manifest is missing approved first-stage cells: " + ", ".join(missing)
         )
+    try:
+        retained_manifest = json.dumps(
+            {"manifest": document},
+            indent=2,
+            sort_keys=True,
+            allow_nan=False,
+        )
+        manifest_retained_bytes = _artifact_encoded_size(retained_manifest)
+    except (TypeError, ValueError, RecursionError, OverflowError, MemoryError) as error:
+        raise ManifestError(
+            "manifest exceeds the retained result size bound"
+        ) from error
+    if manifest_retained_bytes > MAX_MANIFEST_RETAINED_BYTES:
+        raise ManifestError("manifest exceeds the retained result size bound")
     return FirstStageManifest(
         document=document,
         path=request.manifest.as_posix(),
@@ -2043,9 +2143,9 @@ def _parse_memory_mib(raw: str) -> float | None:
 def _directory_bytes(paths: Sequence[Path]) -> int:
     total = 0
     for root in paths:
-        if not root.exists():
-            continue
         try:
+            if not root.exists():
+                continue
             if root.is_file():
                 total += root.stat().st_size
                 continue
@@ -2055,6 +2155,15 @@ def _directory_bytes(paths: Sequence[Path]) -> int:
         except OSError:
             continue
     return total
+
+
+def _artifact_encoded_size(rendered: str) -> int:
+    """Return the on-disk encoded size including final newline translation."""
+    text = rendered + "\n"
+    size = len(text.encode("utf-8"))
+    if os.linesep != "\n":
+        size += text.count("\n") * (len(os.linesep) - 1)
+    return size
 
 
 def _minimal_result_document() -> dict[str, Any]:
@@ -2069,19 +2178,78 @@ def _minimal_result_document() -> dict[str, Any]:
     }
 
 
+def _compact_result_document(document: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(document, Mapping) or (
+        "cells" not in document and "cleanup" not in document
+    ):
+        return _minimal_result_document()
+    allowed = (
+        "schema_version",
+        "generated_at",
+        "mode",
+        "status",
+        "exit_code",
+        "capacity_claim",
+        "manifest_path",
+        "manifest_sha256",
+        "manifest_binding",
+        "noise",
+        "cleanup",
+        "blockers",
+        "failures",
+        "failure_codes",
+    )
+    compact: dict[str, Any] = {key: document[key] for key in allowed if key in document}
+    cells = document.get("cells")
+    if isinstance(cells, list):
+        compact["cells"] = [
+            {
+                key: cell[key]
+                for key in ("cell", "cell_kind", "status", "failures", "cleanup")
+                if isinstance(cell, Mapping) and key in cell
+            }
+            for cell in cells
+        ]
+    compact["status"] = "failed"
+    compact["exit_code"] = EXIT_FAILED
+    failures = compact.get("failures")
+    failure_list = list(failures) if isinstance(failures, list) else []
+    failure_list.append("result_artifact_truncated")
+    compact["failures"] = failure_list
+    return compact
+
+
 def _dump_result(path: Path | None, document: Mapping[str, Any]) -> bool:
     if path is None:
         return True
     try:
         rendered = json.dumps(document, indent=2, sort_keys=True, allow_nan=False)
-        if len(rendered) > MAX_RESULT_ARTIFACT_BYTES:
-            raise ValueError("result artifact exceeds the bounded size")
-        serialized = True
+        serialized = _artifact_encoded_size(rendered) <= MAX_RESULT_ARTIFACT_BYTES
     except (TypeError, ValueError, RecursionError, OverflowError, MemoryError):
-        rendered = json.dumps(
-            _minimal_result_document(), indent=2, sort_keys=True, allow_nan=False
-        )
+        rendered = ""
         serialized = False
+    if not serialized:
+        try:
+            compact = _compact_result_document(document)
+            compact_rendered = json.dumps(
+                compact, indent=2, sort_keys=True, allow_nan=False
+            )
+            if _artifact_encoded_size(compact_rendered) <= MAX_RESULT_ARTIFACT_BYTES:
+                rendered = compact_rendered
+            else:
+                rendered = json.dumps(
+                    _minimal_result_document(),
+                    indent=2,
+                    sort_keys=True,
+                    allow_nan=False,
+                )
+        except (TypeError, ValueError, RecursionError, OverflowError, MemoryError):
+            rendered = json.dumps(
+                _minimal_result_document(),
+                indent=2,
+                sort_keys=True,
+                allow_nan=False,
+            )
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(rendered + "\n", encoding="utf-8")
@@ -2784,13 +2952,14 @@ def _run_smoke(
                 cleanup["failures"].append("compose_cleanup_unproved")
         if compose_absence_proved:
             for path in (plan.run_dir, plan.secret_dir):
-                try:
-                    if path.exists():
+                state = _path_state(path)
+                if state:
+                    try:
                         shutil.rmtree(path)
-                except OSError:
-                    pass
-            run_dir_gone = not plan.run_dir.exists()
-            secrets_gone = not plan.secret_dir.exists()
+                    except OSError:
+                        pass
+            run_dir_gone = _path_state(plan.run_dir) is False
+            secrets_gone = _path_state(plan.secret_dir) is False
             cleanup["filesystem"] = {
                 "scratch_removed": run_dir_gone,
                 "secret_dir_removed": secrets_gone,
@@ -2804,12 +2973,17 @@ def _run_smoke(
             # Keep the run-scoped env file and secret directory so the
             # workflow's always-cleanup step can retry Compose teardown and
             # prove absence instead of skipping an already-deleted state.
-            preserved = plan.run_dir.exists() or plan.secret_dir.exists()
+            run_state = _path_state(plan.run_dir)
+            secret_state = _path_state(plan.secret_dir)
+            metadata_known = run_state is not None and secret_state is not None
+            scratch_removed = run_state is False if metadata_known else False
+            secret_removed = secret_state is False if metadata_known else False
+            preserved = (run_state or secret_state) if metadata_known else True
             cleanup["filesystem"] = {
-                "scratch_removed": not plan.run_dir.exists(),
-                "secret_dir_removed": not plan.secret_dir.exists(),
+                "scratch_removed": scratch_removed,
+                "secret_dir_removed": secret_removed,
                 "secrets_written": secrets_written,
-                "preserved_for_cleanup_retry": preserved,
+                "preserved_for_cleanup_retry": bool(preserved),
                 "reason": (
                     "compose absence unproved; run-scoped env/secret state "
                     "retained for fallback cleanup retry"
@@ -3069,7 +3243,7 @@ def _run_cell_scenario(
         shutil.rmtree(cell_dir)
     except OSError:
         pass
-    cleanup_checks["scratch_removed"] = not cell_dir.exists()
+    cleanup_checks["scratch_removed"] = _path_state(cell_dir) is False
     cleanup_passed = all(cleanup_checks.values())
     result["cleanup"] = {"passed": cleanup_passed, "checks": cleanup_checks}
     if not cleanup_passed:
@@ -4149,10 +4323,86 @@ def _emit_output_path_failure(output: Path | None) -> int:
     return EXIT_FAILED
 
 
-def _handle_suitability(args: argparse.Namespace, deps: RunnerDeps) -> int:
-    output, output_ok = _resolve_output_path(args.output)
-    if not output_ok:
-        return _emit_output_path_failure(output)
+def _sanitized_suitability_refusal(
+    suitability: Mapping[str, Any], request: QualificationRequest
+) -> dict[str, Any]:
+    raw_checks = suitability.get("checks")
+    checks: list[dict[str, Any]] = []
+    if isinstance(raw_checks, (list, tuple)):
+        for entry in raw_checks:
+            if not isinstance(entry, Mapping):
+                continue
+            name = str(entry.get("name", "check"))
+            check_entry: dict[str, Any] = {
+                "name": name,
+                "passed": bool(entry.get("passed")),
+            }
+            detail = entry.get("detail")
+            if isinstance(detail, str) and detail:
+                check_entry["detail"] = detail
+            if (
+                name
+                in (
+                    "disk_envelope",
+                    "docker_data_disk_envelope",
+                    "production_parity",
+                )
+                and "measured" in entry
+            ):
+                check_entry["measured"] = entry["measured"]
+            checks.append(check_entry)
+    failure_codes = [entry["name"] for entry in checks if not entry["passed"]]
+    failures: list[str] = []
+    for entry in checks:
+        if entry["passed"]:
+            continue
+        detail = entry.get("detail")
+        failures.append(f"{entry['name']}: {detail}" if detail else entry["name"])
+    if not failures:
+        failures = failure_codes or ["suitability_refused"]
+    document: dict[str, Any] = {
+        "schema_version": SUITABILITY_SCHEMA_VERSION,
+        "generated_at": _now_iso(),
+        "mode": request.mode,
+        "verdict": "refused",
+        "passed": False,
+        "failures": failures,
+        "failure_codes": failure_codes,
+        "checks": checks,
+    }
+    budgets = suitability.get("budgets")
+    if isinstance(budgets, Mapping):
+        document["budgets"] = dict(budgets)
+    resources = suitability.get("resources")
+    if isinstance(resources, Mapping):
+        document["resources"] = resources
+    return document
+
+
+def _emit_handler_failure(output: Path | None, code: str) -> int:
+    document = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _now_iso(),
+        "mode": None,
+        "status": "failed",
+        "exit_code": EXIT_FAILED,
+        "capacity_claim": "none",
+        "error_code": code,
+        "failures": [code],
+    }
+    _dump_result(output, document)
+    _print_structured({
+        "status": "failed",
+        "exit_code": EXIT_FAILED,
+        "error_code": code,
+        "failures": [code],
+    })
+    return EXIT_FAILED
+
+
+def _handle_suitability_inner(
+    args: argparse.Namespace, deps: RunnerDeps, output: Path | None
+) -> int:
     try:
         request = validate_request(
             args, env=deps.env, secret_factory=deps.secret_factory
@@ -4161,17 +4411,25 @@ def _handle_suitability(args: argparse.Namespace, deps: RunnerDeps) -> int:
         _print_structured({"status": "invalid", "error": str(error)})
         return EXIT_USAGE
     suitability, passed = collect_suitability(request, deps)
+    if passed:
+        artifact_document: Mapping[str, Any] = suitability
+        summary_verdict = suitability["verdict"]
+        summary_failures = suitability["failures"]
+    else:
+        artifact_document = _sanitized_suitability_refusal(suitability, request)
+        summary_verdict = artifact_document["verdict"]
+        summary_failures = artifact_document["failures"]
     output_written = False
     artifact_ok = True
     if output is not None:
-        artifact_ok = _dump_result(output, suitability)
+        artifact_ok = _dump_result(output, artifact_document)
         output_written = artifact_ok
     summary = {
         "schema_version": SUITABILITY_SCHEMA_VERSION,
         "mode": request.mode,
-        "verdict": suitability["verdict"],
-        "failures": suitability["failures"],
-        "budgets": suitability["budgets"],
+        "verdict": summary_verdict,
+        "failures": summary_failures,
+        "budgets": artifact_document["budgets"],
         "output_written": output_written,
     }
     _print_structured(summary)
@@ -4180,10 +4438,9 @@ def _handle_suitability(args: argparse.Namespace, deps: RunnerDeps) -> int:
     return EXIT_OK if passed else EXIT_UNAVAILABLE
 
 
-def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
-    output, output_ok = _resolve_output_path(args.output)
-    if not output_ok:
-        return _emit_output_path_failure(output)
+def _handle_run_inner(
+    args: argparse.Namespace, deps: RunnerDeps, output: Path | None
+) -> int:
     try:
         request = validate_request(
             args, env=deps.env, secret_factory=deps.secret_factory
@@ -4412,10 +4669,9 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
     return exit_code
 
 
-def _handle_cleanup(args: argparse.Namespace, deps: RunnerDeps) -> int:
-    output, output_ok = _resolve_output_path(args.output)
-    if not output_ok:
-        return _emit_output_path_failure(output)
+def _handle_cleanup_inner(
+    args: argparse.Namespace, deps: RunnerDeps, output: Path | None
+) -> int:
     run_key_raw = str(getattr(args, "run_key", "") or "").strip().lower()
     if not _RUN_KEY_RE.fullmatch(run_key_raw):
         _print_structured({"status": "invalid", "error": "invalid --run-key"})
@@ -4424,8 +4680,7 @@ def _handle_cleanup(args: argparse.Namespace, deps: RunnerDeps) -> int:
         repo_root = Path(args.repo_root).resolve()
         scratch_root = Path(args.scratch_root).resolve()
     except OSError:
-        _print_structured({"status": "invalid", "error": "invalid cleanup paths"})
-        return EXIT_USAGE
+        return _emit_handler_failure(output, "filesystem_error")
     try:
         repo_root_is_dir = repo_root.is_dir()
     except OSError:
@@ -4443,6 +4698,54 @@ def _handle_cleanup(args: argparse.Namespace, deps: RunnerDeps) -> int:
             "failures": document["failures"],
         },
     )
+
+
+def _handle_suitability(args: argparse.Namespace, deps: RunnerDeps) -> int:
+    raw_output = getattr(args, "output", None)
+    output: Path | None = (
+        Path(raw_output) if isinstance(raw_output, str) and raw_output else None
+    )
+    try:
+        resolved, output_ok = _resolve_output_path(raw_output)
+        if not output_ok:
+            return _emit_output_path_failure(resolved)
+        output = resolved
+        return _handle_suitability_inner(args, deps, output)
+    except Exception as error:  # noqa: BLE001 - structured boundary
+        code = "filesystem_error" if isinstance(error, OSError) else "unexpected_error"
+        return _emit_handler_failure(output, code)
+
+
+def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
+    raw_output = getattr(args, "output", None)
+    output: Path | None = (
+        Path(raw_output) if isinstance(raw_output, str) and raw_output else None
+    )
+    try:
+        resolved, output_ok = _resolve_output_path(raw_output)
+        if not output_ok:
+            return _emit_output_path_failure(resolved)
+        output = resolved
+        return _handle_run_inner(args, deps, output)
+    except Exception as error:  # noqa: BLE001 - structured boundary
+        code = "filesystem_error" if isinstance(error, OSError) else "unexpected_error"
+        return _emit_handler_failure(output, code)
+
+
+def _handle_cleanup(args: argparse.Namespace, deps: RunnerDeps) -> int:
+    raw_output = getattr(args, "output", None)
+    output: Path | None = (
+        Path(raw_output) if isinstance(raw_output, str) and raw_output else None
+    )
+    try:
+        resolved, output_ok = _resolve_output_path(raw_output)
+        if not output_ok:
+            return _emit_output_path_failure(resolved)
+        output = resolved
+        return _handle_cleanup_inner(args, deps, output)
+    except Exception as error:  # noqa: BLE001 - structured boundary
+        code = "filesystem_error" if isinstance(error, OSError) else "unexpected_error"
+        return _emit_handler_failure(output, code)
 
 
 # --- Argument parser --------------------------------------------------------
