@@ -6147,6 +6147,7 @@ def test_partial_setup_cleanup_preserves_replaced_owned_path(
     filesystem = cleanup["filesystem"]
     assert replaced in filesystem["kept_paths"]
     assert f"{replaced}_mismatch" in filesystem["ownership_conflicts"]
+    assert filesystem["preserved_for_cleanup_retry"] is False
     target = {
         "run_dir": run_root,
         "staging_dir": staging_dir,
@@ -6158,6 +6159,289 @@ def test_partial_setup_cleanup_preserves_replaced_owned_path(
     assert (target / runner.OWNERSHIP_MARKER_NAME).is_file()
     assert _compose_provisioning_calls(host) == []
     assert not any(call[:1] == [sys.executable] for call in host.calls)
+
+
+@pytest.mark.parametrize("mode", ["smoke", "first-stage"])
+def test_owned_staging_removal_failure_is_retryable_not_conflict(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+) -> None:
+    """
+    Owned staging removal failures must stay retryable with truthful proof.
+    """
+    manifest_name = (
+        _scenario_manifest(runner, layout, "raise SystemExit(0)\n")
+        if mode == "first-stage"
+        else None
+    )
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    staging_dir = (layout.scratch / "123456-2" / "staging").resolve()
+    staging_marker = (staging_dir / runner.OWNERSHIP_MARKER_NAME).resolve()
+    secret_dir = layout.repo / "docker" / "secrets" / "qualification-123456-2"
+    redis_conf = (Path(secret_dir) / "redis.conf").resolve()
+    original_write_text = Path.write_text
+    deny = {"active": False}
+
+    if mode == "first-stage":
+
+        def deny_redis_write(self: Path, *args: Any, **kwargs: Any) -> int:
+            if self.resolve() == redis_conf and not deny["active"]:
+                deny["active"] = True
+                raise PermissionError("simulated redis.conf write denial")
+            return original_write_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "write_text", deny_redis_write)
+    else:
+        # Trigger a smoke partial-setup failure after markers are written.
+        def deny_redis_write_smoke(self: Path, *args: Any, **kwargs: Any) -> int:
+            if self.resolve() == redis_conf and not deny["active"]:
+                deny["active"] = True
+                raise PermissionError("simulated redis.conf write denial")
+            return original_write_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "write_text", deny_redis_write_smoke)
+
+    original_unlink = os.unlink
+    failed = {"done": False}
+
+    def flaky_unlink(path: Any, *args: Any, **kwargs: Any) -> Any:
+        target = Path(path)
+        try:
+            resolved = target.resolve()
+        except OSError:
+            resolved = target
+        if resolved == staging_marker and not failed["done"]:
+            failed["done"] = True
+            raise OSError("simulated staged marker unlink failure")
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", flaky_unlink)
+    output = layout.root / f"owned-staging-failure-{mode}.json"
+    args = ["run", *_common_args(layout, mode=mode)]
+    if manifest_name is not None:
+        args.extend(["--manifest", manifest_name])
+    args.extend(["--output", str(output)])
+    code = runner.main(args, deps=deps)
+    captured = capsys.readouterr()
+    assert failed["done"] is True
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    cleanup = document["run"]["cleanup"] if mode == "smoke" else document["cleanup"]
+    assert cleanup["passed"] is False
+    assert "staging_dir_removal_unproved" in cleanup["failures"]
+    assert "run_dir_child_removal_unproved" in cleanup["failures"]
+    filesystem = cleanup["filesystem"]
+    assert filesystem["preserved_for_cleanup_retry"] is True
+    assert filesystem["ownership_conflicts"] == []
+    assert filesystem["ownership_marker_present"] is True
+    assert "ownership marker retained" in filesystem["reason"]
+    assert (staging_dir / runner.OWNERSHIP_MARKER_NAME).is_file()
+    assert (layout.scratch / "123456-2" / runner.OWNERSHIP_MARKER_NAME).is_file()
+    assert staging_dir.is_dir()
+    assert not Path(secret_dir).exists()
+
+    retry_output = layout.root / f"owned-staging-failure-retry-{mode}.json"
+    retry = runner.main(
+        [
+            "cleanup",
+            "--repo-root",
+            str(layout.repo),
+            "--scratch-root",
+            str(layout.scratch),
+            "--run-key",
+            "123456-2",
+            "--output",
+            str(retry_output),
+        ],
+        deps=deps,
+    )
+    capsys.readouterr()
+    assert retry == 0
+    retry_document = json.loads(retry_output.read_text(encoding="utf-8"))
+    assert retry_document["passed"] is True
+    assert not (layout.scratch / "123456-2").exists()
+    assert not Path(secret_dir).exists()
+
+
+def test_fallback_cleanup_owned_staging_removal_failure_is_retryable(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    run_root = (layout.scratch / "123456-2").resolve()
+    staging_dir = (run_root / "staging").resolve()
+    secret_dir = (
+        layout.repo / "docker" / "secrets" / "qualification-123456-2"
+    ).resolve()
+    run_root.mkdir(parents=True)
+    staging_dir.mkdir(parents=True)
+    secret_dir.mkdir(parents=True)
+    (run_root / "qualification.env").write_text(
+        "QUALIFICATION_RUN_KEY=123456-2\n", encoding="utf-8"
+    )
+    (secret_dir / "redis.conf").write_text("dir /data\n", encoding="utf-8")
+    marker_document = runner._ownership_marker_document(
+        run_key="123456-2",
+        repo_root=layout.repo.resolve(),
+        scratch_root=layout.scratch.resolve(),
+        env=deps.env,
+        invocation_token=_INVOCATION_TOKEN,
+    )
+    marker_text = json.dumps(marker_document, sort_keys=True) + "\n"
+    for directory in (run_root, staging_dir, secret_dir):
+        (directory / runner.OWNERSHIP_MARKER_NAME).write_text(
+            marker_text, encoding="utf-8"
+        )
+    staging_marker = (staging_dir / runner.OWNERSHIP_MARKER_NAME).resolve()
+    original_unlink = os.unlink
+    failed = {"done": False}
+
+    def flaky_unlink(path: Any, *args: Any, **kwargs: Any) -> Any:
+        target = Path(path)
+        try:
+            resolved = target.resolve()
+        except OSError:
+            resolved = target
+        if resolved == staging_marker and not failed["done"]:
+            failed["done"] = True
+            raise OSError("simulated staged marker unlink failure")
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", flaky_unlink)
+    output = layout.root / "fallback-staging-failure.json"
+    args = [
+        "cleanup",
+        "--repo-root",
+        str(layout.repo),
+        "--scratch-root",
+        str(layout.scratch),
+        "--run-key",
+        "123456-2",
+        "--output",
+        str(output),
+    ]
+    code = runner.main(args, deps=deps)
+    captured = capsys.readouterr()
+    assert failed["done"] is True
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    summary = json.loads(captured.out.strip().splitlines()[-1])
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["passed"] is False
+    assert summary["ownership"] == document["ownership"]
+    assert "mkobi-qual-123456-2:staging_dir_removal_unproved" in document["failures"]
+    assert "mkobi-qual-123456-2:scratch_child_removal_unproved" in document["failures"]
+    filesystem = document["filesystem"]
+    assert filesystem["preserved_for_cleanup_retry"] is True
+    assert filesystem["ownership_conflicts"] == []
+    assert filesystem["ownership_marker_present"] is True
+    assert "ownership marker retained" in filesystem["reason"]
+    assert staging_marker.is_file()
+    assert (run_root / runner.OWNERSHIP_MARKER_NAME).is_file()
+
+    retry_output = layout.root / "fallback-staging-retry.json"
+    retry = runner.main(
+        [
+            "cleanup",
+            "--repo-root",
+            str(layout.repo),
+            "--scratch-root",
+            str(layout.scratch),
+            "--run-key",
+            "123456-2",
+            "--output",
+            str(retry_output),
+        ],
+        deps=deps,
+    )
+    capsys.readouterr()
+    assert retry == 0
+    retry_document = json.loads(retry_output.read_text(encoding="utf-8"))
+    assert retry_document["passed"] is True
+    assert not run_root.exists()
+    assert not secret_dir.exists()
+
+
+def test_smoke_finalizer_owned_staging_removal_failure_is_retryable(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    staging_marker = (
+        layout.scratch / "123456-2" / "staging" / runner.OWNERSHIP_MARKER_NAME
+    ).resolve()
+    original_unlink = os.unlink
+    failed = {"done": False}
+
+    def flaky_unlink(path: Any, *args: Any, **kwargs: Any) -> Any:
+        target = Path(path)
+        try:
+            resolved = target.resolve()
+        except OSError:
+            resolved = target
+        if resolved == staging_marker and not failed["done"]:
+            failed["done"] = True
+            raise OSError("simulated staged marker unlink failure")
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", flaky_unlink)
+    output = layout.root / "smoke-finalizer-staging-failure.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert failed["done"] is True
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    cleanup = document["run"]["cleanup"]
+    assert cleanup["passed"] is False
+    assert "staging_dir_removal_unproved" in cleanup["failures"]
+    assert "run_dir_child_removal_unproved" in cleanup["failures"]
+    assert "filesystem_cleanup_unproved" in cleanup["failures"]
+    filesystem = cleanup["filesystem"]
+    assert filesystem["preserved_for_cleanup_retry"] is True
+    assert filesystem["ownership_conflicts"] == []
+    assert filesystem["ownership_marker_present"] is True
+    assert "ownership marker retained" in filesystem["reason"]
+    assert (layout.scratch / "123456-2" / runner.OWNERSHIP_MARKER_NAME).is_file()
+    assert staging_marker.is_file()
+
+    retry_output = layout.root / "smoke-finalizer-staging-retry.json"
+    retry = runner.main(
+        [
+            "cleanup",
+            "--repo-root",
+            str(layout.repo),
+            "--scratch-root",
+            str(layout.scratch),
+            "--run-key",
+            "123456-2",
+            "--output",
+            str(retry_output),
+        ],
+        deps=deps,
+    )
+    capsys.readouterr()
+    assert retry == 0
+    retry_document = json.loads(retry_output.read_text(encoding="utf-8"))
+    assert retry_document["passed"] is True
+    assert not (layout.scratch / "123456-2").exists()
+    assert not (layout.repo / "docker" / "secrets" / "qualification-123456-2").exists()
 
 
 # --- Pure helpers -----------------------------------------------------------

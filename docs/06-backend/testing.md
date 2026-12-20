@@ -1138,10 +1138,17 @@ workflow cleanup step enters only when a non-empty token and marker are
 present. A marker is unlinked only after all non-marker contents
 (env/secret/scratch) are confirmed removed; if any such removal fails the
 marker is left untouched and present, and results report
-`ownership_marker_present` and whether retry proof actually survived. A normal
-run whose Compose teardown or scratch removal was unproved retains retry proof
-with the env/secret state and the fallback retry still works; a second
-invocation with the same run id/attempt but a different token is refused.
+`ownership_marker_present` and whether retry proof actually survived. Owned
+path removal failures with matching markers (including owned `staging_dir`
+unlink failures) remain retryable: they are recorded as failures and block
+parent removal but are not `ownership_conflicts`, report
+`preserved_for_cleanup_retry: true` with the marker-retained retry reason, and
+a retry succeeds. Genuine ownership conflicts (mismatch/unowned/not-owned or
+metadata unavailable) remain conflicts with false retry proof and are
+preserved untouched. A normal run whose Compose teardown or scratch removal
+was unproved retains retry proof with the env/secret state and the fallback
+retry still works; a second invocation with the same run id/attempt but a
+different token is refused.
 Scenario result files are read at most 1 MiB + 1, parsed with non-finite
 rejection and the same depth/integer/expanded bounds before any payload is
 accepted; payload keys are ignored unless schema, cell and status checks

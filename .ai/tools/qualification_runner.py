@@ -4185,8 +4185,9 @@ def _remove_owned_namespace_paths(
         )
         if not removed["staging_dir"]:
             if statuses["staging_dir"] == "owned":
+                # An owned path with matching markers that failed removal is a
+                # retry condition, not an ownership/provenance conflict.
                 failures.append("staging_dir_removal_unproved")
-                conflicts.append("staging_dir_removal_unproved")
             else:
                 failures.append(f"staging_dir_{statuses['staging_dir']}_preserved")
                 conflicts.append(f"staging_dir_{statuses['staging_dir']}")
@@ -4209,8 +4210,6 @@ def _remove_owned_namespace_paths(
                 failures.append("run_dir_unowned_child_conflict")
             else:
                 failures.append("run_dir_child_removal_unproved")
-                if "staging_dir_removal_unproved" not in conflicts:
-                    conflicts.append("staging_dir_removal_unproved")
         else:
             removed["run_dir"], statuses["run_dir"] = _remove_owned_path(
                 plan.run_dir, expected
@@ -4256,12 +4255,11 @@ def _remove_owned_namespace_paths(
         if owned
     )
     marker_present = any(_marker_file_present(path) for _name, path, _owned in entries)
-    owned_marker_present = any(
-        owned
-        and _path_state(path) is True
-        and _marker_ownership_status(path, expected) == "owned"
-        for _name, path, owned in entries
-        if owned
+    owned_existing = [
+        path for _name, path, owned in entries if owned and _path_state(path) is True
+    ]
+    owned_marker_present = bool(owned_existing) and all(
+        _marker_ownership_status(path, expected) == "owned" for path in owned_existing
     )
     return {
         "owned_paths": owned_paths,
@@ -4294,6 +4292,20 @@ def _cleanup_owned_setup_paths(
     )
     removed = removal["removed"]
     failures = list(removal["failures"])
+    if removal["preserved_for_cleanup_retry"]:
+        reason = (
+            "owned path removal unproved; ownership marker retained for "
+            "fallback cleanup retry"
+        )
+    elif removal["conflicts"]:
+        reason = (
+            "unowned or mismatched path preserved without deletion; "
+            "no matching ownership proof"
+        )
+    elif removal["failures"]:
+        reason = "filesystem removal unproved; ownership marker not present"
+    else:
+        reason = "removed" if removal["owned_paths"] else "not_owned_paths_preserved"
     return {
         "database": {"status": "not_created"},
         "compose": {"status": "not_required"},
@@ -4307,6 +4319,7 @@ def _cleanup_owned_setup_paths(
             "ownership_conflicts": removal["conflicts"],
             "ownership_marker_present": removal["ownership_marker_present"],
             "preserved_for_cleanup_retry": removal["preserved_for_cleanup_retry"],
+            "reason": reason,
         },
         "failures": failures,
         "passed": not failures,
@@ -4433,7 +4446,8 @@ def _cleanup_project(
                     f"{project}:staging_dir_{staging_status}_preserved"
                 )
             else:
-                conflicts.append("staging_dir_removal_unproved")
+                # Owned staging with matching markers failed removal; record a
+                # retryable failure, not an ownership/provenance conflict.
                 result["passed"] = False
                 result["failures"].append(f"{project}:staging_dir_removal_unproved")
             run_status = _marker_ownership_status(run_dir, expected)
@@ -4477,10 +4491,14 @@ def _cleanup_project(
             ownership_checks[name] == "owned" and not removed[name]
             for name in ("scratch", "secret_dir")
         )
-        owned_marker_present = any(
-            _marker_ownership_status(path, expected) == "owned"
-            for path in (run_dir, secret_dir)
+        owned_existing = [
+            path
+            for path in (run_dir, staging_path, secret_dir)
             if _path_state(path) is True
+        ]
+        owned_marker_present = bool(owned_existing) and all(
+            _marker_ownership_status(path, expected) == "owned"
+            for path in owned_existing
         )
         marker_present = any(
             _marker_file_present(path) for path in (run_dir, staging_path, secret_dir)
