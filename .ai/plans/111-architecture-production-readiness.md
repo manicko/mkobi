@@ -192,16 +192,18 @@ The graph labels were generated at planning time, not live status authority.
 
 ## Finding dispositions and planning handoff
 
-- 365 G03/G05 census and dead helpers: 506 revalidates; 508 is the proposed evidence-selected correction.
-- 365 structural guard: 514, reusing verified current witnesses; not throughput evidence.
-- 365 10x/OI-3/V-9: 507 diagnostic and proposed matrix; 519 PO decision recorded 2026-12-20 (go: limited 60-90
-  minute first stage on standard GitHub-hosted Actions after suitability smoke, measured disk bounds, manual PO
-  dispatch, read-only evidence; 200 ms p95 and 10x/30 s retained, full matrix and dedicated runner unapproved);
-  510 only approved first-stage qualification; 362 substantive criteria unchanged, blocked pending independent
-  integrated 505 acceptance and a separate PO continuation decision after first-stage results.
-- 451/452 repeat work: 506/507 recheck and 509 or scoped new member after evidence; no blanket SQL/Polars rewrite.
-- 506 A-506-SEGMENT-PROBE-DEAD: new task 523 removes the dead segment-key probe surface with call-site/absence proof; live date-only stages and fences stay.
-- 506 P5 / A-506-MERGE-REPEAT: new task 524 implements bounded local Python dedup in the merge write path with parity, negative controls and matched before/after measurement; no blanket SQL/Polars rewrite.
+- 365 G03/G05 census and dead helpers: 506 completed the census (verdict go, closure e800e260); 508 closed the
+  evidence-selected correction (commit e607fafd, closure 4d143fc4); details below.
+- 365 structural guard: 514 remains pending in blocked batch 512, reusing verified current witnesses; not throughput evidence.
+- 365 10x/OI-3/V-9: 507 completed the diagnostic protocol (verdict go, closure ce798106); 519 PO decision
+  recorded and closed 2026-12-20 (go: limited 60-90 minute first stage on standard GitHub-hosted Actions
+  after suitability smoke, measured disk bounds, manual PO dispatch, read-only evidence; 200 ms p95 and
+  10x/30 s retained, full matrix and dedicated runner unapproved); 510 pending for approved first-stage
+  qualification only; 362 substantive criteria unchanged, blocked pending independent integrated 505
+  acceptance and a separate PO continuation decision after first-stage results.
+- 451/452 repeat work: 506/507 rechecked; 509 closed the bounded residual dispositions (closure e09996c0) and scoped slices 523/524 completed; no blanket SQL/Polars rewrite.
+- 506 A-506-SEGMENT-PROBE-DEAD: 523 closed the dead segment-key probe removal with call-site/absence proof (closure 35f2533f); live date-only stages and fences stay.
+- 506 P5 / A-506-MERGE-REPEAT: 524 closed bounded local Python dedup in the merge write path with parity, negative controls and matched before/after measurement (closure e5d2d2a9); no blanket SQL/Polars rewrite.
 - 506 A-506-OVERLAP-REPEAT / TRR-R15: accepted_as_bound by the 519 PO decision 2026-12-20 (Q6 exact wording
   "Accept current bounded repeat"; reconsider only if evidence shows material performance impact while preserving
   confirmation correctness, Q2 item 6); no implementation is authored against it.
@@ -209,13 +211,20 @@ The graph labels were generated at planning time, not live status authority.
 - 506 A-506-LEGACY-RETENTION: verified_no_change per ADR-009 and guard tests at e800e260 (relevant source unchanged at 4d143fc4); no work authored.
 - 508 closed A-365-G03-CENSUS, A-365-G05-CENSUS and A-365-DEAD-HELPERS (commit e607fafd, closure 4d143fc4); not duplicated. Options access path remains 382/504 DAI-01.
 - PO-CI-20261219: 520 and 521 separate workflow execution and evidence retrieval; 510 references actual runs.
-  520 implementation `1e603f56` and fixes `4899f258` are preserved with their recorded checks; merge `732cb9b7`
-  integrated the PO clarification `c75f56a2` after that dispatch and the implementation follows the corrected
-  single-revision scope. Hold 520 at the pre-dispatch-to-GitHub boundary (no hosted smoke proof; agents cannot
-  push or dispatch): independent Codex review of the repaired 520 continuation and amended requirements is
-  required first, then Product Owner default-branch integration, any required branch-protection approval,
-  intended-ref push and manual `workflow_dispatch` of the exact `revision_sha` and `mode=smoke` with run ID and
-  attempt. 520 stays open; 521, 510 and 511 stay blocked until hosted evidence exists.
+  520 implementation and fixes from `1e603f56` through `5abd43f1` (including `4899f258`) are locally complete
+  and preserved with their recorded checks; merge `732cb9b7` integrated the PO clarification `c75f56a2` after
+  that dispatch and the implementation follows the corrected single-revision scope. Independent review of the
+  repaired continuation and amended requirements was satisfied at Codex review-2
+  (`.ai/tmp/codex-505-reqlan-review-2.md`, observed HEAD `3532349c`); the later hardening was rechecked by the
+  independent Validator lane (reviews 16-18; latest `.ai/tmp/validate-impl/520/review18.md`, ACCEPTED WITH
+  ADVISORIES non-blocking, observed HEAD `5abd43f1`) because the Codex CLI hit its usage limit. No hosted
+  smoke proof exists yet; agents cannot push or dispatch. The only remaining blockers are Product Owner write
+  actions: (a) integrate the workflow on the default branch (`origin/main`; merge, push or PR as the Product
+  Owner chooses); (b) branch-protection approval if any protection rule blocks merge or push; (c) push the
+  intended ref/candidate commit; (d) manually dispatch `performance-qualification` via `workflow_dispatch`
+  with `mode=smoke` and `revision_sha` equal to the exact `GITHUB_SHA` of the dispatched ref; then (e) agents
+  collect read-only evidence (521) and preserve run ID, attempt, actor and hashes. 520 stays pending and open;
+  521, 510 and 511 remain pending in dependency order until hosted evidence exists.
 - Existing 504 and 382: retain current owners; no duplicate task. 486 is an external prerequisite.
 - Before dispatch the Tech Lead addresses shared-file conflicts, records the approved decision and every material
   finding's disposition, and follows the existing research verdict/independent gate contract.
@@ -224,20 +233,30 @@ The graph labels were generated at planning time, not live status authority.
   generated next action exposes 505 integrated acceptance; the underlying `planning_graph._readiness` generic
   blocked wording for a blocked task with a pending prerequisite is reported to the Tech Lead for tool repair.
 
-**Live planning handoff (reconciled 2026-12-20).** Pending operation: none open. Attributed continuation and
-hosted blocker are recorded on task 520 and batch 505's append-only context. Pending hosted blocker: 520 waits
-for independent Codex review of the repaired continuation/amended requirements, then Product Owner
-default-branch integration, any required branch-protection approval, intended-ref push and manual
-`workflow_dispatch` of the exact `revision_sha` and `mode=smoke` with run ID and attempt (owner DeepSeek Tech
-Lead for review/reconciliation, Product Owner for hosted action; trigger: completed independent review and PO
-dispatch). Next actions: 520 bounded hosted smoke, 521 read-only evidence validation, 510 approved first-stage
-reference, then 511 independent validation and 505 integrated acceptance; 512 follows only after 505 accepted.
-362 stays blocked pending independent integrated 505 acceptance plus a separate PO continuation decision after
-first-stage results. Retained deferrals: A-506-REBUILD-OPTIONS (owner tech-lead, review by 2027-01-15) and
-A-365-10X-CAPACITY / A-507-UNMEASURED-AXES (owner Product Owner, review by 2027-01-15); A-507-OPTIONS-P95-MISS
-remains pending tech-lead through 382/504 DAI-01. No new tasks, edges, statuses or acceptance.
+**Live planning handoff (reconciled 2026-12-20, observed HEAD 5abd43f1).** Pending operation: none open.
+Attributed continuation and hosted blocker are recorded on task 520 and batch 505's append-only context.
+520 is locally complete and independently rechecked (review18, ACCEPTED WITH ADVISORIES non-blocking); its
+independent continuation review was satisfied at Codex review-2 and the later hardening was rechecked by the
+independent Validator lane because the Codex CLI hit its usage limit. Pending blocker: only Product Owner
+write actions remain — (a) integrate the workflow on the default branch (`origin/main`; merge, push or PR as
+the Product Owner chooses); (b) branch-protection approval if any protection rule blocks merge or push; (c)
+push the intended ref/candidate commit; and (d) manually dispatch `performance-qualification` via
+`workflow_dispatch` with `mode=smoke` and `revision_sha` equal to the exact `GITHUB_SHA` of the dispatched ref
+(owner Product Owner; trigger: PO default-branch integration, push and dispatch). Next actions: (e) 521
+read-only evidence collection preserving run ID, attempt, actor and hashes, then 510 approved first-stage
+reference, then 511 independent validation and 505 integrated acceptance; 512 follows only after 505
+accepted. 362 stays blocked pending independent integrated 505 acceptance plus a separate PO continuation
+decision after first-stage results. Retained deferrals: A-506-REBUILD-OPTIONS (owner tech-lead, review by
+2027-01-15) and A-365-10X-CAPACITY / A-507-UNMEASURED-AXES (owner Product Owner, review by 2027-01-15);
+A-507-OPTIONS-P95-MISS remains pending tech-lead through 382/504 DAI-01. No new tasks, edges, statuses or
+acceptance.
 
 ### Planning handoff — EXTEND 2026-12-20 (observed HEAD 4d143fc4)
+
+> Historical record retained as attribution and superseded by the live handoff above: 523 and 524 closed
+> (35f2533f, e5d2d2a9), 509 closed (e09996c0), and the pending A-506-OVERLAP-REPEAT / TRR-R15 decision routed
+> through 519 was resolved by the 519 go decision (Q6 "Accept current bounded repeat", accepted_as_bound;
+> 519 closed 2026-12-20). No action remains from this dated block.
 
 - Pending operation/target: none open; EXTEND authored focused batch-505 members 523 and 524, and 509 remains the bounded handoff/disposition record depending on both.
 - Pending decision: A-506-OVERLAP-REPEAT / TRR-R15 — owner Product Owner, routed through existing task 519 (Codex prepares the brief); question is whether to authorize a confirmed-attempt date-statement reuse/skip only under the advisory lock with a proven binding/definition/prepared-input identity fence and unchanged revision/digest fences, or accept the current two bounded statements; it unblocks an optional follow-up optimization task and the 451/452 residual wording, and nothing is dispatched against it until answered.

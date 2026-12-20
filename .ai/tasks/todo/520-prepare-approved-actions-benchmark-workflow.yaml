@@ -11,11 +11,19 @@ depends_on:
 - '519'
 blocked_by:
 - >-
-  Held at the pre-dispatch-to-GitHub boundary: independent Codex review of the repaired continuation and
-  amended requirements is required, then Product Owner default-branch integration, any required
-  branch-protection approval, intended-ref push and manual workflow_dispatch for the exact revision_sha
-  and mode=smoke with run ID and attempt. Agents cannot push or dispatch, and no hosted smoke evidence
-  exists. Owner: DeepSeek Tech Lead / 520 implementor; Product Owner for hosted action.
+  Locally complete and independently rechecked (Validator review-18, ACCEPTED WITH ADVISORIES,
+  non-blocking; observed HEAD 5abd43f1). The independent review of the repaired continuation and
+  amended requirements was satisfied at Codex review-2 (observed HEAD 3532349c); the later hardening
+  was rechecked by the independent Validator lane (reviews 16-18) because the Codex CLI hit its
+  usage limit. The only remaining blockers are Product Owner write actions: (a) integrate the
+  workflow on the default branch (origin/main; merge, push or PR as the Product Owner chooses), (b)
+  branch-protection approval if any protection rule blocks merge or push, (c) push the intended
+  ref/candidate commit, (d) manually dispatch the performance-qualification workflow via
+  workflow_dispatch with mode=smoke and revision_sha equal to the exact GITHUB_SHA of the dispatched
+  ref. After that, (e) agents collect read-only evidence (521) preserving run ID, attempt, actor and
+  hashes, and downstream 521 -> 510 -> 511 proceed. Agents cannot push or dispatch, and no hosted
+  smoke proof exists yet. Owner: Product Owner for hosted write actions; DeepSeek Tech Lead / 520
+  implementor for the local implementation and handoff.
 batch_parent: '505'
 source_reference: .ai/plans/111-architecture-production-readiness.md
 source_section: Hosted benchmark qualification workflow
@@ -99,3 +107,26 @@ amendments:
     independent review and PO dispatch. 520 stays open pending successful hosted suitability/teardown
     evidence; 521, 510 and 511 stay blocked behind it; 362 and 512 keep their gates. No criteria, targets,
     dependencies, decisions, closed records, new tasks or edges changed.
+- actor: planner
+  date: '2026-12-20'
+  field: continuation
+  rationale: |-
+    RECONCILE 2026-12-20 after independent Validator recheck review-18 (verdict ACCEPTED WITH
+    ADVISORIES, non-blocking; observed HEAD 5abd43f1cdbc39463d1fecb980a10c194a8f2bf5). Task 520
+    implementation and fixes from 1e603f56 through 5abd43f1 are locally complete and independently
+    rechecked; prior blocking findings M1-M3 are resolved (245 targeted host and container tests,
+    config-check offline, roadmap-check 0 fail/51 warn, lint, typecheck clean). The independent review
+    of the repaired continuation and amended requirements was satisfied at Codex review-2
+    (.ai/tmp/codex-505-reqlan-review-2.md, observed HEAD 3532349c); the later hardening was rechecked
+    by the independent Validator lane (reviews 16-18; review18.md at HEAD 5abd43f1) because the Codex
+    CLI hit its usage limit. No hosted proof exists yet. The only remaining blockers are Product Owner
+    write actions: (a) integrate the workflow on the default branch (origin/main; merge, push or PR
+    as the Product Owner chooses), (b) branch-protection approval if any protection rule blocks merge
+    or push, (c) push the intended ref/candidate commit, (d) manually dispatch the
+    performance-qualification workflow via workflow_dispatch with mode=smoke and revision_sha equal
+    to the exact GITHUB_SHA of the dispatched ref; then (e) agents collect read-only evidence (521)
+    preserving run ID, attempt, actor and hashes, and downstream 521 -> 510 -> 511 proceed. 520
+    stays pending and open; 521, 510 and 511 remain pending in dependency order; 362 and 512 keep
+    their recorded gates. No criteria, targets, decisions, dependencies, closed records, new tasks
+    or edges changed. The earlier continuation amendment stays as recorded history; this entry
+    supersedes its pre-PO review requirement.

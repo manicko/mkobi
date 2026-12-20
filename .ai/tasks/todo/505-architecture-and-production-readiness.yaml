@@ -133,5 +133,22 @@ batch_context:
       and mode=smoke with run ID and attempt. No hosted smoke proof exists. 520 stays open; 521, 510 and 511
       stay blocked; 362 and 512 stay blocked under their recorded gates. No criteria, closed evidence, new
       tasks or edges changed; plan 111 live handoff repaired.
+  - revision: 5abd43f1cdbc39463d1fecb980a10c194a8f2bf5
+    note: >-
+      RECONCILE 2026-12-20 after independent Validator recheck review-18 (ACCEPTED WITH ADVISORIES,
+      non-blocking) at observed HEAD 5abd43f1. Task 520 implementation and fixes from 1e603f56
+      through 5abd43f1 are locally complete; the independent review of the repaired continuation was
+      satisfied at Codex review-2 (observed HEAD 3532349c) and the latest hardening was rechecked by
+      the independent Validator lane (reviews 16-18) because the Codex CLI hit its usage limit. No
+      hosted proof exists yet. The only remaining blockers are Product Owner write actions: (a)
+      integrate the workflow on the default branch (origin/main; merge, push or PR as the Product
+      Owner chooses), (b) branch-protection approval if any protection rule blocks merge or push,
+      (c) push the intended ref/candidate commit, (d) manually dispatch performance-qualification
+      via workflow_dispatch with mode=smoke and revision_sha equal to the exact GITHUB_SHA of the
+      dispatched ref; then (e) agents collect read-only evidence (521) preserving run ID, attempt,
+      actor and hashes. After that downstream 521 -> 510 -> 511 proceed. 520 stays pending and open;
+      521, 510 and 511 remain pending in dependency order; 362 and 512 keep their recorded gates. No
+      criteria, decisions, closed records, new tasks or edges changed; plan 111 live dispositions
+      and handoff updated to current truth.
 unblocked: After independently accepted integrated closure of 486, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
