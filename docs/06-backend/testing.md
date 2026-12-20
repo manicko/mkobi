@@ -1023,6 +1023,19 @@ parity refused), `3` usage/manifest validation error and `4` blocked on a
 specific missing input owned by another task (for example a 510-owned
 first-stage scenario).
 
+When the workflow supplies the saved suitability report to `run --suitability`,
+the run path does not trust it implicitly: before either the smoke or
+first-stage executor starts, it re-verifies the current dispatch SHA
+(`GITHUB_SHA`) against the exact requested revision, both checkout heads
+(workflow checkout and disposable origin), and the report's workflow
+revision, runner policy/class, workflow name, run ID, run attempt, event, ref,
+SHA and repository. A stale or mismatched report fails closed with exit `2`
+and an unavailable result before any executor or manifest loader runs.
+Dispatch validation and the runner also share one manifest-path rule: a
+bounded relative POSIX `.json`/`.yaml`/`.yml` path with ordinary non-hidden
+segments and a non-empty filename stem; paths such as `manifests/.yaml` are
+rejected by both.
+
 The suitability step records, before any service runs:
 
 - runner image/class (`RUNNER_ENVIRONMENT`, `ImageOS`, `ImageVersion`, OS,

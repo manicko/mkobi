@@ -137,7 +137,8 @@ EXIT_BLOCKED = 4
 
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _RUN_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
-_MANIFEST_PATH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+_MANIFEST_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_MANIFEST_SUFFIXES = (".json", ".yaml", ".yml")
 _COMPOSE_VAR_RE = re.compile(
     r"^\$\{([A-Za-z_][A-Za-z0-9_]*)"
     r"(?:(:?-)([^}]*)|(:?\?)([^}]*))?\}$"
@@ -451,6 +452,33 @@ def _validate_sha(value: str, label: str) -> str:
     return normalized
 
 
+def _manifest_path_is_safe(raw: str) -> bool:
+    """Shared manifest-path rule used by the runner and dispatch validator.
+
+    A manifest path is a bounded, relative POSIX path with ordinary
+    (non-empty, non-hidden, non-traversal) segments and a ``.json``/``.yaml``/
+    ``.yml`` filename that has a non-empty stem before the suffix.
+    """
+    if not raw or len(raw) > 1024:
+        return False
+    if raw.startswith("/") or "\\" in raw or ":" in raw:
+        return False
+    segments = raw.split("/")
+    if any(
+        not segment
+        or segment in (".", "..")
+        or not _MANIFEST_SEGMENT_RE.fullmatch(segment)
+        for segment in segments
+    ):
+        return False
+    filename = segments[-1]
+    lower = filename.lower()
+    suffix = next(
+        (item for item in _MANIFEST_SUFFIXES if lower.endswith(item)), None
+    )
+    return suffix is not None and len(filename) > len(suffix)
+
+
 def _validate_manifest_path(value: str | None, mode: str) -> Path | None:
     raw = (value or "").strip()
     if mode == "smoke":
@@ -459,15 +487,11 @@ def _validate_manifest_path(value: str | None, mode: str) -> Path | None:
         return None
     if not raw:
         raise UsageError("--manifest is required for --mode first-stage")
-    if raw.startswith(("/", "\\")) or ":" in raw or "\\" in raw:
-        raise UsageError("--manifest must be a repo-relative POSIX path")
-    parts = Path(raw).parts
-    if any(part in ("..", ".") for part in parts) or not _MANIFEST_PATH_RE.fullmatch(
-        raw
-    ):
-        raise UsageError("--manifest must be a plain repo-relative path without '..'")
-    if Path(raw).suffix.lower() not in (".json", ".yaml", ".yml"):
-        raise UsageError("--manifest must be a .json, .yaml or .yml document")
+    if not _manifest_path_is_safe(raw):
+        raise UsageError(
+            "--manifest must be a bounded repo-relative POSIX .json/.yaml/.yml "
+            "path with ordinary non-hidden segments"
+        )
     return Path(raw)
 
 
@@ -1053,6 +1077,93 @@ def _verify_git_head(
     return True, observed, None
 
 
+def _identity_verification(
+    request: QualificationRequest, deps: RunnerDeps
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+    """Verify the current dispatch SHA and both checkout heads for a request.
+
+    Shared by suitability collection and the reused-report execution path so a
+    supplied report cannot bypass execution-time identity verification.
+    """
+    env = deps.env
+    checks: list[dict[str, Any]] = []
+    failures: list[str] = []
+
+    def check(
+        name: str,
+        passed: bool,
+        detail: str = "",
+        measured: Any = None,
+    ) -> None:
+        entry: dict[str, Any] = {"name": name, "passed": bool(passed)}
+        if detail:
+            entry["detail"] = detail
+        if measured is not None:
+            entry["measured"] = measured
+        checks.append(entry)
+        if not passed:
+            failures.append(f"{name}: {detail}" if detail else name)
+
+    env_sha = env.get("GITHUB_SHA")
+    env_sha_norm = env_sha.strip().lower() if env_sha else None
+    if env_sha_norm is not None:
+        check(
+            "revision_matches_dispatch_sha",
+            request.revision_sha == env_sha_norm,
+            "--revision-sha does not match the dispatched GITHUB_SHA",
+            {"revision_sha": request.revision_sha, "github_sha": env_sha_norm},
+        )
+    elif request.runner_policy == "hosted":
+        check(
+            "revision_matches_dispatch_sha",
+            False,
+            "GITHUB_SHA is required on the hosted lane",
+        )
+    if request.workflow_sha and env_sha_norm:
+        check(
+            "workflow_sha_matches_github_sha",
+            request.workflow_sha == env_sha_norm,
+            "--workflow-sha does not match GITHUB_SHA",
+            {"workflow_sha": request.workflow_sha, "github_sha": env_sha_norm},
+        )
+    workflow_sha = request.workflow_sha or env_sha_norm
+    if workflow_sha is not None:
+        check(
+            "workflow_sha_exact",
+            bool(_SHA_RE.fullmatch(workflow_sha)),
+            "workflow revision must be an exact 40-character SHA",
+        )
+        ok, observed, reason = _verify_git_head(
+            deps, "workflow checkout", request.repo_root, workflow_sha
+        )
+        check("workflow_checkout_revision", ok, reason or "", {"head": observed})
+    elif request.runner_policy == "hosted":
+        check(
+            "workflow_sha_exact",
+            False,
+            "the workflow revision is required on the hosted lane",
+        )
+    origin_ok, origin_head, origin_reason = _verify_git_head(
+        deps, "qualification origin", request.origin, request.revision_sha
+    )
+    check(
+        "origin_revision",
+        origin_ok,
+        origin_reason or "",
+        {"requested_sha": request.revision_sha, "head": origin_head},
+    )
+    revisions = {
+        "revision_sha": request.revision_sha,
+        "workflow_sha": workflow_sha,
+        "origin": {
+            "requested_sha": request.revision_sha,
+            "verified": origin_ok,
+            "head": origin_head,
+        },
+    }
+    return revisions, checks, failures
+
+
 def _tool_version(
     deps: RunnerDeps, argv: Sequence[str], timeout: float = 30.0
 ) -> tuple[str | None, str | None]:
@@ -1168,58 +1279,11 @@ def collect_suitability(
                 "run_attempt": github["run_attempt"],
             },
         )
-    env_sha = env.get("GITHUB_SHA")
-    env_sha_norm = env_sha.strip().lower() if env_sha else None
-    if request.workflow_sha and env_sha_norm and request.workflow_sha != env_sha_norm:
-        check(
-            "workflow_sha_matches_github_sha",
-            False,
-            "--workflow-sha does not match GITHUB_SHA",
-            {"workflow_sha": request.workflow_sha, "github_sha": env_sha_norm},
-        )
-    if env_sha_norm and request.revision_sha != env_sha_norm:
-        check(
-            "revision_matches_dispatch_sha",
-            False,
-            "--revision-sha does not match the dispatched GITHUB_SHA",
-            {"revision_sha": request.revision_sha, "github_sha": env_sha_norm},
-        )
-    workflow_sha = request.workflow_sha or env_sha_norm
-    if workflow_sha is not None:
-        check(
-            "workflow_sha_exact",
-            bool(_SHA_RE.fullmatch(workflow_sha)),
-            "workflow revision must be an exact 40-character SHA",
-        )
-        ok, observed, reason = _verify_git_head(
-            deps, "workflow checkout", request.repo_root, workflow_sha
-        )
-        check("workflow_checkout_revision", ok, reason or "", {"head": observed})
-    elif request.runner_policy == "hosted":
-        check(
-            "workflow_sha_exact",
-            False,
-            "the workflow revision is required on the hosted lane",
-        )
-
-    origin_ok, origin_head, origin_reason = _verify_git_head(
-        deps, "qualification origin", request.origin, request.revision_sha
+    revisions, identity_checks, identity_failures = _identity_verification(
+        request, deps
     )
-    check(
-        "origin_revision",
-        origin_ok,
-        origin_reason or "",
-        {"requested_sha": request.revision_sha, "head": origin_head},
-    )
-    revisions = {
-        "revision_sha": request.revision_sha,
-        "workflow_sha": workflow_sha,
-        "origin": {
-            "requested_sha": request.revision_sha,
-            "verified": origin_ok,
-            "head": origin_head,
-        },
-    }
+    checks.extend(identity_checks)
+    failures.extend(identity_failures)
 
     cpu_count = deps.cpu_counter()
     memory = deps.memory_reader()
@@ -3157,6 +3221,123 @@ def _load_suitability_report(
     return document
 
 
+def _normalized_env_value(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _suitability_report_identity_problems(
+    report: Mapping[str, Any],
+    request: QualificationRequest,
+    deps: RunnerDeps,
+    current_revisions: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Bind a reused suitability report to the current dispatch and run identity."""
+    checks: list[dict[str, Any]] = []
+    failures: list[str] = []
+
+    def check(
+        name: str,
+        passed: bool,
+        detail: str = "",
+        measured: Any = None,
+    ) -> None:
+        entry: dict[str, Any] = {"name": name, "passed": bool(passed)}
+        if detail:
+            entry["detail"] = detail
+        if measured is not None:
+            entry["measured"] = measured
+        checks.append(entry)
+        if not passed:
+            failures.append(f"{name}: {detail}" if detail else name)
+
+    report_revisions = report.get("revisions")
+    if not isinstance(report_revisions, dict):
+        report_revisions = {}
+    report_workflow = report_revisions.get("workflow_sha")
+    current_workflow = current_revisions.get("workflow_sha")
+    check(
+        "report_revision_sha",
+        report_revisions.get("revision_sha") == request.revision_sha,
+        "supplied suitability report revision does not match the request",
+        {
+            "report": report_revisions.get("revision_sha"),
+            "request": request.revision_sha,
+        },
+    )
+    check(
+        "report_workflow_sha",
+        report_workflow == current_workflow,
+        "supplied suitability report workflow revision does not match the current checkout",
+        {"report": report_workflow, "current": current_workflow},
+    )
+    report_origin = report_revisions.get("origin")
+    if not isinstance(report_origin, dict):
+        report_origin = {}
+    current_origin = current_revisions.get("origin")
+    if not isinstance(current_origin, dict):
+        current_origin = {}
+    check(
+        "report_origin_revision",
+        report_origin.get("requested_sha") == request.revision_sha
+        and report_origin.get("head") == current_origin.get("head"),
+        "supplied suitability report origin does not match the current checkout head",
+        {
+            "report_requested_sha": report_origin.get("requested_sha"),
+            "report_head": report_origin.get("head"),
+            "current_head": current_origin.get("head"),
+        },
+    )
+    report_runner = report.get("runner")
+    if not isinstance(report_runner, dict):
+        report_runner = {}
+    check(
+        "report_runner_policy",
+        report_runner.get("policy") == request.runner_policy,
+        "supplied suitability report runner policy does not match --runner-policy",
+        {
+            "report": report_runner.get("policy"),
+            "request": request.runner_policy,
+        },
+    )
+    if request.runner_policy == "hosted":
+        check(
+            "report_runner_class",
+            report_runner.get("class") == "github-hosted",
+            "supplied suitability report was not produced by the approved hosted runner",
+            {"report": report_runner.get("class")},
+        )
+    report_github = report.get("github")
+    if not isinstance(report_github, dict):
+        report_github = {}
+    env = deps.env
+    current_github = {
+        "workflow": env.get("GITHUB_WORKFLOW"),
+        "run_id": env.get("GITHUB_RUN_ID"),
+        "run_attempt": env.get("GITHUB_RUN_ATTEMPT"),
+        "event_name": env.get("GITHUB_EVENT_NAME"),
+        "ref": env.get("GITHUB_REF"),
+        "ref_name": env.get("GITHUB_REF_NAME"),
+        "sha": env.get("GITHUB_SHA"),
+        "repository": env.get("GITHUB_REPOSITORY"),
+    }
+    mismatches: dict[str, dict[str, str | None]] = {}
+    for key, current_value in current_github.items():
+        report_value = _normalized_env_value(report_github.get(key))
+        expected_value = _normalized_env_value(current_value)
+        if report_value != expected_value:
+            mismatches[key] = {"report": report_value, "current": expected_value}
+    check(
+        "report_github_identity",
+        not mismatches,
+        "supplied suitability report belongs to a different workflow run, ref or dispatch",
+        {"mismatches": mismatches},
+    )
+    return checks, failures
+
+
 def _handle_suitability(args: argparse.Namespace, deps: RunnerDeps) -> int:
     try:
         request = validate_request(
@@ -3202,6 +3383,7 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
         return EXIT_USAGE
 
     suitability: dict[str, Any] | None = None
+    reverified_identity: dict[str, Any] | None = None
     if getattr(args, "suitability", None):
         try:
             suitability = _load_suitability_report(
@@ -3213,6 +3395,40 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
             _dump_result(output, document)
             _print_structured({"status": "unavailable", "error": str(error)})
             return EXIT_UNAVAILABLE
+        current_revisions, identity_checks, identity_failures = (
+            _identity_verification(request, deps)
+        )
+        report_checks, report_failures = _suitability_report_identity_problems(
+            suitability, request, deps, current_revisions
+        )
+        if identity_failures or report_failures:
+            combined_failures = [*identity_failures, *report_failures]
+            document = _result_for_unavailable(
+                request,
+                suitability,
+                "supplied suitability report does not match the current dispatch "
+                "and checkout identity",
+            )
+            document["failures"] = combined_failures or document["failures"]
+            document["suitability_identity"] = {
+                "passed": False,
+                "checks": [*identity_checks, *report_checks],
+                "revisions": current_revisions,
+            }
+            _dump_result(output, document)
+            _print_structured(
+                {
+                    "status": "unavailable",
+                    "failures": document["failures"],
+                }
+            )
+            return EXIT_UNAVAILABLE
+        reverified_identity = {
+            "passed": True,
+            "checks": [*identity_checks, *report_checks],
+            "revisions": current_revisions,
+            "runner_policy": request.runner_policy,
+        }
     else:
         suitability, passed = collect_suitability(request, deps)
         if not passed:
@@ -3266,6 +3482,8 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
                     ),
                 }
             ]
+            if reverified_identity is not None:
+                result["suitability_identity"] = reverified_identity
             _dump_result(output, result)
             _print_structured(
                 {"status": "blocked", "blockers": result["blockers"]}
@@ -3283,11 +3501,15 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
                 "suitability_sha256": _canonical_sha256(suitability),
                 "failures": [str(error)],
             }
+            if reverified_identity is not None:
+                document["suitability_identity"] = reverified_identity
             _dump_result(output, document)
             _print_structured({"status": "invalid", "error": str(error)})
             return EXIT_USAGE
         exit_code, result = _run_first_stage(request, deps, suitability, manifest)
 
+    if reverified_identity is not None:
+        result["suitability_identity"] = reverified_identity
     _dump_result(output, result)
     _print_structured(
         {

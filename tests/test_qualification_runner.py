@@ -391,6 +391,28 @@ def _common_args(
     ]
 
 
+def _write_suitability_report(
+    runner: types.ModuleType,
+    layout: Layout,
+    deps: Any,
+    *,
+    mode: str = "smoke",
+    manifest: str | None = None,
+    name: str = "suitability.json",
+) -> Path:
+    path = layout.root / name
+    args = [
+        "suitability",
+        *_common_args(layout, mode=mode),
+        "--output",
+        str(path),
+    ]
+    if manifest is not None:
+        args.extend(["--manifest", manifest])
+    assert runner.main(args, deps=deps) == 0
+    return path
+
+
 def _valid_manifest_dict(
     *, cells: list[dict[str, Any]] | None = None
 ) -> dict[str, Any]:
@@ -567,6 +589,275 @@ def test_suitability_first_stage_accepts_manifest_and_smoke_rejects_it(
         deps=deps,
     )
     assert smoke_with_manifest == 3
+
+
+def test_supplied_suitability_report_matching_identity_passes_smoke(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(runner, layout, report_deps)
+    run_host = FakeHost(layout)
+    run_deps, _ = _deps(runner, run_host)
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout),
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=run_deps,
+    )
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "passed"
+    assert document["suitability_identity"]["passed"] is True
+    assert document["suitability_identity"]["runner_policy"] == "hosted"
+    revision_checkouts = {
+        Path(cwd).resolve()
+        for call, cwd in run_host.cwds
+        if call[:2] == ["git", "rev-parse"]
+    }
+    assert layout.repo.resolve() in revision_checkouts
+    assert layout.origin.resolve() in revision_checkouts
+    assert any("up" in call for call in _compose_provisioning_calls(run_host))
+
+
+def test_supplied_suitability_report_rejects_mismatched_dispatch_sha(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(runner, layout, report_deps)
+    run_host = FakeHost(layout)
+    run_deps, _ = _deps(
+        runner,
+        run_host,
+        env=_hosted_env(layout.revision, GITHUB_SHA="c" * 40),
+    )
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout),
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=run_deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "unavailable"
+    assert document["suitability_identity"]["passed"] is False
+    assert any(
+        "revision_matches_dispatch_sha" in failure for failure in document["failures"]
+    )
+    assert _compose_provisioning_calls(run_host) == []
+    revision_checkouts = {
+        Path(cwd).resolve()
+        for call, cwd in run_host.cwds
+        if call[:2] == ["git", "rev-parse"]
+    }
+    assert layout.repo.resolve() in revision_checkouts
+    assert layout.origin.resolve() in revision_checkouts
+
+
+@pytest.mark.parametrize(
+    ("host_kwargs", "expected_failure"),
+    [
+        ({"origin_head": "d" * 40}, "origin_revision"),
+        ({"workflow_head": "e" * 40}, "workflow_checkout_revision"),
+    ],
+)
+def test_supplied_suitability_report_rejects_checkout_head_mismatch(
+    runner: types.ModuleType,
+    layout: Layout,
+    host_kwargs: dict[str, str],
+    expected_failure: str,
+) -> None:
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(runner, layout, report_deps)
+    run_host = FakeHost(layout, **host_kwargs)
+    run_deps, _ = _deps(runner, run_host)
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout),
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=run_deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "unavailable"
+    assert any(expected_failure in failure for failure in document["failures"])
+    assert _compose_provisioning_calls(run_host) == []
+
+
+def test_supplied_suitability_report_rejects_stale_run_identity(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(runner, layout, report_deps)
+    run_host = FakeHost(layout)
+    run_deps, _ = _deps(
+        runner,
+        run_host,
+        env=_hosted_env(layout.revision, GITHUB_RUN_ID="999999"),
+    )
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout),
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=run_deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert any("report_github_identity" in failure for failure in document["failures"])
+    assert _compose_provisioning_calls(run_host) == []
+
+
+def test_supplied_first_stage_suitability_report_mismatch_blocks_scenario(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    sentinel = layout.root / "scenario-ran.txt"
+    script = f"from pathlib import Path; Path({str(sentinel)!r}).write_text('ran')"
+    cells = [
+        {
+            "name": name,
+            "kind": runner.FIRST_STAGE_CELL_KINDS[name],
+            "scenario": {
+                "command": [sys.executable, "-c", script],
+                "timeout_seconds": 30,
+            },
+        }
+        for name in runner.APPROVED_FIRST_STAGE_CELLS
+    ]
+    manifest_name = layout.write_manifest(_valid_manifest_dict(cells=cells))
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(
+        runner,
+        layout,
+        report_deps,
+        mode="first-stage",
+        manifest=manifest_name,
+        name="first-stage-suitability.json",
+    )
+    run_host = FakeHost(layout)
+    run_deps, _ = _deps(
+        runner,
+        run_host,
+        env=_hosted_env(layout.revision, GITHUB_SHA="c" * 40),
+    )
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=run_deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "unavailable"
+    assert not sentinel.exists()
+    assert not any(call[:1] == [sys.executable] for call in run_host.calls)
+    assert _compose_provisioning_calls(run_host) == []
+
+
+def test_supplied_first_stage_suitability_report_matching_identity_reaches_manifest(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    manifest_name = layout.write_manifest(_valid_manifest_dict())
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(
+        runner,
+        layout,
+        report_deps,
+        mode="first-stage",
+        manifest=manifest_name,
+        name="first-stage-suitability.json",
+    )
+    run_host = FakeHost(layout)
+    run_deps, _ = _deps(runner, run_host)
+    output = layout.root / "result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=run_deps,
+    )
+    assert code == 4
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "blocked"
+    assert document["suitability_identity"]["passed"] is True
+    assert len(document["blockers"]) == 5
+
+
+@pytest.mark.parametrize(
+    ("path", "accepted"),
+    [
+        ("manifest.json", True),
+        ("manifests/first-stage.yaml", True),
+        ("a/b/c.yml", True),
+        ("manifest.JSON", True),
+        ("manifests/.yaml", False),
+        (".json", False),
+        ("../manifest.json", False),
+        ("manifests/../manifest.json", False),
+        ("/absolute/manifest.json", False),
+        ("manifests//manifest.json", False),
+        ("manifests/./manifest.json", False),
+        ("./manifest.json", False),
+        ("manifests/", False),
+        ("manifests\\manifest.json", False),
+        ("manifests/manifest:1.json", False),
+        ("manifests/manifest.txt", False),
+        ("x" * 1020 + ".json", False),
+    ],
+)
+def test_runner_manifest_path_rules(
+    runner: types.ModuleType, path: str, accepted: bool
+) -> None:
+    if accepted:
+        assert runner._validate_manifest_path(path, "first-stage") == Path(path)
+    else:
+        with pytest.raises(runner.UsageError):
+            runner._validate_manifest_path(path, "first-stage")
+    with pytest.raises(runner.UsageError):
+        runner._validate_manifest_path(path, "smoke")
 
 
 def test_failed_smoke_retains_disk_history_until_failure(

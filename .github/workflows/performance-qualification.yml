@@ -130,11 +130,42 @@ jobs:
                   "dispatched GITHUB_SHA is not an exact 40-character lowercase SHA"
               )
 
+          def manifest_path_ok(path):
+              if not path or len(path) > 1024:
+                  return False
+              if path.startswith("/") or "\\" in path or ":" in path:
+                  return False
+              segments = path.split("/")
+              if any(
+                  not segment
+                  or segment in (".", "..")
+                  or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", segment)
+                  for segment in segments
+              ):
+                  return False
+              filename = segments[-1]
+              lower = filename.lower()
+              suffix = next(
+                  (
+                      item
+                      for item in (".json", ".yaml", ".yml")
+                      if lower.endswith(item)
+                  ),
+                  None,
+              )
+              return suffix is not None and len(filename) > len(suffix)
+
           raw_manifest = inputs.get("manifest_path", "")
-          manifest_text_ok = (
-              isinstance(raw_manifest, str) and len(raw_manifest) <= 1024
+          manifest_path = (
+              raw_manifest.strip()
+              if isinstance(raw_manifest, str) and len(raw_manifest) <= 4096
+              else ""
           )
-          manifest_path = raw_manifest.strip() if manifest_text_ok else ""
+          manifest_text_ok = (
+              isinstance(raw_manifest, str)
+              and len(raw_manifest) <= 4096
+              and len(manifest_path) <= 1024
+          )
           manifest_ok = True
           if mode_ok and mode == "smoke":
               if not manifest_text_ok or manifest_path:
@@ -145,17 +176,13 @@ jobs:
               manifest_ok = (
                   manifest_text_ok
                   and bool(manifest_path)
-                  and bool(
-                      re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", manifest_path)
-                  )
-                  and ".." not in manifest_path.split("/")
-                  and manifest_path.lower().endswith((".json", ".yaml", ".yml"))
+                  and manifest_path_ok(manifest_path)
               )
               if not manifest_ok:
                   error_codes.append("manifest_path_invalid")
                   errors.append(
-                      "manifest_path must be a plain repo-relative "
-                      ".json/.yaml/.yml path"
+                      "manifest_path must be a bounded repo-relative "
+                      ".json/.yaml/.yml path with ordinary non-hidden segments"
                   )
           else:
               manifest_ok = manifest_text_ok and not manifest_path

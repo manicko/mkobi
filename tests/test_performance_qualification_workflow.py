@@ -35,6 +35,36 @@ _PINNED_ACTIONS = {
     "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
 }
 
+_ALLOWED_DISPATCH_ERROR_CODES = {
+    "event_payload_unavailable",
+    "mode_invalid",
+    "revision_sha_invalid",
+    "dispatch_sha_invalid",
+    "manifest_path_unexpected",
+    "manifest_path_invalid",
+    "revision_dispatch_mismatch",
+}
+
+_MANIFEST_PATH_CASES = [
+    ("manifest.json", True),
+    ("manifests/first-stage.yaml", True),
+    ("a/b/c.yml", True),
+    ("manifest.JSON", True),
+    ("manifests/.yaml", False),
+    (".json", False),
+    ("../manifest.json", False),
+    ("manifests/../manifest.json", False),
+    ("/absolute/manifest.json", False),
+    ("manifests//manifest.json", False),
+    ("manifests/./manifest.json", False),
+    ("./manifest.json", False),
+    ("manifests/", False),
+    ("manifests\\manifest.json", False),
+    ("manifests/manifest:1.json", False),
+    ("manifests/manifest.txt", False),
+    ("x" * 1020 + ".json", False),
+]
+
 
 def _load_runner() -> types.ModuleType:
     spec = importlib.util.spec_from_file_location(
@@ -231,7 +261,15 @@ def test_workflow_runs_suitability_then_mode_then_cleanup(
         'uv run --no-sync python .ai/tools/qualification_runner.py run "${args[@]}"'
         in run_step["run"]
     )
-    assert "--suitability" in run_step["run"]
+    assert (
+        '--output "${RUNNER_TEMP}/qualification/suitability.json"' in suitability["run"]
+    )
+    assert "--suitability" not in suitability["run"]
+    assert (
+        '--suitability "${RUNNER_TEMP}/qualification/suitability.json"'
+        in run_step["run"]
+    )
+    assert '--output "${RUNNER_TEMP}/qualification/result.json"' in run_step["run"]
     assert "qualification_runner.py cleanup" in cleanup_steps[0]["run"]
     dispatch_step = next(
         step for step in steps if "Validate dispatch inputs" in step.get("name", "")
@@ -250,6 +288,29 @@ def test_workflow_runs_suitability_then_mode_then_cleanup(
         if step.get("uses", "").startswith("actions/upload-artifact@")
     )
     assert "${{ steps.dispatch.outputs.mode }}" in upload["with"]["name"]
+    ordered_names = [
+        "Validate dispatch inputs",
+        "Check out the workflow revision",
+        "Check out the disposable revision origin",
+        "Set up uv",
+        "Verify the toolchain contract",
+        "Provision the local .env file",
+        "Install the locked Python environment",
+        "Suitability and boot check",
+        "Run approved qualification mode",
+        "Clean up qualification resources",
+        "Upload sanitized qualification artifacts",
+    ]
+    indices = []
+    for expected_name in ordered_names:
+        matches = [
+            index
+            for index, step in enumerate(steps)
+            if step.get("name") == expected_name
+        ]
+        assert len(matches) == 1, expected_name
+        indices.append(matches[0])
+    assert indices == sorted(indices)
 
 
 def test_workflow_has_no_raw_dispatch_input_interpolation(
@@ -325,6 +386,18 @@ def _dispatch_validator(
     return completed, json.loads(destination.read_text(encoding="utf-8")), outputs
 
 
+def _dispatch_raw_text(
+    completed: subprocess.CompletedProcess[str], directory: Path
+) -> str:
+    output_file = directory / "github-output.txt"
+    return (
+        (directory / "dispatch.json").read_text(encoding="utf-8")
+        + completed.stdout
+        + completed.stderr
+        + (output_file.read_text(encoding="utf-8") if output_file.is_file() else "")
+    )
+
+
 def test_dispatch_validation_emits_only_validated_fields_and_bounded_errors(
     workflow: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -384,13 +457,7 @@ def test_dispatch_validation_emits_only_validated_fields_and_bounded_errors(
         dispatch_sha="not-a-sha-RAWDISPATCH",
     )
     assert completed.returncode != 0
-    output_file = invalid_dir / "github-output.txt"
-    raw = (
-        (invalid_dir / "dispatch.json").read_text(encoding="utf-8")
-        + completed.stdout
-        + completed.stderr
-        + (output_file.read_text(encoding="utf-8") if output_file.is_file() else "")
-    )
+    raw = _dispatch_raw_text(completed, invalid_dir)
     for token in ("RAWMODE", "SHORTRAWTOKEN", "RAWMANIFEST", "RAWDISPATCH"):
         assert token not in raw
     assert outputs_invalid == {}
@@ -409,10 +476,153 @@ def test_dispatch_validation_emits_only_validated_fields_and_bounded_errors(
         "dispatch_sha",
     }
     assert all(value is False for value in invalid["checks"].values())
+    assert set(invalid["error_codes"]) == {
+        "mode_invalid",
+        "revision_sha_invalid",
+        "dispatch_sha_invalid",
+    }
+    assert set(invalid["error_codes"]) <= _ALLOWED_DISPATCH_ERROR_CODES
+    assert len(invalid["errors"]) == len(invalid["error_codes"])
     assert all(
-        isinstance(error, str) and len(error) < 200 for error in invalid["errors"]
+        isinstance(error, str) and 0 < len(error) < 200 for error in invalid["errors"]
     )
-    assert all(code in invalid["error_codes"] for code in invalid["error_codes"])
+
+
+@pytest.mark.parametrize(
+    (
+        "mode",
+        "revision_sha",
+        "manifest_path",
+        "dispatch_sha",
+        "expected_codes",
+        "failed_checks",
+        "sentinels",
+    ),
+    [
+        (
+            "bad-mode-RAWMODE",
+            "a" * 40,
+            "",
+            "a" * 40,
+            {"mode_invalid"},
+            {"mode"},
+            ("RAWMODE",),
+        ),
+        (
+            "smoke",
+            "SHORTRAWTOKEN",
+            "",
+            "a" * 40,
+            {"revision_sha_invalid"},
+            {"revision_sha"},
+            ("SHORTRAWTOKEN",),
+        ),
+        (
+            "smoke",
+            "a" * 40,
+            "RAWMANIFEST.json",
+            "a" * 40,
+            {"manifest_path_unexpected"},
+            {"manifest_path"},
+            ("RAWMANIFEST",),
+        ),
+        (
+            "first-stage",
+            "a" * 40,
+            "manifests/.yaml",
+            "a" * 40,
+            {"manifest_path_invalid"},
+            {"manifest_path"},
+            ("manifests/.yaml",),
+        ),
+        (
+            "first-stage",
+            "a" * 40,
+            "../../RAWMANIFEST.json",
+            "a" * 40,
+            {"manifest_path_invalid"},
+            {"manifest_path"},
+            ("RAWMANIFEST",),
+        ),
+        (
+            "smoke",
+            "a" * 40,
+            "",
+            "b" * 40,
+            {"revision_dispatch_mismatch"},
+            set(),
+            ("b" * 40,),
+        ),
+    ],
+)
+def test_dispatch_validation_rejects_single_invalid_fields(
+    workflow: dict[str, Any],
+    tmp_path: Path,
+    mode: str,
+    revision_sha: str,
+    manifest_path: str,
+    dispatch_sha: str,
+    expected_codes: set[str],
+    failed_checks: set[str],
+    sentinels: tuple[str, ...],
+) -> None:
+    directory = tmp_path / "single"
+    completed, document, outputs = _dispatch_validator(
+        workflow,
+        directory,
+        mode=mode,
+        revision_sha=revision_sha,
+        manifest_path=manifest_path,
+        dispatch_sha=dispatch_sha,
+    )
+    assert completed.returncode != 0
+    raw = _dispatch_raw_text(completed, directory)
+    for sentinel in sentinels:
+        assert sentinel not in raw
+    assert outputs == {}
+    assert document["status"] == "invalid"
+    assert set(document["error_codes"]) == expected_codes
+    assert set(document["error_codes"]) <= _ALLOWED_DISPATCH_ERROR_CODES
+    failed = {name for name, passed in document["checks"].items() if not passed}
+    assert failed == failed_checks
+    assert len(document["errors"]) == len(document["error_codes"])
+    assert all(
+        isinstance(error, str) and 0 < len(error) < 200 for error in document["errors"]
+    )
+
+
+@pytest.mark.parametrize(("path", "accepted"), _MANIFEST_PATH_CASES)
+def test_dispatch_and_runner_manifest_path_validators_agree(
+    workflow: dict[str, Any],
+    runner: types.ModuleType,
+    tmp_path: Path,
+    path: str,
+    accepted: bool,
+) -> None:
+    sha = "a" * 40
+    completed, document, outputs = _dispatch_validator(
+        workflow,
+        tmp_path,
+        mode="first-stage",
+        revision_sha=sha,
+        manifest_path=path,
+        dispatch_sha=sha,
+    )
+    assert (completed.returncode == 0) is accepted
+    if accepted:
+        assert document["status"] == "valid"
+        assert document["manifest_path"] == path
+        assert outputs["manifest_path"] == path
+    else:
+        assert document["status"] == "invalid"
+        assert "manifest_path_invalid" in document["error_codes"]
+        assert set(document["error_codes"]) <= _ALLOWED_DISPATCH_ERROR_CODES
+        assert outputs == {}
+    if accepted:
+        assert runner._validate_manifest_path(path, "first-stage") == Path(path)
+    else:
+        with pytest.raises(runner.UsageError):
+            runner._validate_manifest_path(path, "first-stage")
 
 
 def test_qualification_compose_is_a_minimal_pin_preserving_override(
