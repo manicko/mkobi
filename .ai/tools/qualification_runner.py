@@ -146,6 +146,7 @@ RAW_MODE_MAX_CHARS = 64
 RAW_SHA_INPUT_MAX_CHARS = 4096
 RAW_MANIFEST_INPUT_MAX_CHARS = 4096
 STRIPPED_MANIFEST_PATH_MAX_CHARS = 1024
+MAX_SUITABILITY_REPORT_BYTES = 2 * 1024 * 1024
 _COMPOSE_VAR_RE = re.compile(
     r"^\$\{([A-Za-z_][A-Za-z0-9_]*)"
     r"(?:(:?-)([^}]*)|(:?\?)([^}]*))?\}$"
@@ -206,6 +207,14 @@ class UsageError(ValueError):
 
 class ManifestError(UsageError):
     """Malformed first-stage manifest."""
+
+
+class SuitabilityReportError(UsageError):
+    """Structured refusal of a malformed, unreadable or unsupported report."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
 
 
 class _RunAbort(RuntimeError):
@@ -3319,85 +3328,331 @@ def _result_for_unavailable(
     return document
 
 
+def _validate_suitability_report_document(
+    document: Mapping[str, Any], request: QualificationRequest
+) -> None:
+    """Validate every report field that downstream execution reads.
+
+    Malformed types are refused with a bounded static schema error before the
+    smoke or first-stage execution path can touch the report.
+    """
+
+    def fail(message: str) -> None:
+        raise SuitabilityReportError("suitability_report_invalid_schema", message)
+
+    def require_key(mapping: Mapping[str, Any], key: str, path: str) -> Any:
+        if key not in mapping:
+            fail(f"{path}.{key} is required")
+        return mapping[key]
+
+    def require_dict(value: Any, path: str) -> dict[str, Any]:
+        if not isinstance(value, dict):
+            fail(f"{path} must be an object")
+        return value
+
+    def require_list(value: Any, path: str) -> list[Any]:
+        if not isinstance(value, list):
+            fail(f"{path} must be a list")
+        return value
+
+    def require_str(value: Any, path: str, *, allow_none: bool = False) -> None:
+        if value is None and allow_none:
+            return
+        if not isinstance(value, str):
+            fail(f"{path} must be a string or null" if allow_none else f"{path} must be a string")
+
+    def require_bool(value: Any, path: str) -> None:
+        if not isinstance(value, bool):
+            fail(f"{path} must be a boolean")
+
+    def require_int(value: Any, path: str, *, allow_none: bool = False) -> None:
+        if value is None and allow_none:
+            return
+        if isinstance(value, bool) or not isinstance(value, int):
+            fail(f"{path} must be an integer or null" if allow_none else f"{path} must be an integer")
+
+    def require_number(value: Any, path: str) -> None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            fail(f"{path} must be a number")
+
+    expected_top = (
+        "schema_version",
+        "generated_at",
+        "mode",
+        "verdict",
+        "passed",
+        "runner",
+        "github",
+        "revisions",
+        "resources",
+        "budgets",
+        "tools",
+        "production_parity",
+        "checks",
+        "failures",
+    )
+    for key in expected_top:
+        require_key(document, key, "report")
+    schema_version = document["schema_version"]
+    if not isinstance(schema_version, str) or schema_version != SUITABILITY_SCHEMA_VERSION:
+        fail("report.schema_version is not supported")
+    require_str(document["generated_at"], "report.generated_at")
+    mode = document["mode"]
+    if not isinstance(mode, str) or mode != request.mode:
+        fail("report.mode does not match --mode")
+    verdict = document["verdict"]
+    if not isinstance(verdict, str) or verdict != "passed":
+        fail("report.verdict is not passed")
+    if document["passed"] is not True:
+        fail("report.passed must be true")
+
+    runner = require_dict(document["runner"], "report.runner")
+    for key in ("policy", "class", "environment", "os", "arch", "platform", "python"):
+        require_str(require_key(runner, key, "report.runner"), f"report.runner.{key}")
+    for key in ("image_os", "image_version"):
+        require_str(
+            require_key(runner, key, "report.runner"),
+            f"report.runner.{key}",
+            allow_none=True,
+        )
+    require_bool(
+        require_key(runner, "github_actions", "report.runner"),
+        "report.runner.github_actions",
+    )
+
+    github = require_dict(document["github"], "report.github")
+    for key in (
+        "workflow",
+        "run_id",
+        "run_attempt",
+        "event_name",
+        "ref",
+        "ref_name",
+        "sha",
+        "repository",
+    ):
+        require_str(
+            require_key(github, key, "report.github"),
+            f"report.github.{key}",
+            allow_none=True,
+        )
+
+    revisions = require_dict(document["revisions"], "report.revisions")
+    revision_sha = require_key(revisions, "revision_sha", "report.revisions")
+    require_str(revision_sha, "report.revisions.revision_sha")
+    if revision_sha != request.revision_sha:
+        fail("report.revisions.revision_sha does not match --revision-sha")
+    require_str(
+        require_key(revisions, "workflow_sha", "report.revisions"),
+        "report.revisions.workflow_sha",
+        allow_none=True,
+    )
+    origin = require_dict(
+        require_key(revisions, "origin", "report.revisions"),
+        "report.revisions.origin",
+    )
+    require_str(
+        require_key(origin, "requested_sha", "report.revisions.origin"),
+        "report.revisions.origin.requested_sha",
+    )
+    require_bool(
+        require_key(origin, "verified", "report.revisions.origin"),
+        "report.revisions.origin.verified",
+    )
+    require_str(
+        require_key(origin, "head", "report.revisions.origin"),
+        "report.revisions.origin.head",
+    )
+
+    budgets = require_dict(document["budgets"], "report.budgets")
+    for key in (
+        "wall_budget_seconds",
+        "min_free_disk_bytes",
+        "min_scratch_bytes",
+        "max_scratch_bytes",
+        "disk_free_bytes",
+        "free_floor_bytes",
+        "scratch_budget_bytes",
+        "min_memory_total_bytes",
+        "min_memory_available_bytes",
+        "min_cpu_count",
+    ):
+        require_int(require_key(budgets, key, "report.budgets"), f"report.budgets.{key}")
+    for key in ("scratch_free_bytes", "docker_free_bytes"):
+        require_int(
+            require_key(budgets, key, "report.budgets"),
+            f"report.budgets.{key}",
+            allow_none=True,
+        )
+
+    resources = require_dict(document["resources"], "report.resources")
+    require_int(
+        require_key(resources, "cpu_count", "report.resources"),
+        "report.resources.cpu_count",
+        allow_none=True,
+    )
+    memory = require_key(resources, "memory", "report.resources")
+    if memory is not None:
+        memory_dict = require_dict(memory, "report.resources.memory")
+        require_int(
+            require_key(memory_dict, "total_bytes", "report.resources.memory"),
+            "report.resources.memory.total_bytes",
+        )
+        require_int(
+            require_key(memory_dict, "available_bytes", "report.resources.memory"),
+            "report.resources.memory.available_bytes",
+            allow_none=True,
+        )
+    disk = require_dict(
+        require_key(resources, "disk", "report.resources"),
+        "report.resources.disk",
+    )
+    require_int(
+        require_key(disk, "free_floor_bytes", "report.resources.disk"),
+        "report.resources.disk.free_floor_bytes",
+    )
+    for probe_name in ("scratch", "docker_data"):
+        probe_path = f"report.resources.disk.{probe_name}"
+        probe = require_dict(
+            require_key(disk, probe_name, "report.resources.disk"),
+            probe_path,
+        )
+        require_bool(require_key(probe, "available", probe_path), f"{probe_path}.available")
+        require_str(
+            require_key(probe, "path_label", probe_path),
+            f"{probe_path}.path_label",
+        )
+        if probe["available"]:
+            for key in ("free_bytes", "total_bytes", "used_bytes"):
+                require_int(
+                    require_key(probe, key, probe_path),
+                    f"{probe_path}.{key}",
+                )
+        else:
+            require_str(
+                require_key(probe, "reason", probe_path),
+                f"{probe_path}.reason",
+            )
+
+    tools = require_dict(document["tools"], "report.tools")
+    for key, value in tools.items():
+        if not isinstance(key, str):
+            fail("report.tools keys must be strings")
+        require_str(value, "report.tools value", allow_none=True)
+
+    parity = require_dict(
+        document["production_parity"], "report.production_parity"
+    )
+    for key in ("postgres_image", "redis_image", "override_sha256"):
+        require_str(
+            require_key(parity, key, "report.production_parity"),
+            f"report.production_parity.{key}",
+        )
+    limits = require_dict(
+        require_key(parity, "limits", "report.production_parity"),
+        "report.production_parity.limits",
+    )
+    for service in ("db", "app", "rq-worker", "redis"):
+        side_path = f"report.production_parity.limits.{service}"
+        limit = require_dict(
+            require_key(limits, service, "report.production_parity.limits"),
+            side_path,
+        )
+        require_number(
+            require_key(limit, "cpus", side_path),
+            f"{side_path}.cpus",
+        )
+        require_int(
+            require_key(limit, "memory_bytes", side_path),
+            f"{side_path}.memory_bytes",
+        )
+    compose_sha = require_dict(
+        require_key(parity, "compose_sha256", "report.production_parity"),
+        "report.production_parity.compose_sha256",
+    )
+    for key, value in compose_sha.items():
+        if not isinstance(key, str):
+            fail("report.production_parity.compose_sha256 keys must be strings")
+        require_str(
+            value,
+            "report.production_parity.compose_sha256 value",
+            allow_none=True,
+        )
+    deviations = require_list(
+        require_key(parity, "deviations", "report.production_parity"),
+        "report.production_parity.deviations",
+    )
+    for item in deviations:
+        require_str(item, "report.production_parity.deviations item")
+    for key in ("declared_images", "declared_limits"):
+        if key in parity:
+            require_dict(
+                parity[key],
+                f"report.production_parity.{key}",
+            )
+    for key in ("smoke_services", "not_started_services"):
+        if key in parity:
+            items = require_list(
+                parity[key],
+                f"report.production_parity.{key}",
+            )
+            for item in items:
+                require_str(item, f"report.production_parity.{key} item")
+
+    checks = require_list(document["checks"], "report.checks")
+    for index, entry in enumerate(checks):
+        entry_path = f"report.checks[{index}]"
+        entry_dict = require_dict(entry, entry_path)
+        require_str(require_key(entry_dict, "name", entry_path), f"{entry_path}.name")
+        require_bool(
+            require_key(entry_dict, "passed", entry_path),
+            f"{entry_path}.passed",
+        )
+        if "detail" in entry_dict:
+            require_str(entry_dict["detail"], f"{entry_path}.detail")
+    failures = require_list(document["failures"], "report.failures")
+    for index, value in enumerate(failures):
+        require_str(value, f"report.failures[{index}]")
+
+
 def _load_suitability_report(
     path: Path, request: QualificationRequest
 ) -> dict[str, Any]:
     if not path.is_file():
-        raise UsageError("--suitability report does not exist")
+        raise SuitabilityReportError(
+            "suitability_report_not_found", "--suitability report does not exist"
+        )
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise UsageError(
-            f"--suitability report is unreadable ({type(error).__name__})"
+        raw = path.read_bytes()
+    except OSError as error:
+        raise SuitabilityReportError(
+            "suitability_report_unreadable", "--suitability report is unreadable"
+        ) from error
+    if len(raw) > MAX_SUITABILITY_REPORT_BYTES:
+        raise SuitabilityReportError(
+            "suitability_report_too_large",
+            "--suitability report exceeds the bounded size",
+        )
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise SuitabilityReportError(
+            "suitability_report_invalid_utf8",
+            "--suitability report is not valid UTF-8",
+        ) from error
+    try:
+        document = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise SuitabilityReportError(
+            "suitability_report_invalid_json",
+            "--suitability report is not valid JSON",
         ) from error
     if not isinstance(document, dict):
-        raise UsageError("--suitability report must be a JSON object")
-
-    def require_dict(key: str) -> dict[str, Any]:
-        value = document.get(key)
-        if not isinstance(value, dict):
-            raise UsageError(f"--suitability report {key} must be an object")
-        return value
-
-    schema_version = document.get("schema_version")
-    if (
-        not isinstance(schema_version, str)
-        or schema_version != SUITABILITY_SCHEMA_VERSION
-    ):
-        raise UsageError("--suitability report schema_version mismatch")
-    mode = document.get("mode")
-    if not isinstance(mode, str) or mode != request.mode:
-        raise UsageError("--suitability report mode does not match --mode")
-    verdict = document.get("verdict")
-    if not isinstance(verdict, str) or verdict != "passed":
-        raise UsageError("--suitability report did not pass")
-    if document.get("passed") is not True:
-        raise UsageError("--suitability report did not pass")
-    revisions = require_dict("revisions")
-    revision_sha = revisions.get("revision_sha")
-    if not isinstance(revision_sha, str) or revision_sha != request.revision_sha:
-        raise UsageError("--suitability report revision does not match the request")
-    origin = revisions.get("origin")
-    if not isinstance(origin, dict):
-        raise UsageError("--suitability report revisions.origin must be an object")
-    require_dict("runner")
-    require_dict("github")
-    budgets = require_dict("budgets")
-    for key in (
-        "scratch_budget_bytes",
-        "disk_free_bytes",
-        "free_floor_bytes",
-        "min_free_disk_bytes",
-        "min_scratch_bytes",
-        "max_scratch_bytes",
-    ):
-        value = budgets.get(key)
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise UsageError(
-                f"--suitability report budgets.{key} must be an integer"
-            )
-    require_dict("resources")
-    production_parity = require_dict("production_parity")
-    for key in ("postgres_image", "redis_image", "override_sha256"):
-        if not isinstance(production_parity.get(key), str):
-            raise UsageError(
-                f"--suitability report production_parity.{key} must be a string"
-            )
-    if not isinstance(production_parity.get("limits"), dict):
-        raise UsageError("--suitability report production_parity.limits must be an object")
-    if not isinstance(production_parity.get("compose_sha256"), dict):
-        raise UsageError(
-            "--suitability report production_parity.compose_sha256 must be an object"
+        raise SuitabilityReportError(
+            "suitability_report_not_object",
+            "--suitability report must be a JSON object",
         )
-    if not isinstance(production_parity.get("deviations"), list):
-        raise UsageError(
-            "--suitability report production_parity.deviations must be a list"
-        )
-    require_dict("tools")
-    if not isinstance(document.get("checks"), list):
-        raise UsageError("--suitability report checks must be a list")
-    if not isinstance(document.get("failures"), list):
-        raise UsageError("--suitability report failures must be a list")
+    _validate_suitability_report_document(document, request)
     return document
 
 
@@ -3566,14 +3821,37 @@ def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
     reverified_identity: dict[str, Any] | None = None
     if getattr(args, "suitability", None):
         try:
-            suitability = _load_suitability_report(
-                Path(args.suitability).resolve(), request
-            )
-        except UsageError as error:
+            report_path = Path(args.suitability).resolve()
+            suitability = _load_suitability_report(report_path, request)
+        except SuitabilityReportError as error:
             document = _result_for_unavailable(None, None, str(error))
             document["mode"] = request.mode
+            document["error_code"] = error.code
+            document["error_codes"] = [error.code]
             _dump_result(output, document)
-            _print_structured({"status": "unavailable", "error": str(error)})
+            _print_structured(
+                {
+                    "status": "unavailable",
+                    "error_code": error.code,
+                    "error": str(error),
+                }
+            )
+            return EXIT_UNAVAILABLE
+        except (OSError, ValueError):
+            document = _result_for_unavailable(
+                None, None, "--suitability report path is unreadable"
+            )
+            document["mode"] = request.mode
+            document["error_code"] = "suitability_report_unreadable"
+            document["error_codes"] = ["suitability_report_unreadable"]
+            _dump_result(output, document)
+            _print_structured(
+                {
+                    "status": "unavailable",
+                    "error_code": "suitability_report_unreadable",
+                    "error": "--suitability report path is unreadable",
+                }
+            )
             return EXIT_UNAVAILABLE
         (
             live_runner_checks,

@@ -1037,7 +1037,12 @@ checkout heads. The report's workflow revision, runner policy/class, workflow
 name, run ID, run attempt, event, ref, SHA and repository must also match the
 current run. A stale, mismatched or malformed report fails closed with exit
 `2` and a structured unavailable result before any executor or manifest loader
-runs. Dispatch validation and the runner share the same raw input length
+runs. Report loading stores bounded static `error_code` values for missing,
+unreadable, invalid-UTF-8, invalid-JSON, non-object and schema failures, and
+every nested mapping that execution consumes (`resources.disk` probes and
+memory/CPU, budgets, production-parity limits/deviations, runner, github,
+revisions, tools, checks and failures) is type-validated first. Dispatch
+validation and the runner share the same raw input length
 bounds (mode 64, revision 4096, manifest 4096 raw / 1024 trimmed) applied
 before trimming, and one manifest-path rule: a bounded relative POSIX
 `.json`/`.yaml`/`.yml` path with ordinary non-hidden segments and a non-empty

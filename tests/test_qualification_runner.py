@@ -1108,7 +1108,211 @@ def test_malformed_supplied_suitability_report_returns_structured_unavailable(
         document = json.loads(output.read_text(encoding="utf-8"))
         assert document["status"] == "unavailable", index
         assert document["failures"], index
+        assert document["error_code"] == "suitability_report_invalid_schema", index
+        assert document["error_codes"] == ["suitability_report_invalid_schema"], index
         assert _compose_provisioning_calls(host) == [], index
+
+
+def test_first_stage_nested_malformed_suitability_report_blocks_before_manifest(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    sentinel = layout.root / "nested-scenario-ran.txt"
+    script = f"from pathlib import Path; Path({str(sentinel)!r}).write_text('ran')"
+    cells = [
+        {
+            "name": name,
+            "kind": runner.FIRST_STAGE_CELL_KINDS[name],
+            "scenario": {
+                "command": [sys.executable, "-c", script],
+                "timeout_seconds": 30,
+            },
+        }
+        for name in runner.APPROVED_FIRST_STAGE_CELLS
+    ]
+    manifest_name = layout.write_manifest(_valid_manifest_dict(cells=cells))
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(
+        runner,
+        layout,
+        report_deps,
+        mode="first-stage",
+        manifest=manifest_name,
+        name="first-stage-valid.json",
+    )
+    base_report = json.loads(report_path.read_text(encoding="utf-8"))
+    nested_mutations = [
+        lambda report: report["resources"].update({"disk": []}),
+        lambda report: report["resources"]["disk"].update({"scratch": []}),
+        lambda report: report["resources"]["disk"].update({"docker_data": []}),
+        lambda report: report["resources"]["disk"].update({
+            "free_floor_bytes": "not-an-int"
+        }),
+        lambda report: report["resources"]["disk"]["scratch"].update({
+            "available": "yes"
+        }),
+        lambda report: report["resources"]["disk"]["scratch"].update({
+            "free_bytes": []
+        }),
+        lambda report: report["resources"]["disk"]["docker_data"].update({
+            "used_bytes": "big"
+        }),
+        lambda report: report["resources"].update({"memory": []}),
+        lambda report: report["resources"]["memory"].update({"total_bytes": []}),
+        lambda report: report["resources"].update({"cpu_count": "two"}),
+        lambda report: report["production_parity"].update({"limits": []}),
+        lambda report: report["production_parity"]["limits"].update({"db": []}),
+        lambda report: report["production_parity"]["limits"]["db"].update({"cpus": []}),
+        lambda report: report["production_parity"]["limits"]["db"].update({
+            "memory_bytes": "one"
+        }),
+        lambda report: report["production_parity"].update({"deviations": {}}),
+        lambda report: report["production_parity"].update({"declared_images": []}),
+        lambda report: report["revisions"]["origin"].update({"head": []}),
+        lambda report: report["revisions"].update({"workflow_sha": []}),
+        lambda report: report["runner"].update({"policy": []}),
+        lambda report: report["github"].update({"run_id": []}),
+        lambda report: report["budgets"].update({"wall_budget_seconds": []}),
+        lambda report: report["budgets"].update({"free_floor_bytes": None}),
+        lambda report: report["tools"].update({"docker_version": []}),
+        lambda report: report["checks"].append("not-a-mapping"),
+        lambda report: report["failures"].append(42),
+        lambda report: report.update({"generated_at": []}),
+    ]
+    for index, mutate in enumerate(nested_mutations):
+        malformed = copy.deepcopy(base_report)
+        mutate(malformed)
+        malformed_path = layout.root / f"nested-malformed-{index}.json"
+        malformed_path.write_text(json.dumps(malformed), encoding="utf-8")
+        host = FakeHost(layout)
+        deps, _ = _deps(runner, host)
+        output = layout.root / f"nested-malformed-result-{index}.json"
+        code = runner.main(
+            [
+                "run",
+                *_common_args(layout, mode="first-stage"),
+                "--manifest",
+                manifest_name,
+                "--suitability",
+                str(malformed_path),
+                "--output",
+                str(output),
+            ],
+            deps=deps,
+        )
+        assert code == 2, index
+        document = json.loads(output.read_text(encoding="utf-8"))
+        assert document["status"] == "unavailable", index
+        assert document["error_code"] == "suitability_report_invalid_schema", index
+        assert document["error_codes"] == ["suitability_report_invalid_schema"], index
+        assert "blockers" not in document, index
+        assert not sentinel.exists(), index
+        assert not any(call[:1] == [sys.executable] for call in host.calls), index
+        assert _compose_provisioning_calls(host) == [], index
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_code"),
+    [
+        (b"\xff\xfe\xf0not-utf8", "suitability_report_invalid_utf8"),
+        (b"{not valid json", "suitability_report_invalid_json"),
+        (b"[]", "suitability_report_not_object"),
+    ],
+)
+def test_suitability_report_decode_and_parse_failures_are_structured(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+    payload: bytes,
+    expected_code: str,
+) -> None:
+    report_path = layout.root / f"{expected_code}.json"
+    report_path.write_bytes(payload)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / f"{expected_code}-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout),
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "Traceback" not in captured.out
+    assert "Traceback" not in captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "unavailable"
+    assert document["error_code"] == expected_code
+    assert document["error_codes"] == [expected_code]
+    assert document["failures"]
+    assert _compose_provisioning_calls(host) == []
+    assert not any(call[:1] == [sys.executable] for call in host.calls)
+
+
+def test_missing_suitability_report_is_structured_unavailable(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    report_path = layout.root / "does-not-exist.json"
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "missing-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout),
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "unavailable"
+    assert document["error_code"] == "suitability_report_not_found"
+    assert document["error_codes"] == ["suitability_report_not_found"]
+    assert _compose_provisioning_calls(host) == []
+
+
+def test_unreadable_suitability_report_is_structured_unavailable(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    report_path = layout.root / "unreadable.json"
+    report_path.write_text("{}", encoding="utf-8")
+
+    def deny_read(self: Path) -> bytes:
+        raise PermissionError("simulated unreadable report")
+
+    monkeypatch.setattr(Path, "read_bytes", deny_read)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "unreadable-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout),
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "unavailable"
+    assert document["error_code"] == "suitability_report_unreadable"
+    assert document["error_codes"] == ["suitability_report_unreadable"]
+    assert _compose_provisioning_calls(host) == []
 
 
 def test_runner_raw_input_length_bounds(
