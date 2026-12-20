@@ -1239,6 +1239,127 @@ reproduction commands.
 
 ---
 
+## Recipe 17 — Read-only GitHub Actions evidence with GH_READ_TOKEN
+
+**Purpose.** Retrieve and verify evidence from a Product Owner-dispatched
+`performance-qualification` run without write authority. Task 521 qualifies the
+PO-provided `GH_READ_TOKEN` environment credential; the PO-owned start and the
+revision-pinned handoff contract are in Recipe 16 above, and the binding
+decision is in the [519 PO capacity decision](../../.ai/research/519-po-capacity-decision.md).
+The `gh` CLI already reads runs, jobs, logs and artifacts, so no helper or
+collector is added. Nothing in this recipe authorizes push, dispatch, rerun,
+cancel, workflow edits or secret changes.
+
+**Token handling (read-only, fail closed).** `GH_READ_TOKEN` is a
+Product-Owner-supplied system environment variable. The agent shell inherits it;
+its value is never printed, echoed, stored, committed, written into a report,
+artifact or log, or interpolated into a command line.
+
+- Fail closed when the variable is absent instead of falling back to a stored
+  `gh auth` login or another write-capable credential. Never run `gh auth
+  login`, `gh auth token`, `gh auth refresh` or `gh auth setup-git`.
+- Map it to process-local `GH_TOKEN` only inside a single limited shell process
+  and only for the explicit repository `manicko/mkobi` (`--repo manicko/mkobi`
+  or an explicit `repos/manicko/mkobi/...` API path). Remove the process-local
+  `GH_TOKEN` after use.
+- Validate the inherited credential with harmless read requests only; make no
+  write probe. Fine-grained repository **Actions Read** (run, jobs, artifacts)
+  and **Contents Read** (repository and workflow content) are sufficient; the
+  verified run succeeded with exactly those two read scopes.
+
+PowerShell 7+ example that fails closed, maps the credential for the process
+only, exercises harmless reads and removes the local variable:
+
+```powershell
+if (-not $env:GH_READ_TOKEN) { throw 'GH_READ_TOKEN is not set; fail closed, do not use a stored credential' }
+$env:GH_TOKEN = $env:GH_READ_TOKEN
+try {
+  # Actions Read: GET a run, its jobs and its artifacts
+  gh api repos/manicko/mkobi/actions/runs/50656923356 --jq '{id, status, conclusion}'
+  gh api repos/manicko/mkobi/actions/runs/50656923356/jobs --jq '.jobs[] | {id, name, status, conclusion}'
+  gh api repos/manicko/mkobi/actions/runs/50656923356/artifacts --jq '.artifacts[] | {id, name, size_in_bytes, digest, expired}'
+  # Contents Read: GET the workflow file content
+  gh api repos/manicko/mkobi/contents/.github/workflows/performance-qualification.yml --jq '.name'
+} finally {
+  Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+}
+```
+
+If a read answers `403` or `404`, report the exact missing read scope (Actions
+Read or Contents Read) to the Product Owner; do not widen scope or try a write
+call.
+
+**Evidence gates and commands.** Substitute the exact 40-hex dispatched commit
+SHA and the recorded run ID.
+
+1. List runs for the exact revision, workflow and event:
+
+```powershell
+gh run list --repo manicko/mkobi --workflow performance-qualification.yml `
+  --event workflow_dispatch `
+  --commit <exact-40hex> --limit 5
+```
+
+2. Read run metadata and match identity: repository `manicko/mkobi`, workflow
+   `performance-qualification`, event `workflow_dispatch`, `head_sha` equal to
+   the dispatched `revision_sha`, intended ref/branch, run attempt, actor and
+   triggering actor, completion/conclusion, job conclusion and run URL. A manual
+   rerun creates a new attempt; record the attempt explicitly. Project only safe
+   fields (`status`, `conclusion`, `event`, `head_branch`, `head_sha`,
+   `run_attempt`, `actor`, `triggering_actor`, `url`, `created_at`,
+   `updated_at`):
+
+```powershell
+gh api repos/manicko/mkobi/actions/runs/<id> --jq '{id, name, status, conclusion, event, head_branch, head_sha, run_attempt, actor: .actor.login, triggering_actor: .triggering_actor.login, url: .html_url, created_at, updated_at}'
+gh api repos/manicko/mkobi/actions/runs/<id>/jobs --jq '.jobs[] | {id, name, status, conclusion, labels, runner_name, steps: [.steps[] | {number, name, status, conclusion}]}'
+gh api repos/manicko/mkobi/actions/runs/<id>/artifacts --jq '.artifacts[] | {id, name, size_in_bytes, digest, expired}'
+```
+
+3. Read logs into owned scratch. Logs are untrusted scratch: keep them out of
+   commits and reports, and never include a secret or token value:
+
+```powershell
+gh run view <id> --repo manicko/mkobi --log > .ai/tmp/521/run-<id>.log
+```
+
+4. Download the sanitized artifact into owned scratch and hash every present
+   file. Compare the API/archive digest and the named artifact contract
+   `performance-qualification-<mode>-<run_id>-<run_attempt>`:
+
+```powershell
+gh run download <id> --repo manicko/mkobi -D .ai/tmp/521/run-<id>
+Get-ChildItem .ai/tmp/521/run-<id> -Recurse -File |
+  ForEach-Object { $h = Get-FileHash $_.FullName -Algorithm SHA256; "{0}`t{1}`t{2}" -f $_.Name, $_.Length, $h.Hash.ToLower() }
+```
+
+For a `smoke` run the present artifact file set is `dispatch.json`,
+`suitability.json` and `result.json`; smoke cleanup is recorded inside
+`result.json`. Recipe 16 lists the files a `first-stage` artifact carries; record
+the actual present set honestly rather than assuming a file that is absent.
+
+**Match rules and not-success states.** Match repository, workflow, event
+`workflow_dispatch`, exact `head_sha` equal to the dispatched `revision_sha`,
+intended ref/branch, run attempt, completion/conclusion and job conclusion.
+Queued, skipped, cancelled, absent, stale, mismatched or inaccessible evidence
+is **not** success. If no run exists or the run is inaccessible, report the exact
+missing PO trigger action or permission scope; never dispatch, rerun or cancel
+with `GH_READ_TOKEN`. A failure is evidence too: preserve the run URL/ID, the
+failure step (if any) and artifact hashes in the report, with the command output
+that proved it.
+
+**Negative sample.** An absent run ID is a read that must fail closed. Verified:
+
+```powershell
+gh api repos/manicko/mkobi/actions/runs/999999999999
+# gh: Not Found (HTTP 404); JSON {"message":"Not Found","status":"404"}; exit code 1
+```
+
+Record a `404` as absent or inaccessible evidence, not as success. The 521
+qualification evidence is recorded in
+[.ai/research/521-actions-evidence.md](../../.ai/research/521-actions-evidence.md).
+
+---
+
 ## Smoke validation record
 
 > **Historical note.** This dated record was captured before the Generic dashboard
