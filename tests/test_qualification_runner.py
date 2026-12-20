@@ -5272,21 +5272,21 @@ def test_smoke_removal_failure_keeps_marker_and_retry_cleans(
     deps, _ = _deps(runner, host)
     output = layout.root / "scratch-removal-failure.json"
     run_dir = (layout.scratch / "123456-2").resolve()
-    staging_dir = (run_dir / "staging").resolve()
+    env_target = (run_dir / "qualification.env").resolve()
     secret_dir = layout.repo / "docker" / "secrets" / "qualification-123456-2"
-    original_rmtree = shutil.rmtree
+    original_unlink = os.unlink
     failed = {"done": False}
 
-    def flaky_rmtree(path: Any, *args: Any, **kwargs: Any) -> Any:
+    def flaky_unlink(path: Any, *args: Any, **kwargs: Any) -> Any:
         target = Path(path)
         try:
             resolved = target.resolve()
         except OSError:
             resolved = target
-        if resolved == staging_dir and not failed["done"]:
+        if resolved == env_target and not failed["done"]:
             failed["done"] = True
             raise OSError("simulated scratch removal failure")
-        return original_rmtree(path, *args, **kwargs)
+        return original_unlink(path, *args, **kwargs)
 
     original_write_bytes = Path.write_bytes
 
@@ -5297,7 +5297,7 @@ def test_smoke_removal_failure_keeps_marker_and_retry_cleans(
             raise PermissionError("simulated marker recreation denial")
         return original_write_bytes(self, data, *args, **kwargs)
 
-    monkeypatch.setattr(shutil, "rmtree", flaky_rmtree)
+    monkeypatch.setattr(os, "unlink", flaky_unlink)
     monkeypatch.setattr(Path, "write_bytes", deny_marker_recreation)
     code = runner.main(
         ["run", *_common_args(layout), "--output", str(output)],
@@ -5610,7 +5610,7 @@ def test_staging_mkdir_race_preserves_competing_staging_both_modes(
     assert "run_dir" in filesystem["kept_paths"]
     assert "staging_dir" in filesystem["kept_paths"]
     assert filesystem["ownership_conflicts"] == ["staging_dir_not_owned"]
-    assert filesystem["ownership_marker_present"] is False
+    assert filesystem["ownership_marker_present"] is True
     assert filesystem["preserved_for_cleanup_retry"] is False
     assert sentinel.read_text(encoding="utf-8") == "keep-staging"
     assert run_root.is_dir()
@@ -5683,9 +5683,12 @@ def test_cleanup_rechecks_secret_ownership_created_during_teardown(
     assert injected["done"] is True
     assert code == 1
     assert "Traceback" not in captured.out + captured.err
+    summary = json.loads(captured.out.strip().splitlines()[-1])
     document = json.loads(output.read_text(encoding="utf-8"))
     assert document["passed"] is False
     assert document["ownership"] == "mismatch"
+    assert summary["ownership"] == document["ownership"]
+    assert summary["status"] == "failed"
     filesystem = document["filesystem"]
     assert filesystem["scratch_removed"] is True
     assert filesystem["secret_dir_removed"] is False
@@ -6006,6 +6009,155 @@ def test_explicit_invocation_token_whitespace_raw_bound_not_bypassed(
         runner._resolve_invocation_token(
             " " * 1025, {"QUALIFICATION_INVOCATION_TOKEN": _INVOCATION_TOKEN}
         )
+
+
+def test_smoke_cleanup_preserves_secret_replaced_during_teardown(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    secret_dir = (
+        layout.repo / "docker" / "secrets" / "qualification-123456-2"
+    ).resolve()
+    original_compose = host._compose
+    injected = {"done": False}
+
+    def racing_compose(args: list[str]) -> tuple[int, str, str]:
+        result = original_compose(args)
+        if "down" in args and not injected["done"]:
+            injected["done"] = True
+            shutil.rmtree(secret_dir)
+            secret_dir.mkdir(parents=True, exist_ok=True)
+            (secret_dir / "competitor.txt").write_text("keep", encoding="utf-8")
+            competitor_marker = runner._ownership_marker_document(
+                run_key="123456-2",
+                repo_root=layout.repo.resolve(),
+                scratch_root=layout.scratch.resolve(),
+                env=deps.env,
+                invocation_token=_OTHER_INVOCATION_TOKEN,
+            )
+            (secret_dir / runner.OWNERSHIP_MARKER_NAME).write_text(
+                json.dumps(competitor_marker), encoding="utf-8"
+            )
+        return result
+
+    host._compose = racing_compose
+    output = layout.root / "smoke-secret-replaced.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert injected["done"] is True
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert document["run"]["status"] == "failed"
+    cleanup = document["run"]["cleanup"]
+    assert cleanup["passed"] is False
+    assert "secret_dir_mismatch_preserved" in cleanup["failures"]
+    assert "filesystem_cleanup_unproved" in cleanup["failures"]
+    filesystem = cleanup["filesystem"]
+    assert filesystem["scratch_removed"] is True
+    assert filesystem["secret_dir_removed"] is False
+    assert filesystem["kept_paths"] == ["secret_dir"]
+    assert filesystem["ownership_checks"]["secret_dir"] == "mismatch"
+    assert filesystem["ownership_conflicts"] == ["secret_dir_mismatch"]
+    assert filesystem["ownership_marker_present"] is True
+    assert filesystem["preserved_for_cleanup_retry"] is False
+    assert not (layout.scratch / "123456-2").exists()
+    assert (secret_dir / "competitor.txt").read_text(encoding="utf-8") == "keep"
+    assert (secret_dir / runner.OWNERSHIP_MARKER_NAME).is_file()
+
+
+@pytest.mark.parametrize("mode", ["smoke", "first-stage"])
+@pytest.mark.parametrize("replaced", ["run_dir", "staging_dir", "secret_dir"])
+def test_partial_setup_cleanup_preserves_replaced_owned_path(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+    replaced: str,
+) -> None:
+    manifest_name = (
+        _scenario_manifest(runner, layout, "raise SystemExit(0)\n")
+        if mode == "first-stage"
+        else None
+    )
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    run_root = (layout.scratch / "123456-2").resolve()
+    staging_dir = (run_root / "staging").resolve()
+    secret_dir = (
+        layout.repo / "docker" / "secrets" / "qualification-123456-2"
+    ).resolve()
+    redis_conf = (secret_dir / "redis.conf").resolve()
+    original_write_text = Path.write_text
+    injected = {"done": False}
+
+    def replace_owned_path() -> Path:
+        target = {
+            "run_dir": run_root,
+            "staging_dir": staging_dir,
+            "secret_dir": secret_dir,
+        }[replaced]
+        shutil.rmtree(target)
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "competitor.txt").write_text("keep-competitor", encoding="utf-8")
+        marker_document = runner._ownership_marker_document(
+            run_key="123456-2",
+            repo_root=layout.repo.resolve(),
+            scratch_root=layout.scratch.resolve(),
+            env=deps.env,
+            invocation_token=_OTHER_INVOCATION_TOKEN,
+        )
+        (target / runner.OWNERSHIP_MARKER_NAME).write_text(
+            json.dumps(marker_document), encoding="utf-8"
+        )
+        return target
+
+    def intercept_write_text(self: Path, *args: Any, **kwargs: Any) -> int:
+        if self.resolve() == redis_conf:
+            if not injected["done"]:
+                injected["done"] = True
+                replace_owned_path()
+            raise PermissionError("simulated redis.conf write denial")
+        return original_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", intercept_write_text)
+    output = layout.root / f"partial-replaced-{mode}-{replaced}.json"
+    args = ["run", *_common_args(layout, mode=mode)]
+    if manifest_name is not None:
+        args.extend(["--manifest", manifest_name])
+    args.extend(["--output", str(output)])
+    code = runner.main(args, deps=deps)
+    captured = capsys.readouterr()
+    assert injected["done"] is True
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    cleanup = document["run"]["cleanup"] if mode == "smoke" else document["cleanup"]
+    assert cleanup["passed"] is False
+    assert f"{replaced}_mismatch_preserved" in cleanup["failures"]
+    filesystem = cleanup["filesystem"]
+    assert replaced in filesystem["kept_paths"]
+    assert f"{replaced}_mismatch" in filesystem["ownership_conflicts"]
+    target = {
+        "run_dir": run_root,
+        "staging_dir": staging_dir,
+        "secret_dir": secret_dir,
+    }[replaced]
+    assert (target / "competitor.txt").read_text(encoding="utf-8") == (
+        "keep-competitor"
+    )
+    assert (target / runner.OWNERSHIP_MARKER_NAME).is_file()
+    assert _compose_provisioning_calls(host) == []
+    assert not any(call[:1] == [sys.executable] for call in host.calls)
 
 
 # --- Pure helpers -----------------------------------------------------------

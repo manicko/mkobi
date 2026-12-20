@@ -1110,32 +1110,38 @@ Both modes track per-path ownership at each exclusive acquisition and remove
 only paths actually acquired by the invocation: a pre-existing run/secret/env
 namespace fails structured without using or removing pre-existing paths, while
 competing directories appearing between the absence check and exclusive
-`mkdir` are left untouched. If an owned parent has an unowned child path
-(such as a competing `staging` directory that failed exclusive acquisition),
-the parent is left in place rather than recursively removed, the conflict is
-reported and the competitor survives. Partial setup failures remove only
-invocation-owned paths even when Docker absence probes are unavailable. A
-scenario-start flag is set only after the context file is written and every
-pre-launch operation including the start clock read; a confirmed pre-spawn
-launch failure (`FileNotFoundError`) is distinguished from ambiguous outcomes
-such as timeout or post-spawn `OSError`, so confirmed launch failure uses
-local ownership cleanup with no Docker cleanup calls while ambiguous outcomes
-retain the existing Docker/retention path. After exclusive namespace
-acquisition each invocation writes an ownership marker carrying the run key,
-run id/attempt, workflow SHA, per-invocation token and owner token; the
-fallback cleanup command verifies that marker, including the token, against
-the current invocation and re-verifies each path's marker at the moment of its
-removal, so an unowned, mismatched or differently tokened path appearing
-during Compose teardown is preserved and reported in `kept_paths` and
-`ownership_checks` instead of being deleted. The workflow cleanup step enters
-only when a non-empty token and marker are present. A marker is unlinked only
-after all non-marker contents (env/secret/scratch) are confirmed removed; if
-any such removal fails the marker is left untouched and present, and results
-report `ownership_marker_present` and whether retry proof actually survived.
-A normal run whose Compose teardown or scratch removal was unproved retains
-retry proof with the env/secret state and the fallback retry still works; a
-second invocation with the same run id/attempt but a different token is
-refused.
+`mkdir` are left untouched. Each acquired namespace directory (`run_dir`,
+`staging_dir`, `secret_dir`) receives its own ownership marker carrying the
+run key, run id/attempt, workflow SHA, per-invocation token and owner token at
+acquisition. Every removal path - smoke finalizer, first-stage partial-setup
+cleanup, project cleanup and the fallback cleanup command - calls the same
+marker-checked removal primitive, which re-verifies the current path marker
+against the current invocation token immediately before deleting any contents
+or marker. A path replaced by another invocation/token (during Compose teardown
+or partial-setup cleanup) is preserved and reported in `kept_paths`,
+`ownership_checks` and `ownership_conflicts`; smoke cleanup fails closed rather
+than reporting passed, and the competitor sentinel is never deleted. If an
+owned parent has an unowned child path (such as a competing `staging`
+directory that failed exclusive acquisition), the parent is left in place
+rather than recursively removed, the conflict is reported and the competitor
+survives. Partial setup failures remove only invocation-owned paths even when
+Docker absence probes are unavailable. A scenario-start flag is set only after
+the context file is written and every pre-launch operation including the start
+clock read; a confirmed pre-spawn launch failure (`FileNotFoundError`) is
+distinguished from ambiguous outcomes such as timeout or post-spawn `OSError`,
+so confirmed launch failure uses local ownership cleanup with no Docker
+cleanup calls while ambiguous outcomes retain the existing Docker/retention
+path. The fallback cleanup command verifies markers against the current
+invocation and re-verifies each path at removal time, and its stdout summary
+reports the same final ownership value as the artifact after rechecks. The
+workflow cleanup step enters only when a non-empty token and marker are
+present. A marker is unlinked only after all non-marker contents
+(env/secret/scratch) are confirmed removed; if any such removal fails the
+marker is left untouched and present, and results report
+`ownership_marker_present` and whether retry proof actually survived. A normal
+run whose Compose teardown or scratch removal was unproved retains retry proof
+with the env/secret state and the fallback retry still works; a second
+invocation with the same run id/attempt but a different token is refused.
 Scenario result files are read at most 1 MiB + 1, parsed with non-finite
 rejection and the same depth/integer/expanded bounds before any payload is
 accepted; payload keys are ignored unless schema, cell and status checks

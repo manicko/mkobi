@@ -2202,21 +2202,26 @@ def _ownership_marker_document(
     }
 
 
-def _write_ownership_marker(
-    plan: RevisionPlan,
-    request: QualificationRequest,
-    deps: RunnerDeps,
-) -> None:
-    payload = _ownership_marker_document(
+def _expected_ownership_marker(
+    request: QualificationRequest, deps: RunnerDeps
+) -> dict[str, Any]:
+    return _ownership_marker_document(
         run_key=request.run_key,
         repo_root=request.repo_root,
         scratch_root=request.scratch_root,
         env=deps.env,
         invocation_token=request.invocation_token,
     )
+
+
+def _write_ownership_marker_in_directory(
+    directory: Path,
+    request: QualificationRequest,
+    deps: RunnerDeps,
+) -> None:
+    payload = _expected_ownership_marker(request, deps)
     content = json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n"
-    for directory in (plan.run_dir, plan.secret_dir):
-        _write_private_file(directory / OWNERSHIP_MARKER_NAME, content)
+    _write_private_file(directory / OWNERSHIP_MARKER_NAME, content)
 
 
 def _read_ownership_marker(path: Path) -> dict[str, Any] | None:
@@ -3012,11 +3017,13 @@ def _run_smoke(
         sample_disk("before_pull")
         plan.run_dir.mkdir(parents=True, exist_ok=False)
         owns_run_dir = True
+        _write_ownership_marker_in_directory(plan.run_dir, request, deps)
         plan.staging_dir.mkdir(parents=True, exist_ok=False)
         owns_staging_dir = True
+        _write_ownership_marker_in_directory(plan.staging_dir, request, deps)
         plan.secret_dir.mkdir(parents=True, exist_ok=False)
         owns_secret_dir = True
-        _write_ownership_marker(plan, request, deps)
+        _write_ownership_marker_in_directory(plan.secret_dir, request, deps)
         try:
             os.chmod(plan.secret_dir, 0o700)
         except OSError:
@@ -3511,72 +3518,51 @@ def _run_smoke(
                 cleanup["passed"] = False
                 cleanup["failures"].append("compose_cleanup_unproved")
         if compose_absence_proved:
-            owned_entries = (
-                ("run_dir", plan.run_dir, owns_run_dir),
-                ("staging_dir", plan.staging_dir, owns_staging_dir),
-                ("secret_dir", plan.secret_dir, owns_secret_dir),
+            removal = _remove_owned_namespace_paths(
+                plan,
+                owns_run_dir=owns_run_dir,
+                owns_staging_dir=owns_staging_dir,
+                owns_secret_dir=owns_secret_dir,
+                expected=_expected_ownership_marker(request, deps),
             )
-            owned_paths = [name for name, _path, owned in owned_entries if owned]
-            staging_conflict = (
-                owns_run_dir
-                and not owns_staging_dir
-                and _path_state(plan.staging_dir) is not False
-            )
-            conflicts = ["staging_dir_not_owned"] if staging_conflict else []
-            removed: dict[str, bool] = {}
-            for name, path, owned in owned_entries:
-                if not owned:
-                    removed[name] = _path_state(path) is False
-                    continue
-                if name == "run_dir" and staging_conflict:
-                    # Preserve the parent when a child path was not acquired.
-                    removed[name] = False
-                    continue
-                removed[name] = _remove_owned_path(path)
-            run_dir_gone = removed["run_dir"]
-            staging_gone = removed["staging_dir"]
-            secrets_gone = removed["secret_dir"]
-            owned_remaining = any(
-                owned and _path_state(path) is not False
-                for _name, path, owned in owned_entries
-                if owned
-            )
-            marker_present = any(
-                _marker_file_present(path)
-                for _name, path, owned in owned_entries
-                if owned
-            )
-            kept_paths = [
-                name
-                for name, path, _owned in owned_entries
-                if _path_state(path) is True
-            ]
+            removed = removal["removed"]
             cleanup["filesystem"] = {
-                "scratch_removed": run_dir_gone,
-                "staging_removed": staging_gone,
-                "secret_dir_removed": secrets_gone,
+                "scratch_removed": removed["run_dir"],
+                "staging_removed": removed["staging_dir"],
+                "secret_dir_removed": removed["secret_dir"],
                 "secrets_written": secrets_written,
-                "owned_paths": owned_paths,
-                "kept_paths": kept_paths,
-                "ownership_conflicts": conflicts,
-                "ownership_marker_present": marker_present,
-                "preserved_for_cleanup_retry": bool(owned_remaining and marker_present),
+                "owned_paths": removal["owned_paths"],
+                "kept_paths": removal["kept_paths"],
+                "ownership_checks": removal["ownership_checks"],
+                "ownership_conflicts": removal["conflicts"],
+                "ownership_marker_present": removal["ownership_marker_present"],
+                "preserved_for_cleanup_retry": removal["preserved_for_cleanup_retry"],
             }
-            if staging_conflict:
-                cleanup["filesystem"]["reason"] = (
-                    "unowned child path preserved; parent left in place"
-                )
+            for failure in removal["failures"]:
                 cleanup["passed"] = False
-                cleanup["failures"].append("run_dir_unowned_child_conflict")
-            elif owned_remaining:
-                cleanup["filesystem"]["reason"] = (
-                    "filesystem removal unproved; ownership marker retained "
-                    "for fallback cleanup retry"
-                    if marker_present
-                    else "filesystem removal unproved; ownership marker not present"
-                )
+                cleanup["failures"].append(failure)
+            if (
+                removal["failures"]
+                and "filesystem_cleanup_unproved" not in cleanup["failures"]
+            ):
                 cleanup["passed"] = False
                 cleanup["failures"].append("filesystem_cleanup_unproved")
+            if removal["failures"] or removal["conflicts"]:
+                if "run_dir_unowned_child_conflict" in removal["failures"]:
+                    reason = "unowned child path preserved; parent left in place"
+                elif removal["preserved_for_cleanup_retry"]:
+                    reason = (
+                        "filesystem removal unproved; ownership marker retained "
+                        "for fallback cleanup retry"
+                    )
+                elif removal["conflicts"]:
+                    reason = (
+                        "unowned or mismatched path preserved without deletion; "
+                        "no matching ownership proof"
+                    )
+                else:
+                    reason = "filesystem removal unproved; ownership marker not present"
+                cleanup["filesystem"]["reason"] = reason
         else:
             # Keep the run-scoped env file and secret directory so the
             # workflow's always-cleanup step can retry Compose teardown and
@@ -3587,8 +3573,9 @@ def _run_smoke(
             scratch_removed = run_state is False if metadata_known else False
             secret_removed = secret_state is False if metadata_known else False
             preserved = (run_state or secret_state) if metadata_known else True
-            marker_present = _marker_file_present(plan.run_dir) or _marker_file_present(
-                plan.secret_dir
+            marker_present = any(
+                _marker_file_present(path)
+                for path in (plan.run_dir, plan.staging_dir, plan.secret_dir)
             )
             cleanup["filesystem"] = {
                 "scratch_removed": scratch_removed,
@@ -3942,11 +3929,13 @@ def _run_first_stage(
             setup_started = True
             plan.run_dir.mkdir(parents=True, exist_ok=False)
             owns_run_dir = True
+            _write_ownership_marker_in_directory(plan.run_dir, request, deps)
             plan.staging_dir.mkdir(parents=True, exist_ok=False)
             owns_staging_dir = True
+            _write_ownership_marker_in_directory(plan.staging_dir, request, deps)
             plan.secret_dir.mkdir(parents=True, exist_ok=False)
             owns_secret_dir = True
-            _write_ownership_marker(plan, request, deps)
+            _write_ownership_marker_in_directory(plan.secret_dir, request, deps)
             try:
                 os.chmod(plan.secret_dir, 0o700)
             except OSError:
@@ -4005,6 +3994,7 @@ def _run_first_stage(
                 owns_run_dir=owns_run_dir,
                 owns_staging_dir=owns_staging_dir,
                 owns_secret_dir=owns_secret_dir,
+                expected_marker=_expected_ownership_marker(request, deps),
             )
             if not cleanup_result["passed"]:
                 failures.extend(
@@ -4095,33 +4085,40 @@ def _path_state(path: Path) -> bool | None:
         return None
 
 
-def _remove_owned_path(path: Path) -> bool:
-    """Remove an owned directory, unlinking its ownership marker last.
+def _remove_owned_path(path: Path, expected: Mapping[str, Any]) -> tuple[bool, str]:
+    """Remove an owned directory only when its marker still matches expected.
 
-    Non-marker contents are removed first. Any failure before that point leaves
-    the marker untouched and present; the marker is unlinked only after all
-    owned filesystem contents (env/secret/scratch) are confirmed removed.
+    Per-path ownership is re-checked immediately before deletion. Non-marker
+    contents are removed first and the marker is unlinked last; any failure
+    before marker unlink leaves the marker untouched and present.
     """
+    status = _marker_ownership_status(path, expected)
+    if status == "absent":
+        return True, status
+    if status != "owned":
+        return False, status
     marker = path / OWNERSHIP_MARKER_NAME
     try:
         marker_is_file = marker.is_file()
     except OSError:
-        return False
+        return False, "metadata_unavailable"
+    if not marker_is_file:
+        return False, "unowned"
     try:
         with os.scandir(path) as entries:
             children = list(entries)
     except FileNotFoundError:
-        return True
+        return True, "absent"
     except OSError:
-        return False
+        return False, "metadata_unavailable"
     classified: list[tuple[bool, str, str]] = []
     for entry in children:
-        if marker_is_file and entry.name == OWNERSHIP_MARKER_NAME:
+        if entry.name == OWNERSHIP_MARKER_NAME:
             continue
         try:
             is_dir = entry.is_dir(follow_symlinks=False)
         except OSError:
-            return False
+            return False, "owned"
         classified.append((is_dir, entry.name, entry.path))
     # Remove directories first, then files, with the marker excluded until last.
     classified.sort(key=lambda item: (not item[0], item[1]))
@@ -4134,21 +4131,150 @@ def _remove_owned_path(path: Path) -> bool:
         except FileNotFoundError:
             continue
         except OSError:
-            return False
-    if marker_is_file:
-        try:
-            os.unlink(marker)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            return False
+            return False, "owned"
+    # Re-check the marker immediately before unlinking it.
+    marker_status = _marker_ownership_status(path, expected)
+    if marker_status != "owned":
+        return False, marker_status if marker_status != "absent" else "unowned"
+    try:
+        os.unlink(marker)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False, "owned"
     try:
         os.rmdir(path)
     except FileNotFoundError:
-        return True
+        return True, "owned"
     except OSError:
-        return False
-    return True
+        return False, "owned"
+    return True, "owned"
+
+
+def _remove_owned_namespace_paths(
+    plan: RevisionPlan,
+    *,
+    owns_run_dir: bool,
+    owns_staging_dir: bool,
+    owns_secret_dir: bool,
+    expected: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Verify and remove owned namespace paths, preserving unowned children.
+
+    Every existing path is re-verified against the expected ownership marker
+    immediately before deletion by ``_remove_owned_path``. A replaced or
+    unowned path is kept and reported as a conflict/failure.
+    """
+    entries = (
+        ("run_dir", plan.run_dir, owns_run_dir),
+        ("staging_dir", plan.staging_dir, owns_staging_dir),
+        ("secret_dir", plan.secret_dir, owns_secret_dir),
+    )
+    owned_paths = [name for name, _path, owned in entries if owned]
+    removed = {"run_dir": False, "staging_dir": False, "secret_dir": False}
+    statuses = {
+        "run_dir": "absent",
+        "staging_dir": "absent",
+        "secret_dir": "absent",
+    }
+    failures: list[str] = []
+    conflicts: list[str] = []
+    if owns_staging_dir:
+        removed["staging_dir"], statuses["staging_dir"] = _remove_owned_path(
+            plan.staging_dir, expected
+        )
+        if not removed["staging_dir"]:
+            if statuses["staging_dir"] == "owned":
+                failures.append("staging_dir_removal_unproved")
+                conflicts.append("staging_dir_removal_unproved")
+            else:
+                failures.append(f"staging_dir_{statuses['staging_dir']}_preserved")
+                conflicts.append(f"staging_dir_{statuses['staging_dir']}")
+    else:
+        staging_state = _path_state(plan.staging_dir)
+        removed["staging_dir"] = staging_state is False
+        statuses["staging_dir"] = (
+            "not_owned"
+            if staging_state is True
+            else ("absent" if staging_state is False else "metadata_unavailable")
+        )
+        if staging_state is True and owns_run_dir:
+            conflicts.append("staging_dir_not_owned")
+    staging_blocks_parent = _path_state(plan.staging_dir) is not False
+    if owns_run_dir:
+        if staging_blocks_parent:
+            removed["run_dir"] = False
+            statuses["run_dir"] = _marker_ownership_status(plan.run_dir, expected)
+            if "staging_dir_not_owned" in conflicts:
+                failures.append("run_dir_unowned_child_conflict")
+            else:
+                failures.append("run_dir_child_removal_unproved")
+                if "staging_dir_removal_unproved" not in conflicts:
+                    conflicts.append("staging_dir_removal_unproved")
+        else:
+            removed["run_dir"], statuses["run_dir"] = _remove_owned_path(
+                plan.run_dir, expected
+            )
+            if not removed["run_dir"]:
+                if statuses["run_dir"] == "owned":
+                    failures.append("run_dir_removal_unproved")
+                else:
+                    failures.append(f"run_dir_{statuses['run_dir']}_preserved")
+                    conflicts.append(f"run_dir_{statuses['run_dir']}")
+    else:
+        run_state = _path_state(plan.run_dir)
+        removed["run_dir"] = run_state is False
+        statuses["run_dir"] = (
+            "not_owned"
+            if run_state is True
+            else ("absent" if run_state is False else "metadata_unavailable")
+        )
+    if owns_secret_dir:
+        removed["secret_dir"], statuses["secret_dir"] = _remove_owned_path(
+            plan.secret_dir, expected
+        )
+        if not removed["secret_dir"]:
+            if statuses["secret_dir"] == "owned":
+                failures.append("secret_dir_removal_unproved")
+            else:
+                failures.append(f"secret_dir_{statuses['secret_dir']}_preserved")
+                conflicts.append(f"secret_dir_{statuses['secret_dir']}")
+    else:
+        secret_state = _path_state(plan.secret_dir)
+        removed["secret_dir"] = secret_state is False
+        statuses["secret_dir"] = (
+            "not_owned"
+            if secret_state is True
+            else ("absent" if secret_state is False else "metadata_unavailable")
+        )
+        if secret_state is True:
+            conflicts.append("secret_dir_not_owned")
+    kept_paths = [name for name, path, _owned in entries if _path_state(path) is True]
+    owned_remaining = any(
+        owned and _path_state(path) is not False
+        for _name, path, owned in entries
+        if owned
+    )
+    marker_present = any(_marker_file_present(path) for _name, path, _owned in entries)
+    owned_marker_present = any(
+        owned
+        and _path_state(path) is True
+        and _marker_ownership_status(path, expected) == "owned"
+        for _name, path, owned in entries
+        if owned
+    )
+    return {
+        "owned_paths": owned_paths,
+        "removed": removed,
+        "ownership_checks": statuses,
+        "failures": failures,
+        "conflicts": conflicts,
+        "kept_paths": kept_paths,
+        "ownership_marker_present": marker_present,
+        "preserved_for_cleanup_retry": bool(
+            owned_remaining and owned_marker_present and not conflicts
+        ),
+    }
 
 
 def _cleanup_owned_setup_paths(
@@ -4157,44 +4283,17 @@ def _cleanup_owned_setup_paths(
     owns_run_dir: bool,
     owns_staging_dir: bool,
     owns_secret_dir: bool,
+    expected_marker: Mapping[str, Any],
 ) -> dict[str, Any]:
-    entries = (
-        ("run_dir", plan.run_dir, owns_run_dir),
-        ("staging_dir", plan.staging_dir, owns_staging_dir),
-        ("secret_dir", plan.secret_dir, owns_secret_dir),
+    removal = _remove_owned_namespace_paths(
+        plan,
+        owns_run_dir=owns_run_dir,
+        owns_staging_dir=owns_staging_dir,
+        owns_secret_dir=owns_secret_dir,
+        expected=expected_marker,
     )
-    staging_conflict = (
-        owns_run_dir
-        and not owns_staging_dir
-        and _path_state(plan.staging_dir) is not False
-    )
-    removed: dict[str, bool] = {}
-    failures: list[str] = []
-    conflicts: list[str] = []
-    if staging_conflict:
-        conflicts.append("staging_dir_not_owned")
-    for name, path, owned in entries:
-        if not owned:
-            removed[name] = _path_state(path) is False
-            continue
-        if name == "run_dir" and staging_conflict:
-            # Never recursively remove a parent that contains a path this
-            # invocation did not acquire; leave it and report the conflict.
-            removed[name] = False
-            failures.append("run_dir_unowned_child_conflict")
-            continue
-        removed[name] = _remove_owned_path(path)
-        if not removed[name]:
-            failures.append(f"{name}_removal_unproved")
-    owned_remaining = any(
-        owned and _path_state(path) is not False
-        for _name, path, owned in entries
-        if owned
-    )
-    marker_present = any(
-        _marker_file_present(path) for _name, path, owned in entries if owned
-    )
-    kept_paths = [name for name, path, _owned in entries if _path_state(path) is True]
+    removed = removal["removed"]
+    failures = list(removal["failures"])
     return {
         "database": {"status": "not_created"},
         "compose": {"status": "not_required"},
@@ -4202,11 +4301,12 @@ def _cleanup_owned_setup_paths(
             "scratch_removed": removed["run_dir"],
             "staging_removed": removed["staging_dir"],
             "secret_dir_removed": removed["secret_dir"],
-            "owned_paths": [name for name, _path, owned in entries if owned],
-            "kept_paths": kept_paths,
-            "ownership_conflicts": conflicts,
-            "ownership_marker_present": marker_present,
-            "preserved_for_cleanup_retry": bool(owned_remaining and marker_present),
+            "owned_paths": removal["owned_paths"],
+            "kept_paths": removal["kept_paths"],
+            "ownership_checks": removal["ownership_checks"],
+            "ownership_conflicts": removal["conflicts"],
+            "ownership_marker_present": removal["ownership_marker_present"],
+            "preserved_for_cleanup_retry": removal["preserved_for_cleanup_retry"],
         },
         "failures": failures,
         "passed": not failures,
@@ -4317,53 +4417,84 @@ def _cleanup_project(
         and all(result["absent"].values())
     )
     if resources_proved:
-        removal_entries = (("scratch", run_dir), ("secret_dir", secret_dir))
+        staging_path = run_dir / "staging"
+        staging_removed, staging_status = _remove_owned_path(staging_path, expected)
+        staging_block = _path_state(staging_path) is not False
         ownership_checks: dict[str, str] = {}
         removed: dict[str, bool] = {}
         kept_paths: list[str] = []
-        # Re-verify each path at the moment of its removal; an initial check
-        # cannot authorize a directory that appeared during Compose teardown.
-        for name, path in removal_entries:
-            status = _marker_ownership_status(path, expected)
-            ownership_checks[name] = status
-            if status == "absent":
-                removed[name] = True
-            elif status == "owned":
-                removed[name] = _remove_owned_path(path)
-                if not removed[name]:
-                    kept_paths.append(name)
-                    result["passed"] = False
-                    result["failures"].append(
-                        f"{project}:{name}_filesystem_not_removed"
-                    )
-            else:
-                removed[name] = False
-                kept_paths.append(name)
+        conflicts: list[str] = []
+        if staging_block:
+            kept_paths.append("staging_dir")
+            if staging_status not in ("owned", "absent"):
+                conflicts.append(f"staging_dir_{staging_status}")
                 result["passed"] = False
-                result["failures"].append(f"{project}:{name}_{status}_preserved")
+                result["failures"].append(
+                    f"{project}:staging_dir_{staging_status}_preserved"
+                )
+            else:
+                conflicts.append("staging_dir_removal_unproved")
+                result["passed"] = False
+                result["failures"].append(f"{project}:staging_dir_removal_unproved")
+            run_status = _marker_ownership_status(run_dir, expected)
+            ownership_checks["scratch"] = run_status
+            removed["scratch"] = False
+            kept_paths.append("scratch")
+            result["passed"] = False
+            result["failures"].append(f"{project}:scratch_child_removal_unproved")
+        else:
+            run_removed, run_status = _remove_owned_path(run_dir, expected)
+            ownership_checks["scratch"] = run_status
+            removed["scratch"] = run_removed
+            if not run_removed:
+                kept_paths.append("scratch")
+                result["passed"] = False
+                if run_status == "owned":
+                    result["failures"].append(
+                        f"{project}:scratch_filesystem_not_removed"
+                    )
+                else:
+                    conflicts.append(f"scratch_{run_status}")
+                    result["failures"].append(
+                        f"{project}:scratch_{run_status}_preserved"
+                    )
+        secret_removed, secret_status = _remove_owned_path(secret_dir, expected)
+        ownership_checks["secret_dir"] = secret_status
+        removed["secret_dir"] = secret_removed
+        if not secret_removed:
+            kept_paths.append("secret_dir")
+            result["passed"] = False
+            if secret_status == "owned":
+                result["failures"].append(
+                    f"{project}:secret_dir_filesystem_not_removed"
+                )
+            else:
+                conflicts.append(f"secret_dir_{secret_status}")
+                result["failures"].append(
+                    f"{project}:secret_dir_{secret_status}_preserved"
+                )
         owned_remaining = any(
             ownership_checks[name] == "owned" and not removed[name]
-            for name, _path in removal_entries
+            for name in ("scratch", "secret_dir")
         )
         owned_marker_present = any(
             _marker_ownership_status(path, expected) == "owned"
-            for name, path in removal_entries
+            for path in (run_dir, secret_dir)
             if _path_state(path) is True
         )
         marker_present = any(
-            _marker_file_present(path) for _name, path in removal_entries
+            _marker_file_present(path) for path in (run_dir, staging_path, secret_dir)
         )
-        retry_preserved = bool(owned_remaining and owned_marker_present)
+        retry_preserved = bool(
+            owned_remaining and owned_marker_present and not conflicts
+        )
         if kept_paths:
             if retry_preserved:
                 reason = (
                     "ownership path removal unproved; ownership marker retained "
                     "for fallback cleanup retry"
                 )
-            elif any(
-                status not in ("owned", "absent")
-                for status in ownership_checks.values()
-            ):
+            elif conflicts:
                 reason = (
                     "unowned or mismatched path preserved without deletion; "
                     "no matching ownership proof"
@@ -4377,6 +4508,7 @@ def _cleanup_project(
             "secret_dir_removed": removed["secret_dir"],
             "kept_paths": kept_paths,
             "ownership_checks": ownership_checks,
+            "ownership_conflicts": conflicts,
             "ownership_marker_present": marker_present,
             "preserved_for_cleanup_retry": retry_preserved,
             "reason": reason,
@@ -4390,11 +4522,12 @@ def _cleanup_project(
         preserved = (run_state or secret_state) if metadata_known else True
         owned_marker_present = any(
             _marker_ownership_status(path, expected) == "owned"
-            for path in (run_dir, secret_dir)
+            for path in (run_dir, run_dir / "staging", secret_dir)
             if _path_state(path) is True
         )
         marker_present = any(
-            _marker_file_present(path) for path in (run_dir, secret_dir)
+            _marker_file_present(path)
+            for path in (run_dir, run_dir / "staging", secret_dir)
         )
         result["filesystem"] = {
             "scratch_removed": scratch_removed,
@@ -5634,13 +5767,14 @@ def _handle_cleanup_inner(
             document["ownership"] = "mismatch" if "mismatch" in statuses else "unowned"
         elif statuses and all(value == "owned" for value in statuses):
             document["ownership"] = "owned"
+    final_ownership = document["ownership"]
     return _complete_artifact(
         output,
         document,
         exit_code=EXIT_OK if document["passed"] else EXIT_FAILED,
         stdout_document={
             "status": "clean" if document["passed"] else "failed",
-            "ownership": ownership,
+            "ownership": final_ownership,
             "failures": document["failures"],
         },
     )
