@@ -1,0 +1,66 @@
+# =============================================================================
+# Disposable qualification lane override (task 520, PERF-03 / OBJ-032)
+#
+# Layered over docker/docker-compose.yml by `.ai/tools/qualification_runner.py`
+# and never by the development or test stack:
+#
+#   docker compose -p mkobi-qual-<run-key> \
+#     --env-file <runner-owned env file> \
+#     -f docker/docker-compose.yml \
+#     -f docker/docker-compose.qualification.yml ...
+#
+# Production image pins, the PostgreSQL 18 and Redis 7.4 digests, the
+# production `ENV: production` posture, read-only root filesystems, security
+# options, healthchecks, admission settings and the db/app/rq-worker/redis
+# resource limits all arrive unchanged from `docker/docker-compose.yml`. This
+# file only:
+#   * redirects the repository-relative `docker/secrets/redis_*` bind mounts to
+#     a run-scoped synthetic directory under `docker/secrets/qualification-...`
+#     so a disposable stack never reads a developer secret;
+#   * tags every service with ownership labels so teardown can be proved by
+#     label and project filters without a daemon-global prune.
+#
+# The approved smoke starts only `db` and `redis`; `app`, `migrate` and
+# `rq-worker` keep their production definitions and limits here so the same
+# override can carry the first-stage campaign when task 510 invokes it.
+# `nginx` and `queue-metrics` are not started by qualification runs.
+# =============================================================================
+
+services:
+  db:
+    labels: &qualification_labels
+      com.mkobi.qualification: performance-qualification
+      com.mkobi.qualification.run: ${QUALIFICATION_RUN_KEY:?QUALIFICATION_RUN_KEY is required}
+      com.mkobi.qualification.revision: ${QUALIFICATION_REVISION_SHA:?QUALIFICATION_REVISION_SHA is required}
+
+  migrate:
+    labels: *qualification_labels
+    volumes: !override
+      - ./secrets/${QUALIFICATION_SECRET_DIR:?QUALIFICATION_SECRET_DIR is required}/redis_password:/run/secrets/redis_password:ro
+
+  app:
+    labels: *qualification_labels
+    volumes: !override
+      - app_data:/app/data
+      - ./secrets/${QUALIFICATION_SECRET_DIR:?QUALIFICATION_SECRET_DIR is required}/redis_password:/run/secrets/redis_password:ro
+
+  rq-worker:
+    labels: *qualification_labels
+    volumes: !override
+      - app_data:/app/data
+      - ../alembic:/app/alembic:ro
+      - ../alembic.ini:/app/alembic.ini:ro
+      - ./secrets/${QUALIFICATION_SECRET_DIR:?QUALIFICATION_SECRET_DIR is required}/redis_password:/run/secrets/redis_password:ro
+
+  redis:
+    labels: *qualification_labels
+    volumes: !override
+      - redis_data:/data
+      - ./secrets/${QUALIFICATION_SECRET_DIR:?QUALIFICATION_SECRET_DIR is required}/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./secrets/${QUALIFICATION_SECRET_DIR:?QUALIFICATION_SECRET_DIR is required}/redis_password:/run/secrets/redis_password:ro
+
+  queue-metrics:
+    labels: *qualification_labels
+
+  nginx:
+    labels: *qualification_labels

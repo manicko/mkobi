@@ -1,0 +1,3053 @@
+"""Canonical callable runner for the approved performance qualification lane.
+
+Authority and approved scope
+----------------------------
+This tool implements the manual GitHub Actions lane admitted by the Product
+Owner in `.ai/research/519-po-capacity-decision.md` and corrected by the PO
+clarification of 2026-12-20
+
+* standard GitHub-hosted Actions runner only (``ubuntu-24.04``), after a short
+  suitability check; no dedicated/self-hosted runner is procured;
+* explicit manual ``workflow_dispatch`` by the Product Owner; agents never
+  push, dispatch or rerun hosted jobs;
+* the **corrected revision alone** is qualified with a pinned manifest and a
+  disposable origin. PERF-03 does not check out or compare a previous
+  revision; the regression comparison suite belongs to task 515, which can
+  call this runner once per revision;
+* a bounded synthetic suitability smoke (task 520) and a first-stage mode
+  contract for the approved 60-90 minute campaign cells (task 510 owns the
+  real harness/fixture implementation);
+* production-parity pins from ``docker/docker-compose.yml``: PostgreSQL 18
+  image digest, Redis 7.4 image digest and the declared db/app/rq-worker/redis
+  container limits. ``docker/docker-compose.qualification.yml`` only redirects
+  disposable secret mounts and adds ownership labels;
+* disk limits derived from *actually measured* usable space on the runner; the
+  runner fails closed when the requested mode cannot fit. The rejected 20 GiB
+  free-space floor and 10 GiB temporary-storage proposal are not used;
+* a declared noise-rejection rule (drift above 5 % rejects comparison) backed
+  by an A/A probe and a host duty-cycle probe. Smoke numbers are never capacity
+  evidence.
+
+Exit contract
+-------------
+``0`` every requested cell passed and cleanup was proved;
+``1`` a qualification cell, oracle, cleanup or noise check failed;
+``2`` unavailable/unsuitable: prerequisites, disk/CPU/memory envelope, runner
+      policy, revision identity or production parity refused the run;
+``3`` usage or manifest/input validation error;
+``4`` blocked on a specific missing input owned by another task (for example
+      a first-stage cell whose 510-owned scenario command is not in the
+      manifest, or a missing first-stage manifest).
+
+The result documents contain no credentials, no raw private data and no
+absolute host paths. Synthetic disposable credentials are generated per run,
+written only to run-scoped files, and removed before the runner exits.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import platform
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+SCHEMA_VERSION = "mkobi.qualification-result/v1"
+SUITABILITY_SCHEMA_VERSION = "mkobi.qualification-suitability/v1"
+MANIFEST_SCHEMA_VERSION = "mkobi.qualification-manifest/v1"
+CELL_RESULT_SCHEMA_VERSION = "mkobi.qualification-cell/v1"
+CELL_CONTEXT_SCHEMA_VERSION = "mkobi.qualification-cell-context/v1"
+
+WORKFLOW_NAME = "performance-qualification"
+WORKFLOW_FILE = ".github/workflows/performance-qualification.yml"
+PRODUCTION_COMPOSE = Path("docker/docker-compose.yml")
+QUALIFICATION_OVERRIDE = Path("docker/docker-compose.qualification.yml")
+
+# Production parity pins, byte-for-byte from docker/docker-compose.yml.
+PRODUCTION_DB_IMAGE = (
+    "postgres:18-bookworm@sha256:"
+    "3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650"
+)
+PRODUCTION_REDIS_IMAGE = (
+    "redis:7.4-alpine@sha256:"
+    "858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499"
+)
+PRODUCTION_LIMITS: dict[str, dict[str, Any]] = {
+    "db": {"cpus": 1.0, "memory_bytes": 1_073_741_824},
+    "app": {"cpus": 1.0, "memory_bytes": 1_073_741_824},
+    "rq-worker": {"cpus": 0.5, "memory_bytes": 536_870_912},
+    "redis": {"cpus": 0.5, "memory_bytes": 268_435_456},
+}
+
+# Approved first-stage cells from the PO decision (Q2), in canonical order.
+APPROVED_FIRST_STAGE_CELLS: tuple[str, ...] = (
+    "baseline_1x",
+    "read_3x",
+    "fresh",
+    "append",
+    "concurrent_load",
+)
+FIRST_STAGE_CELL_KINDS: dict[str, str] = {
+    "baseline_1x": "read",
+    "read_3x": "read",
+    "fresh": "publication",
+    "append": "publication",
+    "concurrent_load": "concurrency",
+}
+APPROVED_FIRST_STAGE_BUDGET_SECONDS = (3600, 5400)
+
+NOISE_MAX_DRIFT_FRACTION = 0.05
+
+SMOKE_WARMUP_SAMPLES = 2
+SMOKE_MEASURED_SAMPLES = 7
+SMOKE_PROBE_ROWS = 2000
+SMOKE_PROBE_EXPECTED_SUM = SMOKE_PROBE_ROWS * (SMOKE_PROBE_ROWS + 1) // 2
+
+MIB = 1024 * 1024
+GIB = 1024 * MIB
+
+EXIT_OK = 0
+EXIT_FAILED = 1
+EXIT_UNAVAILABLE = 2
+EXIT_USAGE = 3
+EXIT_BLOCKED = 4
+
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_RUN_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+_MANIFEST_PATH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+_COMPOSE_VAR_RE = re.compile(
+    r"^\$\{([A-Za-z_][A-Za-z0-9_]*)"
+    r"(?:(:?-)([^}]*)|(:?\?)([^}]*))?\}$"
+)
+
+
+@dataclass(frozen=True)
+class ModeSettings:
+    """Bounded resource and time envelope for one approved mode.
+
+    The smoke shares the first-stage resource envelope so a smoke pass is a
+    suitability statement for the approved 60-90 minute campaign: measured
+    disk reserve and scratch budget are derived from actual free space, and
+    both modes require a runner that can host the production-parity limits.
+    """
+
+    mode: str
+    wall_budget_seconds: int
+    min_free_disk_bytes: int
+    min_scratch_bytes: int
+    max_scratch_bytes: int
+    min_memory_total_bytes: int
+    min_memory_available_bytes: int
+    min_cpu_count: int
+    warmup_samples: int | None = None
+    measured_samples: int | None = None
+
+
+MODE_SETTINGS: dict[str, ModeSettings] = {
+    "smoke": ModeSettings(
+        mode="smoke",
+        wall_budget_seconds=900,
+        min_free_disk_bytes=6 * GIB,
+        min_scratch_bytes=1 * GIB,
+        max_scratch_bytes=3 * GIB,
+        min_memory_total_bytes=6 * GIB,
+        min_memory_available_bytes=4 * GIB,
+        min_cpu_count=2,
+        warmup_samples=SMOKE_WARMUP_SAMPLES,
+        measured_samples=SMOKE_MEASURED_SAMPLES,
+    ),
+    "first-stage": ModeSettings(
+        mode="first-stage",
+        wall_budget_seconds=5400,
+        min_free_disk_bytes=6 * GIB,
+        min_scratch_bytes=1 * GIB,
+        max_scratch_bytes=3 * GIB,
+        min_memory_total_bytes=6 * GIB,
+        min_memory_available_bytes=4 * GIB,
+        min_cpu_count=2,
+    ),
+}
+
+
+class UsageError(ValueError):
+    """Invalid CLI shape, mode, SHA or manifest."""
+
+
+class ManifestError(UsageError):
+    """Malformed first-stage manifest."""
+
+
+class _RunAbort(RuntimeError):
+    """One qualification step failed; cleanup still runs."""
+
+
+ProcessRunner = Callable[
+    [Sequence[str], Path | None, Mapping[str, str] | None, float | None],
+    tuple[int, str, str],
+]
+
+
+@dataclass(frozen=True)
+class CommandOutcome:
+    """One subprocess outcome without exposing raw output unless needed."""
+
+    returncode: int | None
+    stdout: str = ""
+    stderr: str = ""
+    unavailable: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.unavailable is None and self.returncode == 0
+
+
+@dataclass(frozen=True)
+class MemoryInfo:
+    """Total and available host memory in bytes."""
+
+    total_bytes: int
+    available_bytes: int | None = None
+
+
+@dataclass(frozen=True)
+class DutyCycleProbe:
+    """Two-window host duty-cycle probe used by the noise rule."""
+
+    busy_fractions: tuple[float, ...]
+    steal_fractions: tuple[float, ...]
+    drift_fraction: float
+    max_busy_fraction: float
+    max_steal_fraction: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "busy_fractions": list(self.busy_fractions),
+            "steal_fractions": list(self.steal_fractions),
+            "drift_fraction": round(self.drift_fraction, 6),
+            "max_busy_fraction": round(self.max_busy_fraction, 6),
+            "max_steal_fraction": round(self.max_steal_fraction, 6),
+        }
+
+
+@dataclass
+class RunnerDeps:
+    """Injectable seams; production defaults call real processes and probes."""
+
+    process_runner: ProcessRunner = field(
+        default_factory=lambda: _default_process_runner
+    )
+    disk_usage: Callable[[Path], Any] = field(
+        default_factory=lambda: shutil.disk_usage
+    )
+    memory_reader: Callable[[], MemoryInfo | None] = field(
+        default_factory=lambda: _read_host_memory
+    )
+    cpu_counter: Callable[[], int | None] = field(
+        default_factory=lambda: os.cpu_count
+    )
+    duty_cycle_reader: Callable[[], DutyCycleProbe | None] = field(
+        default_factory=lambda: _read_host_duty_cycle
+    )
+    secret_factory: Callable[[], str] = field(
+        default_factory=lambda: lambda: secrets.token_hex(32)
+    )
+    env: Mapping[str, str] = field(default_factory=lambda: os.environ)
+    monotonic: Callable[[], float] = field(default_factory=lambda: time.monotonic)
+
+
+@dataclass(frozen=True)
+class QualificationRequest:
+    """Validated invocation of the approved single-revision lane."""
+
+    mode: str
+    revision_sha: str
+    workflow_sha: str | None
+    origin: Path
+    manifest: Path | None
+    runner_policy: str
+    repo_root: Path
+    scratch_root: Path
+    run_key: str
+
+
+@dataclass(frozen=True)
+class FirstStageCell:
+    """One declared first-stage cell; scenario execution is owned by 510."""
+
+    name: str
+    kind: str
+    samples: int | None
+    scenario: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class FirstStageManifest:
+    """Validated first-stage manifest plus its file digest."""
+
+    document: dict[str, Any]
+    sha256: str
+    budget_seconds: int
+    cells: tuple[FirstStageCell, ...]
+
+
+@dataclass(frozen=True)
+class RevisionPlan:
+    """Run-scoped disposable identities for the corrected revision."""
+
+    sha: str
+    origin: Path
+    project: str
+    secret_dir_name: str
+    secret_dir: Path
+    database_name: str
+    queue_name: str
+    run_dir: Path
+    staging_dir: Path
+    env_file: Path
+
+
+# --- Process and seam defaults ----------------------------------------------
+
+
+def _default_process_runner(
+    argv: Sequence[str],
+    cwd: Path | None,
+    env: Mapping[str, str] | None,
+    timeout: float | None,
+) -> tuple[int, str, str]:
+    completed = subprocess.run(
+        list(argv),
+        cwd=str(cwd) if cwd is not None else None,
+        env=dict(env) if env is not None else None,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def _run(
+    deps: RunnerDeps,
+    argv: Sequence[str],
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    timeout: float = 60.0,
+) -> CommandOutcome:
+    """Execute one command through the injected process seam."""
+    try:
+        returncode, stdout, stderr = deps.process_runner(list(argv), cwd, env, timeout)
+    except subprocess.TimeoutExpired:
+        return CommandOutcome(None, unavailable="timeout")
+    except OSError as error:
+        return CommandOutcome(None, unavailable=type(error).__name__)
+    return CommandOutcome(
+        returncode=returncode,
+        stdout=stdout or "",
+        stderr=stderr or "",
+    )
+
+
+def _merged_env(deps: RunnerDeps, overrides: Mapping[str, str]) -> dict[str, str]:
+    merged = dict(deps.env)
+    merged.update(overrides)
+    return merged
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# --- Hashing and canonical documents ----------------------------------------
+
+
+def _sha256_bytes(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _sha256_file(path: Path) -> str | None:
+    try:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def _canonical_json_bytes(document: Any) -> bytes:
+    return json.dumps(
+        document, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    ).encode("utf-8")
+
+
+def _canonical_sha256(document: Any) -> str:
+    return _sha256_bytes(_canonical_json_bytes(document))
+
+
+# --- Input validation -------------------------------------------------------
+
+
+def _resolve_run_key(
+    explicit: str | None, env: Mapping[str, str], secret_factory: Callable[[], str]
+) -> str:
+    candidate = explicit or env.get("QUALIFICATION_RUN_KEY") or ""
+    if not candidate:
+        run_id = env.get("GITHUB_RUN_ID", "")
+        run_attempt = env.get("GITHUB_RUN_ATTEMPT", "")
+        if run_id and run_attempt:
+            candidate = f"{run_id}-{run_attempt}"
+        else:
+            token = re.sub(r"[^a-z0-9]", "", secret_factory().lower())[:6] or "local"
+            candidate = f"local-{os.getpid()}-{token}"
+    normalized = candidate.strip().lower()
+    if not _RUN_KEY_RE.fullmatch(normalized):
+        raise UsageError(
+            "run key must match ^[a-z0-9][a-z0-9_-]{0,39}$; "
+            "use numeric GitHub run/attempt identifiers or a local-safe token"
+        )
+    return normalized
+
+
+def _validate_sha(value: str, label: str) -> str:
+    normalized = (value or "").strip().lower()
+    if not _SHA_RE.fullmatch(normalized):
+        raise UsageError(f"{label} must be an exact 40-character hexadecimal SHA")
+    return normalized
+
+
+def _validate_manifest_path(value: str | None, mode: str) -> Path | None:
+    raw = (value or "").strip()
+    if mode == "smoke":
+        if raw:
+            raise UsageError("--manifest is only valid for --mode first-stage")
+        return None
+    if not raw:
+        raise UsageError("--manifest is required for --mode first-stage")
+    if raw.startswith(("/", "\\")) or ":" in raw or "\\" in raw:
+        raise UsageError("--manifest must be a repo-relative POSIX path")
+    parts = Path(raw).parts
+    if any(part in ("..", ".") for part in parts) or not _MANIFEST_PATH_RE.fullmatch(
+        raw
+    ):
+        raise UsageError("--manifest must be a plain repo-relative path without '..'")
+    if Path(raw).suffix.lower() not in (".json", ".yaml", ".yml"):
+        raise UsageError("--manifest must be a .json, .yaml or .yml document")
+    return Path(raw)
+
+
+def validate_request(
+    argv: argparse.Namespace,
+    *,
+    env: Mapping[str, str],
+    secret_factory: Callable[[], str],
+) -> QualificationRequest:
+    """Validate the bounded CLI shape before any process or service runs."""
+    mode = (getattr(argv, "mode", "") or "").strip()
+    if mode not in MODE_SETTINGS:
+        allowed = ", ".join(sorted(MODE_SETTINGS))
+        raise UsageError(f"unsupported mode {mode!r}; approved modes: {allowed}")
+    revision_sha = _validate_sha(getattr(argv, "revision_sha", ""), "--revision-sha")
+    workflow_sha_raw = getattr(argv, "workflow_sha", None)
+    workflow_sha = (
+        _validate_sha(workflow_sha_raw, "--workflow-sha")
+        if workflow_sha_raw
+        else None
+    )
+    policy = (getattr(argv, "runner_policy", "hosted") or "hosted").strip().lower()
+    if policy not in ("hosted", "local"):
+        raise UsageError("--runner-policy must be hosted or local")
+    origin_raw = getattr(argv, "origin", "") or ""
+    if not str(origin_raw).strip():
+        raise UsageError("--origin is required")
+    origin = Path(origin_raw).resolve()
+    manifest = _validate_manifest_path(getattr(argv, "manifest", None), mode)
+    repo_root = Path(getattr(argv, "repo_root", "") or "").resolve()
+    if not repo_root.is_dir():
+        raise UsageError("--repo-root must be an existing checkout directory")
+    scratch_root = Path(getattr(argv, "scratch_root", "") or "").resolve()
+    run_key = _resolve_run_key(getattr(argv, "run_key", None), env, secret_factory)
+    return QualificationRequest(
+        mode=mode,
+        revision_sha=revision_sha,
+        workflow_sha=workflow_sha,
+        origin=origin,
+        manifest=manifest,
+        runner_policy=policy,
+        repo_root=repo_root,
+        scratch_root=scratch_root,
+        run_key=run_key,
+    )
+
+
+# --- Compose parsing and production-parity checks ---------------------------
+
+
+class _ComposeLoader(yaml.SafeLoader):
+    """Safe YAML loader that understands Compose !override / !reset tags."""
+
+
+def _construct_override(loader: yaml.SafeLoader, node: yaml.Node) -> Any:
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    return loader.construct_scalar(node)
+
+
+_ComposeLoader.add_constructor("!override", _construct_override)
+_ComposeLoader.add_constructor("!reset", lambda _loader, _node: None)
+
+
+def _load_compose_document(path: Path) -> dict[str, Any]:
+    document = yaml.load(path.read_text(encoding="utf-8"), Loader=_ComposeLoader)
+    if not isinstance(document, dict):
+        raise ValueError(f"{path.name} is not a YAML mapping")
+    return document
+
+
+def _resolve_compose_default(value: Any) -> Any:
+    """Resolve a full-string ``${VAR:-default}`` interpolation to its default."""
+    if not isinstance(value, str):
+        return value
+    match = _COMPOSE_VAR_RE.fullmatch(value)
+    if not match:
+        if value.startswith("${") and value.endswith("}"):
+            raise ValueError("required compose variable has no default")
+        return value
+    default, required_marker = match.group(3), match.group(4)
+    if required_marker is not None:
+        raise ValueError("required compose variable has no default")
+    if default is None:
+        raise ValueError("bare compose variable has no default")
+    return default
+
+
+def _parse_memory_bytes(value: Any) -> int:
+    resolved = _resolve_compose_default(value)
+    if isinstance(resolved, bool):
+        raise ValueError("boolean memory value")
+    if isinstance(resolved, int):
+        return resolved
+    if isinstance(resolved, float):
+        return int(resolved)
+    text = str(resolved).strip()
+    if text.isdigit():
+        return int(text)
+    match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*([kmgt]?)i?b?", text, re.I)
+    if not match:
+        raise ValueError(f"unrecognised memory value {text!r}")
+    number = float(match.group(1))
+    unit = match.group(2).lower()
+    factor = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3, "t": 1024**4}.get(unit)
+    if factor is None:
+        raise ValueError(f"unrecognised memory unit {unit!r}")
+    return int(number * factor)
+
+
+def _parse_cpus(value: Any) -> float:
+    resolved = _resolve_compose_default(value)
+    return float(str(resolved).strip())
+
+
+def _extract_declared_limits(service: Mapping[str, Any]) -> dict[str, Any]:
+    deploy = service.get("deploy") or {}
+    resources = deploy.get("resources") if isinstance(deploy, dict) else {}
+    limits = resources.get("limits") if isinstance(resources, dict) else {}
+    limits = limits if isinstance(limits, dict) else {}
+    cpus_raw = limits.get("cpus")
+    memory_raw = limits.get("memory")
+    if memory_raw is None:
+        memory_raw = service.get("mem_limit")
+    if cpus_raw is None or memory_raw is None:
+        raise ValueError("service does not declare CPU and memory limits")
+    return {
+        "cpus": _parse_cpus(cpus_raw),
+        "memory_bytes": _parse_memory_bytes(memory_raw),
+    }
+
+
+def _extract_production_parity(path: Path) -> tuple[dict[str, Any], list[str]]:
+    problems: list[str] = []
+    document = _load_compose_document(path)
+    services = document.get("services")
+    if not isinstance(services, dict):
+        return {}, ["compose document has no services mapping"]
+    images: dict[str, Any] = {}
+    limits: dict[str, Any] = {}
+    expected_images = {"db": PRODUCTION_DB_IMAGE, "redis": PRODUCTION_REDIS_IMAGE}
+    for name, expected_image in expected_images.items():
+        service = services.get(name)
+        if not isinstance(service, dict):
+            problems.append(f"production compose is missing service {name}")
+            continue
+        images[name] = service.get("image")
+        if service.get("image") != expected_image:
+            problems.append(
+                f"production compose image for {name} does not match the approved pin"
+            )
+    for name in ("db", "app", "rq-worker", "redis"):
+        service = services.get(name)
+        if not isinstance(service, dict):
+            problems.append(f"production compose is missing service {name}")
+            continue
+        try:
+            observed = _extract_declared_limits(service)
+        except ValueError as error:
+            problems.append(f"{name}: {error}")
+            continue
+        limits[name] = observed
+        if observed != PRODUCTION_LIMITS[name]:
+            problems.append(
+                f"production compose limits for {name} do not match the approved limits"
+            )
+    for name in ("app", "rq-worker"):
+        service = services.get(name)
+        if isinstance(service, dict):
+            images[name] = service.get("image")
+    return {"images": images, "limits": limits}, problems
+
+
+def _check_override_preserves_production_pins(path: Path) -> list[str]:
+    problems: list[str] = []
+    document = _load_compose_document(path)
+    services = document.get("services") or {}
+    if not isinstance(services, dict):
+        return ["qualification override has no services mapping"]
+    forbidden = {"image", "build", "deploy", "mem_limit", "memswap_limit"}
+    for name, body in services.items():
+        if not isinstance(body, dict):
+            continue
+        violated = sorted(forbidden & set(body))
+        if violated:
+            problems.append(
+                f"qualification override alters {name} pin/limit keys: "
+                + ", ".join(violated)
+            )
+    return problems
+
+
+def _production_parity(request: QualificationRequest) -> tuple[dict[str, Any], list[str]]:
+    """Verify production pins/limits on the workflow root and the origin."""
+    problems: list[str] = []
+    compose_path = request.repo_root / PRODUCTION_COMPOSE
+    override_path = request.repo_root / QUALIFICATION_OVERRIDE
+    root_sha = _sha256_file(compose_path)
+    override_sha = _sha256_file(override_path)
+    parity: dict[str, Any] = {
+        "postgres_image": PRODUCTION_DB_IMAGE,
+        "redis_image": PRODUCTION_REDIS_IMAGE,
+        "limits": PRODUCTION_LIMITS,
+        "compose_sha256": {"workflow_root": root_sha},
+        "override_sha256": override_sha,
+        "smoke_services": ["db", "redis"],
+        "not_started_services": [
+            "app",
+            "migrate",
+            "rq-worker",
+            "queue-metrics",
+            "nginx",
+        ],
+        "deviations": [
+            "smoke starts only db and redis; app/worker/migrate limits are "
+            "verified from compose and not exercised by the smoke",
+            "a shared GitHub-hosted runner is not assumed quiet; smoke timings "
+            "are suitability evidence and never capacity evidence",
+        ],
+    }
+    if root_sha is None:
+        problems.append(f"missing {PRODUCTION_COMPOSE} in the workflow checkout")
+        return parity, problems
+    if override_sha is None:
+        problems.append(f"missing {QUALIFICATION_OVERRIDE} in the workflow checkout")
+    else:
+        try:
+            problems.extend(_check_override_preserves_production_pins(override_path))
+        except (OSError, ValueError, yaml.YAMLError) as error:
+            problems.append(
+                "qualification override is not parseable: " f"{type(error).__name__}"
+            )
+    try:
+        root_pins, root_problems = _extract_production_parity(compose_path)
+        parity["declared_images"] = root_pins.get("images", {})
+        parity["declared_limits"] = root_pins.get("limits", {})
+        problems.extend(root_problems)
+    except (OSError, ValueError, yaml.YAMLError) as error:
+        problems.append(
+            f"production compose is not parseable: {type(error).__name__}"
+        )
+    origin_path = request.origin / PRODUCTION_COMPOSE
+    origin_sha = _sha256_file(origin_path)
+    parity["compose_sha256"]["origin"] = origin_sha
+    if origin_sha is None:
+        problems.append(f"origin checkout is missing {PRODUCTION_COMPOSE}")
+    else:
+        if root_sha is not None and origin_sha != root_sha:
+            problems.append(
+                f"origin {PRODUCTION_COMPOSE} differs from the workflow checkout"
+            )
+        try:
+            _pins, origin_problems = _extract_production_parity(origin_path)
+            problems.extend(f"origin: {item}" for item in origin_problems)
+        except (OSError, ValueError, yaml.YAMLError) as error:
+            problems.append(
+                f"origin production compose is not parseable: {type(error).__name__}"
+            )
+    return parity, problems
+
+
+# --- Host probes and statistics ---------------------------------------------
+
+
+def _parse_proc_meminfo(text: str) -> MemoryInfo | None:
+    values: dict[str, int] = {}
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        key, raw = line.split(":", 1)
+        parts = raw.strip().split()
+        if parts and parts[0].isdigit():
+            values[key.strip()] = int(parts[0]) * 1024
+    total = values.get("MemTotal")
+    if total is None:
+        return None
+    return MemoryInfo(total_bytes=total, available_bytes=values.get("MemAvailable"))
+
+
+def _read_host_memory() -> MemoryInfo | None:
+    proc_meminfo = Path("/proc/meminfo")
+    try:
+        if proc_meminfo.is_file():
+            parsed = _parse_proc_meminfo(proc_meminfo.read_text(encoding="utf-8"))
+            if parsed is not None:
+                return parsed
+    except OSError:
+        pass
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            class _MemoryStatusEx(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = _MemoryStatusEx()
+            status.dwLength = ctypes.sizeof(_MemoryStatusEx)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return MemoryInfo(
+                    total_bytes=int(status.ullTotalPhys),
+                    available_bytes=int(status.ullAvailPhys),
+                )
+        except Exception:
+            return None
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        if pages > 0 and page_size > 0:
+            return MemoryInfo(total_bytes=pages * page_size)
+    except (AttributeError, OSError, ValueError):
+        return None
+    return None
+
+
+def _read_proc_stat_cpu(
+    path: Path = Path("/proc/stat"),
+) -> tuple[int, int, int] | None:
+    """Read aggregate user/system/idle/steal counters from ``/proc/stat``."""
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.startswith("cpu "):
+                continue
+            fields = [int(part) for part in line.split()[1:9]]
+            while len(fields) < 8:
+                fields.append(0)
+            user, nice, system, idle, iowait, irq, softirq, steal = fields[:8]
+            total = user + nice + system + idle + iowait + irq + softirq + steal
+            idle_all = idle + iowait
+            return total, idle_all, steal
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _read_host_duty_cycle(
+    *, interval_seconds: float = 0.25, windows: int = 2
+) -> DutyCycleProbe | None:
+    """Sample two short host CPU windows for the declared noise rule."""
+    if not Path("/proc/stat").is_file():
+        return None
+    readings: list[tuple[int, int, int]] = []
+    for index in range(windows + 1):
+        reading = _read_proc_stat_cpu()
+        if reading is None:
+            return None
+        readings.append(reading)
+        if index < windows:
+            time.sleep(interval_seconds)
+    busy: list[float] = []
+    steal: list[float] = []
+    for (total_a, idle_a, steal_a), (total_b, idle_b, steal_b) in zip(
+        readings, readings[1:], strict=False
+    ):
+        delta_total = total_b - total_a
+        if delta_total <= 0:
+            return None
+        delta_idle = max(idle_b - idle_a, 0)
+        busy.append(max(0.0, min(1.0, 1.0 - delta_idle / delta_total)))
+        steal.append(max(0.0, min(1.0, (steal_b - steal_a) / delta_total)))
+    if len(busy) < 2:
+        drift = 0.0
+    else:
+        drift = abs(busy[-1] - busy[0])
+    return DutyCycleProbe(
+        busy_fractions=tuple(busy),
+        steal_fractions=tuple(steal),
+        drift_fraction=drift,
+        max_busy_fraction=max(busy),
+        max_steal_fraction=max(steal),
+    )
+
+
+def _median(values: Sequence[float]) -> float:
+    ordered = sorted(values)
+    count = len(ordered)
+    if count == 0:
+        return 0.0
+    middle = count // 2
+    if count % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2.0
+
+
+def run_stats(durations_ms: Sequence[float]) -> dict[str, Any]:
+    """Nearest-rank p95, median, spread and half-to-half A/A drift."""
+    ordered = sorted(float(value) for value in durations_ms)
+    count = len(ordered)
+    if count == 0:
+        return {"count": 0}
+    rank = math.ceil(0.95 * count)
+    median_all = _median(ordered)
+    half = count // 2
+    first = ordered[:half]
+    second = ordered[half:] if count % 2 == 0 else ordered[half + 1 :]
+    drift = None
+    if first and second and median_all > 0:
+        drift = abs(_median(second) - _median(first)) / median_all
+    return {
+        "count": count,
+        "median_ms": round(median_all, 3),
+        "p95_ms": round(ordered[rank - 1], 3),
+        "min_ms": round(ordered[0], 3),
+        "max_ms": round(ordered[-1], 3),
+        "spread_ms": round(ordered[-1] - ordered[0], 3),
+        "aa_median_drift_fraction": (
+            round(drift, 6) if drift is not None else None
+        ),
+    }
+
+
+def evaluate_noise(
+    *,
+    stats: Mapping[str, Any],
+    duty_probe: DutyCycleProbe | None,
+    max_drift_fraction: float = NOISE_MAX_DRIFT_FRACTION,
+) -> dict[str, Any]:
+    """Apply the PO noise rule: reject when A/A or host-probe drift exceeds 5 %."""
+    components: list[dict[str, Any]] = []
+    rejected = False
+    drift = stats.get("aa_median_drift_fraction")
+    if drift is None:
+        components.append(
+            {
+                "component": "aa_probe",
+                "available": False,
+                "reason": "no measured half-to-half sample pair",
+            }
+        )
+    else:
+        passed = float(drift) <= max_drift_fraction
+        components.append(
+            {
+                "component": "aa_probe",
+                "available": True,
+                "drift_fraction": round(float(drift), 6),
+                "threshold": max_drift_fraction,
+                "passed": passed,
+            }
+        )
+        if not passed:
+            rejected = True
+    if duty_probe is None:
+        components.append(
+            {
+                "component": "host_duty_cycle",
+                "available": False,
+                "reason": "host CPU duty-cycle probe unavailable",
+            }
+        )
+    else:
+        passed = duty_probe.drift_fraction <= max_drift_fraction
+        components.append(
+            {
+                "component": "host_duty_cycle",
+                "available": True,
+                **duty_probe.to_dict(),
+                "threshold": max_drift_fraction,
+                "passed": passed,
+            }
+        )
+        if not passed:
+            rejected = True
+    available_any = any(component["available"] for component in components)
+    status = "rejected" if rejected else ("stable" if available_any else "unavailable")
+    stable = status == "stable"
+    return {
+        "rule": {
+            "source": ".ai/research/519-po-capacity-decision.md",
+            "text": (
+                "reject comparisons when an A/A median or host probe drifts by "
+                "more than 5%"
+            ),
+            "max_drift_fraction": max_drift_fraction,
+        },
+        "status": status,
+        "stable": stable,
+        "comparison_permitted": stable,
+        "capacity_claim_allowed": False,
+        "components": components,
+    }
+
+
+# --- Suitability ------------------------------------------------------------
+
+
+def _existing_ancestor(path: Path, fallback: Path) -> Path:
+    candidate = path
+    while True:
+        if candidate.exists():
+            return candidate
+        parent = candidate.parent
+        if parent == candidate:
+            return fallback
+        candidate = parent
+
+
+def _verify_git_head(
+    deps: RunnerDeps, label: str, path: Path, expected_sha: str
+) -> tuple[bool, str, str | None]:
+    if not path.is_dir():
+        return False, "", f"{label} directory is missing"
+    outcome = _run(deps, ["git", "rev-parse", "HEAD"], cwd=path, timeout=20)
+    if not outcome.ok:
+        reason = outcome.unavailable or f"exit {outcome.returncode}"
+        return False, "", f"{label} git rev-parse failed ({reason})"
+    observed = outcome.stdout.strip().lower()
+    if observed != expected_sha:
+        return (
+            False,
+            observed,
+            f"{label} HEAD {observed or 'empty'} does not match {expected_sha}",
+        )
+    return True, observed, None
+
+
+def _tool_version(
+    deps: RunnerDeps, argv: Sequence[str], timeout: float = 30.0
+) -> tuple[str | None, str | None]:
+    outcome = _run(deps, argv, timeout=timeout)
+    if not outcome.ok:
+        reason = outcome.unavailable or f"exit {outcome.returncode}"
+        return None, reason
+    lines = [line.strip() for line in outcome.stdout.splitlines() if line.strip()]
+    value = lines[0] if lines else ""
+    if not value:
+        return None, "empty version output"
+    return value[:200], None
+
+
+def collect_suitability(
+    request: QualificationRequest,
+    deps: RunnerDeps,
+) -> tuple[dict[str, Any], bool]:
+    """Measure the runner envelope and fail closed when the mode cannot fit."""
+    settings = MODE_SETTINGS[request.mode]
+    env = deps.env
+    checks: list[dict[str, Any]] = []
+    failures: list[str] = []
+
+    def check(
+        name: str,
+        passed: bool,
+        detail: str = "",
+        measured: Any = None,
+    ) -> None:
+        entry: dict[str, Any] = {"name": name, "passed": bool(passed)}
+        if detail:
+            entry["detail"] = detail
+        if measured is not None:
+            entry["measured"] = measured
+        checks.append(entry)
+        if not passed:
+            failures.append(f"{name}: {detail}" if detail else name)
+
+    github_actions = env.get("GITHUB_ACTIONS", "").lower() == "true"
+    environment = env.get("RUNNER_ENVIRONMENT") or "unknown"
+    if github_actions and environment == "github-hosted":
+        runner_class = "github-hosted"
+    elif github_actions:
+        runner_class = "self-hosted"
+    else:
+        runner_class = "local"
+    runner = {
+        "policy": request.runner_policy,
+        "class": runner_class,
+        "environment": environment,
+        "github_actions": github_actions,
+        "os": env.get("RUNNER_OS") or platform.system(),
+        "arch": env.get("RUNNER_ARCH") or platform.machine(),
+        "image_os": env.get("ImageOS"),
+        "image_version": env.get("ImageVersion"),
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+    }
+    github = {
+        "workflow": env.get("GITHUB_WORKFLOW"),
+        "run_id": env.get("GITHUB_RUN_ID"),
+        "run_attempt": env.get("GITHUB_RUN_ATTEMPT"),
+        "event_name": env.get("GITHUB_EVENT_NAME"),
+        "ref": env.get("GITHUB_REF"),
+        "ref_name": env.get("GITHUB_REF_NAME"),
+        "sha": env.get("GITHUB_SHA"),
+        "repository": env.get("GITHUB_REPOSITORY"),
+    }
+    if request.runner_policy == "hosted":
+        check("github_actions", github_actions, "GITHUB_ACTIONS must be true")
+        check(
+            "github_hosted_runner",
+            runner_class == "github-hosted",
+            "only the standard GitHub-hosted runner is approved; "
+            "self-hosted or dedicated runners are not",
+            {"environment": environment},
+        )
+        check(
+            "linux_x64_runner",
+            runner["os"] == "Linux" and runner["arch"] == "X64",
+            "the approved runner is standard Ubuntu x64",
+            {"os": runner["os"], "arch": runner["arch"]},
+        )
+        image_os = str(runner["image_os"] or "")
+        check(
+            "ubuntu_runner_image",
+            "ubuntu" in image_os.lower(),
+            "the approved runner image is Ubuntu (ubuntu-24.04)",
+            {"image_os": runner["image_os"]},
+        )
+        check(
+            "workflow_dispatch_event",
+            github["event_name"] == "workflow_dispatch",
+            "only manual workflow_dispatch is approved",
+            {"event_name": github["event_name"]},
+        )
+        check(
+            "workflow_identity",
+            github["workflow"] == WORKFLOW_NAME,
+            f"expected workflow {WORKFLOW_NAME!r}",
+            {"workflow": github["workflow"]},
+        )
+        check(
+            "run_identity",
+            bool(github["run_id"])
+            and str(github["run_id"]).isdigit()
+            and bool(github["run_attempt"])
+            and str(github["run_attempt"]).isdigit(),
+            "github.run_id and github.run_attempt must be present numeric identifiers",
+            {
+                "run_id": github["run_id"],
+                "run_attempt": github["run_attempt"],
+            },
+        )
+    env_sha = env.get("GITHUB_SHA")
+    env_sha_norm = env_sha.strip().lower() if env_sha else None
+    if request.workflow_sha and env_sha_norm and request.workflow_sha != env_sha_norm:
+        check(
+            "workflow_sha_matches_github_sha",
+            False,
+            "--workflow-sha does not match GITHUB_SHA",
+            {"workflow_sha": request.workflow_sha, "github_sha": env_sha_norm},
+        )
+    if env_sha_norm and request.revision_sha != env_sha_norm:
+        check(
+            "revision_matches_dispatch_sha",
+            False,
+            "--revision-sha does not match the dispatched GITHUB_SHA",
+            {"revision_sha": request.revision_sha, "github_sha": env_sha_norm},
+        )
+    workflow_sha = request.workflow_sha or env_sha_norm
+    if workflow_sha is not None:
+        check(
+            "workflow_sha_exact",
+            bool(_SHA_RE.fullmatch(workflow_sha)),
+            "workflow revision must be an exact 40-character SHA",
+        )
+        ok, observed, reason = _verify_git_head(
+            deps, "workflow checkout", request.repo_root, workflow_sha
+        )
+        check("workflow_checkout_revision", ok, reason or "", {"head": observed})
+    elif request.runner_policy == "hosted":
+        check(
+            "workflow_sha_exact",
+            False,
+            "the workflow revision is required on the hosted lane",
+        )
+
+    origin_ok, origin_head, origin_reason = _verify_git_head(
+        deps, "qualification origin", request.origin, request.revision_sha
+    )
+    check(
+        "origin_revision",
+        origin_ok,
+        origin_reason or "",
+        {"requested_sha": request.revision_sha, "head": origin_head},
+    )
+    revisions = {
+        "revision_sha": request.revision_sha,
+        "workflow_sha": workflow_sha,
+        "origin": {
+            "requested_sha": request.revision_sha,
+            "verified": origin_ok,
+            "head": origin_head,
+        },
+    }
+
+    cpu_count = deps.cpu_counter()
+    memory = deps.memory_reader()
+    disk_path = _existing_ancestor(request.scratch_root, request.repo_root)
+    try:
+        usage = deps.disk_usage(disk_path)
+    except OSError:
+        usage = None
+    memory_dict = (
+        {
+            "total_bytes": memory.total_bytes,
+            "available_bytes": memory.available_bytes,
+        }
+        if memory is not None
+        else None
+    )
+    disk_free = int(getattr(usage, "free", 0)) if usage is not None else None
+    disk_total = int(getattr(usage, "total", 0)) if usage is not None else None
+    disk_used = int(getattr(usage, "used", 0)) if usage is not None else None
+    derived_scratch = (
+        min(
+            settings.max_scratch_bytes,
+            max(0, disk_free - settings.min_free_disk_bytes),
+        )
+        if disk_free is not None
+        else None
+    )
+    check(
+        "cpu_envelope",
+        cpu_count is not None and cpu_count >= settings.min_cpu_count,
+        f"mode {request.mode} requires at least {settings.min_cpu_count} logical CPUs",
+        {"cpu_count": cpu_count, "minimum": settings.min_cpu_count},
+    )
+    check(
+        "memory_envelope",
+        memory is not None
+        and memory.total_bytes >= settings.min_memory_total_bytes
+        and memory.available_bytes is not None
+        and memory.available_bytes >= settings.min_memory_available_bytes,
+        (
+            f"mode {request.mode} requires at least "
+            f"{settings.min_memory_total_bytes // MIB} MiB total and "
+            f"{settings.min_memory_available_bytes // MIB} MiB available memory"
+        ),
+        {
+            "total_bytes": memory.total_bytes if memory else None,
+            "available_bytes": memory.available_bytes if memory else None,
+            "minimum_total_bytes": settings.min_memory_total_bytes,
+            "minimum_available_bytes": settings.min_memory_available_bytes,
+        },
+    )
+    check(
+        "disk_envelope",
+        disk_free is not None
+        and derived_scratch is not None
+        and disk_free >= settings.min_free_disk_bytes + settings.min_scratch_bytes
+        and derived_scratch >= settings.min_scratch_bytes,
+        (
+            f"mode {request.mode} needs measured free disk >= "
+            f"{settings.min_free_disk_bytes // MIB} MiB reserve + "
+            f"{settings.min_scratch_bytes // MIB} MiB minimum scratch; "
+            f"measured free is "
+            f"{(disk_free // MIB) if disk_free is not None else 'unavailable'} MiB"
+        ),
+        {
+            "free_bytes": disk_free,
+            "total_bytes": disk_total,
+            "used_bytes": disk_used,
+            "reserve_bytes": settings.min_free_disk_bytes,
+            "scratch_budget_bytes": derived_scratch,
+            "min_scratch_bytes": settings.min_scratch_bytes,
+            "max_scratch_bytes": settings.max_scratch_bytes,
+        },
+    )
+
+    tools: dict[str, str | None] = {
+        "python_version": platform.python_version(),
+    }
+    docker_version, docker_reason = _tool_version(
+        deps, ["docker", "version", "--format", "{{.Server.Version}}"]
+    )
+    tools["docker_version"] = docker_version
+    check(
+        "docker_available",
+        docker_version is not None,
+        docker_reason or "docker server version unavailable",
+    )
+    compose_version, compose_reason = _tool_version(
+        deps, ["docker", "compose", "version"]
+    )
+    tools["docker_compose_version"] = compose_version
+    check(
+        "docker_compose_available",
+        compose_version is not None,
+        compose_reason or "docker compose version unavailable",
+    )
+    git_version, git_reason = _tool_version(deps, ["git", "--version"])
+    tools["git_version"] = git_version
+    check(
+        "git_available",
+        git_version is not None,
+        git_reason or "git version unavailable",
+    )
+    uv_version, _ = _tool_version(deps, ["uv", "--version"])
+    tools["uv_version"] = uv_version
+
+    parity, parity_problems = _production_parity(request)
+    check(
+        "production_parity",
+        not parity_problems,
+        "; ".join(parity_problems),
+        {
+            "postgres_image": parity["postgres_image"],
+            "redis_image": parity["redis_image"],
+            "limits": parity["limits"],
+        },
+    )
+
+    budgets = {
+        "wall_budget_seconds": settings.wall_budget_seconds,
+        "min_free_disk_bytes": settings.min_free_disk_bytes,
+        "min_scratch_bytes": settings.min_scratch_bytes,
+        "max_scratch_bytes": settings.max_scratch_bytes,
+        "disk_free_bytes": disk_free,
+        "scratch_budget_bytes": derived_scratch,
+        "min_memory_total_bytes": settings.min_memory_total_bytes,
+        "min_memory_available_bytes": settings.min_memory_available_bytes,
+        "min_cpu_count": settings.min_cpu_count,
+    }
+    verdict = "passed" if not failures else "refused"
+    document: dict[str, Any] = {
+        "schema_version": SUITABILITY_SCHEMA_VERSION,
+        "generated_at": _now_iso(),
+        "mode": request.mode,
+        "verdict": verdict,
+        "passed": not failures,
+        "runner": runner,
+        "github": github,
+        "revisions": revisions,
+        "resources": {
+            "cpu_count": cpu_count,
+            "memory": memory_dict,
+            "disk": {
+                "path_label": "<scratch-filesystem>",
+                "free_bytes": disk_free,
+                "total_bytes": disk_total,
+                "used_bytes": disk_used,
+            },
+        },
+        "budgets": budgets,
+        "tools": tools,
+        "production_parity": parity,
+        "checks": checks,
+        "failures": failures,
+    }
+    return document, not failures
+
+
+# --- Smoke manifest and probe SQL -------------------------------------------
+
+
+def _smoke_recipe() -> dict[str, Any]:
+    return {
+        "name": "synthetic-suitability-smoke",
+        "version": "v1",
+        "rows": SMOKE_PROBE_ROWS,
+        "expected_count": SMOKE_PROBE_ROWS,
+        "expected_sum": SMOKE_PROBE_EXPECTED_SUM,
+        "query": (
+            "EXPLAIN (ANALYZE, FORMAT JSON) "
+            "SELECT count(*), sum(value) FROM qualification_probe WHERE value > 0"
+        ),
+        "setup_sql": (
+            "CREATE TABLE qualification_probe (id integer PRIMARY KEY, "
+            "value integer NOT NULL); "
+            "INSERT INTO qualification_probe SELECT i, i "
+            f"FROM generate_series(1, {SMOKE_PROBE_ROWS}) AS i"
+        ),
+        "correctness_sql": "SELECT count(*), sum(value) FROM qualification_probe",
+        "refusal_sql": "SELECT 1 / 0",
+        "warmup_samples": SMOKE_WARMUP_SAMPLES,
+        "measured_samples": SMOKE_MEASURED_SAMPLES,
+    }
+
+
+def build_smoke_manifest(
+    request: QualificationRequest,
+    suitability: Mapping[str, Any],
+) -> tuple[dict[str, Any], str]:
+    recipe = _smoke_recipe()
+    recipe_sha = _canonical_sha256(recipe)
+    parity = suitability["production_parity"]
+    manifest: dict[str, Any] = {
+        "schema_version": MANIFEST_SCHEMA_VERSION,
+        "mode": "smoke",
+        "revision_sha": request.revision_sha,
+        "workflow_sha": suitability["revisions"].get("workflow_sha"),
+        "run_key": request.run_key,
+        "approved_cells": [],
+        "first_stage_contract": {
+            "cells": list(APPROVED_FIRST_STAGE_CELLS),
+            "kind_map": FIRST_STAGE_CELL_KINDS,
+            "budget_seconds": list(APPROVED_FIRST_STAGE_BUDGET_SECONDS),
+            "scope_note": (
+                "smoke does not run first-stage cells; task 510 owns the "
+                "approved 60-90 minute campaign"
+            ),
+        },
+        "recipe": {**recipe, "sha256": recipe_sha},
+        "production_parity": {
+            "postgres_image": parity["postgres_image"],
+            "redis_image": parity["redis_image"],
+            "limits": parity["limits"],
+            "compose_sha256": parity["compose_sha256"],
+            "override_sha256": parity["override_sha256"],
+            "deviations": parity["deviations"],
+        },
+        "noise_rule": {
+            "source": ".ai/research/519-po-capacity-decision.md",
+            "max_drift_fraction": NOISE_MAX_DRIFT_FRACTION,
+        },
+        "budgets": {
+            "wall_budget_seconds": MODE_SETTINGS[request.mode].wall_budget_seconds,
+            "disk_free_bytes": suitability["budgets"]["disk_free_bytes"],
+            "scratch_budget_bytes": suitability["budgets"]["scratch_budget_bytes"],
+        },
+        "capacity_claim": "none",
+    }
+    return manifest, _canonical_sha256(manifest)
+
+
+# --- First-stage manifest contract ------------------------------------------
+
+
+def _parse_first_stage_document(raw: bytes, suffix: str) -> dict[str, Any]:
+    text = raw.decode("utf-8")
+    try:
+        if suffix.lower() == ".json":
+            document = json.loads(text)
+        else:
+            document = yaml.safe_load(text)
+    except (UnicodeDecodeError, json.JSONDecodeError, yaml.YAMLError) as error:
+        raise ManifestError(
+            f"manifest is not valid {'JSON' if suffix == '.json' else 'YAML'}: "
+            f"{type(error).__name__}"
+        ) from error
+    if not isinstance(document, dict):
+        raise ManifestError("manifest must be a JSON/YAML mapping")
+    return document
+
+
+def load_first_stage_manifest(request: QualificationRequest) -> FirstStageManifest:
+    """Validate the approved first-stage manifest contract.
+
+    The approved scope is exact: the five PO-named cells and a 60-90 minute
+    budget. A Cartesian matrix, 10x/soak/export cells or an unapproved budget
+    are refused here rather than silently executed.
+    """
+    if request.manifest is None:
+        raise ManifestError("first-stage requires --manifest")
+    root = request.origin.resolve()
+    target = (root / request.manifest).resolve()
+    if root not in target.parents:
+        raise ManifestError("manifest path escapes the disposable origin")
+    if not target.is_file():
+        raise FileNotFoundError(str(request.manifest))
+    raw = target.read_bytes()
+    if len(raw) > 512 * 1024:
+        raise ManifestError("manifest exceeds the 512 KiB bound")
+    document = _parse_first_stage_document(raw, target.suffix)
+    if document.get("schema_version") != MANIFEST_SCHEMA_VERSION:
+        raise ManifestError(
+            f"manifest schema_version must be {MANIFEST_SCHEMA_VERSION!r}"
+        )
+    if document.get("mode") != "first-stage":
+        raise ManifestError("manifest mode must be 'first-stage'")
+    revision_value = str(document.get("revision_sha") or "").strip().lower()
+    if revision_value != request.revision_sha:
+        raise ManifestError(
+            "manifest revision_sha does not match the dispatched revision"
+        )
+    budget = document.get("budget_seconds")
+    if (
+        isinstance(budget, bool)
+        or not isinstance(budget, int)
+        or not (
+            APPROVED_FIRST_STAGE_BUDGET_SECONDS[0]
+            <= budget
+            <= APPROVED_FIRST_STAGE_BUDGET_SECONDS[1]
+        )
+    ):
+        raise ManifestError(
+            "manifest budget_seconds must be an integer in the approved "
+            f"{APPROVED_FIRST_STAGE_BUDGET_SECONDS[0]}-"
+            f"{APPROVED_FIRST_STAGE_BUDGET_SECONDS[1]} second first-stage budget"
+        )
+    recipe = document.get("recipe")
+    if not isinstance(recipe, dict) or not recipe:
+        raise ManifestError("manifest requires a non-empty recipe mapping")
+    recipe_name = recipe.get("name")
+    recipe_sha = recipe.get("sha256")
+    if not isinstance(recipe_name, str) or not recipe_name.strip():
+        raise ManifestError("manifest recipe.name must be a non-empty string")
+    if not isinstance(recipe_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", recipe_sha):
+        raise ManifestError("manifest recipe.sha256 must be a full SHA-256")
+    cells_raw = document.get("cells")
+    if not isinstance(cells_raw, list) or not cells_raw:
+        raise ManifestError("manifest cells must be a non-empty list")
+    cells: list[FirstStageCell] = []
+    seen: set[str] = set()
+    for index, cell in enumerate(cells_raw):
+        if not isinstance(cell, dict):
+            raise ManifestError(f"cells[{index}] must be a mapping")
+        name = cell.get("name")
+        if not isinstance(name, str) or name not in FIRST_STAGE_CELL_KINDS:
+            raise ManifestError(
+                f"cells[{index}] uses unapproved cell name {name!r}; approved "
+                f"cells are {', '.join(APPROVED_FIRST_STAGE_CELLS)}"
+            )
+        if name in seen:
+            raise ManifestError(f"duplicate approved cell {name!r}")
+        seen.add(name)
+        kind = cell.get("kind")
+        if kind != FIRST_STAGE_CELL_KINDS[name]:
+            raise ManifestError(
+                f"cell {name!r} must declare kind {FIRST_STAGE_CELL_KINDS[name]!r}"
+            )
+        samples = cell.get("samples")
+        if samples is not None and (
+            isinstance(samples, bool)
+            or not isinstance(samples, int)
+            or not 1 <= samples <= 30
+        ):
+            raise ManifestError(
+                f"cell {name!r} samples must be an integer between 1 and 30"
+            )
+        scenario = cell.get("scenario")
+        if scenario is not None:
+            if not isinstance(scenario, dict):
+                raise ManifestError(f"cell {name!r} scenario must be a mapping")
+            command = scenario.get("command")
+            if (
+                not isinstance(command, list)
+                or not command
+                or len(command) > 64
+                or any(
+                    not isinstance(item, str) or not item or "\x00" in item
+                    for item in command
+                )
+            ):
+                raise ManifestError(
+                    f"cell {name!r} scenario.command must be a bounded argv list"
+                )
+            timeout = scenario.get("timeout_seconds")
+            if timeout is not None and (
+                isinstance(timeout, bool)
+                or not isinstance(timeout, int)
+                or not 1 <= timeout <= budget
+            ):
+                raise ManifestError(
+                    f"cell {name!r} scenario.timeout_seconds must be within budget"
+                )
+            scenario = {
+                "command": list(command),
+                "timeout_seconds": timeout,
+            }
+        cells.append(
+            FirstStageCell(
+                name=name,
+                kind=str(kind),
+                samples=samples,
+                scenario=scenario,
+            )
+        )
+    missing = [name for name in APPROVED_FIRST_STAGE_CELLS if name not in seen]
+    if missing:
+        raise ManifestError(
+            "manifest is missing approved first-stage cells: " + ", ".join(missing)
+        )
+    return FirstStageManifest(
+        document=document,
+        sha256=_sha256_bytes(raw),
+        budget_seconds=budget,
+        cells=tuple(cells),
+    )
+
+
+# --- Revision plan and smoke execution --------------------------------------
+
+
+def _build_revision_plan(
+    request: QualificationRequest,
+) -> RevisionPlan:
+    sanitized = request.run_key.replace("-", "_")
+    run_dir = request.scratch_root / request.run_key
+    return RevisionPlan(
+        sha=request.revision_sha,
+        origin=request.origin,
+        project=f"mkobi-qual-{request.run_key}",
+        secret_dir_name=f"qualification-{request.run_key}",
+        secret_dir=request.repo_root / "docker" / "secrets"
+        / f"qualification-{request.run_key}",
+        database_name=f"qual_{sanitized}",
+        queue_name=f"qual_{sanitized}",
+        run_dir=run_dir,
+        staging_dir=run_dir / "staging",
+        env_file=run_dir / "qualification.env",
+    )
+
+
+def _write_private_file(path: Path, content: str) -> None:
+    path.write_text(content, encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _compose_argv(request: QualificationRequest, plan: RevisionPlan) -> list[str]:
+    return [
+        "docker",
+        "compose",
+        "-p",
+        plan.project,
+        "--env-file",
+        str(plan.env_file),
+        "-f",
+        str(request.repo_root / PRODUCTION_COMPOSE),
+        "-f",
+        str(request.repo_root / QUALIFICATION_OVERRIDE),
+    ]
+
+
+def _record_step(
+    steps: list[dict[str, Any]],
+    name: str,
+    outcome: CommandOutcome,
+    *,
+    required: bool = True,
+) -> None:
+    entry: dict[str, Any] = {
+        "step": name,
+        "exit_code": outcome.returncode,
+        "ok": outcome.ok,
+    }
+    if outcome.unavailable:
+        entry["unavailable"] = outcome.unavailable
+    steps.append(entry)
+    if required and not outcome.ok:
+        reason = outcome.unavailable or f"exit {outcome.returncode}"
+        raise _RunAbort(f"{name}_failed:{reason}")
+
+
+def _parse_inspect_limits(stdout: str) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(stdout.strip())
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    try:
+        nano_cpus = int(payload.get("nano_cpus") or 0)
+        cpu_quota = int(payload.get("cpu_quota") or 0)
+        cpu_period = int(payload.get("cpu_period") or 0)
+        memory = int(payload.get("memory") or 0)
+    except (TypeError, ValueError):
+        return None
+    if nano_cpus > 0:
+        cpus = nano_cpus / 1_000_000_000
+    elif cpu_quota > 0 and cpu_period > 0:
+        cpus = cpu_quota / cpu_period
+    else:
+        cpus = 0.0
+    return {
+        "cpus": round(cpus, 6),
+        "memory_bytes": memory,
+        "status": payload.get("status"),
+    }
+
+
+def _parse_explain_execution_ms(stdout: str) -> float | None:
+    try:
+        payload = json.loads(stdout.strip())
+    except (json.JSONDecodeError, ValueError):
+        return None
+    if isinstance(payload, list):
+        payload = payload[0] if payload else None
+    if not isinstance(payload, dict):
+        return None
+    value = payload.get("Execution Time")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
+def _parse_memory_mib(raw: str) -> float | None:
+    usage = raw.strip().split("/", 1)[0].strip()
+    for suffix, factor in (
+        ("GiB", 1024.0),
+        ("MiB", 1.0),
+        ("KiB", 1.0 / 1024.0),
+        ("B", 1.0 / MIB),
+    ):
+        if usage.endswith(suffix):
+            try:
+                return float(usage[: -len(suffix)].strip()) * factor
+            except ValueError:
+                return None
+    return None
+
+
+def _directory_bytes(paths: Sequence[Path]) -> int:
+    total = 0
+    for root in paths:
+        if not root.exists():
+            continue
+        try:
+            if root.is_file():
+                total += root.stat().st_size
+                continue
+            for item in root.rglob("*"):
+                if item.is_file():
+                    total += item.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _dump_result(path: Path | None, document: Mapping[str, Any]) -> None:
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(document, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def _write_disposable_material(
+    request: QualificationRequest,
+    plan: RevisionPlan,
+    deps: RunnerDeps,
+) -> None:
+    """Create run-scoped synthetic credentials and no-log environment file."""
+    redis_password = deps.secret_factory()
+    env_values = {
+        "IMAGE_TAG": f"qualification-{request.run_key}",
+        "QUALIFICATION_RUN_KEY": request.run_key,
+        "QUALIFICATION_REVISION_SHA": request.revision_sha,
+        "QUALIFICATION_SECRET_DIR": plan.secret_dir_name,
+        "DATABASE__PASSWORD": deps.secret_factory(),
+        "MKOBI_APP_PASSWORD": deps.secret_factory(),
+        "JWT__SECRET_KEY": deps.secret_factory(),
+        "ADMIN_USERNAME": (
+            "qualification-admin-"
+            f"{_sha256_bytes(request.run_key.encode('utf-8'))[:12]}@example.org"
+        ),
+        "ADMIN_PASSWORD": deps.secret_factory(),
+        "CORS_ORIGINS": '["https://qualification.example.org"]',
+    }
+    _write_private_file(plan.secret_dir / "redis_password", redis_password)
+    _write_private_file(
+        plan.secret_dir / "redis.conf",
+        f"dir /data\nrequirepass {redis_password}\n",
+    )
+    _write_private_file(
+        plan.env_file,
+        "".join(f"{key}={value}\n" for key, value in env_values.items()),
+    )
+
+
+def _smoke_result_skeleton(plan: RevisionPlan, manifest_sha: str) -> dict[str, Any]:
+    return {
+        "revision_sha": plan.sha,
+        "manifest_sha256": manifest_sha,
+        "status": "failed",
+        "resources": {
+            "project": plan.project,
+            "secret_dir": "<docker-secrets>",
+            "database_name": plan.database_name,
+            "queue_name": plan.queue_name,
+            "staging_dir": "<scratch>",
+        },
+        "steps": [],
+        "production_parity": {},
+        "correctness": {},
+        "refusals": {},
+        "timings": {},
+        "metrics": {},
+        "cleanup": {},
+        "failures": [],
+    }
+
+
+def _run_smoke(
+    request: QualificationRequest,
+    deps: RunnerDeps,
+    suitability: Mapping[str, Any],
+) -> tuple[int, dict[str, Any]]:
+    manifest, manifest_sha = build_smoke_manifest(request, suitability)
+    settings = MODE_SETTINGS[request.mode]
+    deadline = deps.monotonic() + settings.wall_budget_seconds
+    plan = _build_revision_plan(request)
+    result = _smoke_result_skeleton(plan, manifest_sha)
+    failures: list[str] = result["failures"]
+    steps: list[dict[str, Any]] = result["steps"]
+    env_written = False
+    secrets_written = False
+    db_created = False
+    services_started = False
+    compose_argv = _compose_argv(request, plan)
+    db_id: str | None = None
+    redis_id: str | None = None
+    probe_statement_batches = 0
+
+    def psql(database: str, sql: str, timeout: float = 30.0) -> CommandOutcome:
+        nonlocal probe_statement_batches
+        probe_statement_batches += 1
+        return _run(
+            deps,
+            [
+                *compose_argv,
+                "exec",
+                "-T",
+                "db",
+                "psql",
+                "-U",
+                "postgres",
+                "-d",
+                database,
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-tA",
+                "-F",
+                "|",
+                "-c",
+                sql,
+            ],
+            timeout=timeout,
+        )
+
+    def check_deadline(stage: str) -> None:
+        if deps.monotonic() > deadline:
+            raise _RunAbort(f"wall_budget_exceeded_at_{stage}")
+
+    try:
+        check_deadline("start")
+        before_usage = deps.disk_usage(
+            _existing_ancestor(request.scratch_root, request.repo_root)
+        )
+        free_before = int(getattr(before_usage, "free", 0))
+        if free_before < settings.min_free_disk_bytes + settings.min_scratch_bytes:
+            raise _RunAbort(
+                "disk_floor_before_run:"
+                f"free={free_before // MIB}MiB,"
+                "required="
+                f"{(settings.min_free_disk_bytes + settings.min_scratch_bytes) // MIB}MiB"
+            )
+        plan.run_dir.mkdir(parents=True, exist_ok=True)
+        plan.staging_dir.mkdir(parents=True, exist_ok=True)
+        plan.secret_dir.mkdir(parents=True, exist_ok=False)
+        try:
+            os.chmod(plan.secret_dir, 0o700)
+        except OSError:
+            pass
+        _write_disposable_material(request, plan, deps)
+        secrets_written = True
+        env_written = True
+
+        _record_step(
+            steps,
+            "compose_config",
+            _run(deps, [*compose_argv, "config", "--quiet"], timeout=60),
+        )
+        check_deadline("after_config")
+        _record_step(
+            steps,
+            "compose_pull",
+            _run(deps, [*compose_argv, "pull", "db", "redis"], timeout=300),
+        )
+        check_deadline("after_pull")
+        _record_step(
+            steps,
+            "compose_up",
+            _run(
+                deps,
+                [
+                    *compose_argv,
+                    "up",
+                    "--detach",
+                    "--wait",
+                    "--wait-timeout",
+                    "180",
+                    "--no-build",
+                    "db",
+                    "redis",
+                ],
+                timeout=240,
+            ),
+        )
+        services_started = True
+
+        for service in ("db", "redis"):
+            outcome = _run(deps, [*compose_argv, "ps", "-q", service], timeout=30)
+            _record_step(steps, f"resolve_{service}_container", outcome)
+            identifier = (
+                outcome.stdout.strip().splitlines()[0]
+                if outcome.stdout.strip()
+                else ""
+            )
+            if not identifier:
+                raise _RunAbort(f"{service}_container_id_missing")
+            if service == "db":
+                db_id = identifier
+            else:
+                redis_id = identifier
+
+        observed_limits: dict[str, Any] = {}
+        for service, identifier in (("db", db_id), ("redis", redis_id)):
+            outcome = _run(
+                deps,
+                [
+                    "docker",
+                    "inspect",
+                    "--format",
+                    (
+                        '{"nano_cpus":{{.HostConfig.NanoCpus}},'
+                        '"memory":{{.HostConfig.Memory}},'
+                        '"cpu_quota":{{.HostConfig.CpuQuota}},'
+                        '"cpu_period":{{.HostConfig.CpuPeriod}},'
+                        '"status":"{{.State.Status}}"}'
+                    ),
+                    str(identifier),
+                ],
+                timeout=30,
+            )
+            _record_step(steps, f"inspect_{service}", outcome)
+            parsed = _parse_inspect_limits(outcome.stdout)
+            if parsed is None:
+                raise _RunAbort(f"{service}_limits_unparseable")
+            observed_limits[service] = parsed
+            expected = PRODUCTION_LIMITS[service]
+            if (
+                abs(float(parsed["cpus"]) - float(expected["cpus"])) > 1e-6
+                or int(parsed["memory_bytes"]) != int(expected["memory_bytes"])
+            ):
+                raise _RunAbort(f"{service}_limits_mismatch")
+            if parsed.get("status") != "running":
+                raise _RunAbort(f"{service}_not_running")
+
+        settings_outcome = psql(
+            "postgres",
+            "SELECT current_setting('server_version_num'), "
+            "current_setting('max_connections'), "
+            "current_setting('superuser_reserved_connections')",
+        )
+        _record_step(steps, "postgres_settings", settings_outcome)
+        parts = [part.strip() for part in settings_outcome.stdout.strip().split("|")]
+        if len(parts) != 3 or not all(part.isdigit() for part in parts):
+            raise _RunAbort("postgres_settings_unparseable")
+        server_version_num, max_connections, reserved_connections = (
+            int(parts[0]),
+            int(parts[1]),
+            int(parts[2]),
+        )
+        if not 180000 <= server_version_num < 190000:
+            raise _RunAbort("postgres_major_not_18")
+        if max_connections != 100 or reserved_connections != 3:
+            raise _RunAbort("postgres_connection_ceiling_mismatch")
+        result["production_parity"] = {
+            "postgres_version_num": server_version_num,
+            "max_connections": max_connections,
+            "superuser_reserved_connections": reserved_connections,
+            "declared_limits": {
+                "db": PRODUCTION_LIMITS["db"],
+                "app": PRODUCTION_LIMITS["app"],
+                "rq-worker": PRODUCTION_LIMITS["rq-worker"],
+                "redis": PRODUCTION_LIMITS["redis"],
+            },
+            "observed_limits": observed_limits,
+            "smoke_started_services": ["db", "redis"],
+            "smoke_not_started_services": [
+                "app",
+                "migrate",
+                "rq-worker",
+                "queue-metrics",
+                "nginx",
+            ],
+            "deviations": list(
+                suitability.get("production_parity", {}).get("deviations", [])
+            ),
+        }
+
+        create_outcome = psql(
+            "postgres", f'CREATE DATABASE "{plan.database_name}"'
+        )
+        _record_step(steps, "create_disposable_database", create_outcome)
+        db_created = True
+        exists_outcome = psql(
+            "postgres",
+            "SELECT count(*) FROM pg_database "
+            f"WHERE datname = '{plan.database_name}'",
+        )
+        _record_step(steps, "verify_disposable_database", exists_outcome)
+        if exists_outcome.stdout.strip() != "1":
+            raise _RunAbort("disposable_database_missing")
+
+        setup_outcome = psql(plan.database_name, _smoke_recipe()["setup_sql"])
+        _record_step(steps, "seed_synthetic_probe", setup_outcome)
+        correctness_outcome = psql(
+            plan.database_name, _smoke_recipe()["correctness_sql"]
+        )
+        _record_step(steps, "correctness_oracle", correctness_outcome)
+        correctness_parts = [
+            part.strip() for part in correctness_outcome.stdout.strip().split("|")
+        ]
+        if len(correctness_parts) != 2 or not all(
+            part.isdigit() for part in correctness_parts
+        ):
+            raise _RunAbort("correctness_oracle_unparseable")
+        observed_count, observed_sum = (
+            int(correctness_parts[0]),
+            int(correctness_parts[1]),
+        )
+        correctness_passed = (
+            observed_count == SMOKE_PROBE_ROWS
+            and observed_sum == SMOKE_PROBE_EXPECTED_SUM
+        )
+        result["correctness"] = {
+            "kind": "synthetic_insert_select_aggregate",
+            "expected_count": SMOKE_PROBE_ROWS,
+            "observed_count": observed_count,
+            "expected_sum": SMOKE_PROBE_EXPECTED_SUM,
+            "observed_sum": observed_sum,
+            "passed": correctness_passed,
+        }
+        if not correctness_passed:
+            raise _RunAbort("correctness_oracle_failed")
+
+        refusal_outcome = psql(plan.database_name, _smoke_recipe()["refusal_sql"])
+        refusal_text = refusal_outcome.stdout + refusal_outcome.stderr
+        postgres_refused = (
+            refusal_outcome.returncode not in (0, None)
+            and "division by zero" in refusal_text.lower()
+        )
+        result["refusals"]["postgres_division_by_zero"] = {
+            "expected_refused": True,
+            "observed_refused": postgres_refused,
+            "passed": postgres_refused,
+        }
+        if not postgres_refused:
+            raise _RunAbort("postgres_refusal_oracle_failed")
+
+        warmups = int(settings.warmup_samples or 0)
+        measured = int(settings.measured_samples or 0)
+        durations: list[float] = []
+        for index in range(warmups + measured):
+            check_deadline("timings")
+            timing_outcome = psql(plan.database_name, _smoke_recipe()["query"])
+            _record_step(
+                steps,
+                "warmup_query" if index < warmups else "measured_query",
+                timing_outcome,
+            )
+            execution_ms = _parse_explain_execution_ms(timing_outcome.stdout)
+            if execution_ms is None:
+                raise _RunAbort("timing_parse_failed")
+            if index >= warmups:
+                durations.append(execution_ms)
+        stats = run_stats(durations)
+        result["timings"] = {
+            "scope": "synthetic suitability smoke; not capacity evidence",
+            "warmup_samples": warmups,
+            "measured_samples": measured,
+            "samples_ms": [round(value, 3) for value in durations],
+            "stats": stats,
+            "statement_batches": 0,
+        }
+
+        redis_ping = _run(
+            deps,
+            [
+                *compose_argv,
+                "exec",
+                "-T",
+                "redis",
+                "sh",
+                "-c",
+                'REDISCLI_AUTH="$(cat /run/secrets/redis_password)" redis-cli ping',
+            ],
+            timeout=30,
+        )
+        _record_step(steps, "redis_authenticated_ping", redis_ping)
+        if redis_ping.stdout.strip() != "PONG":
+            raise _RunAbort("redis_ping_unexpected")
+        queue_outcome = _run(
+            deps,
+            [
+                *compose_argv,
+                "exec",
+                "-T",
+                "redis",
+                "sh",
+                "-c",
+                'REDISCLI_AUTH="$(cat /run/secrets/redis_password)" '
+                f'redis-cli LLEN "rq:queue:{plan.queue_name}"',
+            ],
+            timeout=30,
+        )
+        _record_step(steps, "redis_queue_depth", queue_outcome)
+        queue_depth_raw = queue_outcome.stdout.strip()
+        if not queue_depth_raw.isdigit():
+            raise _RunAbort("redis_queue_depth_unparseable")
+        wrong_auth = _run(
+            deps,
+            [
+                *compose_argv,
+                "exec",
+                "-T",
+                "redis",
+                "sh",
+                "-c",
+                "REDISCLI_AUTH=wrong-qualification-probe redis-cli ping",
+            ],
+            timeout=30,
+        )
+        wrong_auth_text = (wrong_auth.stdout + wrong_auth.stderr).lower()
+        redis_refused = any(
+            marker in wrong_auth_text
+            for marker in ("wrongpass", "noauth", "invalid password")
+        )
+        result["refusals"]["redis_wrong_auth"] = {
+            "expected_refused": True,
+            "observed_refused": redis_refused,
+            "passed": redis_refused,
+        }
+        if not redis_refused:
+            raise _RunAbort("redis_refusal_oracle_failed")
+
+        db_size_outcome = psql(
+            plan.database_name, "SELECT pg_database_size(current_database())"
+        )
+        _record_step(steps, "database_size", db_size_outcome)
+        db_size_text = db_size_outcome.stdout.strip()
+        db_size_bytes = int(db_size_text) if db_size_text.isdigit() else None
+
+        resident_memory: dict[str, Any] = {}
+        for service, identifier in (("db", db_id), ("redis", redis_id)):
+            stats_outcome = _run(
+                deps,
+                [
+                    "docker",
+                    "stats",
+                    "--no-stream",
+                    "--format",
+                    "{{.MemUsage}}",
+                    str(identifier),
+                ],
+                timeout=30,
+            )
+            if stats_outcome.ok:
+                parsed = _parse_memory_mib(stats_outcome.stdout)
+                resident_memory[service] = (
+                    {"mib": round(parsed, 1)}
+                    if parsed is not None
+                    else {"unavailable": "unparsed"}
+                )
+            else:
+                resident_memory[service] = {
+                    "unavailable": stats_outcome.unavailable
+                    or f"exit {stats_outcome.returncode}"
+                }
+
+        after_usage = deps.disk_usage(
+            _existing_ancestor(request.scratch_root, request.repo_root)
+        )
+        free_after = int(getattr(after_usage, "free", 0))
+        result["timings"]["statement_batches"] = probe_statement_batches
+        result["metrics"] = {
+            "queue_depth": int(queue_depth_raw),
+            "queue_name": plan.queue_name,
+            "database_name": plan.database_name,
+            "database_size_bytes": db_size_bytes,
+            "resident_memory_mib": resident_memory,
+            "storage": {
+                "disk_free_before_bytes": free_before,
+                "disk_free_after_bytes": free_after,
+                "scratch_bytes": _directory_bytes(
+                    [plan.run_dir, plan.secret_dir]
+                ),
+                "scratch_budget_bytes": suitability["budgets"][
+                    "scratch_budget_bytes"
+                ],
+            },
+            "postgres_statement_batches": probe_statement_batches,
+            "sql_counts_scope": (
+                "runner-issued psql statement batches for the synthetic probe; "
+                "pg_stat_statements is not installed in the production image"
+            ),
+            "residency_scope": "one-shot docker stats sample; not a peak counter",
+        }
+        result["steps"] = steps
+        result["status"] = "passed"
+    except _RunAbort as error:
+        failures.append(str(error))
+        result["status"] = "failed"
+    except Exception as error:  # noqa: BLE001 - fail closed and prove cleanup
+        failures.append(f"run_unexpected_error:{type(error).__name__}")
+        result["status"] = "failed"
+    finally:
+        cleanup: dict[str, Any] = {
+            "database": {"status": "not_created"},
+            "compose": {"status": "not_required"},
+            "filesystem": {},
+            "failures": [],
+            "passed": True,
+        }
+        if db_created and env_written:
+            drop_outcome = _run(
+                deps,
+                [
+                    *compose_argv,
+                    "exec",
+                    "-T",
+                    "db",
+                    "psql",
+                    "-U",
+                    "postgres",
+                    "-d",
+                    "postgres",
+                    "-v",
+                    "ON_ERROR_STOP=1",
+                    "-tA",
+                    "-c",
+                    f'DROP DATABASE IF EXISTS "{plan.database_name}"',
+                ],
+                timeout=30,
+            )
+            absent_outcome = _run(
+                deps,
+                [
+                    *compose_argv,
+                    "exec",
+                    "-T",
+                    "db",
+                    "psql",
+                    "-U",
+                    "postgres",
+                    "-d",
+                    "postgres",
+                    "-tA",
+                    "-c",
+                    "SELECT count(*) FROM pg_database "
+                    f"WHERE datname = '{plan.database_name}'",
+                ],
+                timeout=30,
+            )
+            database_absent = (
+                absent_outcome.ok and absent_outcome.stdout.strip() == "0"
+            )
+            cleanup["database"] = {
+                "status": (
+                    "dropped" if drop_outcome.ok and database_absent else "failed"
+                ),
+                "drop_exit_code": drop_outcome.returncode,
+                "absent_verified": database_absent,
+            }
+            if not (drop_outcome.ok and database_absent):
+                cleanup["passed"] = False
+                cleanup["failures"].append("database_cleanup_unproved")
+        if env_written:
+            down_outcome = _run(
+                deps,
+                [*compose_argv, "down", "-v", "--remove-orphans"],
+                timeout=180,
+            )
+            leftovers = {
+                "containers": _run(
+                    deps,
+                    [
+                        "docker",
+                        "ps",
+                        "-aq",
+                        "--filter",
+                        f"label=com.docker.compose.project={plan.project}",
+                    ],
+                    timeout=30,
+                ),
+                "volumes": _run(
+                    deps,
+                    [
+                        "docker",
+                        "volume",
+                        "ls",
+                        "-q",
+                        "--filter",
+                        f"label=com.docker.compose.project={plan.project}",
+                    ],
+                    timeout=30,
+                ),
+                "networks": _run(
+                    deps,
+                    [
+                        "docker",
+                        "network",
+                        "ls",
+                        "-q",
+                        "--filter",
+                        f"label=com.docker.compose.project={plan.project}",
+                    ],
+                    timeout=30,
+                ),
+            }
+            absent_map = {
+                kind: outcome.ok and not outcome.stdout.strip()
+                for kind, outcome in leftovers.items()
+            }
+            compose_clean = down_outcome.ok and all(absent_map.values())
+            cleanup["compose"] = {
+                "status": "removed" if compose_clean else "failed",
+                "down_exit_code": down_outcome.returncode,
+                "services_started": services_started,
+                "absent": absent_map,
+            }
+            if not compose_clean:
+                cleanup["passed"] = False
+                cleanup["failures"].append("compose_cleanup_unproved")
+        for path in (plan.run_dir, plan.secret_dir):
+            try:
+                if path.exists():
+                    shutil.rmtree(path)
+            except OSError:
+                pass
+        run_dir_gone = not plan.run_dir.exists()
+        secrets_gone = not plan.secret_dir.exists()
+        cleanup["filesystem"] = {
+            "scratch_removed": run_dir_gone,
+            "secret_dir_removed": secrets_gone,
+            "secrets_written": secrets_written,
+        }
+        if not (run_dir_gone and secrets_gone):
+            cleanup["passed"] = False
+            cleanup["failures"].append("filesystem_cleanup_unproved")
+        result["cleanup"] = cleanup
+        if not cleanup["passed"]:
+            result["status"] = "failed"
+            failures.extend(cleanup["failures"])
+
+    stats = result.get("timings", {}).get("stats", {})
+    try:
+        duty_probe = deps.duty_cycle_reader()
+    except Exception:  # noqa: BLE001 - unavailable probe is recorded
+        duty_probe = None
+    noise = evaluate_noise(stats=stats, duty_probe=duty_probe)
+    all_passed = result["status"] == "passed"
+    cleanup_passed = bool(result.get("cleanup", {}).get("passed"))
+    if all_passed and cleanup_passed and noise["status"] == "stable":
+        status = "passed"
+        exit_code = EXIT_OK
+    else:
+        status = "failed"
+        exit_code = EXIT_FAILED
+        if noise["status"] != "stable":
+            failures.append(f"noise_rule_{noise['status']}")
+    document: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _now_iso(),
+        "mode": request.mode,
+        "status": status,
+        "exit_code": exit_code,
+        "capacity_claim": "none",
+        "runner": suitability["runner"],
+        "github": suitability["github"],
+        "revisions": suitability["revisions"],
+        "suitability": suitability,
+        "suitability_sha256": _canonical_sha256(suitability),
+        "manifest": manifest,
+        "manifest_sha256": manifest_sha,
+        "noise": noise,
+        "run": result,
+        "cleanup": {
+            "passed": cleanup_passed,
+            "failures": list(result.get("cleanup", {}).get("failures", [])),
+        },
+        "failures": failures,
+    }
+    return exit_code, document
+
+
+# --- First-stage execution --------------------------------------------------
+
+
+def _run_cell_scenario(
+    request: QualificationRequest,
+    deps: RunnerDeps,
+    plan: RevisionPlan,
+    cell: FirstStageCell,
+    manifest: FirstStageManifest,
+    deadline: float,
+) -> dict[str, Any]:
+    """Execute one manifest-declared scenario command for the revision.
+
+    The command is authored by task 510 inside the candidate manifest; this
+    runner only supplies the run-scoped context, enforces the remaining wall
+    budget, validates the sanitized JSON result and proves cleanup of the
+    assigned namespace.
+    """
+    assert cell.scenario is not None
+    command = list(cell.scenario["command"])
+    timeout_seconds = cell.scenario.get("timeout_seconds")
+    remaining = deadline - deps.monotonic()
+    if remaining <= 0:
+        return {
+            "cell": cell.name,
+            "status": "failed",
+            "failure": "wall_budget_exceeded",
+        }
+    timeout = min(float(timeout_seconds or remaining), remaining)
+    plan.run_dir.mkdir(parents=True, exist_ok=True)
+    plan.staging_dir.mkdir(parents=True, exist_ok=True)
+    cell_dir = plan.run_dir / cell.name
+    cell_dir.mkdir(parents=True, exist_ok=True)
+    output_path = cell_dir / "result.json"
+    context_path = cell_dir / "context.json"
+    context = {
+        "schema_version": CELL_CONTEXT_SCHEMA_VERSION,
+        "run_key": request.run_key,
+        "revision_sha": plan.sha,
+        "workflow_sha": request.workflow_sha,
+        "origin_revision": request.revision_sha,
+        "cell": cell.name,
+        "cell_kind": cell.kind,
+        "manifest_sha256": manifest.sha256,
+        "budget_seconds": manifest.budget_seconds,
+        "resources": {
+            "project": plan.project,
+            "database_name": plan.database_name,
+            "queue_name": plan.queue_name,
+            "secret_dir": f"docker/secrets/{plan.secret_dir_name}",
+            "staging_dir": "<scratch>",
+        },
+        "production_parity": {
+            "postgres_image": PRODUCTION_DB_IMAGE,
+            "redis_image": PRODUCTION_REDIS_IMAGE,
+            "limits": PRODUCTION_LIMITS,
+            "compose_files": [
+                str(PRODUCTION_COMPOSE),
+                str(QUALIFICATION_OVERRIDE),
+            ],
+        },
+        "approved_cells": list(APPROVED_FIRST_STAGE_CELLS),
+        "capacity_claim": "none",
+    }
+    _write_private_file(
+        context_path, json.dumps(context, indent=2, sort_keys=True) + "\n"
+    )
+    env = _merged_env(
+        deps,
+        {
+            "MKOBI_QUALIFICATION_RUN_KEY": request.run_key,
+            "MKOBI_QUALIFICATION_REVISION_SHA": plan.sha,
+            "MKOBI_QUALIFICATION_CELL": cell.name,
+            "MKOBI_QUALIFICATION_PROJECT": plan.project,
+            "MKOBI_QUALIFICATION_DATABASE": plan.database_name,
+            "MKOBI_QUALIFICATION_QUEUE": plan.queue_name,
+            "MKOBI_QUALIFICATION_ORIGIN": str(plan.origin),
+            "MKOBI_QUALIFICATION_STAGING_DIR": str(plan.staging_dir),
+            "MKOBI_QUALIFICATION_ENV_FILE": str(plan.env_file),
+            "MKOBI_QUALIFICATION_SECRET_DIR": str(plan.secret_dir),
+            "MKOBI_QUALIFICATION_OUTPUT": str(output_path),
+            "MKOBI_QUALIFICATION_CONTEXT": str(context_path),
+            "MKOBI_QUALIFICATION_REPO_ROOT": str(request.repo_root),
+        },
+    )
+    started = deps.monotonic()
+    outcome = _run(deps, command, cwd=plan.origin, env=env, timeout=timeout)
+    elapsed_ms = round((deps.monotonic() - started) * 1000.0, 3)
+    result: dict[str, Any] = {
+        "cell": cell.name,
+        "cell_kind": cell.kind,
+        "status": "failed",
+        "command": {
+            "returncode": outcome.returncode,
+            "stdout_bytes": len(outcome.stdout.encode("utf-8")),
+            "stderr_bytes": len(outcome.stderr.encode("utf-8")),
+            "duration_ms": elapsed_ms,
+        },
+        "cleanup": {},
+        "failures": [],
+    }
+    if outcome.unavailable:
+        result["failures"].append(f"scenario_unavailable:{outcome.unavailable}")
+    elif outcome.returncode != 0:
+        result["failures"].append(f"scenario_exit:{outcome.returncode}")
+    parsed: dict[str, Any] | None = None
+    if output_path.is_file():
+        raw = output_path.read_bytes()
+        if len(raw) > 1024 * 1024:
+            result["failures"].append("scenario_result_too_large")
+        else:
+            try:
+                loaded = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                loaded = None
+            if isinstance(loaded, dict):
+                parsed = loaded
+            else:
+                result["failures"].append("scenario_result_unparseable")
+    else:
+        result["failures"].append("scenario_result_missing")
+    if parsed is not None:
+        if parsed.get("schema_version") != CELL_RESULT_SCHEMA_VERSION:
+            result["failures"].append("scenario_result_schema_mismatch")
+        if parsed.get("cell") != cell.name:
+            result["failures"].append("scenario_result_cell_mismatch")
+        cell_status = parsed.get("status")
+        if cell_status not in ("passed", "failed", "blocked"):
+            result["failures"].append("scenario_result_status_invalid")
+        else:
+            result["status"] = cell_status
+        allowed = {
+            "metrics",
+            "oracles",
+            "timings",
+            "resource",
+            "notes",
+            "blockers",
+            "noise",
+        }
+        for key in allowed:
+            if key in parsed:
+                result[key] = parsed[key]
+    if result["failures"]:
+        result["status"] = "failed"
+    cleanup_checks: dict[str, Any] = {}
+    for kind, argv in (
+        (
+            "containers",
+            [
+                "docker",
+                "ps",
+                "-aq",
+                "--filter",
+                f"label=com.docker.compose.project={plan.project}",
+            ],
+        ),
+        (
+            "volumes",
+            [
+                "docker",
+                "volume",
+                "ls",
+                "-q",
+                "--filter",
+                f"label=com.docker.compose.project={plan.project}",
+            ],
+        ),
+        (
+            "networks",
+            [
+                "docker",
+                "network",
+                "ls",
+                "-q",
+                "--filter",
+                f"label=com.docker.compose.project={plan.project}",
+            ],
+        ),
+    ):
+        check = _run(deps, argv, timeout=30)
+        cleanup_checks[kind] = check.ok and not check.stdout.strip()
+    try:
+        shutil.rmtree(cell_dir)
+    except OSError:
+        pass
+    cleanup_checks["scratch_removed"] = not cell_dir.exists()
+    cleanup_passed = all(cleanup_checks.values())
+    result["cleanup"] = {"passed": cleanup_passed, "checks": cleanup_checks}
+    if not cleanup_passed:
+        result["status"] = "failed"
+        result["failures"].append("cell_cleanup_unproved")
+    return result
+
+
+def _run_first_stage(
+    request: QualificationRequest,
+    deps: RunnerDeps,
+    suitability: Mapping[str, Any],
+    manifest: FirstStageManifest,
+) -> tuple[int, dict[str, Any]]:
+    deadline = deps.monotonic() + manifest.budget_seconds
+    plan = _build_revision_plan(request)
+    cell_results: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
+    failures: list[str] = []
+    material_prepared = False
+    cleanup_result: dict[str, Any] = {
+        "passed": True,
+        "failures": [],
+        "note": "no disposable services started",
+    }
+    any_scenario = any(cell.scenario is not None for cell in manifest.cells)
+    if any_scenario:
+        plan.run_dir.mkdir(parents=True, exist_ok=True)
+        plan.staging_dir.mkdir(parents=True, exist_ok=True)
+        plan.secret_dir.mkdir(parents=True, exist_ok=False)
+        try:
+            os.chmod(plan.secret_dir, 0o700)
+        except OSError:
+            pass
+        _write_disposable_material(request, plan, deps)
+        material_prepared = True
+    try:
+        for cell in manifest.cells:
+            if cell.scenario is None:
+                blockers.append(
+                    {
+                        "code": "cell_scenario_not_declared",
+                        "cell": cell.name,
+                        "kind": cell.kind,
+                        "owner": "510",
+                        "detail": (
+                            "the approved first-stage cell has no scenario "
+                            "command in the manifest; task 510 owns the managed "
+                            "harness and fixture adaptation"
+                        ),
+                    }
+                )
+                cell_results.append(
+                    {
+                        "cell": cell.name,
+                        "kind": cell.kind,
+                        "status": "blocked",
+                    }
+                )
+                continue
+            cell_result = _run_cell_scenario(
+                request, deps, plan, cell, manifest, deadline
+            )
+            cell_results.append(cell_result)
+            if cell_result["status"] == "failed":
+                failures.append(f"{cell.name}:failed")
+            elif cell_result["status"] == "blocked":
+                blockers.append(
+                    {
+                        "code": "cell_scenario_blocked",
+                        "cell": cell.name,
+                        "owner": "510",
+                        "detail": "scenario command reported a blocked cell",
+                    }
+                )
+    finally:
+        if material_prepared:
+            cleanup_result = _cleanup_project(
+                request.repo_root, request.scratch_root, request.run_key, deps
+            )
+            if not cleanup_result["passed"]:
+                failures.extend(
+                    f"cleanup:{item}" for item in cleanup_result["failures"]
+                )
+    if failures:
+        status = "failed"
+        exit_code = EXIT_FAILED
+    elif blockers:
+        status = "blocked"
+        exit_code = EXIT_BLOCKED
+    else:
+        status = "passed"
+        exit_code = EXIT_OK
+    result: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _now_iso(),
+        "mode": request.mode,
+        "status": status,
+        "exit_code": exit_code,
+        "capacity_claim": "none",
+        "runner": suitability["runner"],
+        "github": suitability["github"],
+        "revisions": suitability["revisions"],
+        "suitability": suitability,
+        "suitability_sha256": _canonical_sha256(suitability),
+        "manifest": manifest.document,
+        "manifest_sha256": manifest.sha256,
+        "noise": {
+            "rule": {
+                "source": ".ai/research/519-po-capacity-decision.md",
+                "max_drift_fraction": NOISE_MAX_DRIFT_FRACTION,
+            },
+            "status": "not_evaluated",
+            "comparison_permitted": False,
+            "capacity_claim_allowed": False,
+            "detail": (
+                "first-stage cells must supply their own A/A or duty-cycle "
+                "evidence in the scenario result"
+            ),
+        },
+        "run": None,
+        "cells": cell_results,
+        "blockers": blockers,
+        "cleanup": cleanup_result,
+        "failures": failures,
+    }
+    return exit_code, result
+
+
+# --- Cleanup command --------------------------------------------------------
+
+
+def _cleanup_project(
+    repo_root: Path, scratch_root: Path, run_key: str, deps: RunnerDeps
+) -> dict[str, Any]:
+    """Tear down and prove absence of the run-scoped namespace."""
+    project = f"mkobi-qual-{run_key}"
+    run_dir = scratch_root / run_key
+    env_file = run_dir / "qualification.env"
+    secret_dir = repo_root / "docker" / "secrets" / f"qualification-{run_key}"
+    result: dict[str, Any] = {
+        "run_key": run_key,
+        "project": project,
+        "down": "not_required",
+        "absent": {},
+        "filesystem": {},
+        "passed": True,
+        "failures": [],
+    }
+    if env_file.is_file():
+        argv = [
+            "docker",
+            "compose",
+            "-p",
+            project,
+            "--env-file",
+            str(env_file),
+            "-f",
+            str(repo_root / PRODUCTION_COMPOSE),
+            "-f",
+            str(repo_root / QUALIFICATION_OVERRIDE),
+            "down",
+            "-v",
+            "--remove-orphans",
+        ]
+        down = _run(deps, argv, timeout=180)
+        result["down"] = "removed" if down.ok else "unproved"
+        if not down.ok:
+            result["failures"].append(f"{project}:compose_down_unproved")
+    for kind, argv in (
+        (
+            "containers",
+            [
+                "docker",
+                "ps",
+                "-aq",
+                "--filter",
+                f"label=com.docker.compose.project={project}",
+            ],
+        ),
+        (
+            "volumes",
+            [
+                "docker",
+                "volume",
+                "ls",
+                "-q",
+                "--filter",
+                f"label=com.docker.compose.project={project}",
+            ],
+        ),
+        (
+            "networks",
+            [
+                "docker",
+                "network",
+                "ls",
+                "-q",
+                "--filter",
+                f"label=com.docker.compose.project={project}",
+            ],
+        ),
+    ):
+        check = _run(deps, argv, timeout=30)
+        absent = check.ok and not check.stdout.strip()
+        result["absent"][kind] = absent
+        if not absent:
+            result["passed"] = False
+            result["failures"].append(f"{project}:{kind}_present_or_unproved")
+    for path in (run_dir, secret_dir):
+        try:
+            if path.exists():
+                shutil.rmtree(path)
+        except OSError:
+            pass
+    result["filesystem"] = {
+        "scratch_removed": not run_dir.exists(),
+        "secret_dir_removed": not secret_dir.exists(),
+    }
+    if not all(result["filesystem"].values()):
+        result["passed"] = False
+        result["failures"].append(f"{project}:filesystem_not_removed")
+    if result["down"] == "unproved":
+        result["passed"] = False
+    return result
+
+
+# --- Output helpers and command handlers ------------------------------------
+
+
+def _print_structured(document: Mapping[str, Any]) -> None:
+    """Print a compact sanitized line; never print credentials or raw output."""
+    sys.stdout.write(json.dumps(document, sort_keys=True) + "\n")
+
+
+def _result_for_unavailable(
+    request: QualificationRequest | None,
+    suitability: Mapping[str, Any] | None,
+    message: str,
+) -> dict[str, Any]:
+    document: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _now_iso(),
+        "mode": request.mode if request else None,
+        "status": "unavailable",
+        "exit_code": EXIT_UNAVAILABLE,
+        "capacity_claim": "none",
+        "failures": [message],
+    }
+    if suitability is not None:
+        document["suitability"] = suitability
+        document["suitability_sha256"] = _canonical_sha256(suitability)
+        document["runner"] = suitability.get("runner")
+        document["github"] = suitability.get("github")
+        document["revisions"] = suitability.get("revisions")
+    return document
+
+
+def _load_suitability_report(
+    path: Path, request: QualificationRequest
+) -> dict[str, Any]:
+    if not path.is_file():
+        raise UsageError("--suitability report does not exist")
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise UsageError(
+            f"--suitability report is unreadable ({type(error).__name__})"
+        ) from error
+    if not isinstance(document, dict):
+        raise UsageError("--suitability report must be a JSON object")
+    if document.get("schema_version") != SUITABILITY_SCHEMA_VERSION:
+        raise UsageError("--suitability report schema_version mismatch")
+    if document.get("mode") != request.mode:
+        raise UsageError("--suitability report mode does not match --mode")
+    revisions = document.get("revisions") or {}
+    if revisions.get("revision_sha") != request.revision_sha:
+        raise UsageError("--suitability report revision does not match the request")
+    if document.get("verdict") != "passed" or document.get("passed") is not True:
+        raise UsageError("--suitability report did not pass")
+    return document
+
+
+def _handle_suitability(args: argparse.Namespace, deps: RunnerDeps) -> int:
+    try:
+        request = validate_request(
+            args, env=deps.env, secret_factory=deps.secret_factory
+        )
+    except UsageError as error:
+        _print_structured({"status": "invalid", "error": str(error)})
+        return EXIT_USAGE
+    suitability, passed = collect_suitability(request, deps)
+    output = Path(args.output).resolve() if args.output else None
+    _dump_result(output, suitability)
+    summary = {
+        "schema_version": SUITABILITY_SCHEMA_VERSION,
+        "mode": request.mode,
+        "verdict": suitability["verdict"],
+        "failures": suitability["failures"],
+        "budgets": suitability["budgets"],
+        "output_written": output is not None,
+    }
+    _print_structured(summary)
+    return EXIT_OK if passed else EXIT_UNAVAILABLE
+
+
+def _handle_run(args: argparse.Namespace, deps: RunnerDeps) -> int:
+    output = Path(args.output).resolve() if args.output else None
+    try:
+        request = validate_request(
+            args, env=deps.env, secret_factory=deps.secret_factory
+        )
+    except UsageError as error:
+        _dump_result(
+            output,
+            {
+                "schema_version": SCHEMA_VERSION,
+                "generated_at": _now_iso(),
+                "status": "invalid",
+                "exit_code": EXIT_USAGE,
+                "capacity_claim": "none",
+                "failures": [str(error)],
+            },
+        )
+        _print_structured({"status": "invalid", "error": str(error)})
+        return EXIT_USAGE
+
+    suitability: dict[str, Any] | None = None
+    if getattr(args, "suitability", None):
+        try:
+            suitability = _load_suitability_report(
+                Path(args.suitability).resolve(), request
+            )
+        except UsageError as error:
+            document = _result_for_unavailable(None, None, str(error))
+            document["mode"] = request.mode
+            _dump_result(output, document)
+            _print_structured({"status": "unavailable", "error": str(error)})
+            return EXIT_UNAVAILABLE
+    else:
+        suitability, passed = collect_suitability(request, deps)
+        if not passed:
+            document = _result_for_unavailable(
+                request, suitability, "suitability refused the run"
+            )
+            _dump_result(output, document)
+            _print_structured(
+                {
+                    "status": "unavailable",
+                    "failures": suitability["failures"],
+                }
+            )
+            return EXIT_UNAVAILABLE
+
+    if request.mode == "smoke":
+        exit_code, result = _run_smoke(request, deps, suitability)
+    else:
+        try:
+            manifest = load_first_stage_manifest(request)
+        except FileNotFoundError:
+            result = _result_for_unavailable(
+                request,
+                suitability,
+                f"first-stage manifest {request.manifest} is missing from the "
+                "disposable origin",
+            )
+            result["status"] = "blocked"
+            result["exit_code"] = EXIT_BLOCKED
+            result["blockers"] = [
+                {
+                    "code": "manifest_missing",
+                    "owner": "510",
+                    "detail": (
+                        f"manifest {request.manifest} is not present at the "
+                        "dispatched revision; task 510 owns the pinned "
+                        "first-stage manifest"
+                    ),
+                }
+            ]
+            _dump_result(output, result)
+            _print_structured(
+                {"status": "blocked", "blockers": result["blockers"]}
+            )
+            return EXIT_BLOCKED
+        except ManifestError as error:
+            document = {
+                "schema_version": SCHEMA_VERSION,
+                "generated_at": _now_iso(),
+                "mode": request.mode,
+                "status": "invalid",
+                "exit_code": EXIT_USAGE,
+                "capacity_claim": "none",
+                "suitability": suitability,
+                "suitability_sha256": _canonical_sha256(suitability),
+                "failures": [str(error)],
+            }
+            _dump_result(output, document)
+            _print_structured({"status": "invalid", "error": str(error)})
+            return EXIT_USAGE
+        exit_code, result = _run_first_stage(request, deps, suitability, manifest)
+
+    _dump_result(output, result)
+    _print_structured(
+        {
+            "schema_version": result["schema_version"],
+            "mode": result["mode"],
+            "status": result["status"],
+            "exit_code": result["exit_code"],
+            "manifest_sha256": result.get("manifest_sha256"),
+            "failures": result.get("failures", []),
+            "blockers": result.get("blockers", []),
+            "noise_status": result.get("noise", {}).get("status"),
+        }
+    )
+    return exit_code
+
+
+def _handle_cleanup(args: argparse.Namespace, deps: RunnerDeps) -> int:
+    run_key_raw = str(getattr(args, "run_key", "") or "").strip().lower()
+    if not _RUN_KEY_RE.fullmatch(run_key_raw):
+        _print_structured({"status": "invalid", "error": "invalid --run-key"})
+        return EXIT_USAGE
+    repo_root = Path(args.repo_root).resolve()
+    scratch_root = Path(args.scratch_root).resolve()
+    if not repo_root.is_dir():
+        _print_structured({"status": "invalid", "error": "invalid --repo-root"})
+        return EXIT_USAGE
+    document = _cleanup_project(repo_root, scratch_root, run_key_raw, deps)
+    output = Path(args.output).resolve() if args.output else None
+    _dump_result(output, document)
+    _print_structured(
+        {
+            "status": "clean" if document["passed"] else "failed",
+            "failures": document["failures"],
+        }
+    )
+    return EXIT_OK if document["passed"] else EXIT_FAILED
+
+
+# --- Argument parser --------------------------------------------------------
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:  # pragma: no cover - argparse API
+        raise UsageError(message)
+
+
+def _add_common(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--mode", required=True, help="Approved mode: smoke or first-stage"
+    )
+    parser.add_argument(
+        "--revision-sha", required=True, help="Exact 40-hex revision SHA to qualify"
+    )
+    parser.add_argument(
+        "--workflow-sha",
+        default=None,
+        help="Exact workflow revision SHA (hosted: github.sha)",
+    )
+    parser.add_argument(
+        "--origin", required=True, help="Disposable checkout at the exact revision"
+    )
+    parser.add_argument(
+        "--runner-policy",
+        default="hosted",
+        choices=("hosted", "local"),
+        help="hosted is the approved policy; local is explicit non-capacity reproduction",
+    )
+    parser.add_argument("--repo-root", default=str(Path(__file__).resolve().parents[2]))
+    parser.add_argument(
+        "--scratch-root",
+        default=str(
+            Path(__file__).resolve().parents[2] / ".ai" / "tmp" / "qualification"
+        ),
+    )
+    parser.add_argument("--run-key", default=None)
+    parser.add_argument("--output", default=None)
+
+
+def _build_parser() -> _Parser:
+    parser = _Parser(
+        prog="qualification_runner.py",
+        description=(
+            "Approved manual performance qualification lane: suitability, "
+            "bounded synthetic smoke and first-stage cell contract."
+        ),
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    suitability = subparsers.add_parser("suitability")
+    _add_common(suitability)
+    run = subparsers.add_parser("run")
+    _add_common(run)
+    run.add_argument("--manifest", default=None)
+    run.add_argument("--suitability", default=None)
+    cleanup = subparsers.add_parser("cleanup")
+    cleanup.add_argument(
+        "--repo-root", default=str(Path(__file__).resolve().parents[2])
+    )
+    cleanup.add_argument("--scratch-root", required=True)
+    cleanup.add_argument("--run-key", required=True)
+    cleanup.add_argument("--output", default=None)
+    return parser
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    deps: RunnerDeps | None = None,
+) -> int:
+    """CLI entry point; tests inject seams through ``deps``."""
+    active_deps = deps or RunnerDeps()
+    parser = _build_parser()
+    try:
+        args = parser.parse_args(list(argv) if argv is not None else None)
+    except UsageError as error:
+        _print_structured({"status": "invalid", "error": str(error)})
+        return EXIT_USAGE
+    if args.command == "suitability":
+        return _handle_suitability(args, active_deps)
+    if args.command == "run":
+        return _handle_run(args, active_deps)
+    if args.command == "cleanup":
+        return _handle_cleanup(args, active_deps)
+    _print_structured({"status": "invalid", "error": "unknown command"})
+    return EXIT_USAGE
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

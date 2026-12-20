@@ -1,0 +1,278 @@
+"""Policy and shape tests for the manual performance qualification lane.
+
+The lane is a Product Owner-controlled GitHub Actions workflow: manual
+``workflow_dispatch`` only, standard hosted Ubuntu, read-only permissions,
+pinned actions, bounded timeout and artifact retention, a single corrected
+revision with a disposable origin, and a production-parity compose override
+that never relaxes production pins. These tests grade the committed files
+without running Actions or Docker.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+import sys
+import types
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_WORKFLOW_PATH = _REPO_ROOT / ".github" / "workflows" / "performance-qualification.yml"
+_QUALIFICATION_COMPOSE = _REPO_ROOT / "docker" / "docker-compose.qualification.yml"
+_PRODUCTION_COMPOSE = _REPO_ROOT / "docker" / "docker-compose.yml"
+_RUNNER_PATH = _REPO_ROOT / ".ai" / "tools" / "qualification_runner.py"
+
+_PINNED_ACTIONS = {
+    "actions/checkout": "fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+    "astral-sh/setup-uv": "36300bab3f61b84e19f32b6bd26b7897f3c7e951",
+    "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+}
+
+
+def _load_runner() -> types.ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "qualification_runner_contract", _RUNNER_PATH
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {_RUNNER_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def runner() -> types.ModuleType:
+    return _load_runner()
+
+
+@pytest.fixture(scope="module")
+def workflow() -> dict[str, Any]:
+    document = yaml.safe_load(_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    assert isinstance(document, dict)
+    return document
+
+
+def _triggers(workflow: dict[str, Any]) -> dict[str, Any]:
+    # PyYAML resolves the unquoted YAML 1.1 key ``on`` as boolean true.
+    triggers = workflow.get("on", workflow.get(True))
+    assert isinstance(triggers, dict)
+    return triggers
+
+
+def _job(workflow: dict[str, Any]) -> dict[str, Any]:
+    jobs = workflow["jobs"]
+    assert isinstance(jobs, dict) and len(jobs) == 1
+    return next(iter(jobs.values()))
+
+
+def _steps(workflow: dict[str, Any]) -> list[dict[str, Any]]:
+    steps = _job(workflow)["steps"]
+    assert isinstance(steps, list)
+    return steps
+
+
+def _step_run_texts(workflow: dict[str, Any]) -> str:
+    return "\n".join(str(step.get("run", "")) for step in _steps(workflow))
+
+
+def test_workflow_is_manual_dispatch_only_with_bounded_inputs(
+    workflow: dict[str, Any],
+) -> None:
+    triggers = _triggers(workflow)
+    assert set(triggers) == {"workflow_dispatch"}
+    dispatch = triggers["workflow_dispatch"]
+    inputs = dispatch["inputs"]
+    assert set(inputs) == {"mode", "revision_sha", "manifest_path"}
+    mode = inputs["mode"]
+    assert mode["type"] == "choice"
+    assert mode["default"] == "smoke"
+    assert mode["options"] == ["smoke", "first-stage"]
+    revision = inputs["revision_sha"]
+    assert revision["required"] is True
+    assert revision["type"] == "string"
+    assert "default" not in revision
+    manifest = inputs["manifest_path"]
+    assert manifest["required"] is False
+    assert manifest["type"] == "string"
+    assert manifest.get("default", "") == ""
+
+
+def test_workflow_request_is_the_corrected_revision_only(
+    workflow: dict[str, Any],
+) -> None:
+    text = _WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert "candidate" not in text.lower()
+    assert "base-origin" not in text
+    assert "--base-sha" not in text
+    assert "--candidate-sha" not in text
+    assert "qualified revision" in text or "exact revision" in text
+    # The dispatch check pins the requested SHA to the dispatched commit.
+    assert "GITHUB_SHA" in text
+    assert "revision_sha must equal the dispatched" in text
+
+
+def test_workflow_permissions_and_credentials_are_read_only(
+    workflow: dict[str, Any],
+) -> None:
+    assert workflow["permissions"] == {"contents": "read"}
+    job = _job(workflow)
+    assert "permissions" not in job
+    text = _WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert not re.search(r"\bsecrets\s*\.", text)
+    assert "github.token" not in text
+    assert "GH_TOKEN" not in text
+    assert "GH_READ_TOKEN" not in text
+    assert not re.search(r"\bgh\s+(workflow|run|api|pr|secret)\b", text)
+
+
+def test_workflow_actions_are_sha_pinned_and_checkouts_disable_credentials(
+    workflow: dict[str, Any],
+) -> None:
+    for step in _steps(workflow):
+        uses = step.get("uses")
+        if not uses:
+            continue
+        action, _, pin = uses.partition("@")
+        assert action in _PINNED_ACTIONS, uses
+        assert re.fullmatch(r"[0-9a-f]{40}", pin), uses
+        assert pin == _PINNED_ACTIONS[action], uses
+        if action == "actions/checkout":
+            options = step.get("with") or {}
+            assert options.get("persist-credentials") is False, step
+
+
+def test_workflow_is_bounded_and_artifacts_are_sanitized_and_retained(
+    workflow: dict[str, Any],
+) -> None:
+    job = _job(workflow)
+    assert job["runs-on"] == "ubuntu-24.04"
+    timeout = job["timeout-minutes"]
+    assert isinstance(timeout, int)
+    assert 90 <= timeout <= 120
+    concurrency = workflow["concurrency"]
+    assert concurrency["group"] == "performance-qualification"
+    assert concurrency["cancel-in-progress"] is False
+    uploads = [
+        s
+        for s in _steps(workflow)
+        if s.get("uses", "").startswith("actions/upload-artifact@")
+    ]
+    assert len(uploads) == 1
+    upload = uploads[0]
+    assert upload["if"] == "always()"
+    options = upload["with"]
+    retention = options["retention-days"]
+    assert isinstance(retention, int) and 1 <= retention <= 7
+    assert "run_id" in options["name"] and "run_attempt" in options["name"]
+    paths = [line.strip() for line in options["path"].splitlines() if line.strip()]
+    assert paths
+    for path in paths:
+        assert path.startswith("${{ runner.temp }}/qualification/")
+        assert path.endswith(".json")
+        assert ".env" not in path and "secrets" not in path
+    text = _WORKFLOW_PATH.read_text(encoding="utf-8").lower()
+    assert "continue-on-error" not in text
+    assert "retry" not in text
+
+
+def test_workflow_runs_suitability_then_mode_then_cleanup(
+    workflow: dict[str, Any],
+) -> None:
+    steps = _steps(workflow)
+    names = [str(step.get("name", "")) for step in steps]
+    assert any("Validate dispatch inputs" in name for name in names)
+    assert any("Suitability and boot check" in name for name in names)
+    assert any("Run approved qualification mode" in name for name in names)
+    cleanup_steps = [
+        step
+        for step in steps
+        if "Clean up qualification resources" in step.get("name", "")
+    ]
+    assert len(cleanup_steps) == 1
+    assert cleanup_steps[0].get("if") == "always()"
+    run_text = _step_run_texts(workflow)
+    assert "qualification_runner.py suitability" in run_text
+    assert "qualification_runner.py run" in run_text
+    assert "qualification_runner.py cleanup" in run_text
+    assert "--runner-policy hosted" in run_text
+    assert "--origin qualification-origin" in run_text
+    assert "--revision-sha" in run_text
+    assert "--suitability" in run_text
+    assert 'args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")' in run_text
+
+
+def test_qualification_compose_is_a_minimal_pin_preserving_override(
+    runner: types.ModuleType,
+) -> None:
+    document = runner._load_compose_document(_QUALIFICATION_COMPOSE)
+    services = document["services"]
+    assert set(services) == {
+        "db",
+        "migrate",
+        "app",
+        "rq-worker",
+        "redis",
+        "queue-metrics",
+        "nginx",
+    }
+    forbidden = {"image", "build", "deploy", "mem_limit", "memswap_limit", "ports"}
+    for name, body in services.items():
+        assert not (forbidden & set(body)), name
+        labels = body["labels"]
+        assert labels["com.mkobi.qualification"] == "performance-qualification"
+        assert "${QUALIFICATION_RUN_KEY" in labels["com.mkobi.qualification.run"]
+        assert (
+            "${QUALIFICATION_REVISION_SHA" in labels["com.mkobi.qualification.revision"]
+        )
+    for name in ("migrate", "app", "rq-worker", "redis"):
+        volumes = services[name]["volumes"]
+        joined = " ".join(volumes)
+        assert "${QUALIFICATION_SECRET_DIR" in joined, name
+        assert "./secrets/redis_password" not in joined
+        assert "./secrets/redis.conf" not in joined
+    # Production compose remains the single source for limits and image pins.
+    assert (
+        runner._check_override_preserves_production_pins(_QUALIFICATION_COMPOSE) == []
+    )
+
+
+def test_production_compose_pins_match_runner_constants(
+    runner: types.ModuleType,
+) -> None:
+    pins, problems = runner._extract_production_parity(_PRODUCTION_COMPOSE)
+    assert problems == []
+    assert pins["images"]["db"] == runner.PRODUCTION_DB_IMAGE
+    assert pins["images"]["redis"] == runner.PRODUCTION_REDIS_IMAGE
+    assert pins["limits"] == runner.PRODUCTION_LIMITS
+    assert runner.PRODUCTION_LIMITS == {
+        "db": {"cpus": 1.0, "memory_bytes": 1_073_741_824},
+        "app": {"cpus": 1.0, "memory_bytes": 1_073_741_824},
+        "rq-worker": {"cpus": 0.5, "memory_bytes": 536_870_912},
+        "redis": {"cpus": 0.5, "memory_bytes": 268_435_456},
+    }
+
+
+def test_mode_bounds_use_measured_disk_not_rejected_proposal_limits(
+    runner: types.ModuleType,
+) -> None:
+    for mode in ("smoke", "first-stage"):
+        settings = runner.MODE_SETTINGS[mode]
+        assert settings.min_free_disk_bytes < 20 * runner.GIB
+        assert settings.max_scratch_bytes < 10 * runner.GIB
+        assert (
+            settings.min_free_disk_bytes + settings.min_scratch_bytes <= 7 * runner.GIB
+        )
+    assert runner.APPROVED_FIRST_STAGE_BUDGET_SECONDS == (3600, 5400)
+    assert runner.APPROVED_FIRST_STAGE_CELLS == (
+        "baseline_1x",
+        "read_3x",
+        "fresh",
+        "append",
+        "concurrent_load",
+    )
+    assert runner.NOISE_MAX_DRIFT_FRACTION == 0.05

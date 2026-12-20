@@ -1128,6 +1128,99 @@ Docker host and is operator-run.
 
 ---
 
+---
+
+## Recipe 16 — Performance qualification: PO-owned manual start and revision-pinned handoff
+
+**Purpose.** Start the approved hosted performance qualification lane as the
+Product Owner and hand off an identifiable, revision-pinned run to an agent
+without giving agents write or dispatch authority. This recipe defines the
+PO-owned start and the handoff contract only. The read-only `GH_READ_TOKEN`
+evidence commands and permission checks are owned by **task 521** and are
+added to this playbook by that task; the binding decision and credential scope
+are in the [519 PO capacity decision](../../.ai/research/519-po-capacity-decision.md).
+
+**Authority and scope.** Per the 519 decision and its 2026-12-20 correction:
+
+- the runner is a standard GitHub-hosted `ubuntu-24.04` Actions runner only;
+  no dedicated/self-hosted runner is procured;
+- the trigger is manual `workflow_dispatch` by the Product Owner only. Agents
+  never push, dispatch, rerun or cancel a hosted run and must not use
+  `GH_READ_TOKEN` to start one; `GH_READ_TOKEN` is a read-only evidence
+  credential supplied by the Product Owner;
+- the **corrected revision alone** is qualified with a pinned manifest and a
+  disposable origin. No previous revision is checked out or compared in
+  PERF-03; task 515 owns the regression comparison suite;
+- `mode: smoke` (default) is a bounded synthetic suitability smoke; it is not
+  capacity evidence. `mode: first-stage` carries the approved 60-90 minute
+  contract (1x baseline, read at 3x, FRESH, APPEND, one concurrent-load
+  scenario) and is owned by task 510. The full four-hour matrix, 10x/30 s
+  claims and task 362 continuation are not authorized.
+
+**Preconditions (Product Owner-owned).**
+
+- The workflow `.github/workflows/performance-qualification.yml` is present on
+  the default branch, and any required branch-protection approval is resolved.
+- The intended revision ref is available and its exact 40-character commit SHA
+  is known.
+- For `first-stage`, the task 510 manifest is committed at that revision and
+  its repo-relative path is known; its budget is in the approved 3600-5400
+  second range and it declares exactly the five approved cells.
+
+**Start (Product Owner only).** From a Product Owner-authenticated GitHub
+session, open Actions → `performance-qualification` → Run workflow and select
+the intended ref. Supply the bounded inputs:
+
+| Input | Value |
+|---|---|
+| `mode` | `smoke` (default) or `first-stage` |
+| `revision_sha` | exact 40-hex SHA of the intended ref; must equal the dispatched `github.sha` |
+| `manifest_path` | empty for `smoke`; repo-relative manifest path for `first-stage` |
+
+Record immediately, from the authenticated run: repository, workflow name
+(`performance-qualification`), ref, dispatched `revision_sha` / `github.sha`,
+mode, `manifest_path` (when present), run ID, run attempt, run URL and the
+triggering actor/time. A manual rerun creates a new attempt and must be
+recorded as its own run attempt.
+
+**Revision-pinned handoff.** Hand off — or retrieve through the read-only
+task 521 procedure — only a run that exists for the exact intended revision.
+The handoff record carries:
+
+- repository, workflow `performance-qualification`, event `workflow_dispatch`,
+  workflow SHA (`github.sha`), `revision_sha`, ref, mode, `run_id`,
+  `run_attempt`, job name, conclusion and run URL;
+- the single sanitized artifact
+  `performance-qualification-<mode>-<run_id>-<run_attempt>` (7-day retention)
+  and the SHA-256 of each present file: `dispatch.json`, `suitability.json`,
+  `result.json`, `cleanup.json`;
+- suitability verdict and failures, `manifest_sha256`, noise status
+  (`stable`/`rejected`/`unavailable`), cleanup passed flag, and any blocker
+  code with its owner;
+- runner class/image and observed usable disk from `suitability.json`; smoke
+  timings are labelled suitability evidence with `capacity_claim: none`.
+
+Evidence rules:
+
+- Queued, skipped, cancelled, absent, stale, mismatched-revision or
+  inaccessible evidence is not success. Never infer hosted proof from a local
+  smoke; local runs are labelled `runner.class: local`.
+- A missing or unsuitable smoke blocks progression and returns to the Product
+  Owner with the exact failure. A `first-stage` run with a missing 510
+  manifest or cell scenario reports exit `4` with explicit blockers owned by
+  task 510; it is not a capacity result.
+- The Product Owner start is the only authorized trigger. A future push or
+  pull-request trigger requires separate Product Owner approval.
+
+**Twin tests and local reproduction.** The workflow policy, compose override
+and runner are covered by `tests/test_performance_qualification_workflow.py`
+and `tests/test_qualification_runner.py`. See
+[Testing · Hosted performance qualification lane](../06-backend/testing.md)
+for the workflow inputs, measured disk envelope, mode/cell rules and local
+reproduction commands.
+
+---
+
 ## Smoke validation record
 
 > **Historical note.** This dated record was captured before the Generic dashboard

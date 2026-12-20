@@ -959,6 +959,176 @@ coverage floor and no image pin. `asyncpg` stays at the `uv.lock` resolution
 (0.32.0), and changing the asyncpg or image pin remains gated on the scoped
 smoke in plan 09.
 
+## Hosted performance qualification lane
+
+PERF-03 / OBJ-032 has one Product Owner-owned manual qualification lane. The
+binding authority and scope are the [519 PO decision](../../.ai/research/519-po-capacity-decision.md)
+and its 2026-12-20 correction: the **corrected revision alone** runs on a
+standard GitHub-hosted `ubuntu-24.04` runner after a short suitability check,
+started only by the Product Owner through manual `workflow_dispatch`. There is
+no push, pull request or schedule trigger, no automatic expensive run, no
+dedicated/self-hosted runner, no workflow dispatch through `GH_READ_TOKEN` and
+no retry loop. Agents never push, dispatch or rerun hosted jobs; read-only
+evidence retrieval belongs to task 521 and the
+[agent verification playbook](../99-reference/agent-verification-playbook.md).
+
+The lane is deliberately small and reusable by task 515: the regression
+comparison suite owns multi-revision comparison, not this workflow. Task 520
+provides the lane and its bounded synthetic suitability smoke; task 510 owns
+the approved 60-90 minute first-stage campaign and harness. Full-matrix and
+10x/30 s capacity claims remain unauthorized, and an unmet target is reported,
+never tuned away. The 200 ms p95 filter target, OBJ-011/C1 10x/30 s requirement,
+OBJ-011/C2 exact cardinality refusal and task 362's block are unchanged.
+
+### Workflow, trigger and inputs
+
+The workflow is [performance-qualification.yml](../../.github/workflows/performance-qualification.yml):
+
+- **Trigger:** `workflow_dispatch` only. Inputs are `mode` (`smoke` by default,
+  or `first-stage`), an exact 40-character lowercase `revision_sha` that must
+  equal the dispatched `GITHUB_SHA`, and `manifest_path` (repo-relative,
+  first-stage only; empty for smoke). Invalid mode, SHA or manifest shape is
+  rejected before checkout or tool setup.
+- **Runner and permissions:** `ubuntu-24.04`, workflow-level
+  `permissions: contents: read`, pinned action SHAs copied from `ci.yml`,
+  `persist-credentials: false` on every checkout, a bounded `concurrency`
+  group with no cancellation, and a 120-minute job timeout covering the
+  approved 60-90 minute first-stage budget plus setup and cleanup overhead.
+- **Revision identity:** separate checkouts provide the workflow runner and a
+  disposable origin pinned to `revision_sha`. The origin HEAD is verified
+  against the requested SHA before any service starts. No previous revision is
+  checked out or compared.
+- **Artifacts:** a single always-uploaded artifact with 7-day retention holds
+  only sanitized `dispatch.json`, `suitability.json`, `result.json` and
+  `cleanup.json`. No credential, raw response body, private dataset or `.env`
+  file enters an artifact. A failed cleanup proof fails the run.
+
+### Canonical runner and exit contract
+
+[qualification_runner.py](../../.ai/tools/qualification_runner.py) is the one
+canonical callable runner used by the workflow and local reproduction. It has
+three subcommands: `suitability`, `run` and `cleanup`. Its exit codes are `0`
+passed, `1` cell/oracle/cleanup/noise failure, `2` unavailable or unsuitable
+(prerequisites, envelope, runner policy, revision identity or production
+parity refused), `3` usage/manifest validation error and `4` blocked on a
+specific missing input owned by another task (for example a 510-owned
+first-stage scenario).
+
+The suitability step records, before any service runs:
+
+- runner image/class (`RUNNER_ENVIRONMENT`, `ImageOS`, `ImageVersion`, OS,
+  architecture), CPU count and total/available memory;
+- **observed usable disk after setup** and the derived scratch budget. The
+  runner reserves 6 GiB free, requires 1 GiB minimum scratch and caps scratch
+  at 3 GiB, with the effective budget `min(3 GiB, measured free - 6 GiB)`.
+  It fails closed with the measured and required values when the approved
+  mode cannot fit. The rejected 20 GiB free-space floor and 10 GiB temporary
+  storage proposal are not used;
+- Docker server and Compose versions, Git, Python and (when present) uv;
+- the exact revision, workflow SHA, `github.workflow`, `github.run_id`,
+  `github.run_attempt`, event, ref and repository;
+- production parity: the production PostgreSQL 18 image digest
+  (`postgres:18-bookworm@sha256:3725f4e2…`), Redis 7.4 digest
+  (`redis:7.4-alpine@sha256:858f009f…`) and the declared db/app/rq-worker/redis
+  limits (db 1 CPU / 1 GiB, app 1 CPU / 1 GiB, worker 0.5 CPU / 512 MiB,
+  Redis 0.5 CPU / 256 MiB) parsed from
+  [docker-compose.yml](../../docker/docker-compose.yml). The disposable
+  [docker-compose.qualification.yml](../../docker/docker-compose.qualification.yml)
+  override only redirects secret mounts to a run-scoped synthetic directory
+  and adds ownership labels; it never changes an image pin, build target or
+  resource limit, and the origin's production compose must match the workflow
+  checkout.
+
+### Bounded smoke
+
+`--mode smoke` is a bounded synthetic suitability smoke, not a capacity
+measurement. It opens one run-scoped namespace per run
+(`mkobi-qual-<run_key>`, database `qual_<run_key>`, queue `qual_<run_key>`,
+owned staging and synthetic secret directories), starts only the pinned
+production `db` and `redis` services with their production limits, and
+records the honest deviation that `app`, `migrate`, `rq-worker`,
+`queue-metrics` and `nginx` are not started (their production limits are
+verified from compose). It:
+
+1. verifies PostgreSQL reports the 18 major, `max_connections=100` and
+   `superuser_reserved_connections=3`, and that both containers' observed
+   CPU/memory limits equal production;
+2. creates and seeds a 2,000-row synthetic table, checks the exact count/sum
+   correctness oracle, and runs refusal controls (PostgreSQL division-by-zero
+   and wrong Redis authentication) that must be refused;
+3. records 2 warm-up and 7 measured `EXPLAIN (ANALYZE, FORMAT JSON)` execution
+   samples with nearest-rank p95, median, spread and half-to-half A/A drift;
+4. applies the declared noise-rejection rule from the 519 decision: a
+   comparison is rejected when A/A median or host duty-cycle drift exceeds
+   **5 %**. A two-window host duty-cycle probe is recorded when `/proc/stat`
+   is available; a shared runner is never assumed quiet, and smoke timings are
+   never capacity evidence;
+5. records queue depth, disposable database size, one-shot `docker stats`
+   residency, scratch bytes and disk free before/after; unavailable values are
+   typed, never invented;
+6. drops the disposable database, runs `docker compose down -v
+   --remove-orphans`, proves by project-label filters that no container,
+   volume or network remains, removes the run scratch and synthetic secret
+   directory, and fails the run if any cleanup proof fails.
+
+Synthetic credentials are generated per run and written only to run-scoped
+files; the result JSON and stdout never contain their values.
+
+### First-stage mode contract (task 510)
+
+`--mode first-stage` validates a pinned manifest from the disposable origin
+before running any cell. The manifest uses
+`schema_version: mkobi.qualification-manifest/v1`, `mode: first-stage`,
+`revision_sha` matching the dispatch, `budget_seconds` in the approved
+**3600-5400** second range, a non-empty `recipe` with a full SHA-256, and
+exactly the five approved cells with their kinds: `baseline_1x` (read),
+`read_3x` (read), `fresh` (publication), `append` (publication) and
+`concurrent_load` (concurrency). Any extra cell (such as 10x, soak, export or
+a Cartesian matrix) or unapproved budget is refused with exit `3`.
+
+A cell may declare a bounded `scenario` command (argv list and optional
+`timeout_seconds`). The runner supplies a run-scoped context, enforces the
+remaining wall budget, validates the sanitized
+`mkobi.qualification-cell/v1` result and proves cleanup. A valid manifest
+whose cells have no scenario command reports each cell as a specific
+`blocked` entry (exit `4`, owner `510`); a missing manifest is likewise a
+`manifest_missing` blocker for 510. Task 520 does not implement or run a
+campaign, does not use retired legacy routes, and makes no 10x/30 s claim.
+
+### Local reproduction
+
+Tests for the workflow policy, compose override and runner are host-native and
+need no Docker or hosted Actions:
+
+```powershell
+uv run --no-sync pytest tests/test_performance_qualification_workflow.py tests/test_qualification_runner.py -q --no-cov
+```
+
+The runner can also be invoked directly for an explicit **local, non-hosted**
+reproduction. Prepare a disposable origin at the exact revision (for example a
+separate `git worktree add --detach` or clone) and keep the workflow checkout
+as `--repo-root`; pass `--runner-policy local`:
+
+```powershell
+uv run --no-sync python .ai/tools/qualification_runner.py suitability `
+  --mode smoke --revision-sha <40-hex-revision> `
+  --origin <disposable-origin> --runner-policy local `
+  --repo-root . --scratch-root .ai/tmp/qualification-local `
+  --run-key local-smoke --output .ai/tmp/qualification-local/suitability.json
+
+uv run --no-sync python .ai/tools/qualification_runner.py run `
+  --mode smoke --revision-sha <40-hex-revision> `
+  --origin <disposable-origin> --runner-policy local `
+  --repo-root . --scratch-root .ai/tmp/qualification-local `
+  --run-key local-smoke --suitability .ai/tmp/qualification-local/suitability.json `
+  --output .ai/tmp/qualification-local/result.json
+```
+
+Local output is labelled `runner.class: local` (or the host's actual class)
+and is never hosted evidence. The Product Owner start and revision-pinned
+handoff are in the
+[agent verification playbook](../99-reference/agent-verification-playbook.md).
+
 ## Coverage Areas
 
 | Area          | Description                                              |

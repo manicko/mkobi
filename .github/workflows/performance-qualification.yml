@@ -1,0 +1,246 @@
+# Manual performance qualification lane for mkobi (task 520, PERF-03).
+#
+# Authority: Product Owner decision 519 and its 2026-12-20 correction.
+#  - Standard GitHub-hosted ubuntu-24.04 runner only; no dedicated runner.
+#  - Manual `workflow_dispatch` by the Product Owner only. There is no push,
+#    pull_request or schedule trigger; agents never push or dispatch.
+#  - The dispatched SHA is the corrected revision; no previous revision is
+#    checked out or compared here (task 515 owns regression comparison).
+#  - Mode `smoke` (default) is a bounded synthetic suitability smoke. Mode
+#    `first-stage` carries the approved 60-90 minute contract; task 510 owns
+#    the harness/fixture cells.
+#  - Read-only publisher permission (`contents: read`), all checkouts disable
+#    persisted credentials, no repository secret is referenced or printed,
+#    artifacts are sanitized and have bounded retention, and the owned
+#    namespace is cleaned up on every exit path.
+name: performance-qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Approved qualification mode: smoke (default) or first-stage"
+        required: true
+        default: smoke
+        type: choice
+        options:
+          - smoke
+          - first-stage
+      revision_sha:
+        description: "Exact 40-hex SHA of the intended ref to qualify"
+        required: true
+        type: string
+      manifest_path:
+        description: "Repo-relative first-stage manifest path (empty for smoke)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-qualification
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.11.16"
+  PYTHON_VERSION: "3.12"
+  UV_PYTHON: "3.12"
+  PYTHONUNBUFFERED: "1"
+  # A CI clone is a normal checkout; pin the empty values the compiler relies on.
+  COMPOSE_PROFILES: ""
+  COMPOSE_ENV_FILES: ""
+  QUALIFICATION_MODE: ${{ inputs.mode }}
+  QUALIFICATION_REVISION_SHA: ${{ inputs.revision_sha }}
+  QUALIFICATION_MANIFEST_PATH: ${{ inputs.manifest_path }}
+  QUALIFICATION_RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  performance-qualification:
+    name: performance-qualification
+    runs-on: ubuntu-24.04
+    # Bounded for the approved 60-90 minute first-stage budget plus setup and
+    # cleanup overhead. The four-hour full campaign is not authorized.
+    timeout-minutes: 120
+    steps:
+      # Runs before checkout or tool setup so an invalid mode/SHA/manifest shape
+      # can never consume a hosted runner slot. The sanitized dispatch record
+      # is always written so the always-uploaded artifact explains early exits.
+      - name: Validate dispatch inputs
+        env:
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_REVISION_SHA: ${{ inputs.revision_sha }}
+          INPUT_MANIFEST_PATH: ${{ inputs.manifest_path }}
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/qualification"
+          mkdir -p "${out}"
+          python3 - "${out}/dispatch.json" <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          destination = Path(sys.argv[1])
+          mode = os.environ.get("INPUT_MODE", "").strip()
+          revision_sha = os.environ.get("INPUT_REVISION_SHA", "").strip()
+          manifest_path = os.environ.get("INPUT_MANIFEST_PATH", "").strip()
+          dispatch_sha = os.environ.get("DISPATCH_SHA", "").strip().lower()
+
+          errors = []
+          if mode not in ("smoke", "first-stage"):
+              errors.append("mode must be smoke or first-stage")
+          if not re.fullmatch(r"[0-9a-f]{40}", revision_sha):
+              errors.append("revision_sha must be an exact 40-character lowercase SHA")
+          if mode == "smoke" and manifest_path:
+              errors.append("manifest_path is only valid for first-stage")
+          if mode == "first-stage":
+              if not manifest_path:
+                  errors.append("manifest_path is required for first-stage")
+              elif (
+                  not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", manifest_path)
+                  or ".." in manifest_path.split("/")
+                  or not manifest_path.lower().endswith(
+                      (".json", ".yaml", ".yml")
+                  )
+              ):
+                  errors.append("manifest_path must be a plain repo-relative path")
+          if revision_sha and dispatch_sha != revision_sha:
+              errors.append("revision_sha must equal the dispatched GITHUB_SHA")
+          document = {
+              "schema_version": "mkobi.qualification-dispatch/v1",
+              "mode": mode,
+              "revision_sha": revision_sha,
+              "manifest_path": manifest_path,
+              "dispatch_sha": dispatch_sha,
+              "status": "valid" if not errors else "invalid",
+              "errors": errors,
+          }
+          destination.write_text(
+              json.dumps(document, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          if errors:
+              for error in errors:
+                  print(f"::error::{error}")
+              sys.exit(1)
+          print(
+              f"Qualification dispatch accepted: mode={mode} revision={revision_sha}"
+          )
+          PY
+
+      - name: Check out the workflow revision
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      # Separate disposable origin pinned to the exact revision. The workflow
+      # runner reads its own checkout for tooling; measured code/config comes
+      # from this origin only.
+      - name: Check out the disposable revision origin
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ inputs.revision_sha }}
+          path: qualification-origin
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Verify the toolchain contract
+        run: |
+          set -euo pipefail
+          test "$(uv --version | awk '{print $2}')" = "${UV_VERSION}"
+          test "$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "${PYTHON_VERSION}"
+          # shellcheck disable=SC2016  # PowerShell, not bash: keep the literal $PSVersionTable
+          pwsh -NoProfile -Command 'if ($PSVersionTable.PSVersion.Major -lt 7) { exit 1 }'
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+
+      - name: Provision the local .env file
+        run: cp .env.example .env
+
+      - name: Install the locked Python environment
+        run: pwsh -NoProfile -File ./Makefile.ps1 uv-sync
+
+      # Records runner image/class, CPU/memory, actual usable disk after setup,
+      # tool versions, exact revision identities, run/attempt and production
+      # parity. Fails closed when the approved mode cannot fit; no cap, timeout
+      # or floor is relaxed.
+      - name: Suitability and boot check
+        run: |
+          set -euo pipefail
+          uv run --no-sync python .ai/tools/qualification_runner.py suitability \
+            --mode "${QUALIFICATION_MODE}" \
+            --revision-sha "${QUALIFICATION_REVISION_SHA}" \
+            --workflow-sha "${GITHUB_SHA}" \
+            --origin qualification-origin \
+            --runner-policy hosted \
+            --repo-root "${GITHUB_WORKSPACE}" \
+            --scratch-root "${RUNNER_TEMP}/qualification/work" \
+            --run-key "${QUALIFICATION_RUN_KEY}" \
+            --output "${RUNNER_TEMP}/qualification/suitability.json"
+
+      - name: Run approved qualification mode
+        run: |
+          set -euo pipefail
+          args=(
+            --mode "${QUALIFICATION_MODE}"
+            --revision-sha "${QUALIFICATION_REVISION_SHA}"
+            --workflow-sha "${GITHUB_SHA}"
+            --origin qualification-origin
+            --runner-policy hosted
+            --repo-root "${GITHUB_WORKSPACE}"
+            --scratch-root "${RUNNER_TEMP}/qualification/work"
+            --run-key "${QUALIFICATION_RUN_KEY}"
+            --suitability "${RUNNER_TEMP}/qualification/suitability.json"
+            --output "${RUNNER_TEMP}/qualification/result.json"
+          )
+          if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then
+            args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")
+          fi
+          uv run --no-sync python .ai/tools/qualification_runner.py run "${args[@]}"
+
+      # Must run regardless of the main step outcome. The runner proves that
+      # owned containers, volumes, networks, disposable database and scratch
+      # files are gone; a failed proof fails this step.
+      - name: Clean up qualification resources
+        if: always()
+        run: |
+          set -euo pipefail
+          run_dir="${RUNNER_TEMP}/qualification/work/${QUALIFICATION_RUN_KEY}"
+          secret_dir="docker/secrets/qualification-${QUALIFICATION_RUN_KEY}"
+          if [ -f "${run_dir}/qualification.env" ] || [ -d "${secret_dir}" ]; then
+            uv run --no-sync python .ai/tools/qualification_runner.py cleanup \
+              --repo-root "${GITHUB_WORKSPACE}" \
+              --scratch-root "${RUNNER_TEMP}/qualification/work" \
+              --run-key "${QUALIFICATION_RUN_KEY}" \
+              --output "${RUNNER_TEMP}/qualification/cleanup.json"
+          fi
+
+      - name: Upload sanitized qualification artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: performance-qualification-${{ inputs.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/qualification/dispatch.json
+            ${{ runner.temp }}/qualification/suitability.json
+            ${{ runner.temp }}/qualification/result.json
+            ${{ runner.temp }}/qualification/cleanup.json
+          if-no-files-found: warn
+          retention-days: 7
