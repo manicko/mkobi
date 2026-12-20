@@ -140,6 +140,7 @@ EXIT_BLOCKED = 4
 
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _RUN_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+_INVOCATION_TOKEN_RE = re.compile(r"^[0-9a-f]{64}$")
 _MANIFEST_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _MANIFEST_SUFFIXES = (".json", ".yaml", ".yml")
 
@@ -148,6 +149,7 @@ _MANIFEST_SUFFIXES = (".json", ".yaml", ".yml")
 RAW_MODE_MAX_CHARS = 64
 RAW_SHA_INPUT_MAX_CHARS = 4096
 RAW_MANIFEST_INPUT_MAX_CHARS = 4096
+RAW_INVOCATION_TOKEN_MAX_CHARS = 1024
 STRIPPED_MANIFEST_PATH_MAX_CHARS = 1024
 MAX_SUITABILITY_REPORT_BYTES = 2 * 1024 * 1024
 MAX_SUITABILITY_REPORT_DEPTH = 64
@@ -326,6 +328,7 @@ class QualificationRequest:
     repo_root: Path
     scratch_root: Path
     run_key: str
+    invocation_token: str
 
 
 @dataclass(frozen=True)
@@ -498,6 +501,30 @@ def _validate_sha(value: str, label: str) -> str:
     return normalized
 
 
+def _validate_invocation_token(value: object, label: str = "--invocation-token") -> str:
+    if not isinstance(value, str) or len(value) > RAW_INVOCATION_TOKEN_MAX_CHARS:
+        raise UsageError(
+            f"{label} must be a 64-character lowercase hexadecimal token within "
+            f"the {RAW_INVOCATION_TOKEN_MAX_CHARS}-character raw input bound"
+        )
+    normalized = value.strip().lower()
+    if not _INVOCATION_TOKEN_RE.fullmatch(normalized):
+        raise UsageError(f"{label} must be a 64-character lowercase hexadecimal token")
+    return normalized
+
+
+def _resolve_invocation_token(explicit: object, env: Mapping[str, str]) -> str:
+    raw = explicit
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        raw = env.get("QUALIFICATION_INVOCATION_TOKEN")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        raise UsageError(
+            "--invocation-token is required; pass the validated workflow "
+            "invocation token or set QUALIFICATION_INVOCATION_TOKEN"
+        )
+    return _validate_invocation_token(raw)
+
+
 def _manifest_path_is_safe(raw: str) -> bool:
     """Shared manifest-path rule used by the runner and dispatch validator.
 
@@ -599,6 +626,9 @@ def validate_request(
     except OSError as error:
         raise UsageError("--scratch-root must be a resolvable path") from error
     run_key = _resolve_run_key(getattr(argv, "run_key", None), env, secret_factory)
+    invocation_token = _resolve_invocation_token(
+        getattr(argv, "invocation_token", None), env
+    )
     return QualificationRequest(
         mode=mode,
         revision_sha=revision_sha,
@@ -609,6 +639,7 @@ def validate_request(
         repo_root=repo_root,
         scratch_root=scratch_root,
         run_key=run_key,
+        invocation_token=invocation_token,
     )
 
 
@@ -660,15 +691,24 @@ def _parse_memory_bytes(value: Any) -> int:
     if isinstance(resolved, bool):
         raise ValueError("boolean memory value")
     if isinstance(resolved, int):
+        if resolved < 0 or resolved > MAX_SAFE_METRIC_INT:
+            raise ValueError("unrecognised memory value")
         return resolved
     if isinstance(resolved, float):
-        if not math.isfinite(resolved):
+        if not math.isfinite(resolved) or resolved < 0:
+            raise ValueError("unrecognised memory value")
+        if not resolved.is_integer() or resolved > MAX_SAFE_METRIC_INT:
             raise ValueError("unrecognised memory value")
         return int(resolved)
     text = str(resolved).strip()
     try:
         if text.isdigit():
-            return int(text)
+            if len(text) > 20:
+                raise ValueError("unrecognised memory value")
+            parsed_int = int(text)
+            if parsed_int > MAX_SAFE_METRIC_INT:
+                raise ValueError("unrecognised memory value")
+            return parsed_int
         match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*([kmgt]?)i?b?", text, re.I)
         if not match:
             raise ValueError("unrecognised memory value")
@@ -677,9 +717,17 @@ def _parse_memory_bytes(value: Any) -> int:
         factor = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3, "t": 1024**4}.get(unit)
         if factor is None:
             raise ValueError("unrecognised memory unit")
-        if not math.isfinite(number):
+        if not math.isfinite(number) or number < 0:
             raise ValueError("unrecognised memory value")
-        return int(number * factor)
+        product = number * factor
+        if (
+            not math.isfinite(product)
+            or product < 0
+            or not product.is_integer()
+            or product > MAX_SAFE_METRIC_INT
+        ):
+            raise ValueError("unrecognised memory value")
+        return int(product)
     except (ValueError, OverflowError) as error:
         raise ValueError("unrecognised memory value") from error
 
@@ -688,9 +736,9 @@ def _parse_cpus(value: Any) -> float:
     resolved = _resolve_compose_default(value)
     try:
         parsed = float(str(resolved).strip())
-    except (TypeError, ValueError) as error:
+    except (TypeError, ValueError, OverflowError) as error:
         raise ValueError("unrecognised CPU value") from error
-    if not math.isfinite(parsed):
+    if not math.isfinite(parsed) or parsed < 0:
         raise ValueError("unrecognised CPU value")
     return parsed
 
@@ -843,13 +891,21 @@ def _production_parity(
 
 def _parse_proc_meminfo(text: str) -> MemoryInfo | None:
     values: dict[str, int] = {}
+    max_kib = MAX_SAFE_METRIC_INT // 1024
     for line in text.splitlines():
         if ":" not in line:
             continue
         key, raw = line.split(":", 1)
         parts = raw.strip().split()
-        if parts and parts[0].isdigit():
-            values[key.strip()] = int(parts[0]) * 1024
+        if not parts:
+            continue
+        parsed, error = _parse_nonnegative_int_metric(parts[0], max_value=max_kib)
+        if error is not None:
+            if key.strip() in ("MemTotal", "MemAvailable"):
+                return None
+            continue
+        assert parsed is not None
+        values[key.strip()] = parsed * 1024
     total = values.get("MemTotal")
     if total is None:
         return None
@@ -909,7 +965,13 @@ def _read_proc_stat_cpu(
         for line in path.read_text(encoding="utf-8").splitlines():
             if not line.startswith("cpu "):
                 continue
-            fields = [int(part) for part in line.split()[1:9]]
+            fields: list[int] = []
+            for part in line.split()[1:9]:
+                value, error = _parse_nonnegative_int_metric(part)
+                if error is not None:
+                    return None
+                assert value is not None
+                fields.append(value)
             while len(fields) < 8:
                 fields.append(0)
             user, nice, system, idle, iowait, irq, softirq, steal = fields[:8]
@@ -1156,16 +1218,25 @@ def _probe_disk_usage(
     if usage is None:
         return {"available": False, "reason": "disk usage probe unavailable"}
     try:
-        free_bytes = int(usage.free)
-        total_bytes = int(usage.total)
-        used_bytes = int(usage.used)
+        raw_values = {
+            "free_bytes": usage.free,
+            "total_bytes": usage.total,
+            "used_bytes": usage.used,
+        }
     except (AttributeError, TypeError, ValueError):
         return {"available": False, "reason": "disk usage probe malformed"}
+    values: dict[str, int] = {}
+    for key, raw in raw_values.items():
+        value, error = _coerce_nonnegative_int_value(raw)
+        if error is not None:
+            return {"available": False, "reason": f"disk_usage_{error}"}
+        assert value is not None
+        values[key] = value
     return {
         "available": True,
-        "free_bytes": free_bytes,
-        "total_bytes": total_bytes,
-        "used_bytes": used_bytes,
+        "free_bytes": values["free_bytes"],
+        "total_bytes": values["total_bytes"],
+        "used_bytes": values["used_bytes"],
     }
 
 
@@ -2078,6 +2149,7 @@ def _ownership_marker_document(
     repo_root: Path,
     scratch_root: Path,
     env: Mapping[str, str],
+    invocation_token: str,
 ) -> dict[str, Any]:
     run_id = env.get("GITHUB_RUN_ID")
     attempt = env.get("GITHUB_RUN_ATTEMPT")
@@ -2090,6 +2162,7 @@ def _ownership_marker_document(
         run_id or "",
         attempt or "",
         workflow_sha or "",
+        invocation_token,
     ))
     return {
         "schema_version": OWNERSHIP_SCHEMA_VERSION,
@@ -2098,6 +2171,7 @@ def _ownership_marker_document(
         "github_run_id": run_id,
         "github_run_attempt": attempt,
         "workflow_sha": workflow_sha,
+        "invocation_token": invocation_token,
         "owner_token": _sha256_bytes(material.encode("utf-8")),
     }
 
@@ -2112,6 +2186,7 @@ def _write_ownership_marker(
         repo_root=request.repo_root,
         scratch_root=request.scratch_root,
         env=deps.env,
+        invocation_token=request.invocation_token,
     )
     content = json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n"
     for directory in (plan.run_dir, plan.secret_dir):
@@ -2143,6 +2218,7 @@ def _cleanup_ownership_state(
     run_key: str,
     repo_root: Path,
     scratch_root: Path,
+    invocation_token: str,
     deps: RunnerDeps,
 ) -> str:
     run_exists = _path_state(run_dir)
@@ -2156,6 +2232,7 @@ def _cleanup_ownership_state(
         repo_root=repo_root,
         scratch_root=scratch_root,
         env=deps.env,
+        invocation_token=invocation_token,
     )
     markers: list[dict[str, Any] | None] = []
     if run_exists:
@@ -2204,6 +2281,36 @@ def _record_step(
         raise _RunAbort(f"{name}_failed:{reason}")
 
 
+def _coerce_nonnegative_int_value(
+    value: Any,
+    *,
+    max_value: int = MAX_SAFE_METRIC_INT,
+    allow_integral_float: bool = False,
+) -> tuple[int | None, str | None]:
+    """Validate an integer-like metric before conversion (no truncation)."""
+    if isinstance(value, bool):
+        return None, "invalid_type"
+    if isinstance(value, int):
+        if value < 0:
+            return None, "negative"
+        if value > max_value:
+            return None, "out_of_range"
+        return value, None
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return None, "non_finite"
+        if value < 0:
+            return None, "negative"
+        if not value.is_integer():
+            return None, "fractional"
+        if not allow_integral_float:
+            return None, "invalid_type"
+        if value > max_value:
+            return None, "out_of_range"
+        return int(value), None
+    return None, "invalid_type"
+
+
 def _parse_inspect_limits(stdout: str) -> dict[str, Any] | None:
     try:
         payload = json.loads(stdout.strip())
@@ -2217,18 +2324,20 @@ def _parse_inspect_limits(stdout: str) -> dict[str, Any] | None:
         return None
     if not isinstance(payload, dict):
         return None
-    try:
-        nano_cpus = int(payload.get("nano_cpus") or 0)
-        cpu_quota = int(payload.get("cpu_quota") or 0)
-        cpu_period = int(payload.get("cpu_period") or 0)
-        memory = int(payload.get("memory") or 0)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if any(
-        abs(value) > MAX_SAFE_METRIC_INT
-        for value in (nano_cpus, cpu_quota, cpu_period, memory)
-    ):
-        return None
+    values: dict[str, int] = {}
+    for key in ("nano_cpus", "cpu_quota", "cpu_period", "memory"):
+        raw = payload.get(key)
+        if raw is None:
+            raw = 0
+        value, error = _coerce_nonnegative_int_value(raw)
+        if error is not None:
+            return None
+        assert value is not None
+        values[key] = value
+    nano_cpus = values["nano_cpus"]
+    cpu_quota = values["cpu_quota"]
+    cpu_period = values["cpu_period"]
+    memory = values["memory"]
     try:
         if nano_cpus > 0:
             cpus = nano_cpus / 1_000_000_000
@@ -2238,7 +2347,7 @@ def _parse_inspect_limits(stdout: str) -> dict[str, Any] | None:
             cpus = 0.0
     except (OverflowError, ValueError, ZeroDivisionError):
         return None
-    if not math.isfinite(cpus):
+    if not math.isfinite(cpus) or cpus < 0:
         return None
     status = payload.get("status")
     if status is not None and not isinstance(status, str):
@@ -2304,9 +2413,11 @@ def _parse_memory_mib(raw: str) -> float | None:
         if usage.endswith(suffix):
             try:
                 parsed = float(usage[: -len(suffix)].strip()) * factor
-            except ValueError:
+            except (ValueError, OverflowError):
                 return None
-            return parsed if math.isfinite(parsed) else None
+            if not math.isfinite(parsed) or parsed < 0 or parsed > MAX_SAFE_METRIC_INT:
+                return None
+            return parsed
     return None
 
 
@@ -2659,6 +2770,9 @@ def _run_smoke(
     db_id: str | None = None
     redis_id: str | None = None
     probe_statement_batches = 0
+    owns_run_dir = False
+    owns_staging_dir = False
+    owns_secret_dir = False
 
     def psql(database: str, sql: str, timeout: float = 30.0) -> CommandOutcome:
         nonlocal probe_statement_batches
@@ -2830,8 +2944,11 @@ def _run_smoke(
         check_deadline("start")
         sample_disk("before_pull")
         plan.run_dir.mkdir(parents=True, exist_ok=False)
+        owns_run_dir = True
         plan.staging_dir.mkdir(parents=True, exist_ok=False)
+        owns_staging_dir = True
         plan.secret_dir.mkdir(parents=True, exist_ok=False)
+        owns_secret_dir = True
         _write_ownership_marker(plan, request, deps)
         try:
             os.chmod(plan.secret_dir, 0o700)
@@ -2933,13 +3050,16 @@ def _run_smoke(
         )
         _record_step(steps, "postgres_settings", settings_outcome)
         parts = [part.strip() for part in settings_outcome.stdout.strip().split("|")]
-        if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        if len(parts) != 3:
             raise _RunAbort("postgres_settings_unparseable")
-        server_version_num, max_connections, reserved_connections = (
-            int(parts[0]),
-            int(parts[1]),
-            int(parts[2]),
-        )
+        parsed_settings: list[int] = []
+        for part in parts:
+            value, error = _parse_nonnegative_int_metric(part)
+            if error is not None:
+                raise _RunAbort(f"postgres_settings_{error}")
+            assert value is not None
+            parsed_settings.append(value)
+        server_version_num, max_connections, reserved_connections = parsed_settings
         if not 180000 <= server_version_num < 190000:
             raise _RunAbort("postgres_major_not_18")
         if max_connections != 100 or reserved_connections != 3:
@@ -2988,14 +3108,16 @@ def _run_smoke(
         correctness_parts = [
             part.strip() for part in correctness_outcome.stdout.strip().split("|")
         ]
-        if len(correctness_parts) != 2 or not all(
-            part.isdigit() for part in correctness_parts
-        ):
+        if len(correctness_parts) != 2:
             raise _RunAbort("correctness_oracle_unparseable")
-        observed_count, observed_sum = (
-            int(correctness_parts[0]),
-            int(correctness_parts[1]),
-        )
+        observed_values: list[int] = []
+        for part in correctness_parts:
+            value, error = _parse_nonnegative_int_metric(part)
+            if error is not None:
+                raise _RunAbort(f"correctness_oracle_{error}")
+            assert value is not None
+            observed_values.append(value)
+        observed_count, observed_sum = observed_values
         correctness_passed = (
             observed_count == SMOKE_PROBE_ROWS
             and observed_sum == SMOKE_PROBE_EXPECTED_SUM
@@ -3160,16 +3282,17 @@ def _run_smoke(
             )
             if stats_outcome.ok:
                 parsed = _parse_memory_mib(stats_outcome.stdout)
-                resident_memory[service] = (
-                    {"mib": round(parsed, 1)}
-                    if parsed is not None
-                    else {"unavailable": "unparsed"}
-                )
+                if parsed is None:
+                    label = f"{service}_memory_unparseable"
+                    resident_memory[service] = {"unavailable": label}
+                    failures.append(label)
+                else:
+                    resident_memory[service] = {"mib": round(parsed, 1)}
             else:
-                resident_memory[service] = {
-                    "unavailable": stats_outcome.unavailable
-                    or f"exit {stats_outcome.returncode}"
-                }
+                reason = stats_outcome.unavailable or f"exit {stats_outcome.returncode}"
+                label = f"{service}_memory_unavailable"
+                resident_memory[service] = {"unavailable": reason}
+                failures.append(label)
 
         sample_disk("end")
         result["timings"]["statement_batches"] = probe_statement_batches
@@ -3315,22 +3438,36 @@ def _run_smoke(
                 cleanup["passed"] = False
                 cleanup["failures"].append("compose_cleanup_unproved")
         if compose_absence_proved:
-            for path in (plan.run_dir, plan.secret_dir):
-                state = _path_state(path)
-                if state:
-                    try:
-                        shutil.rmtree(path)
-                    except OSError:
-                        pass
+            owned_entries = (
+                ("run_dir", plan.run_dir, owns_run_dir),
+                ("staging_dir", plan.staging_dir, owns_staging_dir),
+                ("secret_dir", plan.secret_dir, owns_secret_dir),
+            )
+            owned_paths = [name for name, _path, owned in owned_entries if owned]
+            for _name, path, owned in owned_entries:
+                if owned:
+                    _remove_owned_path(path)
             run_dir_gone = _path_state(plan.run_dir) is False
+            staging_gone = _path_state(plan.staging_dir) is False
             secrets_gone = _path_state(plan.secret_dir) is False
+            preserved = bool(
+                (owns_run_dir and not run_dir_gone)
+                or (owns_staging_dir and not staging_gone)
+                or (owns_secret_dir and not secrets_gone)
+            )
             cleanup["filesystem"] = {
                 "scratch_removed": run_dir_gone,
+                "staging_removed": staging_gone,
                 "secret_dir_removed": secrets_gone,
                 "secrets_written": secrets_written,
-                "preserved_for_cleanup_retry": False,
+                "owned_paths": owned_paths,
+                "preserved_for_cleanup_retry": preserved,
             }
-            if not (run_dir_gone and secrets_gone):
+            if preserved:
+                cleanup["filesystem"]["reason"] = (
+                    "filesystem removal unproved; ownership marker retained "
+                    "for fallback cleanup retry"
+                )
                 cleanup["passed"] = False
                 cleanup["failures"].append("filesystem_cleanup_unproved")
         else:
@@ -3518,9 +3655,9 @@ def _run_cell_scenario(
             "MKOBI_QUALIFICATION_REPO_ROOT": str(request.repo_root),
         },
     )
+    started = deps.monotonic()
     if mark_process_started is not None:
         mark_process_started()
-    started = deps.monotonic()
     outcome = _run(deps, command, cwd=plan.origin, env=env, timeout=timeout)
     elapsed_ms = round((deps.monotonic() - started) * 1000.0, 3)
     result: dict[str, Any] = {
@@ -3829,6 +3966,41 @@ def _path_state(path: Path) -> bool | None:
         return None
 
 
+def _restore_ownership_marker(path: Path, payload: bytes | None) -> None:
+    if payload is None:
+        return
+    marker = path / OWNERSHIP_MARKER_NAME
+    try:
+        marker.write_bytes(payload)
+        try:
+            os.chmod(marker, PRIVATE_FILE_MODE)
+        except OSError:
+            pass
+    except OSError:
+        pass
+
+
+def _remove_owned_path(path: Path) -> bool:
+    """Remove an owned path and keep its marker until removal is proved."""
+    marker = path / OWNERSHIP_MARKER_NAME
+    marker_bytes: bytes | None = None
+    try:
+        if marker.is_file():
+            marker_bytes = marker.read_bytes()
+    except OSError:
+        marker_bytes = None
+    try:
+        shutil.rmtree(path)
+    except OSError:
+        pass
+    state = _path_state(path)
+    if state is False:
+        return True
+    if state is True:
+        _restore_ownership_marker(path, marker_bytes)
+    return False
+
+
 def _cleanup_owned_setup_paths(
     plan: RevisionPlan,
     *,
@@ -3845,16 +4017,12 @@ def _cleanup_owned_setup_paths(
     failures: list[str] = []
     for name, path, owned in entries:
         if owned:
-            try:
-                shutil.rmtree(path)
-            except OSError:
-                pass
-            state = _path_state(path)
-            removed[name] = state is False
-            if state is not False:
+            removed[name] = _remove_owned_path(path)
+            if not removed[name]:
                 failures.append(f"{name}_removal_unproved")
         else:
             removed[name] = _path_state(path) is False
+    owned_remaining = any(owned and not removed[name] for name, _path, owned in entries)
     return {
         "database": {"status": "not_created"},
         "compose": {"status": "not_required"},
@@ -3863,7 +4031,7 @@ def _cleanup_owned_setup_paths(
             "staging_removed": removed["staging_dir"],
             "secret_dir_removed": removed["secret_dir"],
             "owned_paths": [name for name, _path, owned in entries if owned],
-            "preserved_for_cleanup_retry": False,
+            "preserved_for_cleanup_retry": owned_remaining,
         },
         "failures": failures,
         "passed": not failures,
@@ -3963,21 +4131,21 @@ def _cleanup_project(
         and all(result["absent"].values())
     )
     if resources_proved:
-        for path in (run_dir, secret_dir):
-            state = _path_state(path)
-            if state:
-                try:
-                    shutil.rmtree(path)
-                except OSError:
-                    pass
-        scratch_removed = _path_state(run_dir) is False
-        secret_removed = _path_state(secret_dir) is False
+        run_removed = _remove_owned_path(run_dir)
+        secret_removed = _remove_owned_path(secret_dir)
+        preserved = not (run_removed and secret_removed)
         result["filesystem"] = {
-            "scratch_removed": scratch_removed,
+            "scratch_removed": run_removed,
             "secret_dir_removed": secret_removed,
-            "preserved_for_cleanup_retry": False,
+            "preserved_for_cleanup_retry": preserved,
+            "reason": (
+                "filesystem removal unproved; ownership marker retained for "
+                "fallback cleanup retry"
+                if preserved
+                else "removed"
+            ),
         }
-        if not (scratch_removed and secret_removed):
+        if preserved:
             result["passed"] = False
             result["failures"].append(f"{project}:filesystem_not_removed")
     else:
@@ -5161,6 +5329,13 @@ def _handle_cleanup_inner(
     if not repo_root_is_dir:
         _print_structured({"status": "invalid", "error": "invalid --repo-root"})
         return EXIT_USAGE
+    try:
+        invocation_token = _resolve_invocation_token(
+            getattr(args, "invocation_token", None), deps.env
+        )
+    except UsageError as error:
+        _print_structured({"status": "invalid", "error": str(error)})
+        return EXIT_USAGE
     run_dir = scratch_root / run_key_raw
     secret_dir = repo_root / "docker" / "secrets" / f"qualification-{run_key_raw}"
     ownership = _cleanup_ownership_state(
@@ -5169,6 +5344,7 @@ def _handle_cleanup_inner(
         run_key=run_key_raw,
         repo_root=repo_root,
         scratch_root=scratch_root,
+        invocation_token=invocation_token,
         deps=deps,
     )
     if ownership not in ("owned", "no_namespace"):
@@ -5301,6 +5477,11 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument("--run-key", default=None)
+    parser.add_argument(
+        "--invocation-token",
+        default=None,
+        help="Per-invocation ownership token emitted by workflow validation",
+    )
     parser.add_argument("--output", default=None)
     parser.add_argument(
         "--manifest",
@@ -5329,6 +5510,11 @@ def _build_parser() -> _Parser:
     )
     cleanup.add_argument("--scratch-root", required=True)
     cleanup.add_argument("--run-key", required=True)
+    cleanup.add_argument(
+        "--invocation-token",
+        default=None,
+        help="Per-invocation ownership token emitted by workflow validation",
+    )
     cleanup.add_argument("--output", default=None)
     return parser
 

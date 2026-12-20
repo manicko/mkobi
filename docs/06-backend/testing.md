@@ -991,10 +991,14 @@ The workflow is [performance-qualification.yml](../../.github/workflows/performa
   rejected before checkout or tool setup. Raw dispatch inputs are read from the
   workflow event payload inside the validator, never interpolated into step
   environment or commands; only validated values are emitted as step outputs
-  and consumed by checkout, suitability, run and artifact naming. The uploaded
-  `dispatch.json` then carries only bounded error codes/messages and boolean
-  validation checks, not the rejected raw input values. For `first-stage`, the
-  validated manifest path is passed to both `suitability` and `run`.
+  and consumed by checkout, suitability, run, cleanup and artifact naming. The
+  validator also generates a fresh 64-hex per-invocation random token and emits
+  it as a validated output passed to `suitability`, `run` and `cleanup`; the
+  uploaded `dispatch.json` then carries only bounded error codes/messages,
+  boolean validation checks and the generated token, never rejected raw input
+  values.
+  For `first-stage`, the validated manifest path is passed to both
+  `suitability` and `run`.
 - **Runner and permissions:** `ubuntu-24.04`, workflow-level
   `permissions: contents: read`, pinned action SHAs copied from `ci.yml`,
   `persist-credentials: false` on every checkout, a bounded `concurrency`
@@ -1078,32 +1082,44 @@ Non-finite parsed timing and metric samples are converted to typed unavailable
 labels at ingestion, and the compact fallback JSON-sanitizes preserved
 evidence (replacing non-finite or unsupported values with typed labels and
 marking the affected fields) so no evidence category is silently dropped. All
-parsed numeric metrics (PostgreSQL execution timing, Docker inspect CPU and
-memory values, disposable database size and Redis queue depth) reject
-non-finite or out-of-range conversions with a typed unavailable reason, and
-derived timing statistics/drift are guarded against overflow and non-finite
-values so remaining stages and the final disk sample still run with explicit
-reason labels. All JSON serialization forbids raw `NaN`/`Infinity`.
-Owned-scratch accounting traverses directories with propagating `os.scandir`
-enumeration and direct stat checks; any enumeration or metadata failure is
-typed unavailable and fails the disk allowance sample closed at that stage
-while retaining prior samples, teardown evidence and cleanup proof.
-First-stage setup tracks namespace ownership: a pre-existing run/secret/env
+parsed numeric metrics and settings (PostgreSQL execution timing, settings
+and correctness counters, Docker inspect CPU/memory limits, resident-memory
+stats, disposable database size, Redis queue depth, disk counters, Compose
+memory/CPU declarations and host memory/proc-stat counters) validate types,
+signs and bounded magnitudes before integer/float conversion. Non-finite,
+negative, fractional where an integer is expected and out-of-range values
+become typed unavailable reasons with labels, no value is silently truncated,
+and an unavailable disk reading still records its failing disk sample before
+failing closed and running cleanup. Derived timing statistics/drift are
+guarded against overflow and non-finite values so remaining stages and the
+final disk sample still run with explicit reason labels. All JSON serialization
+forbids raw `NaN`/`Infinity`. Owned-scratch accounting traverses directories
+with propagating `os.scandir` enumeration and direct stat checks; any
+enumeration or metadata failure is typed unavailable and fails the disk
+allowance sample closed at that stage while retaining prior samples, teardown
+evidence and cleanup proof.
+Both modes track per-path ownership at each exclusive acquisition and remove
+only paths actually acquired by the invocation: a pre-existing run/secret/env
 namespace fails structured without using or removing pre-existing paths, while
-partial setup failures remove only invocation-owned paths even when Docker
-absence probes are unavailable; the smoke lane rejects pre-existing namespace
-collisions before setup. A scenario-start flag is set only after its context
-file is written, immediately before launching any scenario process, so a
-pre-process failure (such as a denied `context.json` write) uses local
-ownership cleanup removing invocation-created env/context/password/scratch
-files even when Docker absence probing is unavailable. After exclusive
-namespace acquisition each invocation writes an ownership marker carrying the
-run key, run id/attempt, workflow SHA and owner token; the fallback cleanup
-command verifies that marker against the current run and refuses an unowned or
-mismatched namespace without touching pre-existing resources, while the
-workflow cleanup step enters only when a marker is present. A normal run whose
-Compose teardown was unproved retains the marker with the env/secret state so
-the fallback retry still works.
+competing directories appearing between the absence check and exclusive
+`mkdir` are left untouched; partial setup failures remove only
+invocation-owned paths even when Docker absence probes are unavailable. A
+scenario-start flag is set only after the context file is written and every
+pre-launch operation including the start clock read, immediately before
+launching any scenario process, so a pre-process failure uses local ownership
+cleanup removing invocation-created env/context/password/scratch files even
+when Docker absence probing is unavailable. After exclusive namespace
+acquisition each invocation writes an ownership marker carrying the run key,
+run id/attempt, workflow SHA, per-invocation token and owner token; the
+fallback cleanup command verifies that marker, including the token, against
+the current invocation and refuses an unowned, mismatched or differently
+tokened namespace without touching pre-existing resources, while the workflow
+cleanup step enters only when a non-empty token and marker are present. A
+marker is retained (and restored after a partial-removal failure) until
+filesystem removal is confirmed, so a normal run whose Compose teardown or
+scratch removal was unproved retains retry proof with the env/secret state and
+the fallback retry still works; a second invocation with the same run
+id/attempt but a different token is refused.
 Scenario result files are read at most 1 MiB + 1, parsed with non-finite
 rejection and the same depth/integer/expanded bounds before any payload is
 accepted; payload keys are ignored unless schema, cell and status checks
@@ -1122,8 +1138,9 @@ setup failures remove created files/dirs and retain cleanup evidence. The
 standalone suitability summary reports `output_written: false` for writer
 failure. Result, manifest and context JSON serialization forbids non-finite
 tokens. Dispatch validation and the runner share the same raw input length
-bounds (mode 64, revision 4096, manifest 4096 raw / 1024 trimmed) applied
-before trimming, and one manifest-path rule: a bounded relative POSIX
+bounds (mode 64, revision 4096, manifest 4096 raw / 1024 trimmed, invocation
+token 1024 raw with a strict 64-character lowercase hex value) applied before
+trimming, and one manifest-path rule: a bounded relative POSIX
 `.json`/`.yaml`/`.yml` path with ordinary non-hidden segments and a non-empty
 filename stem; paths such as `manifests/.yaml` are rejected by both.
 
@@ -1197,10 +1214,12 @@ verified from compose). It:
    directory, and fails the run if any cleanup proof fails. If Compose absence
    is unproved, the runner retains the run-scoped env file, synthetic secret
    directory and invocation ownership marker so the workflow's always-cleanup
-   step - entering only when the marker is present - can verify ownership for
-   this run, make another teardown attempt and prove absence instead of
-   skipping missing state; an unowned or mismatched namespace is refused
-   without touching pre-existing resources.
+   step - entering only when a non-empty invocation token and marker are
+   present - can verify ownership for this invocation, make another teardown
+   attempt and prove absence instead of skipping missing state; an unowned,
+   mismatched or differently tokened namespace is refused without touching
+   pre-existing resources. Partial filesystem removal restores the marker
+   until removal is confirmed so the retry proof survives a failed removal.
 
 Synthetic credentials are generated per run and written only to run-scoped
 files; the result JSON and stdout never contain their values. The host secret
@@ -1253,15 +1272,21 @@ reproduction. Prepare a disposable origin at the exact revision (for example a
 separate `git worktree add --detach` or clone) and keep the workflow checkout
 as `--repo-root`; pass `--runner-policy local`:
 
+Local reproduction also requires one 64-hex invocation token shared by
+`suitability`, `run` and any fallback `cleanup` call (for example via
+`--invocation-token` or `QUALIFICATION_INVOCATION_TOKEN`):
+
 ```powershell
 uv run --no-sync python .ai/tools/qualification_runner.py suitability `
   --mode smoke --revision-sha <40-hex-revision> `
+  --invocation-token 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef `
   --origin <disposable-origin> --runner-policy local `
   --repo-root . --scratch-root .ai/tmp/qualification-local `
   --run-key local-smoke --output .ai/tmp/qualification-local/suitability.json
 
 uv run --no-sync python .ai/tools/qualification_runner.py run `
   --mode smoke --revision-sha <40-hex-revision> `
+  --invocation-token 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef `
   --origin <disposable-origin> --runner-policy local `
   --repo-root . --scratch-root .ai/tmp/qualification-local `
   --run-key local-smoke --suitability .ai/tmp/qualification-local/suitability.json `

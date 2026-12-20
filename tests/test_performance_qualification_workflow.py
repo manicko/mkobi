@@ -241,6 +241,7 @@ def test_workflow_runs_suitability_then_mode_then_cleanup(
         assert "--runner-policy hosted" in run_text
         assert "--origin qualification-origin" in run_text
         assert "--revision-sha" in run_text
+        assert '--invocation-token "${QUALIFICATION_INVOCATION_TOKEN}"' in run_text
         assert 'if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then' in run_text
         assert 'args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")' in run_text
         env = step["env"]
@@ -252,6 +253,10 @@ def test_workflow_runs_suitability_then_mode_then_cleanup(
         assert (
             env["QUALIFICATION_MANIFEST_PATH"]
             == "${{ steps.dispatch.outputs.manifest_path }}"
+        )
+        assert (
+            env["QUALIFICATION_INVOCATION_TOKEN"]
+            == "${{ steps.dispatch.outputs.invocation_token }}"
         )
         args_index = run_text.index("args=(")
         mode_index = run_text.index('--mode "${QUALIFICATION_MODE}"')
@@ -291,6 +296,12 @@ def test_workflow_runs_suitability_then_mode_then_cleanup(
     assert '--output "${RUNNER_TEMP}/qualification/result.json"' in run_step["run"]
     cleanup_run = cleanup_steps[0]["run"]
     assert "qualification_runner.py cleanup" in cleanup_run
+    assert (
+        cleanup_steps[0]["env"]["QUALIFICATION_INVOCATION_TOKEN"]
+        == "${{ steps.dispatch.outputs.invocation_token }}"
+    )
+    assert '--invocation-token "${QUALIFICATION_INVOCATION_TOKEN}"' in cleanup_run
+    assert '[ -n "${QUALIFICATION_INVOCATION_TOKEN}" ]' in cleanup_run
     assert "${run_dir}/.qualification-ownership.json" in cleanup_run
     assert "${secret_dir}/.qualification-ownership.json" in cleanup_run
     assert 'if [ -f "${run_dir}/qualification.env" ]' not in cleanup_run
@@ -443,11 +454,14 @@ def test_dispatch_validation_emits_only_validated_fields_and_bounded_errors(
     assert "does not embed its own commit SHA" in valid["manifest_binding"]
     assert valid["error_codes"] == []
     assert valid["errors"] == []
+    token = valid["invocation_token"]
+    assert re.fullmatch(r"[0-9a-f]{64}", token)
     assert outputs == {
         "mode": "smoke",
         "revision_sha": sha,
         "manifest_path": "",
         "dispatch_sha": sha,
+        "invocation_token": token,
     }
 
     completed_ft, valid_ft, outputs_ft = _dispatch_validator(
@@ -463,11 +477,16 @@ def test_dispatch_validation_emits_only_validated_fields_and_bounded_errors(
     assert valid_ft["mode"] == "first-stage"
     assert valid_ft["manifest_path"] == "manifests/first-stage.json"
     assert outputs_ft["manifest_path"] == "manifests/first-stage.json"
+    token_ft = valid_ft["invocation_token"]
+    assert re.fullmatch(r"[0-9a-f]{64}", token_ft)
+    assert token_ft != token
+    assert outputs_ft["invocation_token"] == token_ft
     assert set(outputs_ft) == {
         "mode",
         "revision_sha",
         "manifest_path",
         "dispatch_sha",
+        "invocation_token",
     }
 
     invalid_dir = tmp_path / "invalid"

@@ -31,6 +31,8 @@ _RUNNER_PATH = _REPO_ROOT / ".ai" / "tools" / "qualification_runner.py"
 _REVISION = "a" * 40
 _GIB = 1024**3
 _MIB = 1024**2
+_INVOCATION_TOKEN = "a" * 64
+_OTHER_INVOCATION_TOKEN = "b" * 64
 _DiskUsage = namedtuple("DiskUsage", "total used free")
 
 
@@ -326,6 +328,7 @@ def _hosted_env(revision: str, **overrides: str) -> dict[str, str]:
         "GITHUB_REF_NAME": "main",
         "GITHUB_SHA": revision,
         "GITHUB_REPOSITORY": "example/mkobi",
+        "QUALIFICATION_INVOCATION_TOKEN": _INVOCATION_TOKEN,
     }
     env.update(overrides)
     return env
@@ -390,6 +393,7 @@ def _common_args(
     origin: Path | None = None,
     repo_root: Path | None = None,
     scratch_root: Path | None = None,
+    token: str = _INVOCATION_TOKEN,
 ) -> list[str]:
     revision = revision or layout.revision
     return [
@@ -399,6 +403,8 @@ def _common_args(
         revision,
         "--workflow-sha",
         workflow_sha or revision,
+        "--invocation-token",
+        token,
         "--origin",
         str(origin or layout.origin),
         "--runner-policy",
@@ -4726,6 +4732,7 @@ def test_cleanup_refuses_mismatched_ownership_marker_without_compose_down(
         repo_root=layout.repo.resolve(),
         scratch_root=layout.scratch.resolve(),
         env=deps.env,
+        invocation_token=_INVOCATION_TOKEN,
     )
     marker_text = json.dumps(marker_document, sort_keys=True) + "\n"
     for directory in (run_root, secret_dir):
@@ -5083,6 +5090,463 @@ def test_compact_writer_sanitizes_mixed_metric_keys_and_preserves_evidence(
     assert any(item.startswith("<int:") for item in truncated)
 
 
+@pytest.mark.parametrize("mode", ["smoke", "first-stage"])
+def test_second_invocation_with_different_token_refuses_cleanup(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+) -> None:
+    if mode == "first-stage":
+        script = (
+            "import json, os\n"
+            "from pathlib import Path\n"
+            "cell = os.environ['MKOBI_QUALIFICATION_CELL']\n"
+            "Path(os.environ['MKOBI_QUALIFICATION_OUTPUT']).write_text(\n"
+            "    json.dumps({'schema_version': 'mkobi.qualification-cell/v1',\n"
+            "                'cell': cell, 'status': 'passed'}), encoding='utf-8')\n"
+        )
+        manifest_name = _scenario_manifest(runner, layout, script)
+    else:
+        manifest_name = None
+    first_host = FakeHost(layout)
+    first_host.fail_compose_down = True
+    first_deps, _ = _deps(runner, first_host)
+    first_output = layout.root / f"{mode}-retained-run.json"
+    first_args = ["run", *_common_args(layout, mode=mode)]
+    if manifest_name is not None:
+        first_args.extend(["--manifest", manifest_name])
+    first_args.extend(["--output", str(first_output)])
+    first_code = runner.main(first_args, deps=first_deps)
+    capsys.readouterr()
+    assert first_code == 1
+    run_dir = layout.scratch / "123456-2"
+    secret_dir = layout.repo / "docker" / "secrets" / "qualification-123456-2"
+    assert run_dir.is_dir()
+    assert secret_dir.is_dir()
+    env_file = run_dir / "qualification.env"
+    marker_run = run_dir / runner.OWNERSHIP_MARKER_NAME
+    marker_secret = secret_dir / runner.OWNERSHIP_MARKER_NAME
+    assert env_file.is_file()
+    assert marker_run.is_file()
+    assert marker_secret.is_file()
+    marker_bytes = marker_run.read_bytes()
+    marker_document = json.loads(marker_bytes.decode("utf-8"))
+    assert marker_document["invocation_token"] == _INVOCATION_TOKEN
+
+    second_host = FakeHost(layout)
+    second_deps, _ = _deps(runner, second_host)
+    second_output = layout.root / f"{mode}-second-collision.json"
+    second_args = ["run", *_common_args(layout, mode=mode)]
+    if manifest_name is not None:
+        second_args.extend(["--manifest", manifest_name])
+    second_args.extend(["--output", str(second_output)])
+    second_code = runner.main(second_args, deps=second_deps)
+    captured = capsys.readouterr()
+    assert second_code == 1
+    assert "Traceback" not in captured.out + captured.err
+    assert _compose_provisioning_calls(second_host) == []
+    assert not any(call[:1] == [sys.executable] for call in second_host.calls)
+    assert marker_run.read_bytes() == marker_bytes
+    assert marker_secret.is_file()
+    assert env_file.is_file()
+
+    calls_before_cleanup = len(second_host.calls)
+    cleanup_output = layout.root / f"{mode}-second-cleanup.json"
+    cleanup_code = runner.main(
+        [
+            "cleanup",
+            "--repo-root",
+            str(layout.repo),
+            "--scratch-root",
+            str(layout.scratch),
+            "--run-key",
+            "123456-2",
+            "--invocation-token",
+            _OTHER_INVOCATION_TOKEN,
+            "--output",
+            str(cleanup_output),
+        ],
+        deps=second_deps,
+    )
+    captured_cleanup = capsys.readouterr()
+    assert cleanup_code == 1
+    assert "Traceback" not in captured_cleanup.out + captured_cleanup.err
+    cleanup_document = json.loads(cleanup_output.read_text(encoding="utf-8"))
+    assert cleanup_document["passed"] is False
+    assert cleanup_document["ownership"] == "mismatch"
+    assert cleanup_document["failures"] == ["namespace_ownership_mismatch"]
+    assert cleanup_document["down"] == "not_required"
+    assert second_host.calls[calls_before_cleanup:] == []
+    assert marker_run.read_bytes() == marker_bytes
+    assert marker_secret.is_file()
+    assert env_file.is_file()
+    assert run_dir.is_dir()
+    assert secret_dir.is_dir()
+
+
+@pytest.mark.parametrize("race_target", ["run_dir", "secret_dir"])
+def test_smoke_mkdir_race_leaves_competing_namespace_untouched(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    race_target: str,
+) -> None:
+    run_root = (layout.scratch / "123456-2").resolve()
+    secret_dir = (
+        layout.repo / "docker" / "secrets" / "qualification-123456-2"
+    ).resolve()
+    original_mkdir = Path.mkdir
+    injected = {"done": False}
+
+    def racing_mkdir(self: Path, *args: Any, **kwargs: Any) -> None:
+        target = self.resolve()
+        if not injected["done"] and race_target == "run_dir" and target == run_root:
+            injected["done"] = True
+            original_mkdir(run_root, parents=True, exist_ok=True)
+            (run_root / "competing.txt").write_text("keep", encoding="utf-8")
+            original_mkdir(secret_dir, parents=True, exist_ok=True)
+            (secret_dir / "competing-secret.txt").write_text(
+                "keep-secret", encoding="utf-8"
+            )
+        elif (
+            not injected["done"]
+            and race_target == "secret_dir"
+            and target == secret_dir
+        ):
+            injected["done"] = True
+            original_mkdir(secret_dir, parents=True, exist_ok=True)
+            (secret_dir / "competing-secret.txt").write_text(
+                "keep-secret", encoding="utf-8"
+            )
+        return original_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", racing_mkdir)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / f"mkdir-race-{race_target}.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert injected["done"] is True
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert document["run"]["status"] == "failed"
+    assert not any(
+        "run_unexpected_error:ValueError" in failure
+        for failure in document["run"]["failures"]
+    )
+    assert _compose_provisioning_calls(host) == []
+    assert not any(call[:1] == [sys.executable] for call in host.calls)
+    filesystem = document["run"]["cleanup"]["filesystem"]
+    if race_target == "run_dir":
+        assert (run_root / "competing.txt").read_text(encoding="utf-8") == "keep"
+        assert (secret_dir / "competing-secret.txt").read_text(encoding="utf-8") == (
+            "keep-secret"
+        )
+        assert filesystem["owned_paths"] == []
+        assert not (run_root / runner.OWNERSHIP_MARKER_NAME).exists()
+        assert not (secret_dir / runner.OWNERSHIP_MARKER_NAME).exists()
+    else:
+        assert not run_root.exists()
+        assert (secret_dir / "competing-secret.txt").read_text(encoding="utf-8") == (
+            "keep-secret"
+        )
+        assert filesystem["owned_paths"] == ["run_dir", "staging_dir"]
+        assert filesystem["preserved_for_cleanup_retry"] is False
+        assert filesystem["scratch_removed"] is True
+
+
+def test_smoke_removal_failure_keeps_marker_and_retry_cleans(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "scratch-removal-failure.json"
+    run_dir = (layout.scratch / "123456-2").resolve()
+    secret_dir = layout.repo / "docker" / "secrets" / "qualification-123456-2"
+    original_rmtree = shutil.rmtree
+    failed = {"done": False}
+
+    def flaky_rmtree(path: Any, *args: Any, **kwargs: Any) -> Any:
+        target = Path(path)
+        try:
+            resolved = target.resolve()
+        except OSError:
+            resolved = target
+        if resolved == run_dir and not failed["done"]:
+            failed["done"] = True
+            marker_path = run_dir / runner.OWNERSHIP_MARKER_NAME
+            if marker_path.exists():
+                marker_path.unlink()
+            raise OSError("simulated scratch removal failure")
+        return original_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", flaky_rmtree)
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert failed["done"] is True
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert "filesystem_cleanup_unproved" in document["cleanup"]["failures"]
+    filesystem = document["run"]["cleanup"]["filesystem"]
+    assert filesystem["preserved_for_cleanup_retry"] is True
+    assert (run_dir / "qualification.env").is_file()
+    marker = run_dir / runner.OWNERSHIP_MARKER_NAME
+    assert marker.is_file()
+    assert json.loads(marker.read_text(encoding="utf-8"))["invocation_token"] == (
+        _INVOCATION_TOKEN
+    )
+    assert not secret_dir.exists()
+
+    retry_output = layout.root / "scratch-removal-retry.json"
+    retry = runner.main(
+        [
+            "cleanup",
+            "--repo-root",
+            str(layout.repo),
+            "--scratch-root",
+            str(layout.scratch),
+            "--run-key",
+            "123456-2",
+            "--output",
+            str(retry_output),
+        ],
+        deps=deps,
+    )
+    assert retry == 0
+    retry_document = json.loads(retry_output.read_text(encoding="utf-8"))
+    assert retry_document["ownership"] == "owned"
+    assert retry_document["passed"] is True
+    assert not run_dir.exists()
+    assert not secret_dir.exists()
+
+
+def test_first_stage_clock_failure_before_spawn_uses_local_cleanup(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manifest_name = _scenario_manifest(
+        runner,
+        layout,
+        "from pathlib import Path\nimport os\n"
+        "Path(os.environ['MKOBI_QUALIFICATION_OUTPUT']).write_text('{}', "
+        "encoding='utf-8')\n",
+    )
+    host = FakeHost(layout)
+    host.leftover = True
+    deps, _ = _deps(runner, host)
+    real_monotonic = deps.monotonic
+    calls = {"count": 0}
+
+    def flaky_monotonic() -> float:
+        calls["count"] += 1
+        if calls["count"] == 3:
+            raise OSError("simulated clock read failure")
+        return real_monotonic()
+
+    deps.monotonic = flaky_monotonic
+    output = layout.root / "clock-failure.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert calls["count"] == 3
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert document["error_code"] == "filesystem_error"
+    assert document["failures"] == ["filesystem_error"]
+    assert document["cleanup"]["passed"] is True
+    filesystem = document["cleanup"]["filesystem"]
+    assert filesystem["owned_paths"] == ["run_dir", "staging_dir", "secret_dir"]
+    assert filesystem["scratch_removed"] is True
+    assert filesystem["secret_dir_removed"] is True
+    assert not (layout.scratch / "123456-2").exists()
+    assert not (layout.repo / "docker" / "secrets" / "qualification-123456-2").exists()
+    assert not any(call[:1] == [sys.executable] for call in host.calls)
+    assert not any(call[:2] == ["docker", "ps"] for call in host.calls)
+    assert not any(
+        "down" in call for call in host.calls if call[:2] == ["docker", "compose"]
+    )
+
+
+def test_smoke_5000_digit_postgres_setting_is_typed_and_not_unexpected(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    original_psql = host._psql
+
+    def patched_psql(sql: str) -> tuple[int, str, str]:
+        if "current_setting('server_version_num')" in sql:
+            return 0, "9" * 5000 + "|100|3\n", ""
+        return original_psql(sql)
+
+    host._psql = patched_psql
+    deps, _ = _deps(runner, host)
+    output = layout.root / "huge-postgres-setting.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert "postgres_settings_out_of_range" in document["failures"]
+    assert not any(
+        failure.startswith("run_unexpected_error") for failure in document["failures"]
+    )
+    assert document["run"]["cleanup"]["passed"] is True
+
+
+def test_smoke_infinite_disk_counter_retains_failing_sample_and_cleans(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    probe = DiskProbe(free=10 * _GIB)
+    deps, _ = _deps(runner, host, disk_probe=probe)
+
+    def set_infinite() -> None:
+        probe.free = float("inf")
+
+    host.after_pull = set_infinite
+    output = layout.root / "infinite-disk-counter.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert "disk_probe_unavailable_scratch_at_after_pull" in document["failures"]
+    assert not any(
+        failure.startswith("run_unexpected_error") for failure in document["failures"]
+    )
+    storage = document["run"]["metrics"]["storage"]
+    assert [sample["stage"] for sample in storage["disk_samples"]] == [
+        "before_pull",
+        "after_pull",
+    ]
+    after_pull = storage["disk_samples"][1]
+    assert after_pull["scratch"]["available"] is False
+    assert after_pull["scratch"]["reason"] == "disk_usage_non_finite"
+    assert document["cleanup"]["passed"] is True
+    assert document["run"]["cleanup"]["passed"] is True
+
+
+def test_smoke_fractional_inspect_limits_are_rejected_not_truncated(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = FakeHost(layout)
+    original_inspect = host._inspect
+
+    def patched_inspect(args: list[str]) -> tuple[int, str, str]:
+        if args[-1].startswith("db"):
+            return (
+                0,
+                json.dumps({
+                    "nano_cpus": 1_000_000_000.5,
+                    "memory": 1_073_741_824.5,
+                    "cpu_quota": 0,
+                    "cpu_period": 0,
+                    "status": "running",
+                }),
+                "",
+            )
+        return original_inspect(args)
+
+    host._inspect = patched_inspect
+    deps, _ = _deps(runner, host)
+    output = layout.root / "fractional-inspect.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert "db_limits_unparseable" in document["failures"]
+    observed = document["run"]["production_parity"]["observed_limits"]
+    assert observed["db"] == {"unavailable": "db_limits_unparseable"}
+    assert document["run"]["cleanup"]["passed"] is True
+
+
+def test_smoke_negative_resident_memory_is_unavailable_and_fails(
+    runner: types.ModuleType,
+    layout: Layout,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class NegativeStatsHost(FakeHost):
+        def __call__(
+            self,
+            argv: Sequence[str],
+            cwd: Path | None,
+            env: Mapping[str, str] | None,
+            timeout: float | None,
+        ) -> tuple[int, str, str]:
+            if list(argv)[:2] == ["docker", "stats"]:
+                return 0, "-1.0MiB / 1GiB\n", ""
+            return super().__call__(argv, cwd, env, timeout)
+
+    host = NegativeStatsHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "negative-resident-memory.json"
+    code = runner.main(
+        ["run", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "failed"
+    assert "db_memory_unparseable" in document["failures"]
+    assert "redis_memory_unparseable" in document["failures"]
+    resident = document["run"]["metrics"]["resident_memory_mib"]
+    assert resident["db"] == {"unavailable": "db_memory_unparseable"}
+    assert resident["redis"] == {"unavailable": "redis_memory_unparseable"}
+    assert "mib" not in resident["db"]
+    assert "mib" not in resident["redis"]
+    storage = document["run"]["metrics"]["storage"]
+    assert storage["disk_samples"][-1]["stage"] == "end"
+    assert document["run"]["cleanup"]["passed"] is True
+
+
 # --- Pure helpers -----------------------------------------------------------
 
 
@@ -5146,6 +5610,73 @@ def test_numeric_parsers_reject_overflow_and_non_finite_values() -> None:
         "count": 7,
         "unavailable": "timing_statistics_unavailable",
     }
+
+
+def test_numeric_range_and_type_guards_reject_fractional_negative_and_huge(
+    tmp_path: Path,
+) -> None:
+    module = _load_runner()
+    assert module._coerce_nonnegative_int_value(float("inf")) == (None, "non_finite")
+    assert module._coerce_nonnegative_int_value(1.5) == (None, "fractional")
+    assert module._coerce_nonnegative_int_value(-1) == (None, "negative")
+    assert module._coerce_nonnegative_int_value(True) == (None, "invalid_type")
+    assert module._coerce_nonnegative_int_value(1.0) == (None, "invalid_type")
+    assert (
+        module._parse_inspect_limits(
+            json.dumps({
+                "nano_cpus": 1_000_000_000.5,
+                "memory": 1024,
+                "cpu_quota": 0,
+                "cpu_period": 0,
+                "status": "running",
+            })
+        )
+        is None
+    )
+    assert (
+        module._parse_inspect_limits(
+            json.dumps({
+                "nano_cpus": 0,
+                "memory": -1,
+                "cpu_quota": 0,
+                "cpu_period": 0,
+                "status": "running",
+            })
+        )
+        is None
+    )
+    assert module._parse_memory_mib("-1.0MiB / 1GiB") is None
+    assert module._parse_memory_mib("InfinityMiB / 1GiB") is None
+    assert module._parse_memory_mib("NaNMiB / 1GiB") is None
+    with pytest.raises(ValueError):
+        module._parse_memory_bytes(-1)
+    with pytest.raises(ValueError):
+        module._parse_memory_bytes(1.5)
+    with pytest.raises(ValueError):
+        module._parse_memory_bytes("1.5B")
+    assert (
+        module._parse_proc_meminfo(
+            "MemTotal:       " + "9" * 5000 + " kB\nMemAvailable:    512 kB\n"
+        )
+        is None
+    )
+    proc_stat = tmp_path / "proc_stat"
+    proc_stat.write_text("cpu  " + " ".join(["9" * 5000] * 8) + "\n", encoding="utf-8")
+    assert module._read_proc_stat_cpu(proc_stat) is None
+    faulty = types.SimpleNamespace(
+        disk_usage=lambda _target: types.SimpleNamespace(
+            free=float("inf"), total=32 * _GIB, used=float("inf")
+        )
+    )
+    probe = module._probe_disk_usage(faulty, tmp_path)
+    assert probe == {"available": False, "reason": "disk_usage_non_finite"}
+    fractional = types.SimpleNamespace(
+        disk_usage=lambda _target: types.SimpleNamespace(
+            free=1.5, total=32 * _GIB, used=1
+        )
+    )
+    probe_fractional = module._probe_disk_usage(fractional, tmp_path)
+    assert probe_fractional == {"available": False, "reason": "disk_usage_fractional"}
 
 
 def test_noise_rule_rejects_more_than_five_percent_drift(

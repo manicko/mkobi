@@ -81,6 +81,7 @@ jobs:
           import json
           import os
           import re
+          from secrets import token_hex
           import sys
           from pathlib import Path
 
@@ -187,6 +188,7 @@ jobs:
               error_codes.append("revision_dispatch_mismatch")
               errors.append("revision_sha must equal the dispatched GITHUB_SHA")
           valid = not errors
+          invocation_token = token_hex(32)
           document = {
               "schema_version": "mkobi.qualification-dispatch/v1",
               "status": "valid" if valid else "invalid",
@@ -199,6 +201,7 @@ jobs:
                   "revision_sha": revision_sha,
                   "manifest_path": manifest_path,
                   "dispatch_sha": dispatch_sha,
+                  "invocation_token": invocation_token,
                   "manifest_binding": (
                       "manifest_path is resolved in the exact revision checkout; "
                       "the manifest does not embed its own commit SHA"
@@ -223,6 +226,7 @@ jobs:
                       handle.write(f"revision_sha={revision_sha}\n")
                       handle.write(f"manifest_path={manifest_path}\n")
                       handle.write(f"dispatch_sha={dispatch_sha}\n")
+                      handle.write(f"invocation_token={invocation_token}\n")
               print(
                   f"Qualification dispatch accepted: mode={mode} "
                   f"revision={revision_sha}"
@@ -285,12 +289,14 @@ jobs:
           QUALIFICATION_MODE: ${{ steps.dispatch.outputs.mode }}
           QUALIFICATION_REVISION_SHA: ${{ steps.dispatch.outputs.revision_sha }}
           QUALIFICATION_MANIFEST_PATH: ${{ steps.dispatch.outputs.manifest_path }}
+          QUALIFICATION_INVOCATION_TOKEN: ${{ steps.dispatch.outputs.invocation_token }}
         run: |
           set -euo pipefail
           args=(
             --mode "${QUALIFICATION_MODE}"
             --revision-sha "${QUALIFICATION_REVISION_SHA}"
             --workflow-sha "${GITHUB_SHA}"
+            --invocation-token "${QUALIFICATION_INVOCATION_TOKEN}"
             --origin qualification-origin
             --runner-policy hosted
             --repo-root "${GITHUB_WORKSPACE}"
@@ -308,12 +314,14 @@ jobs:
           QUALIFICATION_MODE: ${{ steps.dispatch.outputs.mode }}
           QUALIFICATION_REVISION_SHA: ${{ steps.dispatch.outputs.revision_sha }}
           QUALIFICATION_MANIFEST_PATH: ${{ steps.dispatch.outputs.manifest_path }}
+          QUALIFICATION_INVOCATION_TOKEN: ${{ steps.dispatch.outputs.invocation_token }}
         run: |
           set -euo pipefail
           args=(
             --mode "${QUALIFICATION_MODE}"
             --revision-sha "${QUALIFICATION_REVISION_SHA}"
             --workflow-sha "${GITHUB_SHA}"
+            --invocation-token "${QUALIFICATION_INVOCATION_TOKEN}"
             --origin qualification-origin
             --runner-policy hosted
             --repo-root "${GITHUB_WORKSPACE}"
@@ -334,15 +342,18 @@ jobs:
       # and prove absence. A failed proof fails this step.
       - name: Clean up qualification resources
         if: always()
+        env:
+          QUALIFICATION_INVOCATION_TOKEN: ${{ steps.dispatch.outputs.invocation_token }}
         run: |
           set -euo pipefail
           run_dir="${RUNNER_TEMP}/qualification/work/${QUALIFICATION_RUN_KEY}"
           secret_dir="docker/secrets/qualification-${QUALIFICATION_RUN_KEY}"
-          if [ -f "${run_dir}/.qualification-ownership.json" ] || [ -f "${secret_dir}/.qualification-ownership.json" ]; then
+          if [ -n "${QUALIFICATION_INVOCATION_TOKEN}" ] && { [ -f "${run_dir}/.qualification-ownership.json" ] || [ -f "${secret_dir}/.qualification-ownership.json" ]; }; then
             uv run --no-sync python .ai/tools/qualification_runner.py cleanup \
               --repo-root "${GITHUB_WORKSPACE}" \
               --scratch-root "${RUNNER_TEMP}/qualification/work" \
               --run-key "${QUALIFICATION_RUN_KEY}" \
+              --invocation-token "${QUALIFICATION_INVOCATION_TOKEN}" \
               --output "${RUNNER_TEMP}/qualification/cleanup.json"
           else
             echo "no invocation-owned qualification namespace marker; cleanup skipped"
