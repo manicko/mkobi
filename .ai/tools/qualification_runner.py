@@ -163,6 +163,9 @@ MAX_SCENARIO_RESULT_DEPTH = 64
 MAX_STRUCTURED_INT_DIGITS = 512
 _STRUCTURED_INT_MAGNITUDE = 10**MAX_STRUCTURED_INT_DIGITS
 MAX_SAFE_METRIC_INT = (1 << 63) - 1
+# A single synthetic query timing sample beyond this declared bound is
+# treated as unavailable evidence rather than accepted into statistics.
+MAX_TIMING_SAMPLE_MS = 60 * 60 * 1000
 MAX_MANIFEST_EXPANDED_BYTES = MAX_MANIFEST_BYTES
 MAX_MANIFEST_EXPANDED_NODES = 100_000
 MAX_SUITABILITY_REPORT_EXPANDED_BYTES = 2 * MAX_SUITABILITY_REPORT_BYTES
@@ -259,6 +262,9 @@ class CommandOutcome:
     stdout: str = ""
     stderr: str = ""
     unavailable: str | None = None
+    # True when a child may have started, False only for confirmed pre-spawn
+    # launch failures, None when ambiguous.
+    launch_started: bool | None = None
 
     @property
     def ok(self) -> bool:
@@ -411,15 +417,24 @@ def _run(
     try:
         returncode, stdout, stderr = deps.process_runner(list(argv), cwd, env, timeout)
     except subprocess.TimeoutExpired:
-        return CommandOutcome(None, unavailable="timeout")
+        return CommandOutcome(None, unavailable="timeout", launch_started=True)
     except UnicodeError:
-        return CommandOutcome(None, unavailable="process_decode_error")
+        return CommandOutcome(
+            None, unavailable="process_decode_error", launch_started=True
+        )
+    except FileNotFoundError as error:
+        return CommandOutcome(
+            None, unavailable=type(error).__name__, launch_started=False
+        )
     except OSError as error:
-        return CommandOutcome(None, unavailable=type(error).__name__)
+        return CommandOutcome(
+            None, unavailable=type(error).__name__, launch_started=None
+        )
     return CommandOutcome(
         returncode=returncode,
         stdout=stdout or "",
         stderr=stderr or "",
+        launch_started=True,
     )
 
 
@@ -514,9 +529,11 @@ def _validate_invocation_token(value: object, label: str = "--invocation-token")
 
 
 def _resolve_invocation_token(explicit: object, env: Mapping[str, str]) -> str:
-    raw = explicit
-    if raw is None or (isinstance(raw, str) and not raw.strip()):
-        raw = env.get("QUALIFICATION_INVOCATION_TOKEN")
+    if explicit is not None:
+        # An explicit argument is validated raw before trimming; whitespace-only
+        # or oversized explicit values do not silently fall back to the env.
+        return _validate_invocation_token(explicit)
+    raw = env.get("QUALIFICATION_INVOCATION_TOKEN")
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         raise UsageError(
             "--invocation-token is required; pass the validated workflow "
@@ -695,11 +712,7 @@ def _parse_memory_bytes(value: Any) -> int:
             raise ValueError("unrecognised memory value")
         return resolved
     if isinstance(resolved, float):
-        if not math.isfinite(resolved) or resolved < 0:
-            raise ValueError("unrecognised memory value")
-        if not resolved.is_integer() or resolved > MAX_SAFE_METRIC_INT:
-            raise ValueError("unrecognised memory value")
-        return int(resolved)
+        raise ValueError("unrecognised memory value")
     text = str(resolved).strip()
     try:
         if text.isdigit():
@@ -709,25 +722,26 @@ def _parse_memory_bytes(value: Any) -> int:
             if parsed_int > MAX_SAFE_METRIC_INT:
                 raise ValueError("unrecognised memory value")
             return parsed_int
-        match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*([kmgt]?)i?b?", text, re.I)
+        match = re.fullmatch(r"([0-9]+)(?:\.([0-9]+))?\s*([kmgt]?)i?b?", text, re.I)
         if not match:
             raise ValueError("unrecognised memory value")
-        number = float(match.group(1))
-        unit = match.group(2).lower()
-        factor = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3, "t": 1024**4}.get(unit)
+        whole, fraction, unit = match.group(1), match.group(2) or "", match.group(3)
+        if len(whole) + len(fraction) > 32:
+            raise ValueError("unrecognised memory value")
+        factor = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3, "t": 1024**4}.get(
+            unit.lower()
+        )
         if factor is None:
             raise ValueError("unrecognised memory unit")
-        if not math.isfinite(number) or number < 0:
+        numerator = int(whole + fraction)
+        denominator = 10 ** len(fraction)
+        scaled = numerator * factor
+        if scaled % denominator != 0:
             raise ValueError("unrecognised memory value")
-        product = number * factor
-        if (
-            not math.isfinite(product)
-            or product < 0
-            or not product.is_integer()
-            or product > MAX_SAFE_METRIC_INT
-        ):
+        value = scaled // denominator
+        if value < 0 or value > MAX_SAFE_METRIC_INT:
             raise ValueError("unrecognised memory value")
-        return int(product)
+        return value
     except (ValueError, OverflowError) as error:
         raise ValueError("unrecognised memory value") from error
 
@@ -1225,18 +1239,30 @@ def _probe_disk_usage(
         }
     except (AttributeError, TypeError, ValueError):
         return {"available": False, "reason": "disk usage probe malformed"}
-    values: dict[str, int] = {}
-    for key, raw in raw_values.items():
-        value, error = _coerce_nonnegative_int_value(raw)
-        if error is not None:
-            return {"available": False, "reason": f"disk_usage_{error}"}
-        assert value is not None
-        values[key] = value
+    free_bytes, free_error = _coerce_nonnegative_int_value(raw_values["free_bytes"])
+    if free_error is not None:
+        return {"available": False, "reason": f"disk_usage_{free_error}"}
+    total_bytes, total_error = _coerce_nonnegative_int_value(raw_values["total_bytes"])
+    if total_error is not None:
+        return {"available": False, "reason": f"disk_usage_{total_error}"}
+    assert free_bytes is not None and total_bytes is not None
+    if total_bytes <= 0:
+        return {"available": False, "reason": "disk_usage_total_nonpositive"}
+    if free_bytes > total_bytes:
+        return {"available": False, "reason": "disk_usage_free_exceeds_total"}
+    used_bytes, used_error = _coerce_nonnegative_int_value(raw_values["used_bytes"])
+    if used_error is not None:
+        return {"available": False, "reason": f"disk_usage_{used_error}"}
+    assert used_bytes is not None
+    if used_bytes > total_bytes:
+        return {"available": False, "reason": "disk_usage_used_exceeds_total"}
+    if free_bytes + used_bytes > total_bytes:
+        return {"available": False, "reason": "disk_usage_components_exceed_total"}
     return {
         "available": True,
-        "free_bytes": values["free_bytes"],
-        "total_bytes": values["total_bytes"],
-        "used_bytes": values["used_bytes"],
+        "free_bytes": free_bytes,
+        "total_bytes": total_bytes,
+        "used_bytes": used_bytes,
     }
 
 
@@ -2212,6 +2238,28 @@ def _read_ownership_marker(path: Path) -> dict[str, Any] | None:
     return document if isinstance(document, dict) else None
 
 
+def _marker_file_present(path: Path) -> bool:
+    try:
+        return (path / OWNERSHIP_MARKER_NAME).is_file()
+    except OSError:
+        return False
+
+
+def _marker_ownership_status(path: Path, expected: Mapping[str, Any]) -> str:
+    """Return per-path ownership status at the moment it is checked."""
+    exists = _path_state(path)
+    if exists is None:
+        return "metadata_unavailable"
+    if not exists:
+        return "absent"
+    marker = _read_ownership_marker(path / OWNERSHIP_MARKER_NAME)
+    if marker is None:
+        return "unowned"
+    if marker != expected:
+        return "mismatch"
+    return "owned"
+
+
 def _cleanup_ownership_state(
     run_dir: Path,
     secret_dir: Path,
@@ -2221,12 +2269,6 @@ def _cleanup_ownership_state(
     invocation_token: str,
     deps: RunnerDeps,
 ) -> str:
-    run_exists = _path_state(run_dir)
-    secret_exists = _path_state(secret_dir)
-    if run_exists is None or secret_exists is None:
-        return "metadata_unavailable"
-    if not run_exists and not secret_exists:
-        return "no_namespace"
     expected = _ownership_marker_document(
         run_key=run_key,
         repo_root=repo_root,
@@ -2234,14 +2276,17 @@ def _cleanup_ownership_state(
         env=deps.env,
         invocation_token=invocation_token,
     )
-    markers: list[dict[str, Any] | None] = []
-    if run_exists:
-        markers.append(_read_ownership_marker(run_dir / OWNERSHIP_MARKER_NAME))
-    if secret_exists:
-        markers.append(_read_ownership_marker(secret_dir / OWNERSHIP_MARKER_NAME))
-    if any(marker is None for marker in markers):
+    statuses = (
+        _marker_ownership_status(run_dir, expected),
+        _marker_ownership_status(secret_dir, expected),
+    )
+    if "metadata_unavailable" in statuses:
+        return "metadata_unavailable"
+    if statuses == ("absent", "absent"):
+        return "no_namespace"
+    if "unowned" in statuses:
         return "unowned"
-    if any(marker != expected for marker in markers):
+    if "mismatch" in statuses:
         return "mismatch"
     return "owned"
 
@@ -2376,7 +2421,9 @@ def _parse_nonnegative_int_metric(
     return value, None
 
 
-def _parse_explain_execution_ms(stdout: str) -> float | None:
+def _parse_explain_execution_ms_result(
+    stdout: str, *, max_ms: float = MAX_TIMING_SAMPLE_MS
+) -> tuple[float | None, str | None]:
     try:
         payload = json.loads(stdout.strip())
     except (
@@ -2386,20 +2433,27 @@ def _parse_explain_execution_ms(stdout: str) -> float | None:
         MemoryError,
         OverflowError,
     ):
-        return None
+        return None, "timing_parse_failed"
     if isinstance(payload, list):
         payload = payload[0] if payload else None
     if not isinstance(payload, dict):
-        return None
+        return None, "timing_parse_failed"
     value = payload.get("Execution Time")
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        try:
-            parsed = float(value)
-        except (OverflowError, ValueError):
-            return None
-        if math.isfinite(parsed) and parsed >= 0:
-            return parsed
-    return None
+    if not (isinstance(value, (int, float)) and not isinstance(value, bool)):
+        return None, "timing_parse_failed"
+    try:
+        parsed = float(value)
+    except (OverflowError, ValueError):
+        return None, "timing_parse_failed"
+    if not math.isfinite(parsed) or parsed < 0 or math.copysign(1.0, parsed) < 0:
+        return None, "timing_parse_failed"
+    if parsed > max_ms:
+        return None, "timing_sample_out_of_range"
+    return parsed, None
+
+
+def _parse_explain_execution_ms(stdout: str) -> float | None:
+    return _parse_explain_execution_ms_result(stdout)[0]
 
 
 def _parse_memory_mib(raw: str) -> float | None:
@@ -2411,11 +2465,24 @@ def _parse_memory_mib(raw: str) -> float | None:
         ("B", 1.0 / MIB),
     ):
         if usage.endswith(suffix):
+            text = usage[: -len(suffix)].strip()
             try:
-                parsed = float(usage[: -len(suffix)].strip()) * factor
+                number = float(text)
             except (ValueError, OverflowError):
                 return None
-            if not math.isfinite(parsed) or parsed < 0 or parsed > MAX_SAFE_METRIC_INT:
+            if (
+                not math.isfinite(number)
+                or number < 0
+                or math.copysign(1.0, number) < 0
+            ):
+                return None
+            parsed = number * factor
+            if (
+                not math.isfinite(parsed)
+                or parsed < 0
+                or math.copysign(1.0, parsed) < 0
+                or parsed > MAX_SAFE_METRIC_INT
+            ):
                 return None
             return parsed
     return None
@@ -3152,6 +3219,7 @@ def _run_smoke(
         measured = int(settings.measured_samples or 0)
         durations: list[float] = []
         unavailable_timing_samples = 0
+        timing_unavailable_labels: list[str] = []
         for index in range(warmups + measured):
             check_deadline("timings")
             timing_outcome = psql(plan.database_name, _smoke_recipe()["query"])
@@ -3160,19 +3228,24 @@ def _run_smoke(
                 "warmup_query" if index < warmups else "measured_query",
                 timing_outcome,
             )
-            execution_ms = _parse_explain_execution_ms(timing_outcome.stdout)
+            execution_ms, timing_reason = _parse_explain_execution_ms_result(
+                timing_outcome.stdout
+            )
             if execution_ms is None:
                 unavailable_timing_samples += 1
+                reason = timing_reason or "timing_parse_failed"
+                if reason not in timing_unavailable_labels:
+                    timing_unavailable_labels.append(reason)
                 continue
             if index >= warmups:
                 durations.append(execution_ms)
         stats = run_stats(durations)
-        unavailable_labels: list[str] = []
-        if unavailable_timing_samples:
-            unavailable_labels.append("timing_parse_failed")
+        unavailable_labels = list(timing_unavailable_labels)
         if "unavailable" in stats:
             unavailable_timing_samples += len(durations)
-            unavailable_labels.append(str(stats["unavailable"]))
+            stat_label = str(stats["unavailable"])
+            if stat_label not in unavailable_labels:
+                unavailable_labels.append(stat_label)
         for label in unavailable_labels:
             failures.append(label)
         if unavailable_labels:
@@ -3444,29 +3517,63 @@ def _run_smoke(
                 ("secret_dir", plan.secret_dir, owns_secret_dir),
             )
             owned_paths = [name for name, _path, owned in owned_entries if owned]
-            for _name, path, owned in owned_entries:
-                if owned:
-                    _remove_owned_path(path)
-            run_dir_gone = _path_state(plan.run_dir) is False
-            staging_gone = _path_state(plan.staging_dir) is False
-            secrets_gone = _path_state(plan.secret_dir) is False
-            preserved = bool(
-                (owns_run_dir and not run_dir_gone)
-                or (owns_staging_dir and not staging_gone)
-                or (owns_secret_dir and not secrets_gone)
+            staging_conflict = (
+                owns_run_dir
+                and not owns_staging_dir
+                and _path_state(plan.staging_dir) is not False
             )
+            conflicts = ["staging_dir_not_owned"] if staging_conflict else []
+            removed: dict[str, bool] = {}
+            for name, path, owned in owned_entries:
+                if not owned:
+                    removed[name] = _path_state(path) is False
+                    continue
+                if name == "run_dir" and staging_conflict:
+                    # Preserve the parent when a child path was not acquired.
+                    removed[name] = False
+                    continue
+                removed[name] = _remove_owned_path(path)
+            run_dir_gone = removed["run_dir"]
+            staging_gone = removed["staging_dir"]
+            secrets_gone = removed["secret_dir"]
+            owned_remaining = any(
+                owned and _path_state(path) is not False
+                for _name, path, owned in owned_entries
+                if owned
+            )
+            marker_present = any(
+                _marker_file_present(path)
+                for _name, path, owned in owned_entries
+                if owned
+            )
+            kept_paths = [
+                name
+                for name, path, _owned in owned_entries
+                if _path_state(path) is True
+            ]
             cleanup["filesystem"] = {
                 "scratch_removed": run_dir_gone,
                 "staging_removed": staging_gone,
                 "secret_dir_removed": secrets_gone,
                 "secrets_written": secrets_written,
                 "owned_paths": owned_paths,
-                "preserved_for_cleanup_retry": preserved,
+                "kept_paths": kept_paths,
+                "ownership_conflicts": conflicts,
+                "ownership_marker_present": marker_present,
+                "preserved_for_cleanup_retry": bool(owned_remaining and marker_present),
             }
-            if preserved:
+            if staging_conflict:
+                cleanup["filesystem"]["reason"] = (
+                    "unowned child path preserved; parent left in place"
+                )
+                cleanup["passed"] = False
+                cleanup["failures"].append("run_dir_unowned_child_conflict")
+            elif owned_remaining:
                 cleanup["filesystem"]["reason"] = (
                     "filesystem removal unproved; ownership marker retained "
                     "for fallback cleanup retry"
+                    if marker_present
+                    else "filesystem removal unproved; ownership marker not present"
                 )
                 cleanup["passed"] = False
                 cleanup["failures"].append("filesystem_cleanup_unproved")
@@ -3480,11 +3587,15 @@ def _run_smoke(
             scratch_removed = run_state is False if metadata_known else False
             secret_removed = secret_state is False if metadata_known else False
             preserved = (run_state or secret_state) if metadata_known else True
+            marker_present = _marker_file_present(plan.run_dir) or _marker_file_present(
+                plan.secret_dir
+            )
             cleanup["filesystem"] = {
                 "scratch_removed": scratch_removed,
                 "secret_dir_removed": secret_removed,
                 "secrets_written": secrets_written,
-                "preserved_for_cleanup_retry": bool(preserved),
+                "ownership_marker_present": marker_present,
+                "preserved_for_cleanup_retry": bool(preserved and marker_present),
                 "reason": (
                     "compose absence unproved; run-scoped env/secret state "
                     "retained for fallback cleanup retry"
@@ -3656,9 +3767,16 @@ def _run_cell_scenario(
         },
     )
     started = deps.monotonic()
-    if mark_process_started is not None:
+    try:
+        outcome = _run(deps, command, cwd=plan.origin, env=env, timeout=timeout)
+    except Exception:
+        # An unexpected seam exception after the launch boundary is conservatively
+        # treated as possibly having started a child.
+        if mark_process_started is not None:
+            mark_process_started()
+        raise
+    if outcome.launch_started is not False and mark_process_started is not None:
         mark_process_started()
-    outcome = _run(deps, command, cwd=plan.origin, env=env, timeout=timeout)
     elapsed_ms = round((deps.monotonic() - started) * 1000.0, 3)
     result: dict[str, Any] = {
         "cell": cell.name,
@@ -3707,6 +3825,13 @@ def _run_cell_scenario(
                     result[key] = parsed[key]
     if result["failures"]:
         result["status"] = "failed"
+    if outcome.launch_started is False:
+        result["cleanup"] = {
+            "passed": True,
+            "checks": {"not_required": True},
+            "note": "confirmed pre-spawn launch failure; no child started",
+        }
+        return result
     cleanup_checks: dict[str, Any] = {}
     for kind, argv in (
         (
@@ -3887,7 +4012,11 @@ def _run_first_stage(
                 )
         elif setup_started:
             cleanup_result = _cleanup_project(
-                request.repo_root, request.scratch_root, request.run_key, deps
+                request.repo_root,
+                request.scratch_root,
+                request.run_key,
+                deps,
+                request.invocation_token,
             )
             if not cleanup_result["passed"]:
                 failures.extend(
@@ -3966,39 +4095,60 @@ def _path_state(path: Path) -> bool | None:
         return None
 
 
-def _restore_ownership_marker(path: Path, payload: bytes | None) -> None:
-    if payload is None:
-        return
-    marker = path / OWNERSHIP_MARKER_NAME
-    try:
-        marker.write_bytes(payload)
-        try:
-            os.chmod(marker, PRIVATE_FILE_MODE)
-        except OSError:
-            pass
-    except OSError:
-        pass
-
-
 def _remove_owned_path(path: Path) -> bool:
-    """Remove an owned path and keep its marker until removal is proved."""
+    """Remove an owned directory, unlinking its ownership marker last.
+
+    Non-marker contents are removed first. Any failure before that point leaves
+    the marker untouched and present; the marker is unlinked only after all
+    owned filesystem contents (env/secret/scratch) are confirmed removed.
+    """
     marker = path / OWNERSHIP_MARKER_NAME
-    marker_bytes: bytes | None = None
     try:
-        if marker.is_file():
-            marker_bytes = marker.read_bytes()
+        marker_is_file = marker.is_file()
     except OSError:
-        marker_bytes = None
+        return False
     try:
-        shutil.rmtree(path)
-    except OSError:
-        pass
-    state = _path_state(path)
-    if state is False:
+        with os.scandir(path) as entries:
+            children = list(entries)
+    except FileNotFoundError:
         return True
-    if state is True:
-        _restore_ownership_marker(path, marker_bytes)
-    return False
+    except OSError:
+        return False
+    classified: list[tuple[bool, str, str]] = []
+    for entry in children:
+        if marker_is_file and entry.name == OWNERSHIP_MARKER_NAME:
+            continue
+        try:
+            is_dir = entry.is_dir(follow_symlinks=False)
+        except OSError:
+            return False
+        classified.append((is_dir, entry.name, entry.path))
+    # Remove directories first, then files, with the marker excluded until last.
+    classified.sort(key=lambda item: (not item[0], item[1]))
+    for is_dir, _name, child_path in classified:
+        try:
+            if is_dir:
+                shutil.rmtree(child_path)
+            else:
+                os.unlink(child_path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+    if marker_is_file:
+        try:
+            os.unlink(marker)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return False
+    try:
+        os.rmdir(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
 
 
 def _cleanup_owned_setup_paths(
@@ -4013,16 +4163,38 @@ def _cleanup_owned_setup_paths(
         ("staging_dir", plan.staging_dir, owns_staging_dir),
         ("secret_dir", plan.secret_dir, owns_secret_dir),
     )
+    staging_conflict = (
+        owns_run_dir
+        and not owns_staging_dir
+        and _path_state(plan.staging_dir) is not False
+    )
     removed: dict[str, bool] = {}
     failures: list[str] = []
+    conflicts: list[str] = []
+    if staging_conflict:
+        conflicts.append("staging_dir_not_owned")
     for name, path, owned in entries:
-        if owned:
-            removed[name] = _remove_owned_path(path)
-            if not removed[name]:
-                failures.append(f"{name}_removal_unproved")
-        else:
+        if not owned:
             removed[name] = _path_state(path) is False
-    owned_remaining = any(owned and not removed[name] for name, _path, owned in entries)
+            continue
+        if name == "run_dir" and staging_conflict:
+            # Never recursively remove a parent that contains a path this
+            # invocation did not acquire; leave it and report the conflict.
+            removed[name] = False
+            failures.append("run_dir_unowned_child_conflict")
+            continue
+        removed[name] = _remove_owned_path(path)
+        if not removed[name]:
+            failures.append(f"{name}_removal_unproved")
+    owned_remaining = any(
+        owned and _path_state(path) is not False
+        for _name, path, owned in entries
+        if owned
+    )
+    marker_present = any(
+        _marker_file_present(path) for _name, path, owned in entries if owned
+    )
+    kept_paths = [name for name, path, _owned in entries if _path_state(path) is True]
     return {
         "database": {"status": "not_created"},
         "compose": {"status": "not_required"},
@@ -4031,7 +4203,10 @@ def _cleanup_owned_setup_paths(
             "staging_removed": removed["staging_dir"],
             "secret_dir_removed": removed["secret_dir"],
             "owned_paths": [name for name, _path, owned in entries if owned],
-            "preserved_for_cleanup_retry": owned_remaining,
+            "kept_paths": kept_paths,
+            "ownership_conflicts": conflicts,
+            "ownership_marker_present": marker_present,
+            "preserved_for_cleanup_retry": bool(owned_remaining and marker_present),
         },
         "failures": failures,
         "passed": not failures,
@@ -4043,13 +4218,24 @@ def _cleanup_owned_setup_paths(
 
 
 def _cleanup_project(
-    repo_root: Path, scratch_root: Path, run_key: str, deps: RunnerDeps
+    repo_root: Path,
+    scratch_root: Path,
+    run_key: str,
+    deps: RunnerDeps,
+    invocation_token: str,
 ) -> dict[str, Any]:
     """Tear down and prove absence of the run-scoped namespace."""
     project = f"mkobi-qual-{run_key}"
     run_dir = scratch_root / run_key
     env_file = run_dir / "qualification.env"
     secret_dir = repo_root / "docker" / "secrets" / f"qualification-{run_key}"
+    expected = _ownership_marker_document(
+        run_key=run_key,
+        repo_root=repo_root,
+        scratch_root=scratch_root,
+        env=deps.env,
+        invocation_token=invocation_token,
+    )
     result: dict[str, Any] = {
         "run_key": run_key,
         "project": project,
@@ -4131,23 +4317,70 @@ def _cleanup_project(
         and all(result["absent"].values())
     )
     if resources_proved:
-        run_removed = _remove_owned_path(run_dir)
-        secret_removed = _remove_owned_path(secret_dir)
-        preserved = not (run_removed and secret_removed)
+        removal_entries = (("scratch", run_dir), ("secret_dir", secret_dir))
+        ownership_checks: dict[str, str] = {}
+        removed: dict[str, bool] = {}
+        kept_paths: list[str] = []
+        # Re-verify each path at the moment of its removal; an initial check
+        # cannot authorize a directory that appeared during Compose teardown.
+        for name, path in removal_entries:
+            status = _marker_ownership_status(path, expected)
+            ownership_checks[name] = status
+            if status == "absent":
+                removed[name] = True
+            elif status == "owned":
+                removed[name] = _remove_owned_path(path)
+                if not removed[name]:
+                    kept_paths.append(name)
+                    result["passed"] = False
+                    result["failures"].append(
+                        f"{project}:{name}_filesystem_not_removed"
+                    )
+            else:
+                removed[name] = False
+                kept_paths.append(name)
+                result["passed"] = False
+                result["failures"].append(f"{project}:{name}_{status}_preserved")
+        owned_remaining = any(
+            ownership_checks[name] == "owned" and not removed[name]
+            for name, _path in removal_entries
+        )
+        owned_marker_present = any(
+            _marker_ownership_status(path, expected) == "owned"
+            for name, path in removal_entries
+            if _path_state(path) is True
+        )
+        marker_present = any(
+            _marker_file_present(path) for _name, path in removal_entries
+        )
+        retry_preserved = bool(owned_remaining and owned_marker_present)
+        if kept_paths:
+            if retry_preserved:
+                reason = (
+                    "ownership path removal unproved; ownership marker retained "
+                    "for fallback cleanup retry"
+                )
+            elif any(
+                status not in ("owned", "absent")
+                for status in ownership_checks.values()
+            ):
+                reason = (
+                    "unowned or mismatched path preserved without deletion; "
+                    "no matching ownership proof"
+                )
+            else:
+                reason = "filesystem removal unproved; ownership marker not present"
+        else:
+            reason = "removed"
         result["filesystem"] = {
-            "scratch_removed": run_removed,
-            "secret_dir_removed": secret_removed,
-            "preserved_for_cleanup_retry": preserved,
-            "reason": (
-                "filesystem removal unproved; ownership marker retained for "
-                "fallback cleanup retry"
-                if preserved
-                else "removed"
-            ),
+            "scratch_removed": removed["scratch"],
+            "secret_dir_removed": removed["secret_dir"],
+            "kept_paths": kept_paths,
+            "ownership_checks": ownership_checks,
+            "ownership_marker_present": marker_present,
+            "preserved_for_cleanup_retry": retry_preserved,
+            "reason": reason,
         }
-        if preserved:
-            result["passed"] = False
-            result["failures"].append(f"{project}:filesystem_not_removed")
     else:
         run_state = _path_state(run_dir)
         secret_state = _path_state(secret_dir)
@@ -4155,10 +4388,19 @@ def _cleanup_project(
         scratch_removed = run_state is False if metadata_known else False
         secret_removed = secret_state is False if metadata_known else False
         preserved = (run_state or secret_state) if metadata_known else True
+        owned_marker_present = any(
+            _marker_ownership_status(path, expected) == "owned"
+            for path in (run_dir, secret_dir)
+            if _path_state(path) is True
+        )
+        marker_present = any(
+            _marker_file_present(path) for path in (run_dir, secret_dir)
+        )
         result["filesystem"] = {
             "scratch_removed": scratch_removed,
             "secret_dir_removed": secret_removed,
-            "preserved_for_cleanup_retry": bool(preserved),
+            "ownership_marker_present": marker_present,
+            "preserved_for_cleanup_retry": bool(preserved and owned_marker_present),
             "reason": (
                 "compose absence unproved; run-scoped env/secret state retained "
                 "for fallback cleanup retry"
@@ -5378,8 +5620,20 @@ def _handle_cleanup_inner(
                 "failures": failures,
             },
         )
-    document = _cleanup_project(repo_root, scratch_root, run_key_raw, deps)
+    document = _cleanup_project(
+        repo_root, scratch_root, run_key_raw, deps, invocation_token
+    )
     document["ownership"] = ownership
+    checks = document.get("filesystem", {}).get("ownership_checks")
+    if isinstance(checks, Mapping):
+        statuses = [value for value in checks.values() if value != "absent"]
+        if any(
+            value in ("mismatch", "unowned", "metadata_unavailable")
+            for value in statuses
+        ):
+            document["ownership"] = "mismatch" if "mismatch" in statuses else "unowned"
+        elif statuses and all(value == "owned" for value in statuses):
+            document["ownership"] = "owned"
     return _complete_artifact(
         output,
         document,

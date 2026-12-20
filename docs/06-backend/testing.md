@@ -1086,7 +1086,15 @@ parsed numeric metrics and settings (PostgreSQL execution timing, settings
 and correctness counters, Docker inspect CPU/memory limits, resident-memory
 stats, disposable database size, Redis queue depth, disk counters, Compose
 memory/CPU declarations and host memory/proc-stat counters) validate types,
-signs and bounded magnitudes before integer/float conversion. Non-finite,
+signs, exact integer values and bounded magnitudes before conversion.
+Compose memory declarations parse exact integer bytes from decimal/unit text
+without float rounding (a fractional byte value such as
+`1073741824.00000001B` is rejected), resident-memory rejects negative or
+negative-zero values such as `-1e-320B`, and timing samples are bounded by the
+declared one-hour `MAX_TIMING_SAMPLE_MS` maximum so excess finite samples are
+labeled `timing_sample_out_of_range` rather than accepted. Disk counters must
+be internally consistent (positive total, free/used not above total and
+free+used not above total) or become typed unavailable samples. Non-finite,
 negative, fractional where an integer is expected and out-of-range values
 become typed unavailable reasons with labels, no value is silently truncated,
 and an unavailable disk reading still records its failing disk sample before
@@ -1102,24 +1110,32 @@ Both modes track per-path ownership at each exclusive acquisition and remove
 only paths actually acquired by the invocation: a pre-existing run/secret/env
 namespace fails structured without using or removing pre-existing paths, while
 competing directories appearing between the absence check and exclusive
-`mkdir` are left untouched; partial setup failures remove only
+`mkdir` are left untouched. If an owned parent has an unowned child path
+(such as a competing `staging` directory that failed exclusive acquisition),
+the parent is left in place rather than recursively removed, the conflict is
+reported and the competitor survives. Partial setup failures remove only
 invocation-owned paths even when Docker absence probes are unavailable. A
 scenario-start flag is set only after the context file is written and every
-pre-launch operation including the start clock read, immediately before
-launching any scenario process, so a pre-process failure uses local ownership
-cleanup removing invocation-created env/context/password/scratch files even
-when Docker absence probing is unavailable. After exclusive namespace
+pre-launch operation including the start clock read; a confirmed pre-spawn
+launch failure (`FileNotFoundError`) is distinguished from ambiguous outcomes
+such as timeout or post-spawn `OSError`, so confirmed launch failure uses
+local ownership cleanup with no Docker cleanup calls while ambiguous outcomes
+retain the existing Docker/retention path. After exclusive namespace
 acquisition each invocation writes an ownership marker carrying the run key,
 run id/attempt, workflow SHA, per-invocation token and owner token; the
 fallback cleanup command verifies that marker, including the token, against
-the current invocation and refuses an unowned, mismatched or differently
-tokened namespace without touching pre-existing resources, while the workflow
-cleanup step enters only when a non-empty token and marker are present. A
-marker is retained (and restored after a partial-removal failure) until
-filesystem removal is confirmed, so a normal run whose Compose teardown or
-scratch removal was unproved retains retry proof with the env/secret state and
-the fallback retry still works; a second invocation with the same run
-id/attempt but a different token is refused.
+the current invocation and re-verifies each path's marker at the moment of its
+removal, so an unowned, mismatched or differently tokened path appearing
+during Compose teardown is preserved and reported in `kept_paths` and
+`ownership_checks` instead of being deleted. The workflow cleanup step enters
+only when a non-empty token and marker are present. A marker is unlinked only
+after all non-marker contents (env/secret/scratch) are confirmed removed; if
+any such removal fails the marker is left untouched and present, and results
+report `ownership_marker_present` and whether retry proof actually survived.
+A normal run whose Compose teardown or scratch removal was unproved retains
+retry proof with the env/secret state and the fallback retry still works; a
+second invocation with the same run id/attempt but a different token is
+refused.
 Scenario result files are read at most 1 MiB + 1, parsed with non-finite
 rejection and the same depth/integer/expanded bounds before any payload is
 accepted; payload keys are ignored unless schema, cell and status checks
@@ -1140,7 +1156,10 @@ failure. Result, manifest and context JSON serialization forbids non-finite
 tokens. Dispatch validation and the runner share the same raw input length
 bounds (mode 64, revision 4096, manifest 4096 raw / 1024 trimmed, invocation
 token 1024 raw with a strict 64-character lowercase hex value) applied before
-trimming, and one manifest-path rule: a bounded relative POSIX
+trimming; an explicit invocation-token argument is validated raw before any
+trim or environment fallback, so oversized or whitespace-only explicit values
+are invalid rather than silently falling back. Both also share one
+manifest-path rule: a bounded relative POSIX
 `.json`/`.yaml`/`.yml` path with ordinary non-hidden segments and a non-empty
 filename stem; paths such as `manifests/.yaml` are rejected by both.
 
@@ -1218,8 +1237,11 @@ verified from compose). It:
    present - can verify ownership for this invocation, make another teardown
    attempt and prove absence instead of skipping missing state; an unowned,
    mismatched or differently tokened namespace is refused without touching
-   pre-existing resources. Partial filesystem removal restores the marker
-   until removal is confirmed so the retry proof survives a failed removal.
+   pre-existing resources. The ownership marker is unlinked only after all
+   owned env/secret/scratch contents are confirmed removed; a partial removal
+   failure leaves the marker untouched and reports whether retry proof
+   survived, and per-path ownership is re-verified at each removal so a
+   competing directory that appears during teardown is preserved.
 
 Synthetic credentials are generated per run and written only to run-scoped
 files; the result JSON and stdout never contain their values. The host secret
