@@ -429,7 +429,11 @@ def _sha256_file(path: Path) -> str | None:
 
 def _canonical_json_bytes(document: Any) -> bytes:
     return json.dumps(
-        document, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+        document,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
     ).encode("utf-8")
 
 
@@ -2010,7 +2014,7 @@ def _dump_result(path: Path | None, document: Mapping[str, Any]) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
-            json.dumps(document, indent=2, sort_keys=True) + "\n",
+            json.dumps(document, indent=2, sort_keys=True, allow_nan=False) + "\n",
             encoding="utf-8",
         )
     except OSError:
@@ -2886,7 +2890,8 @@ def _run_cell_scenario(
         "capacity_claim": "none",
     }
     _write_private_file(
-        context_path, json.dumps(context, indent=2, sort_keys=True) + "\n"
+        context_path,
+        json.dumps(context, indent=2, sort_keys=True, allow_nan=False) + "\n",
     )
     env = _merged_env(
         deps,
@@ -3302,7 +3307,7 @@ def _cleanup_project(
 
 def _print_structured(document: Mapping[str, Any]) -> None:
     """Print a compact sanitized line; never print credentials or raw output."""
-    sys.stdout.write(json.dumps(document, sort_keys=True) + "\n")
+    sys.stdout.write(json.dumps(document, sort_keys=True, allow_nan=False) + "\n")
 
 
 def _result_for_unavailable(
@@ -3359,7 +3364,11 @@ def _validate_suitability_report_document(
         if value is None and allow_none:
             return
         if not isinstance(value, str):
-            fail(f"{path} must be a string or null" if allow_none else f"{path} must be a string")
+            fail(
+                f"{path} must be a string or null"
+                if allow_none
+                else f"{path} must be a string"
+            )
 
     def require_bool(value: Any, path: str) -> None:
         if not isinstance(value, bool):
@@ -3369,11 +3378,40 @@ def _validate_suitability_report_document(
         if value is None and allow_none:
             return
         if isinstance(value, bool) or not isinstance(value, int):
-            fail(f"{path} must be an integer or null" if allow_none else f"{path} must be an integer")
+            fail(
+                f"{path} must be an integer or null"
+                if allow_none
+                else f"{path} must be an integer"
+            )
 
     def require_number(value: Any, path: str) -> None:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             fail(f"{path} must be a number")
+        if isinstance(value, float) and not math.isfinite(value):
+            fail(f"{path} must be a finite number")
+
+    def validate_limit(value: Any, path: str) -> None:
+        limit = require_dict(value, path)
+        require_number(
+            require_key(limit, "cpus", path),
+            f"{path}.cpus",
+        )
+        require_int(
+            require_key(limit, "memory_bytes", path),
+            f"{path}.memory_bytes",
+        )
+
+    def validate_limits_mapping(value: Any, path: str) -> None:
+        mapping = require_dict(value, path)
+        for service in ("db", "app", "rq-worker", "redis"):
+            validate_limit(
+                require_key(mapping, service, path),
+                f"{path}.{service}",
+            )
+        for key, limit in mapping.items():
+            if not isinstance(key, str):
+                fail(f"{path} keys must be strings")
+            validate_limit(limit, f"{path}.{key}")
 
     expected_top = (
         "schema_version",
@@ -3548,24 +3586,10 @@ def _validate_suitability_report_document(
             require_key(parity, key, "report.production_parity"),
             f"report.production_parity.{key}",
         )
-    limits = require_dict(
+    validate_limits_mapping(
         require_key(parity, "limits", "report.production_parity"),
         "report.production_parity.limits",
     )
-    for service in ("db", "app", "rq-worker", "redis"):
-        side_path = f"report.production_parity.limits.{service}"
-        limit = require_dict(
-            require_key(limits, service, "report.production_parity.limits"),
-            side_path,
-        )
-        require_number(
-            require_key(limit, "cpus", side_path),
-            f"{side_path}.cpus",
-        )
-        require_int(
-            require_key(limit, "memory_bytes", side_path),
-            f"{side_path}.memory_bytes",
-        )
     compose_sha = require_dict(
         require_key(parity, "compose_sha256", "report.production_parity"),
         "report.production_parity.compose_sha256",
@@ -3584,12 +3608,34 @@ def _validate_suitability_report_document(
     )
     for item in deviations:
         require_str(item, "report.production_parity.deviations item")
-    for key in ("declared_images", "declared_limits"):
-        if key in parity:
-            require_dict(
-                parity[key],
-                f"report.production_parity.{key}",
+    if "declared_images" in parity:
+        declared_images = require_dict(
+            parity["declared_images"],
+            "report.production_parity.declared_images",
+        )
+        for service in ("db", "app", "rq-worker", "redis"):
+            require_str(
+                require_key(
+                    declared_images,
+                    service,
+                    "report.production_parity.declared_images",
+                ),
+                f"report.production_parity.declared_images.{service}",
             )
+        for key, value in declared_images.items():
+            if not isinstance(key, str):
+                fail(
+                    "report.production_parity.declared_images keys must be strings"
+                )
+            require_str(
+                value,
+                f"report.production_parity.declared_images.{key}",
+            )
+    if "declared_limits" in parity:
+        validate_limits_mapping(
+            parity["declared_limits"],
+            "report.production_parity.declared_limits",
+        )
     for key in ("smoke_services", "not_started_services"):
         if key in parity:
             items = require_list(
@@ -3615,6 +3661,25 @@ def _validate_suitability_report_document(
         require_str(value, f"report.failures[{index}]")
 
 
+def _parse_suitability_report_json(text: str) -> Any:
+    """Parse report JSON while rejecting non-finite numeric tokens and floats."""
+
+    def reject_constant(token: str) -> Any:
+        raise ValueError(f"non-finite JSON constant {token!r}")
+
+    def parse_finite_float(token: str) -> float:
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("non-finite JSON number")
+        return value
+
+    return json.loads(
+        text,
+        parse_constant=reject_constant,
+        parse_float=parse_finite_float,
+    )
+
+
 def _load_suitability_report(
     path: Path, request: QualificationRequest
 ) -> dict[str, Any]:
@@ -3623,7 +3688,8 @@ def _load_suitability_report(
             "suitability_report_not_found", "--suitability report does not exist"
         )
     try:
-        raw = path.read_bytes()
+        with path.open("rb") as handle:
+            raw = handle.read(MAX_SUITABILITY_REPORT_BYTES + 1)
     except OSError as error:
         raise SuitabilityReportError(
             "suitability_report_unreadable", "--suitability report is unreadable"
@@ -3641,8 +3707,8 @@ def _load_suitability_report(
             "--suitability report is not valid UTF-8",
         ) from error
     try:
-        document = json.loads(text)
-    except json.JSONDecodeError as error:
+        document = _parse_suitability_report_json(text)
+    except (ValueError, RecursionError, MemoryError, OverflowError) as error:
         raise SuitabilityReportError(
             "suitability_report_invalid_json",
             "--suitability report is not valid JSON",

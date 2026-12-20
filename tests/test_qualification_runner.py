@@ -1079,6 +1079,12 @@ def test_malformed_supplied_suitability_report_returns_structured_unavailable(
         lambda report: report["budgets"].update({"disk_free_bytes": "big"}),
         lambda report: report.update({"resources": []}),
         lambda report: report.update({"production_parity": []}),
+        lambda report: report["production_parity"]["declared_images"].update({
+            "db": []
+        }),
+        lambda report: report["production_parity"]["declared_limits"]["db"].update({
+            "cpus": []
+        }),
         lambda report: report.update({"tools": []}),
         lambda report: report.update({"checks": {}}),
         lambda report: report.update({"failures": {}}),
@@ -1114,8 +1120,18 @@ def test_malformed_supplied_suitability_report_returns_structured_unavailable(
 
 
 def test_first_stage_nested_malformed_suitability_report_blocks_before_manifest(
-    runner: types.ModuleType, layout: Layout
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    manifest_loads: list[str] = []
+    original_load_manifest = runner.load_first_stage_manifest
+
+    def spy_load_manifest(request: Any) -> Any:
+        manifest_loads.append(str(request.manifest))
+        return original_load_manifest(request)
+
+    monkeypatch.setattr(runner, "load_first_stage_manifest", spy_load_manifest)
     sentinel = layout.root / "nested-scenario-ran.txt"
     script = f"from pathlib import Path; Path({str(sentinel)!r}).write_text('ran')"
     cells = [
@@ -1168,6 +1184,19 @@ def test_first_stage_nested_malformed_suitability_report_blocks_before_manifest(
         }),
         lambda report: report["production_parity"].update({"deviations": {}}),
         lambda report: report["production_parity"].update({"declared_images": []}),
+        lambda report: report["production_parity"]["declared_images"].update({
+            "db": []
+        }),
+        lambda report: report["production_parity"]["declared_limits"].update({
+            "db": []
+        }),
+        lambda report: report["production_parity"]["declared_limits"]["db"].update({
+            "cpus": []
+        }),
+        lambda report: report["production_parity"]["declared_limits"]["db"].update({
+            "memory_bytes": "one"
+        }),
+        lambda report: report["production_parity"]["declared_images"].pop("db"),
         lambda report: report["revisions"]["origin"].update({"head": []}),
         lambda report: report["revisions"].update({"workflow_sha": []}),
         lambda report: report["runner"].update({"policy": []}),
@@ -1209,6 +1238,7 @@ def test_first_stage_nested_malformed_suitability_report_blocks_before_manifest(
         assert not sentinel.exists(), index
         assert not any(call[:1] == [sys.executable] for call in host.calls), index
         assert _compose_provisioning_calls(host) == [], index
+    assert manifest_loads == []
 
 
 @pytest.mark.parametrize(
@@ -1217,6 +1247,11 @@ def test_first_stage_nested_malformed_suitability_report_blocks_before_manifest(
         (b"\xff\xfe\xf0not-utf8", "suitability_report_invalid_utf8"),
         (b"{not valid json", "suitability_report_invalid_json"),
         (b"[]", "suitability_report_not_object"),
+        (b"[" * 12000 + b"]" * 12000, "suitability_report_invalid_json"),
+        (('{"n": ' + "9" * 5000 + "}").encode(), "suitability_report_invalid_json"),
+        (b'{"a": NaN}', "suitability_report_invalid_json"),
+        (b'{"a": Infinity}', "suitability_report_invalid_json"),
+        (b'{"a": -Infinity}', "suitability_report_invalid_json"),
     ],
 )
 def test_suitability_report_decode_and_parse_failures_are_structured(
@@ -1246,13 +1281,144 @@ def test_suitability_report_decode_and_parse_failures_are_structured(
     assert code == 2
     assert "Traceback" not in captured.out
     assert "Traceback" not in captured.err
+    assert payload[:8].decode("latin-1") not in captured.out + captured.err
     document = json.loads(output.read_text(encoding="utf-8"))
     assert document["status"] == "unavailable"
     assert document["error_code"] == expected_code
     assert document["error_codes"] == [expected_code]
     assert document["failures"]
+    assert host.calls == []
     assert _compose_provisioning_calls(host) == []
     assert not any(call[:1] == [sys.executable] for call in host.calls)
+
+
+@pytest.mark.parametrize("mode", ["smoke", "first-stage"])
+@pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_suitability_report_blocks_before_execution(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+    bad_value: float,
+) -> None:
+    manifest_loads: list[str] = []
+    original_load_manifest = runner.load_first_stage_manifest
+
+    def spy_load_manifest(request: Any) -> Any:
+        manifest_loads.append(str(request.manifest))
+        return original_load_manifest(request)
+
+    monkeypatch.setattr(runner, "load_first_stage_manifest", spy_load_manifest)
+    manifest_name = layout.write_manifest(_valid_manifest_dict())
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(
+        runner,
+        layout,
+        report_deps,
+        mode=mode,
+        manifest=manifest_name if mode == "first-stage" else None,
+        name=f"{mode}-finite-valid.json",
+    )
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    report["production_parity"]["limits"]["db"]["cpus"] = bad_value
+    malformed_path = layout.root / f"{mode}-non-finite.json"
+    malformed_path.write_text(json.dumps(report, allow_nan=True), encoding="utf-8")
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / f"{mode}-non-finite-result.json"
+    args = [
+        "run",
+        *_common_args(layout, mode=mode),
+        "--suitability",
+        str(malformed_path),
+        "--output",
+        str(output),
+    ]
+    if mode == "first-stage":
+        args.extend(["--manifest", manifest_name])
+    code = runner.main(args, deps=deps)
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "Traceback" not in captured.out
+    assert "Traceback" not in captured.err
+    assert "NaN" not in captured.out + captured.err
+    assert "Infinity" not in captured.out + captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "unavailable"
+    assert document["error_code"] == "suitability_report_invalid_json"
+    assert document["error_codes"] == ["suitability_report_invalid_json"]
+    assert "blockers" not in document
+    assert manifest_loads == []
+    assert host.calls == []
+
+
+def test_oversized_suitability_report_is_bounded_and_structured(
+    runner: types.ModuleType,
+    layout: Layout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    base_report = _write_suitability_report(
+        runner, layout, report_deps, name="oversized-valid-base.json"
+    )
+    oversized = layout.root / "oversized-valid-prefix.json"
+    oversized.write_bytes(
+        base_report.read_bytes() + b" " * (runner.MAX_SUITABILITY_REPORT_BYTES + 1)
+    )
+    target = oversized.resolve()
+    read_sizes: list[int] = []
+    original_open = Path.open
+
+    class TrackingReader:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def __enter__(self) -> TrackingReader:
+            return self
+
+        def __exit__(self, *exc: Any) -> None:
+            self._inner.close()
+
+        def read(self, size: int = -1) -> bytes:
+            read_sizes.append(size)
+            return self._inner.read(size)
+
+    def tracking_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+        handle = original_open(self, *args, **kwargs)
+        if self.resolve() == target:
+            return TrackingReader(handle)
+        return handle
+
+    monkeypatch.setattr(Path, "open", tracking_open)
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    output = layout.root / "oversized-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout),
+            "--suitability",
+            str(oversized),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "Traceback" not in captured.out
+    assert "Traceback" not in captured.err
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "unavailable"
+    assert document["error_code"] == "suitability_report_too_large"
+    assert document["error_codes"] == ["suitability_report_too_large"]
+    assert read_sizes == [runner.MAX_SUITABILITY_REPORT_BYTES + 1]
+    assert host.calls == []
+    assert _compose_provisioning_calls(host) == []
 
 
 def test_missing_suitability_report_is_structured_unavailable(
@@ -1288,11 +1454,15 @@ def test_unreadable_suitability_report_is_structured_unavailable(
 ) -> None:
     report_path = layout.root / "unreadable.json"
     report_path.write_text("{}", encoding="utf-8")
+    target = report_path.resolve()
+    original_open = Path.open
 
-    def deny_read(self: Path) -> bytes:
-        raise PermissionError("simulated unreadable report")
+    def deny_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self.resolve() == target:
+            raise PermissionError("simulated unreadable report")
+        return original_open(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_bytes", deny_read)
+    monkeypatch.setattr(Path, "open", deny_open)
     host = FakeHost(layout)
     deps, _ = _deps(runner, host)
     output = layout.root / "unreadable-result.json"
