@@ -1,7 +1,7 @@
 id: '505'
 title: Architecture and Production Readiness
 type: batch
-status: in-progress
+status: done
 priority: high
 risk: high
 roadmap_milestone: PERF-03
@@ -152,3 +152,40 @@ batch_context:
       and handoff updated to current truth.
 unblocked: After independently accepted integrated closure of 486, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
+closure:
+  state: done
+  closed_by: validator
+  closed_at: 2026-12-21
+  revision: 0038292e15dedf0337674766319da8003b0389ec
+  evidence:
+    - >-
+      AC1: .ai/tasks/validation/505-production-readiness.md - revision-pinned
+      cross-template census, source boundaries and owned dispositions for
+      506/507/509/519/523/524 verified at 785a3ae2; intentional distinct semantics
+      preserved; audit/research members disposed.
+    - >-
+      AC2: .ai/tasks/validation/505-production-readiness.md - independently
+      authenticated hosted attempt-2 reference at candidate 20d87c24 (run
+      50674529338 attempt 2, artifact 17411017977, result SHA-256
+      e38b9a628848233294c26eb340743fd7ca455fe8e3bbe3718d968cf5ba25bf84, reference
+      publication 9cedd0d6) for the five PO-approved cells with measured resource
+      envelope, noise statuses, explicit unavailable/unmeasured bounds and
+      capacity_claim none.
+    - >-
+      AC3: .ai/tasks/validation/505-production-readiness.md - focused 508/523/524
+      remedies and independent contract/target checks at 785a3ae2; DIA 200 ms p95
+      met on bounded fixture only (32.967/46.356 ms), OBJ-011/C1 10x/30 s and C2
+      exact cardinality refusal remain unmeasured, task 362 remains blocked, no
+      caps/timeouts relaxed.
+    - >-
+      AC4: .ai/tasks/validation/505-production-readiness.md - durable versioned
+      first-stage manifest/reference and deployment/testing envelope (publication
+      9cedd0d6, CPU wording correction 785a3ae2), preserved Codex independent
+      analysis .ai/tasks/validation/511-codex-independent-verification.md,
+      independent Validator recomputation 301 checks and clean real-host gates
+      (template-compliance 157, fe-test 2256, fe-build, config-check --contracts
+      clean, container test-select 459, 510 tests 42, query slices 187, roadmap 90,
+      recorded behavior-equivalent test-all 5815/211/1 deselected); no blocking
+      defect remains and advisories/bounds retained. Independent Validator verdict
+      ACCEPTED WITH ADVISORIES at acceptance pin 785a3ae2; this report and the 511
+      closure bookkeeping are committed at 0038292e.
