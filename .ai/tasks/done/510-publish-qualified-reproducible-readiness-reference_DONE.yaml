@@ -1,7 +1,7 @@
 id: '510'
 title: Publish qualified reproducible readiness reference
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PERF-03
@@ -93,3 +93,73 @@ amendments:
       noise; no automatic rebasing or approval by the measured agent.
     - Document bounded supported load and unknown/unmet dimensions, sustainable queue and storage headroom, safe operator
       runbook, resource lifecycle and reproduction; old historical evidence stays labeled.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-21
+  revision: 9cedd0d6c459fde2e174ffdc7f9a027a83a339e4
+  evidence:
+    - >-
+      Hosted first-stage reference measured on revision
+      20d87c24c1514b983c980ddde2b84096f77176e6: repository manicko/mkobi, workflow
+      performance-qualification, run 50674529338 attempt 2 (run_number 2,
+      workflow_dispatch, actor manicko, conclusion success, URL
+      https://github.com/manicko/mkobi/actions/runs/50674529338), job 156565272189,
+      artifact performance-qualification-first-stage-50674529338-2 id 17411017977
+      size 36629 digest
+      sha256:8a82df1989231e35715d07dd993efc1047f00a4d3e12862c379e60b49dcaebf7;
+      sanitized file SHA-256 dispatch
+      0ab40d9e9da2e4ff8d1746c09a6b6e291f3d82747c4121ce77d59ecd3be9d4f9, result
+      e38b9a628848233294c26eb340743fd7ca455fe8e3bbe3718d968cf5ba25bf84,
+      suitability caa815afffd8148ba109129ae35727aaa934621dacc2d1421bb0a40dbbe5d5e4;
+      manifest SHA-256
+      780cab456193016d1084627ff6e116cf24db6fb099616da36d18fc99eaaac91b, recipe
+      SHA-256 6152abea9430d3004ab086fd8bc02cab5024addc23074ceb038a863465767af6.
+      result.json status passed, exit 0, no failures/blockers, all five approved
+      cells (baseline_1x, read_3x, fresh, append, concurrent_load) passed
+      exact-oracle and cleanup; baseline_1x options p95 32.967 ms and read_3x
+      options p95 46.356 ms put DIA 200 ms met on the bounded fixture only;
+      concurrency 34 requests, 0 errors, 7.503 s, no mixed generation;
+      capacity_claim none; OBJ-011 10x/30 s and exact cardinality refusal remain
+      unmeasured, task 362 blocked; noise comparison_permitted false with
+      baseline_1x/read_3x/fresh/append rejected and concurrent_load stable,
+      recorded as uncertainty without changing correctness. Same-run attempt 1
+      failed pre-workload at read_3x stack:up_app and is recorded only as a
+      residual transient caveat with no attempt-1 values used and no root cause
+      claimed.
+    - >-
+      Durable artifacts published in commit 9cedd0d6c459fde2e174ffdc7f9a027a83a339e4:
+      tests/dashboard_packages/fixtures/qualification-first-stage.reference.json
+      (reference_status completed; populated measured_reference with exact
+      attempt-2 identity/hashes/timings/noise/resources/storage/queue/SQL/targets/
+      limitations and attempt-1 caveat; capacity_claim none),
+      docs/10-deployment/deployment.md measured operating envelope,
+      docs/06-backend/testing.md hosted-reference documentation and updated
+      tests/dashboard_packages/test_qualification_first_stage_reference.py;
+      implementation commits 75a2f3bd and 20d87c24 supply the manifest,
+      fixture/oracle module, scenario/tests. No production code changed; manifest
+      tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml
+      unchanged SHA-256
+      780cab456193016d1084627ff6e116cf24db6fb099616da36d18fc99eaaac91b and recipe
+      SHA-256 6152abea9430d3004ab086fd8bc02cab5024addc23074ceb038a863465767af6.
+    - >-
+      Verification gates: pure/workflow tests 77 passed; container targeted 42
+      passed; .\Makefile.ps1 template-compliance after rebuilding the stale local
+      test image 157 passed; full .\Makefile.ps1 test-all after stale-image
+      rebuild exit 0 with 5815 passed, 211 skipped, 1 deselected, 60 warnings in
+      2196.36s (log .ai/tmp/510-hosted-reference/test-all-after-rebuild.log);
+      fe-test, fe-build, lint, typecheck, config-check --offline, roadmap-check
+      (0 fail, 51 pre-existing warnings) and docker config/static checks passed.
+      The earlier template/test-all failure was a pre-existing stale local test
+      image (mkobi-test-test-app built before setuptools/wheel dev deps) and was
+      repaired by rebuilding images, not code changes.
+    - >-
+      Independent Validator reports: .ai/tmp/validate-impl/510/prerun.md (fixes
+      accepted with advisories) and .ai/tmp/validate-impl/510/hosted-reference.md
+      ACCEPTED WITH ADVISORIES at observed HEAD 9cedd0d6 with no blocking finding.
+      Non-blocking advisories recorded: raw read raw_ms stay in the expiring
+      artifact rather than the durable reference; testing wording total vs
+      available RAM; four of five cells noise rejected so this is a bounded
+      initial reference; schema tests do not assert every scalar. Bounds
+      preserved: capacity_claim none, bounded fixture only, no capacity
+      extrapolation, task 362 blocked.
