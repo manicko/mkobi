@@ -1877,6 +1877,45 @@ inconclusive/unavailable required evidence, invalid reference, unauthorized
 skip or resource/cleanup failure — not on the existence of a pre-existing
 target miss.
 
+**Fixed-reference gating and the bounded exception (task 528; Product Owner
+decision, 2026-12-21).** While the verified protected reference does not permit
+comparison (the initial, noise-rejected 510 reference, `comparison_permitted:
+false` in every cell, so `_reference_noise_permitted_by_reference` returns
+`reference_comparison_not_permitted`), the fixed-reference comparison is still
+evaluated and recorded `inconclusive` with its typed per-cell reason and
+evidence, but it is **advisory and non-gating**: it does not by itself make the
+overall `regression_verdict` non-pass. In that state the overall verdict is
+composed from the matched base/candidate comparison (exact
+oracles/correctness, cleanup, resource bounds, the approved +10 % slowdown
+boundary, the approved 5 % noise-rejection rule, missing required evidence,
+invalid reference, invalid routing/unauthorised skip) and the deterministic
+guards; the relative `regression_verdict` and absolute `target_verdict` stay
+separate. **Every active regression check stays enabled**: a real
+matched-base regression still fails, matched inconclusive/unavailable/
+noise-rejected/missing-evidence is still no-pass, and an invalid or failed
+reference, correctness or cleanup failure still fails closed — nothing is
+disabled, weakened or made advisory by the exception. The comparison report
+records the exception next to the unchanged fixed-reference section
+(`comparisons.fixed_reference.gating: false` and
+`comparisons.fixed_reference.advisory_exception` with typed `status:
+advisory`, `reason_code: reference_comparison_not_permitted`, `gating: false`,
+accountable owner `tech-lead`, authorization authority `product-owner` and the
+re-entry condition), and the printed gate summary names the advisory
+fixed-reference comparison — never a silent pass. The gating state is a pure
+function of the verified protected reference state: no flag, CLI argument,
+environment variable, module constant or manifest enables or disables the
+exception. The **Tech Lead** is the accountable owner for the re-entry
+condition (organises and runs the next agreed hosted first-stage qualification
+and prepares the independently reviewed reference reseed proposal); the
+**Product Owner** is the authorization authority for the hosted load test and
+the reseed (`PERF-R12`/`PERF-R17`/`PERF-R18`). **Automatic re-entry:** as soon
+as the protected reference is reseeded with `comparison_permitted: true` after
+an independently reviewed qualification, the fixed-reference comparison becomes
+gating again automatically (a fixed-reference regression fails, a
+fixed-reference inconclusive/unavailable is no-pass) with no code toggle; when
+the reference permits comparison the advisory record is absent and `gating` is
+`true`.
+
 ### Event-neutral callable entry point
 
 `.ai/tools/qualification_runner.py` accepts an explicit caller-supplied lane
@@ -1984,12 +2023,22 @@ to their baseline side; a reference-side failure is a typed `invalid_reference`.
 The 510 reference is **initial and
 noise-rejected** (`comparison_permitted: false` everywhere, 4 of 5 cells
 rejected, raw samples absent): noise is re-evaluated per comparison and the
-fixed-reference comparison returns `inconclusive`/no-pass while comparison is
-not permitted; its recorded values are never treated as calibrated thresholds.
-Reseeding or adding a scale reference requires an attributed Product Owner
-decision, independent review and a recorded new identity/digest (`PERF-R12`);
-no agent or CI may rewrite, regenerate, ratchet or auto-update the reference or
-lower a threshold to obtain a green check.
+fixed-reference comparison returns `inconclusive` while comparison is not
+permitted. Under the Product Owner bounded exception of 2026-12-21 (`PERF-R18`,
+task 528; see *Fixed-reference gating and the bounded exception* above) that
+inconclusive fixed-reference comparison is **advisory and non-gating** while
+the reference does not permit comparison: the overall verdict is driven by the
+matched base/candidate comparison and the deterministic guards, every active
+regression check stays enabled, and the report and printed gate summary record
+the exception (`gating: false`, typed advisory status/reason, accountable owner
+Tech Lead, authorization authority Product Owner, re-entry condition). The
+fixed-reference comparison becomes **gating again automatically** once an
+independently reviewed reseed records `comparison_permitted: true` (no code
+toggle). The reference's recorded values are never treated as calibrated
+thresholds. Reseeding or adding a scale reference requires an attributed
+Product Owner decision, independent review and a recorded new identity/digest
+(`PERF-R12`); no agent or CI may rewrite, regenerate, ratchet or auto-update
+the reference or lower a threshold to obtain a green check.
 
 ### Conservative impact routing
 

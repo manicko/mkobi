@@ -1,7 +1,7 @@
 id: '528'
 title: Bound the fixed-reference comparison as advisory until the reference permits comparison
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -289,3 +289,96 @@ documentation_impact:
       Lead) and the authorization authority (Product Owner), with evidence citing
       `.ai/tmp/batch-512/po-decisions-4.md`, `PERF-R12`/`PERF-R13`/`PERF-R17`,
       `performance_regression.py` and `testing.md`. Existing rows are not edited.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-21
+  revision: c8ec16cbfa62df5e118fbb6b84978fbf822e65e4
+  evidence:
+    - >-
+      Product Owner bounded exception (2026-12-21, .ai/tmp/batch-512/po-decisions-4.md):
+      option 1 bounded exception with mandatory conditions — do not disable the active
+      regression checks, obtain a reliable baseline at the next agreed load test,
+      automatically restore the mandatory comparison after independent verification of
+      that baseline, assign an owner responsible for the condition. Tech Lead assignment
+      in the same file: accountable owner for the re-entry condition is the Tech Lead
+      (organises and runs the next agreed hosted first-stage qualification and prepares
+      the independently reviewed reference reseed proposal); authorization authority for
+      the hosted load test and reseed is the Product Owner (PERF-R12/PERF-R17); re-entry
+      trigger is the protected reference reseeded with comparison_permitted true after an
+      independently reviewed qualification.
+    - >-
+      Advisory non-gating behaviour and automatic re-entry implemented in
+      .ai/tools/performance_regression.py: ProtectedReference.fixed_reference_advisory()
+      returns None when comparison_permitted is true and the typed advisory record
+      otherwise; evaluate_comparison evaluates and records the fixed-reference comparison
+      as inconclusive with its per-cell reason/evidence and marks it non-gating only when
+      the reference state does not permit comparison, while a reference FAIL/UNAVAILABLE
+      and every matched check still gate. The report records
+      comparisons.fixed_reference.gating false and advisory_exception {status advisory,
+      reason_code reference_comparison_not_permitted, reason, gating false, owner
+      tech-lead, authorization_authority product-owner, reentry_condition becomes gating
+      automatically after an independently reviewed reseed of the protected reference
+      with comparison_permitted true, no code toggle}; _print prints a concise
+      fixed_reference_advisory gate-summary line. When the reference permits comparison
+      (reseeded comparison_permitted true) gating is true, advisory_exception is null and
+      the fixed-reference comparison gates again automatically (reference regression ->
+      overall regression exit 1 naming fixed_reference; reference inconclusive -> no-pass
+      exit 2). No flag, CLI argument, environment variable, constant or manifest enables
+      or disables the exception.
+    - >-
+      All active checks retained under the exception: matched +10% boundary regression ->
+      regression exit 1; matched insufficient samples/noise rejected -> inconclusive exit
+      2; matched missing required evidence -> fail exit 1; correctness failure -> fail
+      exit 1; cleanup failure -> fail exit 1; resource bound exceeded -> fail exit 1;
+      invalid reference identity -> invalid_reference exit 1; invalid routing/unauthorised
+      skip unchanged; relative regression_verdict and absolute target_verdict remain
+      separate outputs.
+    - >-
+      Tests: uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py ->
+      107 passed. Added test_bounded_exception_initial_reference_clean_matched_run_passes_advisory
+      (a), test_bounded_exception_initial_reference_matched_regression_still_fails (b),
+      test_bounded_exception_initial_reference_matched_inconclusive_is_no_pass (c),
+      test_bounded_exception_permitted_reseeded_reference_restores_gating_regression (d),
+      test_bounded_exception_permitted_reference_inconclusive_is_no_pass (e),
+      test_bounded_exception_does_not_change_invalid_reference_correctness_cleanup (f) and
+      test_bounded_exception_keeps_every_active_matched_check_enabled. Updated to the
+      approved contract while keeping their other assertions:
+      test_real_510_reference_is_not_treated_as_calibrated_threshold,
+      test_real_initial_510_reference_full_envelope_is_advisory_pass_for_clean_matched_run
+      (previously test_real_initial_510_reference_full_envelope_is_inconclusive_never_pass),
+      test_cli_compare_uses_real_reference_advisory_non_gating_for_uncalibrated_reference
+      (previously test_cli_compare_uses_real_reference_fail_closed_for_uncalibrated_reference)
+      and test_cli_run_forwards_lane_identity_policy_and_records_runner_identity; no
+      existing test deleted or weakened.
+    - >-
+      Report/summary evidence: initial reference + clean matched run -> overall
+      regression_verdict status pass reason_code within_regression_boundary gate_passed
+      true exit_code 0, matched_base pass, fixed_reference verdict inconclusive
+      reason_code reference_comparison_not_permitted gating false, advisory_exception
+      status advisory reason_code reference_comparison_not_permitted gating false owner
+      tech-lead authorization_authority product-owner with the reentry condition,
+      find_sanitization_problems []; printed summary line
+      "fixed_reference_advisory status=advisory reason=reference_comparison_not_permitted
+      gating=false owner=tech-lead authority=product-owner reentry=becomes gating
+      automatically after an independently reviewed reseed of the protected reference with
+      comparison_permitted true; no code toggle". Permitted reseeded reference +
+      fixed-reference regression -> overall regression exit_code 1 reason names
+      fixed_reference, fixed_reference gating true advisory_exception null.
+    - >-
+      Docs and diff scope: docs/06-backend/testing.md states the fixed-reference gating
+      rule, the Product Owner bounded exception, accountable owner Tech Lead,
+      authorization authority Product Owner, re-entry condition and automatic restoration;
+      docs/00-overview/decision-register.md appends one PERF-R18 row (decision, rejected
+      alternative blocking every runtime-required PR until a reseed, consequence, owner,
+      re-entry, evidence citing po-decisions-4/PERF-R12/R13/R17/performance_regression/
+      testing.md) with existing rows untouched. Checks: .\Makefile.ps1 static-quality -> 19
+      passed, knip unused_files=1 unused_dependencies=0, jscpd clone_pairs=3
+      matched_manifest_entries=4, verdict 0 fail, manifest byte-identical; .\Makefile.ps1
+      test-fast -> 162 passed; uv run --no-sync ruff check and ruff format --check on
+      .ai/tools/performance_regression.py and tests/test_performance_regression.py clean;
+      uv run --no-sync mypy .ai/tools/performance_regression.py -> Success. Diff limited to
+      .ai/tools/performance_regression.py, tests/test_performance_regression.py,
+      docs/06-backend/testing.md, docs/00-overview/decision-register.md plus the task move
+      and re-rendered/re-pinned roadmap; no threshold, pin, limit, noise rule, protected
+      reference, manifest, dependency, workflow or gate change.

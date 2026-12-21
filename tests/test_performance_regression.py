@@ -956,21 +956,26 @@ def test_real_510_reference_is_not_treated_as_calibrated_threshold(
         base_sha=BASE,
     )
     verdict = _verdict(report)
-    assert verdict["status"] == "inconclusive"
-    assert verdict["gate_passed"] is False
-    assert report["exit_code"] == 2
+    assert verdict["status"] == "pass"
+    assert verdict["gate_passed"] is True
+    assert verdict["reason_code"] == "within_regression_boundary"
+    assert report["exit_code"] == 0
     assert report["comparisons"]["matched_base"]["verdict"] == "pass"
     fixed = report["comparisons"]["fixed_reference"]
     assert fixed["verdict"] == "inconclusive"
     assert fixed["reference_comparison_permitted"] is False
+    assert fixed["gating"] is False
+    advisory = fixed["advisory_exception"]
+    assert advisory["status"] == "advisory"
+    assert advisory["reason_code"] == "reference_comparison_not_permitted"
+    assert advisory["gating"] is False
+    assert advisory["owner"] == "tech-lead"
+    assert advisory["authorization_authority"] == "product-owner"
+    assert "comparison_permitted" in advisory["reentry_condition"]
     cell = fixed["cells"]["baseline_1x"]
     assert cell["verdict"] == "inconclusive"
     assert "reference_comparison_not_permitted" in cell["reason_codes"]
     assert cell["noise"]["status"] == "inconclusive"
-    assert (
-        report["regression_verdict"]["reason_code"]
-        == "reference_comparison_not_permitted"
-    )
     # The recorded values are never rewritten or altered by evaluation.
     assert reference.document["measured_reference"]["comparison_permitted"] is False
     assert (
@@ -1716,9 +1721,15 @@ def test_cli_route_exit_codes(
     capsys.readouterr()
 
 
-def test_cli_compare_uses_real_reference_fail_closed_for_uncalibrated_reference(
+def test_cli_compare_uses_real_reference_advisory_non_gating_for_uncalibrated_reference(
     pr: types.ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Approved contract (task 528): the initial reference's fixed comparison is
+    advisory and non-gating, so a clean matched run passes while the real
+    reference is still never treated as a calibrated threshold.
+
+    Previously ``test_cli_compare_uses_real_reference_fail_closed_for_uncalibrated_reference``.
+    """
     reference = pr.load_protected_reference(_REPO_ROOT)
     base_run = _make_run(
         {"baseline_1x": _make_cell("baseline_1x"), "read_3x": _make_cell("read_3x")},
@@ -1751,14 +1762,24 @@ def test_cli_compare_uses_real_reference_fail_closed_for_uncalibrated_reference(
         "--output",
         str(output),
     ])
-    assert code == 2
+    assert code == 0
     report = json.loads(output.read_text(encoding="utf-8"))
-    assert report["regression_verdict"]["status"] == "inconclusive"
-    assert (
-        report["regression_verdict"]["reason_code"]
-        == "reference_comparison_not_permitted"
-    )
+    assert report["regression_verdict"]["status"] == "pass"
+    assert report["regression_verdict"]["gate_passed"] is True
+    assert report["regression_verdict"]["reason_code"] == "within_regression_boundary"
     assert report["comparisons"]["matched_base"]["verdict"] == "pass"
+    fixed = report["comparisons"]["fixed_reference"]
+    assert fixed["verdict"] == "inconclusive"
+    assert fixed["reason_code"] == "reference_comparison_not_permitted"
+    assert fixed["gating"] is False
+    advisory = fixed["advisory_exception"]
+    assert advisory["status"] == "advisory"
+    assert advisory["reason_code"] == "reference_comparison_not_permitted"
+    assert advisory["gating"] is False
+    assert advisory["owner"] == "tech-lead"
+    assert advisory["authorization_authority"] == "product-owner"
+    assert "comparison_permitted" in advisory["reentry_condition"]
+    assert pr.find_sanitization_problems(report) == []
     # A caller cannot point the comparison at an unpinned reference path.
     assert (
         pr.main([
@@ -2037,9 +2058,16 @@ def test_single_observation_cell_median_regression_is_detected(
         assert cell["verdict"] == "regression"
 
 
-def test_real_initial_510_reference_full_envelope_is_inconclusive_never_pass(
+def test_real_initial_510_reference_full_envelope_is_advisory_pass_for_clean_matched_run(
     pr: types.ModuleType,
 ) -> None:
+    """Approved contract (task 528): a clean matched full-envelope run passes,
+    while the fixed-reference comparison is still evaluated, recorded
+    inconclusive and advisory/non-gating because the initial reference does not
+    permit comparison.
+
+    Previously ``test_real_initial_510_reference_full_envelope_is_inconclusive_never_pass``.
+    """
     reference = pr.load_protected_reference(_REPO_ROOT)
     assert reference.comparison_permitted is False
     base_cells = {
@@ -2069,14 +2097,23 @@ def test_real_initial_510_reference_full_envelope_is_inconclusive_never_pass(
         envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
     )
     verdict = _verdict(report)
-    assert verdict["status"] == "inconclusive"
-    assert verdict["gate_passed"] is False
-    assert verdict["reason_code"] == "reference_comparison_not_permitted"
-    assert report["exit_code"] == 2
+    assert verdict["status"] == "pass"
+    assert verdict["gate_passed"] is True
+    assert verdict["reason_code"] == "within_regression_boundary"
+    assert report["exit_code"] == 0
     assert report["comparisons"]["matched_base"]["verdict"] == "pass"
     fixed = report["comparisons"]["fixed_reference"]
     assert fixed["verdict"] == "inconclusive"
     assert fixed["reference_comparison_permitted"] is False
+    assert fixed["gating"] is False
+    advisory = fixed["advisory_exception"]
+    assert advisory["status"] == "advisory"
+    assert advisory["reason_code"] == "reference_comparison_not_permitted"
+    assert advisory["gating"] is False
+    assert advisory["owner"] == "tech-lead"
+    assert advisory["authorization_authority"] == "product-owner"
+    assert "comparison_permitted" in advisory["reentry_condition"]
+    assert pr.find_sanitization_problems(report) == []
     for name in ALL_CELLS:
         cell = fixed["cells"][name]
         assert cell["verdict"] == "inconclusive"
@@ -3182,7 +3219,7 @@ def test_cli_run_forwards_lane_identity_policy_and_records_runner_identity(
             *lane_args,
         ])
         capsys.readouterr()
-        assert code == 2
+        assert code == 0
         assert len(calls) == 2
         for call in calls:
             assert call[call.index("--runner-policy") + 1] == "local"
@@ -3190,9 +3227,14 @@ def test_cli_run_forwards_lane_identity_policy_and_records_runner_identity(
                 assert flag not in call
         report = json.loads(output.read_text(encoding="utf-8"))
         assert report["revisions"]["lane_identity"] == expected_identity
+        assert report["regression_verdict"]["status"] == "pass"
         assert (
-            report["regression_verdict"]["reason_code"]
-            == "reference_comparison_not_permitted"
+            report["regression_verdict"]["reason_code"] == "within_regression_boundary"
+        )
+        fixed = report["comparisons"]["fixed_reference"]
+        assert fixed["gating"] is False
+        assert fixed["advisory_exception"]["reason_code"] == (
+            "reference_comparison_not_permitted"
         )
     # Unknown runner policy is a usage error before any invocation.
     calls = []
@@ -3434,3 +3476,308 @@ def test_reference_comparison_applies_same_correctness_and_cleanup_checks(
     failure_codes = {item["code"] for item in fixed_cell["failures"]}
     assert "reference_correctness_or_cleanup_failed" in failure_codes
     assert "reference_cleanup_failed" in failure_codes
+
+
+# --- Bounded fixed-reference gating exception (task 528) ---------------------
+#
+# Product Owner bounded exception (2026-12-21, po-decisions-4): while the
+# protected reference does not permit comparison (the initial/noise-rejected
+# 510 reference with ``comparison_permitted: false``), the fixed-reference
+# comparison is still evaluated and recorded ``inconclusive`` but is advisory
+# and non-gating. The overall verdict is driven by the matched base/candidate
+# comparison and the deterministic guards; all active checks stay enabled, and
+# automatic re-entry restores gating once the reseeded reference records
+# ``comparison_permitted: true`` with no code toggle.
+
+
+def _initial_reference(pr: types.ModuleType) -> Any:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    assert reference.verified is True
+    assert reference.comparison_permitted is False
+    return reference
+
+
+def test_bounded_exception_initial_reference_clean_matched_run_passes_advisory(
+    pr: types.ModuleType,
+) -> None:
+    """(a) Initial reference plus a clean matched run passes with advisory record."""
+    reference = _initial_reference(pr)
+    report = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={"p95_full": 100.0, "p95_options": 40.0},
+        candidate_kwargs={"p95_full": 105.0, "p95_options": 42.0},
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "pass"
+    assert verdict["gate_passed"] is True
+    assert verdict["reason_code"] == "within_regression_boundary"
+    assert report["exit_code"] == 0
+    assert "advisory" in verdict["reason"]
+    assert "reference_comparison_not_permitted" in verdict["reason"]
+    assert report["comparisons"]["matched_base"]["verdict"] == "pass"
+    fixed = report["comparisons"]["fixed_reference"]
+    assert fixed["verdict"] == "inconclusive"
+    assert fixed["reason_code"] == "reference_comparison_not_permitted"
+    assert fixed["reference_comparison_permitted"] is False
+    assert fixed["gating"] is False
+    advisory = fixed["advisory_exception"]
+    assert advisory["status"] == "advisory"
+    assert advisory["reason_code"] == "reference_comparison_not_permitted"
+    assert advisory["gating"] is False
+    assert advisory["owner"] == "tech-lead"
+    assert advisory["authorization_authority"] == "product-owner"
+    assert isinstance(advisory["reason"], str) and advisory["reason"]
+    assert "independently reviewed reseed" in advisory["reentry_condition"]
+    assert "comparison_permitted true" in advisory["reentry_condition"]
+    assert "no code toggle" in advisory["reentry_condition"]
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_bounded_exception_initial_reference_matched_regression_still_fails(
+    pr: types.ModuleType,
+) -> None:
+    """(b) Initial reference plus a matched-base regression still fails."""
+    reference = _initial_reference(pr)
+    report = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 130.0},
+    )
+    verdict = _verdict(report)
+    assert report["comparisons"]["matched_base"]["verdict"] == "regression"
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert "matched_base" in verdict["reason"]
+    fixed = report["comparisons"]["fixed_reference"]
+    assert fixed["gating"] is False
+    assert fixed["verdict"] == "inconclusive"
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_bounded_exception_initial_reference_matched_inconclusive_is_no_pass(
+    pr: types.ModuleType,
+) -> None:
+    """(c) Initial reference plus matched inconclusive/missing/noise-rejected is no-pass."""
+    reference = _initial_reference(pr)
+    insufficient = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={"p95_full": 100.0, "n": 10},
+        candidate_kwargs={"p95_full": 100.0, "n": 10},
+    )
+    insufficient_verdict = _verdict(insufficient)
+    assert insufficient_verdict["status"] == "inconclusive"
+    assert insufficient_verdict["reason_code"] == "insufficient_samples"
+    assert insufficient_verdict["gate_passed"] is False
+    assert insufficient["exit_code"] == 2
+    assert insufficient["comparisons"]["matched_base"]["verdict"] == "inconclusive"
+    noisy = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={
+            "p95_full": 100.0,
+            "noise_status": "rejected",
+            "noise_rejected": True,
+        },
+    )
+    noisy_verdict = _verdict(noisy)
+    assert noisy_verdict["status"] == "inconclusive"
+    assert noisy_verdict["reason_code"] == "noise_rejected"
+    assert noisy_verdict["gate_passed"] is False
+    assert noisy["exit_code"] == 2
+    missing = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 100.0, "omit_sql": ("tup_fetched",)},
+    )
+    missing_verdict = _verdict(missing)
+    assert missing_verdict["status"] == "fail"
+    assert missing_verdict["reason_code"] == "missing_required_measurement"
+    assert missing_verdict["gate_passed"] is False
+    assert missing["exit_code"] == 1
+    for report in (insufficient, noisy, missing):
+        assert report["comparisons"]["fixed_reference"]["gating"] is False
+        assert (
+            report["comparisons"]["fixed_reference"]["advisory_exception"]["gating"]
+            is False
+        )
+        assert report["exit_code"] != 0
+        assert pr.find_sanitization_problems(report) == []
+
+
+def test_bounded_exception_permitted_reseeded_reference_restores_gating_regression(
+    pr: types.ModuleType,
+) -> None:
+    """(d) A permitted (reseeded) reference restores gating: reference regression fails."""
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 125.0},
+        candidate_kwargs={"p95_full": 126.0},
+        reference_cell_overrides={"p95_full": 110.0},
+        reference_permitted=True,
+    )
+    verdict = _verdict(report)
+    fixed = report["comparisons"]["fixed_reference"]
+    assert fixed["gating"] is True
+    assert fixed.get("advisory_exception") is None
+    assert fixed["verdict"] == "regression"
+    assert fixed["reason_code"] == "regression_boundary_exceeded"
+    assert report["comparisons"]["matched_base"]["verdict"] == "pass"
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert "fixed_reference" in verdict["reason"]
+    assert "advisory" not in verdict["reason"]
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_bounded_exception_permitted_reference_inconclusive_is_no_pass(
+    pr: types.ModuleType,
+) -> None:
+    """(e) A permitted reference with a fixed-reference inconclusive cell is no-pass."""
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 100.0},
+        reference_cell_overrides={
+            "p95_full": 100.0,
+            "noise_status": "rejected",
+            "noise_rejected": True,
+        },
+        reference_permitted=True,
+    )
+    verdict = _verdict(report)
+    fixed = report["comparisons"]["fixed_reference"]
+    assert fixed["gating"] is True
+    assert fixed.get("advisory_exception") is None
+    assert fixed["verdict"] == "inconclusive"
+    assert fixed["reason_code"] == "reference_cell_noise_rejected"
+    assert report["comparisons"]["matched_base"]["verdict"] == "pass"
+    assert verdict["status"] == "inconclusive"
+    assert verdict["reason_code"] == "reference_cell_noise_rejected"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 2
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_bounded_exception_does_not_change_invalid_reference_correctness_cleanup(
+    pr: types.ModuleType,
+) -> None:
+    """(f) Invalid-reference, correctness and cleanup failures stay unchanged."""
+    broken = pr.ProtectedReference(
+        identity=None,
+        identity_problems=(pr.ReferenceIdentityProblem("reference_missing", "absent"),),
+        document=None,
+    )
+    invalid_report = pr.evaluate_comparison(
+        candidate_run=None,
+        base_run=None,
+        reference=broken,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+    )
+    assert _verdict(invalid_report)["status"] == "invalid_reference"
+    assert _verdict(invalid_report)["reason_code"] == "invalid_reference"
+    assert invalid_report["exit_code"] == 1
+
+    reference = _initial_reference(pr)
+    correctness = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 50.0, "correctness": False},
+    )
+    assert _verdict(correctness)["status"] == "fail"
+    assert _verdict(correctness)["reason_code"] == "correctness_failed"
+    assert correctness["exit_code"] == 1
+
+    cleanup = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 100.0, "cleanup": False},
+    )
+    assert _verdict(cleanup)["status"] == "fail"
+    assert _verdict(cleanup)["reason_code"] == "cleanup_failed"
+    assert cleanup["exit_code"] == 1
+
+
+def test_bounded_exception_keeps_every_active_matched_check_enabled(
+    pr: types.ModuleType,
+) -> None:
+    """No active matched check is disabled, weakened or made advisory by the exception."""
+    reference = _initial_reference(pr)
+    at_boundary = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 110.0},
+    )
+    assert _verdict(at_boundary)["status"] == "pass"
+    over_boundary = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 110.001},
+    )
+    over_verdict = _verdict(over_boundary)
+    assert over_verdict["status"] == "regression"
+    assert over_verdict["gate_passed"] is False
+    assert over_boundary["exit_code"] == 1
+    sql_regression = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 100.0, "sql_scale": 1.50},
+    )
+    assert _verdict(sql_regression)["status"] == "regression"
+    assert sql_regression["comparisons"]["matched_base"]["verdict"] == "regression"
+    bound = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 100.0, "scratch": 4 * 1024**3},
+    )
+    assert _verdict(bound)["status"] == "fail"
+    assert _verdict(bound)["reason_code"] == "resource_bound_exceeded"
+    assert bound["exit_code"] == 1
+    noise = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={
+            "p95_full": 100.0,
+            "noise_status": "rejected",
+            "noise_rejected": True,
+        },
+    )
+    assert _verdict(noise)["status"] == "inconclusive"
+    assert noise["exit_code"] == 2
+    missing = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 100.0, "omit_sql": ("tup_fetched",)},
+    )
+    assert _verdict(missing)["status"] == "fail"
+    assert _verdict(missing)["reason_code"] == "missing_required_measurement"
+    assert missing["exit_code"] == 1
+    for report in (
+        at_boundary,
+        over_boundary,
+        sql_regression,
+        bound,
+        noise,
+        missing,
+    ):
+        fixed = report["comparisons"]["fixed_reference"]
+        assert fixed["gating"] is False
+        assert fixed["advisory_exception"]["gating"] is False
+        assert pr.find_sanitization_problems(report) == []

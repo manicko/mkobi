@@ -226,6 +226,29 @@ TARGET_NAMES: tuple[str, ...] = (
 )
 DIA_OPTIONS_TARGET_MS = 200.0
 
+# Bounded fixed-reference gating exception (task 528; Product Owner decision,
+# 2026-12-21). While the verified protected reference does not permit
+# comparison (the initial/noise-rejected reference, ``comparison_permitted``
+# false) the fixed-reference comparison is evaluated and recorded
+# ``inconclusive`` but is advisory and non-gating. The gating state is a pure
+# function of the protected reference state: there is no flag, CLI argument,
+# environment variable, constant or manifest that enables or disables the
+# exception, and a reseeded reference with ``comparison_permitted: true``
+# restores gating automatically.
+FIXED_REFERENCE_EXCEPTION_STATUS = "advisory"
+FIXED_REFERENCE_EXCEPTION_REASON_CODE = "reference_comparison_not_permitted"
+FIXED_REFERENCE_EXCEPTION_REASON = (
+    "the protected reference does not permit comparison (initial/noise-rejected "
+    "reference with comparison_permitted false); the fixed-reference comparison "
+    "is inconclusive and advisory (non-gating)"
+)
+FIXED_REFERENCE_EXCEPTION_OWNER = "tech-lead"
+FIXED_REFERENCE_EXCEPTION_AUTHORITY = "product-owner"
+FIXED_REFERENCE_EXCEPTION_REENTRY_CONDITION = (
+    "becomes gating automatically after an independently reviewed reseed of the "
+    "protected reference with comparison_permitted true; no code toggle"
+)
+
 _REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _PULL_REF_RE = re.compile(r"^refs/pull/[0-9]+/merge$")
@@ -570,6 +593,27 @@ class ProtectedReference:
     @property
     def comparison_permitted(self) -> bool:
         return self.measured.get("comparison_permitted") is True
+
+    def fixed_reference_advisory(self) -> dict[str, Any] | None:
+        """Return the bounded exception record while the reference forbids comparison.
+
+        The gating state of the fixed-reference comparison is a pure function
+        of the verified protected reference state: there is no flag, argument,
+        environment variable or manifest that enables or disables the
+        exception. A reseeded reference with ``comparison_permitted: true``
+        restores gating automatically.
+        """
+        if self.comparison_permitted:
+            return None
+        return {
+            "status": FIXED_REFERENCE_EXCEPTION_STATUS,
+            "reason_code": FIXED_REFERENCE_EXCEPTION_REASON_CODE,
+            "reason": FIXED_REFERENCE_EXCEPTION_REASON,
+            "gating": False,
+            "owner": FIXED_REFERENCE_EXCEPTION_OWNER,
+            "authorization_authority": FIXED_REFERENCE_EXCEPTION_AUTHORITY,
+            "reentry_condition": FIXED_REFERENCE_EXCEPTION_REENTRY_CONDITION,
+        }
 
     @property
     def noise_summary(self) -> Mapping[str, Any]:
@@ -3480,6 +3524,7 @@ def evaluate_comparison(
 
     matched_verdict, matched_reason = _aggregate_verdicts(matched_outcomes)
     reference_verdict, reference_reason = _aggregate_verdicts(reference_outcomes)
+    fixed_reference_advisory = reference.fixed_reference_advisory()
     matched_section = _comparison_section(
         outcomes=matched_outcomes,
         kind="matched_base_candidate",
@@ -3507,6 +3552,8 @@ def evaluate_comparison(
                 "rejected_cells": reference.noise_summary.get("rejected_cells"),
                 "stable_cells": reference.noise_summary.get("stable_cells"),
             },
+            "gating": fixed_reference_advisory is None,
+            "advisory_exception": fixed_reference_advisory,
         },
     )
     report["comparisons"] = {
@@ -3556,6 +3603,18 @@ def evaluate_comparison(
     matched_reasons = [
         code for outcome in matched_outcomes for code in outcome.reason_codes
     ]
+    # Bounded fixed-reference gating exception (task 528; Product Owner
+    # decision, 2026-12-21): while the verified protected reference does not
+    # permit comparison, an inconclusive fixed-reference comparison is advisory
+    # and non-gating. Reference FAIL/UNAVAILABLE and every matched check still
+    # gate, so no active check is disabled or weakened.
+    reference_is_advisory = (
+        fixed_reference_advisory is not None
+        and reference_verdict is CellVerdict.INCONCLUSIVE
+    )
+    gating_reference_verdict = (
+        CellVerdict.PASS if reference_is_advisory else reference_verdict
+    )
 
     # Overall aggregation: correctness/resource failure > regression >
     # inconclusive/unavailable > pass. A target miss never drives the gate.
@@ -3573,7 +3632,10 @@ def evaluate_comparison(
         reason = "resource cleanup proof failed for a required arm"
         noise_status = "unavailable"
         rerun_eligible = False
-    elif matched_verdict is CellVerdict.FAIL or reference_verdict is CellVerdict.FAIL:
+    elif (
+        matched_verdict is CellVerdict.FAIL
+        or gating_reference_verdict is CellVerdict.FAIL
+    ):
         verdict = RegressionVerdict.FAIL
         failing = (
             matched_outcomes
@@ -3626,14 +3688,14 @@ def evaluate_comparison(
         rerun_eligible = False
     elif (
         matched_verdict is CellVerdict.REGRESSION
-        or reference_verdict is CellVerdict.REGRESSION
+        or gating_reference_verdict is CellVerdict.REGRESSION
     ):
         verdict = RegressionVerdict.REGRESSION
         reason_code = "regression_boundary_exceeded"
         sources = []
         if matched_verdict is CellVerdict.REGRESSION:
             sources.append("matched_base")
-        if reference_verdict is CellVerdict.REGRESSION:
+        if gating_reference_verdict is CellVerdict.REGRESSION:
             sources.append("fixed_reference")
         reason = (
             "noise-stable comparison exceeded the approved +10% regression "
@@ -3643,13 +3705,18 @@ def evaluate_comparison(
         rerun_eligible = False
     elif (
         matched_verdict in (CellVerdict.INCONCLUSIVE, CellVerdict.UNAVAILABLE)
-        or reference_verdict in (CellVerdict.INCONCLUSIVE, CellVerdict.UNAVAILABLE)
+        or gating_reference_verdict
+        in (CellVerdict.INCONCLUSIVE, CellVerdict.UNAVAILABLE)
         or matched_verdict is CellVerdict.NOT_SELECTED
-        or reference_verdict is CellVerdict.NOT_SELECTED
+        or gating_reference_verdict is CellVerdict.NOT_SELECTED
     ):
+        gating_outcomes = [
+            *matched_outcomes,
+            *(() if reference_is_advisory else reference_outcomes),
+        ]
         failing_codes = [
             code
-            for outcome in [*matched_outcomes, *reference_outcomes]
+            for outcome in gating_outcomes
             if outcome.verdict
             in (
                 CellVerdict.INCONCLUSIVE,
@@ -3660,7 +3727,7 @@ def evaluate_comparison(
         ]
         if (
             matched_verdict is CellVerdict.UNAVAILABLE
-            or reference_verdict is CellVerdict.UNAVAILABLE
+            or gating_reference_verdict is CellVerdict.UNAVAILABLE
         ):
             verdict = RegressionVerdict.UNAVAILABLE
         else:
@@ -3724,10 +3791,19 @@ def evaluate_comparison(
     else:
         verdict = RegressionVerdict.PASS
         reason_code = "within_regression_boundary"
-        reason = (
-            "every required comparison is noise-stable and within the approved "
-            "+10% regression boundary, with exact oracles and cleanup passed"
-        )
+        if fixed_reference_advisory is not None:
+            reason = (
+                "the matched base/candidate comparison is noise-stable and within "
+                "the approved +10% regression boundary, with exact oracles and "
+                "cleanup passed; the fixed-reference comparison is advisory and "
+                "non-gating while the protected reference does not permit "
+                "comparison (reference_comparison_not_permitted)"
+            )
+        else:
+            reason = (
+                "every required comparison is noise-stable and within the approved "
+                "+10% regression boundary, with exact oracles and cleanup passed"
+            )
         noise_status = "stable"
         rerun_eligible = False
     return _finalize_report(
@@ -4193,6 +4269,44 @@ def _failure_summary_line(document: Mapping[str, Any]) -> str | None:
     return line
 
 
+def _fixed_reference_advisory_from_report(
+    report: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Return the advisory exception record from a report, when present."""
+    comparisons = report.get("comparisons")
+    if not isinstance(comparisons, Mapping):
+        return None
+    fixed = comparisons.get("fixed_reference")
+    if not isinstance(fixed, Mapping):
+        return None
+    advisory = fixed.get("advisory_exception")
+    return dict(advisory) if isinstance(advisory, Mapping) else None
+
+
+def _fixed_reference_advisory_summary_line(
+    document: Mapping[str, Any],
+) -> str | None:
+    """Return a concise gate-summary line naming the bounded exception."""
+    advisory = document.get("fixed_reference_advisory")
+    if not isinstance(advisory, Mapping) or advisory.get("gating") is not False:
+        return None
+    parts = [
+        "fixed_reference_advisory",
+        f"status={advisory.get('status')}",
+        f"reason={advisory.get('reason_code')}",
+        "gating=false",
+        f"owner={advisory.get('owner')}",
+        f"authority={advisory.get('authorization_authority')}",
+    ]
+    reentry = advisory.get("reentry_condition")
+    if isinstance(reentry, str) and reentry:
+        parts.append("reentry=" + " ".join(reentry.split()))
+    line = " ".join(parts)
+    if len(line) > 512:
+        line = line[:509].rstrip() + "..."
+    return line
+
+
 def _default_read_result(path: Path) -> Mapping[str, Any] | None:
     try:
         raw = path.read_bytes()
@@ -4575,6 +4689,9 @@ def _print(document: Mapping[str, Any]) -> None:
     summary = _failure_summary_line(document)
     if summary is not None:
         sys.stdout.write(summary + "\n")
+    advisory_summary = _fixed_reference_advisory_summary_line(document)
+    if advisory_summary is not None:
+        sys.stdout.write(advisory_summary + "\n")
 
 
 def _parse_paths_argument(values: Sequence[str] | None, file_path: str | None) -> Any:
@@ -4731,12 +4848,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             if args.output:
                 write_report(Path(args.output), report)
-            _print({
+            compare_summary: dict[str, Any] = {
                 "regression_verdict": report["regression_verdict"],
                 "target_verdict": report["target_verdict"],
                 "runner_invocation_failure": report.get("runner_invocation_failure"),
                 "exit_code": report["exit_code"],
-            })
+            }
+            advisory_record = _fixed_reference_advisory_from_report(report)
+            if advisory_record is not None:
+                compare_summary["fixed_reference_advisory"] = advisory_record
+            _print(compare_summary)
             return int(report["exit_code"])
 
         if args.command == "run":
@@ -4811,6 +4932,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             failure = report.get("runner_invocation_failure")
             if isinstance(failure, Mapping):
                 summary["runner_invocation_failure"] = dict(failure)
+            advisory_record = _fixed_reference_advisory_from_report(report)
+            if advisory_record is not None:
+                summary["fixed_reference_advisory"] = advisory_record
             _print(summary)
             return int(report["exit_code"])
     except UsageError as error:
