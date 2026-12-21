@@ -287,6 +287,56 @@ batch_context:
       remediation is a later step informed by the surfaced code. Closed 513/514/515/517/525/526
       records, 516/522 fields, statuses and milestone state are not edited; plan 112 records the
       same EXTEND.
+  - revision: 6bc9ca8f950b271ff0cbc1b2ec3177df9b2d4c55
+    note: >-
+      EXTEND 2026-12-21 (observed HEAD 6bc9ca8f950b271ff0cbc1b2ec3177df9b2d4c55; 527 closed done at
+      6bc9ca8f with its record in done/; 516 local implementation and hosted acceptance
+      R513-HOSTED-ACTIONS still pending; 522 and 518 open): new finding R516-REFERENCE-GATING-01 —
+      under the approved no-pass policy the fixed-reference (cumulative drift) comparison is
+      inconclusive because the only protected reference is the initial, noise-rejected 510 reference
+      (measured_reference.comparison_permitted false in every cell; performance_regression
+      _reference_noise_permitted_by_reference returns reference_comparison_not_permitted), so every
+      runtime-required PR fails the gate even when the matched base/candidate comparison passes.
+      Hosted run 50859332041 job 156976686741 failed first on the known transient hosted-harness
+      flake (baseline_1x:stack:up_app: app/rq-worker failed to become healthy, as in 510 attempt 1),
+      but a fully passing arms run would still yield overall inconclusive and a non-zero exit.
+      Product Owner decision of 2026-12-21 recorded verbatim in .ai/tmp/batch-512/po-decisions-4.md
+      (bounded exception with mandatory conditions: do not disable the active regression checks; at
+      the next agreed load test obtain a reliable baseline; after independent verification of that
+      baseline automatically restore the mandatory comparison with it; assign an owner responsible
+      for the condition). Tech Lead assignment in the same file: accountable owner for the re-entry
+      condition is the Tech Lead (organises and runs the next agreed hosted first-stage
+      qualification and prepares the independently reviewed reference reseed proposal);
+      authorization authority for the hosted load test and the reseed is the Product Owner (per
+      PERF-R12 / PERF-R17: no automatic reuse, explicit PO decision and independent review);
+      re-entry trigger is the protected reference reseeded with comparison_permitted true after an
+      independently reviewed qualification. Created member 528
+      (.ai/tasks/todo/528-bound-fixed-reference-comparison-until-reference-reseeded.yaml,
+      implementation, DeepSeek, priority high, risk medium, depends_on 527, batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings R516-REFERENCE-GATING-01): while
+      the protected reference does not permit comparison, the fixed-reference comparison is still
+      evaluated and recorded inconclusive/advisory and is non-gating with a typed status/reason,
+      gating false, owner tech-lead, authorization authority product-owner and the re-entry
+      condition; the overall verdict is driven by the matched base/candidate comparison (exact
+      oracles/correctness, cleanup, +10% slowdown boundary, 5% noise-rejection rule, missing
+      required evidence, invalid reference, invalid routing/unauthorised skip) and deterministic
+      guards; relative and absolute target verdicts stay separate; all active regression checks
+      remain enabled; the fixed-reference comparison becomes gating automatically once the
+      reference is reseeded with comparison_permitted true, with no code toggle; the report and
+      gate summary record the exception (no silent passing); docs/06-backend/testing.md and one
+      appended decision-register row (PERF-R18, rejected alternative: blocking all PRs until a
+      reseed) record it. Tests prove both reference states (initial: clean matched run PASS exit 0,
+      matched regression FAIL, matched inconclusive/missing/noise rejected no-pass; permitted
+      reference: reference regression FAIL, reference inconclusive no-pass; unchanged
+      invalid-reference/correctness/cleanup failures). Edges: 527 -> 528 added; 518 amended to add
+      528 to verifies and depends_on (original lists kept verbatim in superseded; executor,
+      criteria, steps and evidence unchanged). No threshold/pin/limit/noise-rule/protected-reference/
+      manifest change, no automatic reseed, no new dependency, no code toggle. The Product Owner
+      decisions of 2026-12-21 (5% noise rule, +10% regression boundary, protected immutable
+      reference, threshold authority, no threshold/pin/limit relaxation) stand and are not
+      reopened. Closed 513/514/515/517/525/526/527 records, 516/522 fields, statuses and milestone
+      state are not edited; plan 112 records the same EXTEND and the re-entry obligation owner
+      (Tech Lead, PO authorization).
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

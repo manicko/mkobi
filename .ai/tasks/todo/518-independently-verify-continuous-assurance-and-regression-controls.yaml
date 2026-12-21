@@ -14,6 +14,7 @@ depends_on:
 - '525'
 - '526'
 - '527'
+- '528'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings: []
@@ -64,6 +65,7 @@ verifies:
 - '525'
 - '526'
 - '527'
+- '528'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -161,3 +163,38 @@ amendments:
     run before the 526 rework is terminal (527 itself depends only on closed 526). The original list stays
     verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
     unchanged.
+- actor: planner
+  date: '2026-12-21'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R516-REFERENCE-GATING-01; observed HEAD 6bc9ca8f): append '528', the
+    Product-Owner-authorized bounded exception for the fixed-reference comparison while the protected
+    reference is initial/noise-rejected and does not permit comparison (advisory, non-gating, typed
+    status/owner/re-entry, automatic gating restoration when the reseeded reference permits it), so the
+    integrated verification covers the exception as well and confirms no active regression check was
+    disabled. The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R516-REFERENCE-GATING-01; observed HEAD 6bc9ca8f): add '528' so 518 cannot
+    run before the reference-gating bounded exception is terminal (528 itself depends only on closed 527).
+    The original list stays verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and
+    documentation_impact are unchanged.

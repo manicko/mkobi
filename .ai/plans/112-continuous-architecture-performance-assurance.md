@@ -311,6 +311,97 @@ both failure detection and economical selection. Preserve the existing dependenc
   `.ai/tools/performance_regression.py`, `tests/test_performance_regression.py` and
   `docs/06-backend/testing.md`.
 
+## EXTEND — 2026-12-21 (R516-REFERENCE-GATING-01 bounded initial-reference gating exception; observed HEAD 6bc9ca8f)
+
+- **Finding.** Under the approved no-pass policy the fixed-reference (cumulative drift) comparison is
+  inconclusive because the only protected reference is the initial, noise-rejected 510 reference:
+  `measured_reference.comparison_permitted` is false in every cell and
+  `performance_regression._reference_noise_permitted_by_reference` returns
+  `reference_comparison_not_permitted`, so every fixed-reference cell verdict is inconclusive and
+  `evaluate_comparison` composes an overall `inconclusive` verdict (exit 2) even when the matched
+  base/candidate comparison passes. Every runtime-required PR therefore fails the gate while the
+  reference stays initial. Observed hosted run 50859332041 job 156976686741 failed first on the known
+  transient hosted-harness flake (attribution `baseline_1x:stack:up_app: app/rq-worker failed to become
+  healthy`, the flake also seen in 510 attempt 1), but the structural issue is independent of it: a
+  fully passing arms run still yields overall `inconclusive` and a non-zero exit. Observed at HEAD
+  `6bc9ca8f950b271ff0cbc1b2ec3177df9b2d4c55` (working tree clean; 527 closed done). Finding id:
+  `R516-REFERENCE-GATING-01`.
+- **Product Owner bounded exception (2026-12-21, verbatim in `.ai/tmp/batch-512/po-decisions-4.md`).**
+  Russian original: "вариант 1 — Bounded exception. Но с обязательными условиями: Не отключать
+  действующие проверки регрессий. При ближайшем согласованном нагрузочном тестировании получить
+  достоверный baseline. После независимой проверки baseline автоматически восстановить обязательное
+  сравнение с ним. Назначить ответственного за выполнение этого условия. Это позволит продолжать
+  разработку, не блокируя все изменения, но не потерять нашу первоначальную цель — предотвращение
+  накопительной деградации архитектуры." English rendering: Option 1 — bounded exception with
+  mandatory conditions: do not disable the active regression checks; at the next agreed load test
+  obtain a reliable baseline; after independent verification of that baseline automatically restore
+  the mandatory comparison against it; assign an owner for the condition. Tech Lead assignment in the
+  same file: **accountable owner for the re-entry condition: Tech Lead** (organises and runs the next
+  agreed hosted first-stage qualification and prepares the independently reviewed reference reseed
+  proposal); **authorization authority for the hosted load test and the reseed: Product Owner** (per
+  `PERF-R12`/`PERF-R17`: no automatic reuse, explicit PO decision and independent review). Re-entry
+  trigger: the protected reference is reseeded with `comparison_permitted: true` after an
+  independently reviewed qualification; the fixed-reference comparison then becomes gating
+  automatically, with no code toggle. Rejected alternative: blocking every runtime-required PR until
+  a reseed (keeps the goal but stops delivery). The decision is recorded in the comparison report and
+  gate summary, in the decision register (`PERF-R18`) and in `docs/06-backend/testing.md`.
+- **Disposition and new member.** `reopen 527` is not available for a closed record, and the finding is
+  a product-authorized bounded exception to the gating composition rather than a defect in 527's
+  attribution, so the finding becomes new member **528**
+  (`.ai/tasks/todo/528-bound-fixed-reference-comparison-until-reference-reseeded.yaml`,
+  implementation, DeepSeek, priority high, risk medium, `depends_on: ['527']`,
+  `batch_parent: '512'`, objective `OBJ-033`, `roadmap_milestone: PERF-04`,
+  `source_findings: [R516-REFERENCE-GATING-01]`), citing closed 515, 526 and 527 for the module
+  lineage without editing any closed record. 528 performs one bounded change: (1) while the
+  protected reference does not permit comparison (`comparison_permitted` false, initial/noise-rejected
+  reference), the fixed-reference comparison is still evaluated and recorded
+  `inconclusive`/advisory and is **non-gating** — the overall verdict is driven by the matched
+  base/candidate comparison (exact oracles/correctness, cleanup, +10 % slowdown boundary, 5 %
+  noise-rejection rule, missing required evidence, invalid reference, invalid routing/unauthorised
+  skip) and the deterministic guards, with the relative `regression_verdict` and absolute
+  `target_verdict` kept separate; (2) all active regression checks stay enabled (no disabling of
+  matched comparison, correctness, cleanup, noise, missing-evidence, invalid-reference or skip
+  checks; a real matched-base regression still fails; matched inconclusive/unavailable still
+  no-pass); (3) automatic re-entry with no code toggle — the fixed-reference comparison becomes
+  gating again as soon as the protected reference is reseeded with `comparison_permitted: true`, the
+  gating state being a function of the verified reference state only (no flag, argument, environment
+  variable, constant or manifest change); (4) the report and gate summary record the bounded
+  exception: typed status/reason, `gating: false`, owner `tech-lead`, authorization authority
+  `product-owner` and the re-entry condition, with no silent passing; (5) `docs/06-backend/testing.md`
+  states the fixed-reference gating rule, the exception, owner, re-entry condition and automatic
+  restoration, and `docs/00-overview/decision-register.md` appends one row (`PERF-R18`). Tests prove
+  both states: (a) initial reference with a clean matched run → advisory fixed-reference comparison
+  with typed status/reason, owner and re-entry condition, overall PASS (exit 0); (b) initial
+  reference plus matched regression → FAIL; (c) initial reference plus matched
+  inconclusive/missing evidence/noise rejected → INCONCLUSIVE/UNAVAILABLE no-pass; (d) permitted
+  (reseeded) reference plus reference regression → FAIL (gating restored); (e) permitted reference
+  plus reference inconclusive → no-pass; (f) invalid-reference/correctness/cleanup failures
+  unchanged. No threshold, pin, limit, noise rule, protected-reference or manifest change; no
+  automatic reseed; no new dependency.
+- **Edges and unchanged records.** `527 -> 528` is added (the only prerequisite: 528 modifies 527's
+  comparison module and test file, both delivered and 527 closed done at `6bc9ca8f`; 516's hosted
+  acceptance `R513-HOSTED-ACTIONS` is a separate acceptance prerequisite, not a dispatch block).
+  518 is amended to add `528` to `verifies` and `depends_on` (prior lists kept verbatim in its
+  `amendments`; executor, criteria, steps and evidence unchanged). Closed 513/514/515/517/525/526/527
+  records, 516 and 522 fields, all statuses, milestone state, the Product Owner decisions of
+  2026-12-21 (5 % noise rule, +10 % regression boundary, protected immutable reference, threshold
+  authority, no threshold/pin/limit relaxation) and the batch constraints are untouched; nothing is
+  reopened. 528 is a member of batch 512 and is verified by 518 under the batch's existing
+  independent-validator rule. `R513-HOSTED-ACTIONS` remains the only open Product Owner ruling or
+  action, now alongside the recorded **re-entry obligation** owned by the Tech Lead (next agreed
+  hosted load test and the independently reviewed reference reseed, authorized by the Product
+  Owner).
+- **Evidence for closure.** Hosted run 50859332041 job 156976686741 attribution and run
+  50850903884 candidate-arm evidence; report excerpts for the initial reference (clean matched run
+  overall `pass`, exit 0, fixed-reference section `inconclusive`, advisory record with `gating: false`,
+  owner and re-entry condition) and for a `comparison_permitted: true` reference (fixed-reference
+  regression overall `fail`, exit 1, `fixed_reference` named), with `find_sanitization_problems == []`;
+  printed gate summary naming the advisory state; `uv run --no-sync pytest -q --no-cov
+  tests/test_performance_regression.py`, `.\Makefile.ps1 static-quality`, `.\Makefile.ps1
+  test-fast` and scoped ruff check/format passing; diff limited to
+  `.ai/tools/performance_regression.py`, `tests/test_performance_regression.py`,
+  `docs/06-backend/testing.md` and `docs/00-overview/decision-register.md`.
+
 ## Tools and gate design
 
 513 inventories and pilots current checks before comparing off-the-shelf tools. Evaluate actual coverage, runtime,
@@ -363,7 +454,10 @@ noise-rejection rule; +10% slowdown = regression on a noise-stable comparison; i
 confirmation rerun within budget → no-pass; conservative routing output (`runtime_required`,
 `runtime_skip_non_impact`, `invalid_routing`) with empty/unknown/shared scope escalating to all bounded relevant
 scenarios; 15-minute bounded read/options PR envelope, scratch ≤3 GiB, 7-day sanitized artifact retention; never
-rewrite, regenerate or ratchet the reference.
+rewrite, regenerate or ratchet the reference. The fixed-reference gating rule for the initial
+noise-rejected reference carries the Product Owner bounded exception of 2026-12-21 (member 528; see the
+EXTEND entry above): the fixed-reference comparison is advisory and non-gating while the reference does
+not permit comparison, and becomes gating again automatically once the reseeded reference permits it.
 
 ## CI integration
 
@@ -443,8 +537,9 @@ via the 515 report schema; serialize `docs/10-deployment/deployment.md` with 522
 | 517 | DeepSeek implementor | 513 | Independent telemetry/alert oracle with no overlap in CI wiring; PO threshold/scope decisions answered 2026-12-21 (approved thresholds, named owners, stdlib metrics mechanism, revision + CPU/memory additions, T2 typed unmeasured, isolated staging exercise, client-errors-only frontend boundary); serialize deployment.md with 522. |
 | 525 | DeepSeek implementor | 517 | Rework of closed 517 (R516-STATIC-CLONE-01): eliminate the unlisted jscpd clone pair between core/operational_metrics.py and queue_exporter.py with one shared helper; no manifest growth; verified by 518. |
 | 526 | DeepSeek implementor | 515 | Rework of closed 515 (R516-ASSURANCE-PARITY-01): verify each arm origin's production pins/limits independently on declared cross-revision pull_request lanes (keeping manual_dispatch/same-revision byte equality and fail-closed pins/limits) and surface bounded sanitized runner failure attribution in the comparison report and gate output; verified by 518. Closed done at 99c335d0. |
-| 527 | DeepSeek implementor | 526 | Rework of closed 526 (R526-CELL-FAILURE-DETAIL-01): extend the bounded sanitized runner failure attribution to collect per-cell failure entries from the arm result document (cell failures and failing oracles.correctness.checks names plus bounded sanitized detail excerpt) under runner_invocation_failure and in the gate summary, keeping existing fields/behaviour and the existing attribution limits/sanitizer; verified by 518. |
-| 518 | Codex validator | 516, 517, 522, 525, 526, 527 | Independent integrated verification of actual enforcement and operational alert; also verifies the 525 clone-pair rework, the 526 cross-revision parity/failure-attribution rework and the 527 per-cell attribution rework (EXTEND 2026-12-21). |
+| 527 | DeepSeek implementor | 526 | Rework of closed 526 (R526-CELL-FAILURE-DETAIL-01): extend the bounded sanitized runner failure attribution to collect per-cell failure entries from the arm result document (cell failures and failing oracles.correctness.checks names plus bounded sanitized detail excerpt) under runner_invocation_failure and in the gate summary, keeping existing fields/behaviour and the existing attribution limits/sanitizer; verified by 518. Closed done at 6bc9ca8f. |
+| 528 | DeepSeek implementor | 527 | Product Owner bounded exception (R516-REFERENCE-GATING-01): while the protected reference is initial/noise-rejected and does not permit comparison, the fixed-reference comparison is recorded inconclusive/advisory and non-gating (typed status/reason, `gating: false`, owner Tech Lead, authorization Product Owner, re-entry condition), the overall verdict is driven by the matched base/candidate comparison and deterministic guards, every active regression check stays enabled, and the gating comparison is restored automatically once the reference is reseeded with `comparison_permitted: true` with no code toggle; testing.md and the appended `PERF-R18` row record it; verified by 518. |
+| 518 | Codex validator | 516, 517, 522, 525, 526, 527, 528 | Independent integrated verification of actual enforcement and operational alert; also verifies the 525 clone-pair rework, the 526 cross-revision parity/failure-attribution rework, the 527 per-cell attribution rework and the 528 bounded initial-reference gating exception with its automatic restoration (EXTEND 2026-12-21). |
 
 ## Integrated acceptance
 
@@ -464,7 +559,8 @@ passes; a local or branch-only proxy is never hosted evidence.
 Objective documentation obligations: backend testing, development process required gates and authority,
 new-dashboard authoring guidance, health and deployment operational runbook; document decisions constraining
 future work in the existing register before acceptance (proposed rows `PERF-R12`..`PERF-R17` assigned to
-515/516/517). No extra state store or duplicate workflow.
+515/516/517, and `PERF-R18` — the bounded initial-reference gating exception — assigned to 528). No extra
+state store or duplicate workflow.
 
 ## Graph
 
@@ -479,7 +575,8 @@ flowchart LR
     S["522 · DeepSeek · pending"]
     P["525 · DeepSeek · done"]
     Q["526 · DeepSeek · done"]
-    T["527 · DeepSeek · pending"]
+    T["527 · DeepSeek · done"]
+    U["528 · DeepSeek · pending"]
     V["518 · Codex · pending"]
     G516["R513-HOSTED-ACTIONS · PO · open acceptance prerequisite"]
     R --> A
@@ -499,12 +596,14 @@ flowchart LR
     Q --> V
     Q --> T
     T --> V
+    T --> U
+    U --> V
     G516 -.-> I
     G516 -.-> S
     G516 -.-> V
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
-    class A,B,C,I,M,P,Q,R,S,T,V task
+    class A,B,C,I,M,P,Q,R,S,T,U,V task
     class G516 gate
 ```
 
@@ -517,8 +616,10 @@ tech-lead decision; the dashed `R513-HOSTED-ACTIONS` gate is an outstanding acce
 2026-12-21 EXTEND rework of closed 517 (`R516-STATIC-CLONE-01`): `517 -> 525 -> 518`, verified by 518. `Q` is
 526, the 2026-12-21 EXTEND rework of closed 515 (`R516-ASSURANCE-PARITY-01`): `515 -> 526 -> 518`, verified
 by 518 and closed done at `99c335d0`. `T` is 527, the 2026-12-21 EXTEND rework of closed 526
-(`R526-CELL-FAILURE-DETAIL-01`): `526 -> 527 -> 518`, verified by 518; the actual `read_3x` defect
-remediation remains a later step informed by the surfaced per-cell code.
+(`R526-CELL-FAILURE-DETAIL-01`): `526 -> 527 -> 518`, verified by 518 and closed done at `6bc9ca8f`; the
+actual `read_3x` defect remediation remains a later step informed by the surfaced per-cell code. `U` is
+528, the 2026-12-21 EXTEND bounded exception (`R516-REFERENCE-GATING-01`, Product Owner decision of
+2026-12-21): `527 -> 528 -> 518`, verified by 518.
 
 ## Finding dispositions and handoff
 
@@ -834,3 +935,81 @@ remediation remains a later step informed by the surfaced per-cell code.
   must re-pin `LIVE_REGION_SHA256` from
   `862a455f79d3e8dd39c131bc088376d7fe84439f18a80cbd0f9a2c0dfed5ab64` to
   `a9d5089d3252b3df8d3d14fc7acdff3d5ff8421db54ac873ce40df22f0635f94` in the same commit.
+
+### R516-REFERENCE-GATING-01 disposition (EXTEND 2026-12-21, observed HEAD 6bc9ca8f)
+
+- `R516-REFERENCE-GATING-01` → `new task` 528 (with citation of closed 515/526/527 for the module
+  lineage; no closed record is reopened or edited). The approved no-pass policy makes the
+  fixed-reference (cumulative drift) comparison `inconclusive` (`reference_comparison_not_permitted`)
+  because the only protected reference is the initial, noise-rejected 510 reference
+  (`comparison_permitted` false in every cell), so every runtime-required PR fails the gate even when
+  the matched base/candidate comparison passes; hosted run 50859332041 job 156976686741 failed first
+  on the transient hosted-harness flake (`baseline_1x:stack:up_app: app/rq-worker failed to become
+  healthy`) but the structural issue stands for a fully passing arms run. Authority: Product Owner
+  bounded exception of 2026-12-21 (`.ai/tmp/batch-512/po-decisions-4.md`, Russian original and English
+  rendering recorded verbatim in 528's description and above); accountable owner for the re-entry
+  condition: Tech Lead; authorization authority for the hosted load test and the reseed: Product
+  Owner; re-entry trigger: the protected reference is reseeded with `comparison_permitted: true`
+  after an independently reviewed qualification, after which the fixed-reference comparison becomes
+  gating automatically with no code toggle. Disposition: new member 528 makes the fixed-reference
+  comparison advisory and non-gating while the reference does not permit comparison (typed
+  status/reason, `gating: false`, owner `tech-lead`, authorization `product-owner`, re-entry
+  condition), keeps every active regression check enabled, drives the overall verdict from the
+  matched base/candidate comparison and deterministic guards, restores gating automatically from the
+  verified reference state (no flag/argument/env/constant toggle), records the exception in the report
+  and gate summary, updates `docs/06-backend/testing.md` and appends `PERF-R18` to
+  `docs/00-overview/decision-register.md`. Rejected alternative recorded in the row: blocking every
+  runtime-required PR until a reseed. No threshold, pin, limit, noise rule, protected reference or
+  manifest change; no automatic reseed; no dependency. Verified by 518 (`verifies` and `depends_on`
+  amended).
+
+### Live planning handoff — EXTEND 2026-12-21 (observed HEAD 6bc9ca8f, R516-REFERENCE-GATING-01)
+
+- Pending operation: none open. EXTEND created member **528**
+  (`.ai/tasks/todo/528-bound-fixed-reference-comparison-until-reference-reseeded.yaml`), appended 512
+  `batch_context.updates`, amended 518 (`verifies` and `depends_on` gain `528`; prior lists verbatim
+  in its `amendments`), updated this plan and rendered `docs/ROADMAP.md`. Closed
+  513/514/515/517/525/526/527 records, 516 and 522 fields, all statuses, milestone state and the
+  registry are untouched; no original statement, criterion or list entry was rewritten (the 518 lists
+  keep their originals verbatim in `superseded`).
+- Finding disposition: `R516-REFERENCE-GATING-01` → `new task` 528 under the Product Owner bounded
+  exception of 2026-12-21; the accountable owner for the re-entry condition is the Tech Lead (next
+  agreed hosted load test and independently reviewed reseed proposal) and the authorization authority
+  is the Product Owner (PERF-R12/PERF-R17).
+- Pending decisions: `R513-HOSTED-ACTIONS` — owner Product Owner, still the only open ruling or
+  action (candidate push/open PR, branch-protection/ruleset required handle(s), default-branch merge
+  of the reviewed qualification workflow, authorized dispatches and read-only `GH_READ_TOKEN`);
+  unblocks 516/522 acceptance evidence and 518 hosted verification. New standing **re-entry
+  obligation** (not a decision; an owner obligation with a trigger): Tech Lead obtains a reliable
+  baseline at the next agreed hosted load test and prepares the independently reviewed reference
+  reseed with `comparison_permitted: true`, authorized by the Product Owner; that reseed
+  automatically restores the gating fixed-reference comparison with no code toggle. None of the
+  Product Owner decisions of 2026-12-21 (5 % noise rule, +10 % regression boundary, protected
+  immutable reference, threshold authority, no threshold/pin/limit relaxation, bounded exception) is
+  reopened.
+- Blockers: 528 has no dispatch blocker: `depends_on` 527 is closed `done` (`6bc9ca8f`) and the
+  comparison module/tests already exist there (516's hosted acceptance `R513-HOSTED-ACTIONS` is a
+  separate acceptance prerequisite and not a prerequisite of 528). 516 remains
+  dispatchable/pending hosted acceptance at its local implementation; 522 stays `depends_on` 516 and
+  515; 518 waits on 516, 517 (closed), 522, 525 (closed), 526 (closed), 527 (closed) and 528. A
+  pushed branch without a recorded matching run, or an unavailable runner, is an acceptance blocker
+  and never a pass.
+- Next actions: (1) Tech Lead dispatches 528 (DeepSeek implementor) — it is ready now — or continues
+  the recorded 516/522 local/hosted lane; (2) Product Owner performs `R513-HOSTED-ACTIONS` (push/open
+  PR, branch protection required handle(s), default-branch workflow merge, authorized runs, read-only
+  `GH_READ_TOKEN`) so 516/522 acceptance and 518 hosted verification can be evidenced read-only via
+  521; (3) Tech Lead schedules the next agreed hosted load test and prepares the independently
+  reviewed reference reseed (re-entry obligation); (4) after 516 closes, dispatch 522; (5) after
+  516/522/528 are terminal, dispatch 518 (Codex validator), which now also verifies 528 and checks
+  that the bounded exception is recorded, owner-named and automatically reversible. No runtime
+  scheduler exists; the trigger is the next dispatch, the recorded Product Owner action and the next
+  agreed hosted load test. Do not release on individual member completion.
+- Render note: `roadmap render` regenerated `docs/ROADMAP.md` (528 added to the PERF-04 hierarchy,
+  the batch 512 internal-order graph and the global task graph; PERF-04 open count 4 → 5; batch 512
+  now has 5 open entries including the parent). The Now block still reads "512 in progress; next
+  member 516 - Require bounded assurance gates in PR CI" because 516 and 528 share priority and the
+  lower id is rendered first; both are ready and the dispatch order stays the Tech Lead's.
+  `roadmap check` exits 0 with 0 fail and the pre-existing 53 warnings. The planner cannot edit
+  `tests/test_roadmap_render.py`; the Implementor must re-pin `LIVE_REGION_SHA256` from
+  `862a455f79d3e8dd39c131bc088376d7fe84439f18a80cbd0f9a2c0dfed5ab64` to
+  `1834dc2bfe81e137e0d0791e8e76e3d58e40933c57eb9ee566109d067dff9373` in the same commit.
