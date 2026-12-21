@@ -80,6 +80,47 @@ both failure detection and economical selection. Preserve the existing dependenc
   dead-dependency scope while `R513-ROOT-NODE-TOOLCHAIN` stays pending with the tech-lead. No status, milestone,
   closed record, new task or dependency edge changed.
 
+## REPLAN — 2026-12-21 (517 telemetry decisions; observed HEAD 9668a98b)
+
+- **Answers.** The Product Owner answered the two pending decisions `R513-TELEMETRY-THRESHOLDS` and
+  `R513-TELEMETRY-SCOPE` on 2026-12-21 through the Tech Lead decision pack 2 recorded at
+  `.ai/tmp/batch-512/po-decisions-2.md`. Both were `pending_decision` (owner Product Owner) in the 513
+  dispositions; both are now answered and their disposition becomes `reopen 517` (unstarted 517 amended, the
+  answers recorded verbatim — Russian original plus English rendering — in 517's `amendments` and encoded in its
+  `description`, `acceptance_criteria` and `source_findings`). 514 and 515 closed `done` at `84534dc0` and
+  `9668a98b`; 513 closed `done` (`go`) at `b83fad68`.
+- **Approved alert threshold set (refined):** `capacity_refusal` any typed 503 storage/queue refusal in a
+  5-minute window (classified as capacity; normal refusals at configured limits are not critical failures);
+  `correctness_failure` any non-refusal 5xx or failed settled batch in 5 minutes; `missing_data` `scrape_up 0`
+  or a required series absent for more than 5 minutes (missing is never zero and never a pass);
+  `slo_regression` options/filter p95 > 200 ms over 5 minutes when telemetry is healthy and no correctness
+  failure takes precedence; `queue` admission depth at limit 4 sustained 5 minutes, oldest job age > 4500 s
+  worst-case wall or admission refusal > 0 in 5 minutes; `storage` free headroom below the 4 GiB reserve or
+  budget refusal > 0; `resources` service memory > **80%** of the declared container limit (not 90%) or CPU
+  throttling > **25%** sustained 5 minutes; `stage/throughput` trends only with no threshold from the
+  noise-rejected reference. Memory 80% and CPU throttling 25% are preliminary warning thresholds calibratable
+  from real operation; no automatic limits, stops or restarts; no performance threshold from an unreliable
+  baseline.
+- **Ownership, mechanism, scope, staging, frontend.** Alert/escalation owner: maintainer (`manicko`); runbook
+  and diagnostic-command owner: Tech Lead; receiver provisioning stays operator-gated until real deployment.
+  Mechanism: bounded stdlib metrics extension reusing the existing internal exposition pattern (route-template
+  histogram plus status-class counters, stage durations, one build-info gauge; bounded labels only; no new
+  stack or dependency). Scope: deployed revision identifier on admin `/health/detailed`, structured log context
+  and the build-info gauge; bounded CPU/memory headroom signal (cgroup where available, absent-not-zero
+  elsewhere); T2 query cost typed unmeasured with owner and re-entry (no `pg_stat_statements` extension).
+  Staging: isolated staging/synthetic alert-recovery exercise approved (capacity refusal, correctness failure,
+  missing telemetry visible failure, SLO breach, recovery; explicitly staged, never a production telemetry
+  claim). Frontend: client-errors-only boundary kept; frontend performance documented as unmeasured in 517;
+  frontend performance regression checks belong to 515/516 with existing browser testing tools and no new
+  frontend telemetry infrastructure or dependency at this stage.
+- **Superseded plan statements (kept readable above, no longer in force).** The "pending `R513-TELEMETRY-SCOPE`
+  and `R513-TELEMETRY-THRESHOLDS`; nothing is authored against them" wording in *Operational monitoring*, the
+  `pending_decision` rows for the two telemetry findings in *513 residual dispositions* and the blocked-517
+  handoff bullet; 517's `blocked_by` and pending wording in its record are removed/rewritten with the replaced
+  text in `superseded`. Delivery-order row and Graph updated to the answered state. No status, milestone,
+  closed record, new task or dependency edge changed; 516, 518 and 522 (`R513-SCHEDULE-AUTHORITY`,
+  `R513-HOSTED-ACTIONS`) and `R513-ROOT-NODE-TOOLCHAIN` stay exactly as recorded.
+
 ## Tools and gate design
 
 513 inventories and pilots current checks before comparing off-the-shelf tools. Evaluate actual coverage, runtime,
@@ -173,7 +214,10 @@ high-cardinality private data or parallel monitoring stack. Distinguish real pro
 validation.
 
 517's scope and numeric alert thresholds are pending Product Owner decisions `R513-TELEMETRY-SCOPE` and
-`R513-TELEMETRY-THRESHOLDS`; nothing is authored against them. Required contracts: preserve pinned health,
+`R513-TELEMETRY-THRESHOLDS`; nothing is authored against them. **Answered 2026-12-21** — see the REPLAN entry
+above and the verbatim answers in 517's `amendments`: the approved threshold set, named owners, bounded stdlib
+metrics mechanism, revision and CPU/memory additions, T2 typed unmeasured, isolated staging exercise and
+client-errors-only frontend boundary now govern 517. Required contracts: preserve pinned health,
 request-duration, queue-exporter and stage contracts; add a bounded deployed-revision identity; reconcile
 `oldest_job_read_unavailable` honestly; record unmeasured T2/CPU-memory/frontend axes with owner/re-entry;
 typed four-class classification (`capacity_refusal`, `correctness_failure`, `missing_data`, `slo_regression`)
@@ -190,7 +234,7 @@ via the 515 report schema; serialize `docs/10-deployment/deployment.md` with 522
 | 515 | DeepSeek implementor | 513, 514 | Independent benchmark/comparison oracle; owns comparison module and event-neutral entry point, reuses 510 runner/scenario (not retired load_profile); serialize shared fixture and testing documentation edits. |
 | 516 | DeepSeek implementor | 514, 515 | Bounded required PR checks after callable guards; owns ci.yml/Makefile.ps1 wiring and workflow tests; no new workflow; hosted evidence PO-gated. |
 | 522 | DeepSeek implementor | 515, 516 | Separate heavy scheduled/release trigger and evidence; owns performance-qualification.yml and policy tests; blocked on PO schedule/hosted authority; serialize shared CI/docs. |
-| 517 | DeepSeek implementor | 513 | Independent telemetry/alert oracle with no overlap in CI wiring; blocked on PO threshold/scope decisions; serialize deployment.md with 522. |
+| 517 | DeepSeek implementor | 513 | Independent telemetry/alert oracle with no overlap in CI wiring; PO threshold/scope decisions answered 2026-12-21 (approved thresholds, named owners, stdlib metrics mechanism, revision + CPU/memory additions, T2 typed unmeasured, isolated staging exercise, client-errors-only frontend boundary); serialize deployment.md with 522. |
 | 518 | Codex validator | 516, 517, 522 | Independent integrated verification of actual enforcement and operational alert. |
 
 ## Integrated acceptance
@@ -222,10 +266,9 @@ flowchart LR
     A["514 · DeepSeek · pending"]
     C["515 · DeepSeek · pending"]
     I["516 · DeepSeek · pending blocked: PO hosted"]
-    M["517 · DeepSeek · pending blocked: PO telemetry"]
+    M["517 · DeepSeek · pending"]
     S["522 · DeepSeek · pending blocked: PO schedule+hosted"]
     V["518 · Codex · pending"]
-    G517["R513-TELEMETRY-THRESHOLDS + R513-TELEMETRY-SCOPE · PO · pending decision"]
     G522["R513-SCHEDULE-AUTHORITY · PO · pending decision"]
     G516["R513-HOSTED-ACTIONS · PO · pending action"]
     R --> A
@@ -239,7 +282,6 @@ flowchart LR
     I --> S
     S --> V
     M --> V
-    G517 -.-> M
     G522 -.-> S
     G516 -.-> I
     G516 -.-> S
@@ -247,7 +289,7 @@ flowchart LR
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
     class A,B,C,I,M,R,S,V task
-    class G516,G517,G522 gate
+    class G516,G522 gate
 ```
 
 The Tech Lead released 512 after 505 integrated acceptance (505 closed accepted at `2c31f189`; `depends_on`
@@ -279,7 +321,8 @@ describe the authoring snapshot only. Dashed arrows are external decisions/actio
   root `package.json` while pending; nothing authored against it.
 - `R513-TELEMETRY-THRESHOLDS`, `R513-TELEMETRY-SCOPE` → `pending_decision` owner Product Owner; recorded on
   517 `blocked_by`/`unblocked`; unblocks 517 alert rules/seams/tests/runbook/staged exercise and 518 telemetry
-  verification.
+  verification. **Answered 2026-12-21** by the Product Owner; both findings now `reopen 517` (unstarted 517
+  amended, answers recorded verbatim in its `amendments`; blocker removed; see the REPLAN entry above).
 - `R513-SCHEDULE-AUTHORITY` → `pending_decision` owner Product Owner; recorded on 522 `blocked_by`/`unblocked`;
   unblocks 522 trigger/scope/contract-test changes, schedule activation and hosted evidence.
 - `R513-HOSTED-ACTIONS` → `pending_decision` owner Product Owner; recorded on 516/522 `blocked_by`/`unblocked`;
@@ -309,3 +352,32 @@ describe the authoring snapshot only. Dashed arrows are external decisions/actio
   edit `tests/test_roadmap_render.py`; the Implementor must re-pin `LIVE_REGION_SHA256` from
   `2d55c81d69ce4186053229d9d3d5a987fe8f6ef38c16ba6eb1603fdd0964fb07` to
   `eb69f4da190f2946539397eb8e79216d7b64d4eb11a70f7d4978366767b1a64e` in the same commit.
+
+### Live planning handoff — REPLAN 2026-12-21 (observed HEAD 9668a98b, 517 telemetry decisions)
+
+- Pending operation: none open. REPLAN amended unstarted 517 (blocked_by removed, description/
+  acceptance_criteria/source_findings updated, verbatim PO answers appended in `amendments`), appended 512
+  `batch_context.updates`, updated this plan and rendered `docs/ROADMAP.md`; no status, milestone, closed
+  record, new task or dependency edge changed.
+- Pending decisions: `R513-ROOT-NODE-TOOLCHAIN` — owner tech-lead (unblocks root toolchain disposition and
+  514 dead-dependency scope; 514 is closed, so the exclusion now lives in its record). `R513-SCHEDULE-AUTHORITY`
+  — owner Product Owner (unblocks 522 trigger/contract changes and hosted evidence). `R513-HOSTED-ACTIONS` —
+  owner Product Owner (unblocks 516/522 acceptance evidence and 518 hosted verification). Answered and closed
+  for planning: `R513-TELEMETRY-THRESHOLDS` and `R513-TELEMETRY-SCOPE` (Product Owner, 2026-12-21; `reopen 517`).
+- Blockers: 516 acceptance remains blocked on PO hosted actions (`R513-HOSTED-ACTIONS`; local implementation
+  may proceed). 522 remains blocked on `R513-SCHEDULE-AUTHORITY` and `R513-HOSTED-ACTIONS`. 517 has no blocker
+  left: `depends_on` 513 is closed `done` (`go` at `b83fad68`) and its former PO telemetry blockers are
+  answered; it is dispatchable (serialize `docs/10-deployment/deployment.md` with 522). 514 and 515 are closed
+  `done` (`84534dc0`, `9668a98b`); 518 waits on 516/517/522. A pushed branch without a recorded matching run,
+  or an unavailable runner, is a blocker and never a pass.
+- Next actions: Tech Lead dispatches 517 (DeepSeek implementor) with the approved threshold/owner/mechanism/
+  scope/staging/frontend boundary now in its record; 516 local wiring next (acceptance pending PO hosted
+  action); 522 after the PO schedule/hosted decisions; 518 independent validation after all members are
+  terminal. No runtime scheduler exists; the trigger is the next dispatch and, for 516/522 acceptance and 518
+  hosted verification, the recorded Product Owner actions. Do not release on individual member completion.
+- Render note: `roadmap render` regenerated `docs/ROADMAP.md` (517 external blocker gates removed; Now block
+  reads "512 in progress; next member 517 - Add operational regression telemetry and alerts") and
+  `roadmap check` exits 0 with 0 fail and the pre-existing 53 warnings. The planner cannot edit
+  `tests/test_roadmap_render.py`; the Implementor must re-pin `LIVE_REGION_SHA256` from
+  `199d8f59daa732f1eb45c154424e73222548e897a9cd44915d5d1f9a6e8b7e8f` to
+  `65764bd9980e9e6cfe2159e7d3266e6bb4b2a829fc35fdbf854b563c72fb0b98` in the same commit.

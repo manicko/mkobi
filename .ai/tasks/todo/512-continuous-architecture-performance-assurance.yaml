@@ -139,6 +139,34 @@ batch_context:
       owner tech-lead; R513-TELEMETRY-THRESHOLDS and R513-TELEMETRY-SCOPE owner Product Owner), and
       PO-owned blockers recorded on 516/517/522 (R513-HOSTED-ACTIONS, R513-SCHEDULE-AUTHORITY).
       No statuses, milestone state, closed records, new tasks or dependency edges changed.
+  - revision: 9668a98bfc5badbd56d641535fa202ef0b68875c
+    note: >-
+      REPLAN 2026-12-21 (observed HEAD 9668a98b; 514/515 closed done): Product Owner decision pack 2
+      (.ai/tmp/batch-512/po-decisions-2.md) answered the two pending decisions R513-TELEMETRY-THRESHOLDS and
+      R513-TELEMETRY-SCOPE for member 517. Approved alert threshold set: capacity_refusal any typed 503
+      storage/queue refusal in 5 min (normal refusals at configured limits are not critical failures);
+      correctness_failure any non-refusal 5xx or failed settled batch in 5 min; missing_data scrape_up 0 or a
+      required series absent > 5 min (never zero, never a pass); slo_regression options/filter p95 > 200 ms
+      over 5 min when telemetry is healthy and no correctness failure takes precedence; queue admission depth
+      at limit 4 sustained 5 min, oldest job age > 4500 s worst-case wall or admission refusal > 0 in 5 min;
+      storage free headroom below the 4 GiB reserve or budget refusal > 0; resources service memory > 80% of
+      the declared container limit or CPU throttling > 25% sustained 5 min (preliminary warning thresholds
+      calibratable from real operation); stage/throughput trends only with no threshold from the noise-rejected
+      reference; no automatic limits, stops or restarts; no performance threshold from an unreliable baseline.
+      Ownership: maintainer (manicko) alert/escalation owner; Tech Lead runbook and diagnostic-command owner;
+      receiver provisioning stays operator-gated until real deployment. Mechanism: bounded stdlib metrics
+      extension reusing the existing internal exposition pattern (route-template histogram plus status-class
+      counters, stage durations, one build-info gauge), no new stack or dependency. Scope: deployed revision
+      identifier on admin /health/detailed, structured log context and build-info gauge; bounded CPU/memory
+      headroom signal (cgroup where available, absent-not-zero elsewhere); T2 query cost typed unmeasured with
+      owner and re-entry (no pg_stat_statements extension); isolated staging/synthetic alert-recovery exercise
+      approved (explicitly staged, never a production telemetry claim); client-errors-only frontend boundary
+      kept with frontend performance documented as unmeasured (515/516 own frontend performance regression
+      checks with existing browser testing tools). 517 record amended: both satisfied blocked_by entries
+      removed, description/acceptance_criteria/source_findings updated with the replaced text kept in
+      superseded, verbatim PO answers appended in amendments; files, tests_to_run, acceptance_evidence,
+      out_of_scope and documentation_impact unchanged. No status, milestone state, closed record, new task or
+      dependency edge changed; 516/518/522 and R513-ROOT-NODE-TOOLCHAIN untouched.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

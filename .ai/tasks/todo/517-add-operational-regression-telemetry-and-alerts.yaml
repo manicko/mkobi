@@ -13,32 +13,24 @@ source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Operational monitoring
 source_findings:
 - R513-TELEMETRY-SEAMS
+- R513-TELEMETRY-THRESHOLDS
+- R513-TELEMETRY-SCOPE
 description: >-
-  Reuse current health, request duration, processing stage/queue and database instrumentation; add only
-  bounded justified gaps for real dashboard workload. Provide bounded low-overhead metrics, trends, deployed
-  revision correlation, typed four-class classification (capacity refusal / correctness failure / missing data
-  / SLO regression) with absence-not-zero, and actionable alerts with a named owner and runbook. Reconcile
-  unmeasured axes honestly (queue oldest-job age, T2 query cost, CPU/memory headroom, supported frontend
-  boundary) and do not invent thresholds; the Product Owner decisions R513-TELEMETRY-THRESHOLDS and
-  R513-TELEMETRY-SCOPE are pending. Do not introduce a new observability platform or dependency. Serialize
-  docs/10-deployment/deployment.md with 522. Do not claim production telemetry before deployment.
+  Reuse current health, request duration, processing stage/queue and database instrumentation and add only the
+  bounded gaps approved by the Product Owner on 2026-12-21 (R513-TELEMETRY-THRESHOLDS and R513-TELEMETRY-SCOPE):
+  a bounded stdlib metrics extension reusing the existing internal exposition pattern (route-template duration
+  histogram plus status-class counters, stage durations, one build-info gauge, bounded labels only), the
+  deployed revision identifier on admin /health/detailed plus structured log context and the build-info gauge,
+  and a bounded CPU/memory headroom signal (cgroup where available, absent-not-zero elsewhere). Keep T2 query
+  cost typed unmeasured with owner and re-entry (no pg_stat_statements extension) and keep the bounded
+  client-errors-only frontend boundary with frontend performance documented as unmeasured (frontend performance
+  regression checks belong to 515/516 using existing browser testing tools). Provide bounded low-overhead
+  metrics, trends, typed four-class classification (capacity refusal / correctness failure / missing data / SLO
+  regression) with absence-not-zero, and actionable alerts on the approved threshold set with the maintainer
+  (manicko) as alert/escalation owner and the Tech Lead as runbook/diagnostic owner; receiver provisioning
+  stays operator-gated until real deployment. Do not introduce a new observability platform or dependency.
+  Serialize docs/10-deployment/deployment.md with 522. Do not claim production telemetry before deployment.
 batch_parent: '512'
-blocked_by:
-- >-
-  Pending Product Owner decision R513-TELEMETRY-THRESHOLDS: approve numeric alert thresholds, expressions,
-  severity and duration for route p95/error/refusal, queue depth/oldest-age/refusal, T1 stage/throughput, T2
-  query cost, CPU/memory/storage headroom, frontend/client errors and missing telemetry; name operator/alert
-  owner, escalation path, receiver provisioning and runbook owner. Unblocks 517 alert rules, threshold tests
-  and runbook/staged exercise, and 518 simulated operational regression/alert-recovery acceptance. Nothing is
-  authored against it until answered; absent values stay fail-closed.
-- >-
-  Pending Product Owner decision R513-TELEMETRY-SCOPE: approve or reject bounded additions - (i) log-derived
-  reproducible queries versus a bounded stdlib histogram/route-template metric extension, (ii) deployed revision
-  identifier on admin /health/detailed plus log context and build-info gauge, (iii) CPU/memory headroom and T2
-  query-cost bounded signals versus typed unmeasured with owner/re-entry, (iv) frontend performance signals
-  versus the client-errors-only boundary, (v) isolated staging/synthetic alert-recovery exercise authority.
-  Unblocks 517 implementation seams/tests and 518 production-signal and staged alert/recovery verification.
-  Nothing is authored against it until answered.
 unblocked: >-
   The Product Owner records R513-TELEMETRY-SCOPE and R513-TELEMETRY-THRESHOLDS with the exact approved
   mechanisms, numeric thresholds/expressions/severity/duration, operator and alert owner, escalation path,
@@ -76,22 +68,29 @@ files:
 acceptance_criteria:
 - >-
   Measure and report request p95/error/refusal by route or bounded operation, T1 stages and throughput, T2
-  query cost, queue waits, CPU/memory/storage and supported frontend signals, correlating to stage and
-  deployed revision with one bounded deployment identity (admin /health/detailed plus log context and
-  build-info gauge if metrics are exposed; never a per-request high-cardinality label and never change
-  /health's exact two-key body). Preserve pinned contracts: /health/detailed admin gating, component set and
-  Redis 503 semantics; request_duration fields and redaction; queue_exporter metric names, queue label,
-  /healthz, absent-not-zero and healthy-empty semantics; managed_batch_stage names and fields; typed RFC 9457
-  refusal codes and Retry-After; no high-cardinality personal labels, raw queries/parameters or secrets; no
-  duplicate monitoring stack or new dependency.
+  query cost (recorded as typed unmeasured with owner and re-entry, no pg_stat_statements extension), queue
+  waits, CPU/memory/storage and supported frontend signals (bounded POST /api/v1/client-errors only; frontend
+  performance documented as unmeasured), correlating to stage and deployed revision with one bounded
+  deployment identity (admin /health/detailed plus log context and build-info gauge if metrics are exposed;
+  never a per-request high-cardinality label and never change /health's exact two-key body). Preserve pinned
+  contracts: /health/detailed admin gating, component set and Redis 503 semantics; request_duration fields and
+  redaction; queue_exporter metric names, queue label, /healthz, absent-not-zero and healthy-empty semantics;
+  managed_batch_stage names and fields; typed RFC 9457 refusal codes and Retry-After; no high-cardinality
+  personal labels, raw queries/parameters or secrets; no duplicate monitoring stack or new dependency.
 - >-
-  Choose one canonical bounded mechanism per signal only after the pending PO scope decision, reusing existing
-  instrumentation first and adding only bounded justified gaps. Reconcile mkobi_rq_queue_oldest_job_age_seconds
-  honestly (510 hosted cells recorded oldest_job_read_unavailable): probe/fix or document the limitation with
-  absent-never-zero; record T2 query cost (no live per-statement counter; pg_stat_statements not enabled) and
-  CPU/memory headroom as typed unmeasured with owner and re-entry unless bounded additions are approved; state
-  the supported frontend boundary honestly (only bounded POST /api/v1/client-errors; no web-vitals or
-  performance marks unless approved).
+  Use the Product Owner-approved canonical mechanism (2026-12-21, R513-TELEMETRY-SCOPE): a bounded stdlib
+  metrics extension reusing the existing internal exposition pattern (no new stack or dependency) carrying a
+  route-template request-duration histogram plus status-class counters, stage durations and one build-info
+  gauge, with bounded labels only (router template, method, status class; never a concrete path, query string,
+  user or batch identifier or per-request UUID); publish the deployed revision identifier on admin
+  /health/detailed, in structured log context and on the build-info gauge; add a bounded CPU/memory headroom
+  signal (cgroup where available, absent-not-zero elsewhere). Reconcile
+  mkobi_rq_queue_oldest_job_age_seconds honestly (510 hosted cells recorded oldest_job_read_unavailable):
+  probe/fix or document the limitation with absent-never-zero. Record T2 query cost as typed unmeasured with
+  owner and re-entry (no live per-statement counter; no pg_stat_statements extension). Keep the bounded POST
+  /api/v1/client-errors frontend boundary and document frontend performance as unmeasured (frontend performance
+  regression checks belong to 515/516 using existing browser testing tools; no additional frontend telemetry
+  infrastructure or dependency at this stage).
 - >-
   Define and test the typed four-class classification contract with precedence: capacity_refusal (typed 503
   storage/queue refusal with finite Retry-After and admission counter, separate from generic errors),
@@ -101,21 +100,28 @@ acceptance_criteria:
   precedence and correctness failure owns attribution first). Document in docs/05-health/health-api.md and
   docs/10-deployment/deployment.md.
 - >-
-  Thresholds derive only from an approved envelope figure or an explicit Product Owner/owner decision recorded
-  before implementation, never from observed noise or agent choice; approved figures include admission limit 4
-  and worst-case wall 4500 s, storage 50 GiB budget and 4 GiB reserve, compose CPU/memory limits, 200 ms
-  filter p95 (production applicability caveat), reconciler 300 s sweep, and RPO/RTO. No approved numbers exist
-  for generic route p95/error/refusal rates, stage-duration/throughput alerts, T2 query cost, resource warning
-  percentages, queue oldest-age alert value or 10x/30 s; leave these fail-closed and pending
-  R513-TELEMETRY-THRESHOLDS and invent none.
+  Alert thresholds are the Product Owner-approved set of 2026-12-21 (R513-TELEMETRY-THRESHOLDS), never
+  observed noise or agent choice: capacity_refusal — any typed 503 storage/queue refusal in a 5-minute window
+  (classified as capacity; normal refusals at configured limits are not critical failures); correctness_failure
+  — any non-refusal 5xx or failed settled batch in 5 minutes; missing_data — scrape_up 0 or a required series
+  absent for more than 5 minutes (missing is never zero and never a pass); slo_regression — options/filter p95
+  > 200 ms over 5 minutes when telemetry is healthy and no correctness failure takes precedence; queue —
+  admission depth at limit 4 sustained 5 minutes, oldest job age > 4500 s worst-case wall, or admission refusal
+  > 0 in 5 minutes; storage — free headroom below the 4 GiB reserve or budget refusal > 0; resources — service
+  memory > 80% of the declared container limit or CPU throttling > 25% sustained 5 minutes; stage/throughput —
+  reported as trends only, with no threshold derived from the noise-rejected reference. Memory 80% of the
+  declared container limit and CPU throttling 25% are preliminary warning thresholds calibratable from real
+  operation; no performance threshold derives from an unreliable baseline; these thresholds never trigger
+  automatic limits, stops or restarts.
 - >-
-  Exercise alert and recovery on an isolated staging/synthetic scenario labelled staged/synthetic (never
-  production telemetry) covering at least a capacity refusal classified as capacity, a correctness failure,
-  missing telemetry that fails visibly and is not read as zero or pass, and an SLO threshold breach with
-  healthy telemetry, then recovery to normal. Route to a named operator with a reproducible diagnostic command
-  and runbook steps sourced from the owner decision; no operator name may be invented. Verify low overhead
-  under a bounded representative workload using the 515 runner/report schema (method, conditions, scope,
-  provenance per PERF-R8).
+  Exercise alert and recovery on the approved isolated staging/synthetic scenario (isolated compose/test/
+  synthetic data) labelled staged/synthetic, never a production telemetry claim, covering at least a capacity
+  refusal classified as capacity, a correctness failure, missing telemetry that fails visibly and is not read
+  as zero or pass, an SLO threshold breach with healthy telemetry, then recovery to normal. Ownership from the
+  Product Owner decision (2026-12-21): the maintainer (manicko) is the alert/escalation owner; the Tech Lead
+  owns the runbook and the reproducible diagnostic command; alert receiver provisioning stays operator-gated
+  until real deployment. Verify low overhead under a bounded representative workload using the 515
+  runner/report schema (method, conditions, scope, provenance per PERF-R8).
 - >-
   Do not claim real production telemetry before deployment; preserve production correctness, resource caps and
   existing tests; record decision row PERF-R16 in docs/00-overview/decision-register.md; serialize
@@ -231,3 +237,144 @@ amendments:
   rationale: >-
     REPLAN after 513 go verdict: keep CI wiring, regression runner, scheduled workflow, production deployment,
     receiver provisioning and new monitoring stack out of 517. Original out_of_scope was absent.
+- actor: planner
+  date: '2026-12-21'
+  field: source_findings
+  rationale: >-
+    REPLAN 2026-12-21 (observed HEAD 9668a98b): append R513-TELEMETRY-THRESHOLDS and R513-TELEMETRY-SCOPE
+    (reopen 517) after the Product Owner answered both on 2026-12-21 (.ai/tmp/batch-512/po-decisions-2.md);
+    the prior list held R513-TELEMETRY-SEAMS only. Both findings were pending_decision and are now answered
+    and owned by this task.
+- actor: planner
+  date: '2026-12-21'
+  field: blocked_by
+  superseded:
+  - >-
+    Pending Product Owner decision R513-TELEMETRY-THRESHOLDS: approve numeric alert thresholds, expressions,
+    severity and duration for route p95/error/refusal, queue depth/oldest-age/refusal, T1 stage/throughput, T2
+    query cost, CPU/memory/storage headroom, frontend/client errors and missing telemetry; name operator/alert
+    owner, escalation path, receiver provisioning and runbook owner. Unblocks 517 alert rules, threshold tests
+    and runbook/staged exercise, and 518 simulated operational regression/alert-recovery acceptance. Nothing is
+    authored against it until answered; absent values stay fail-closed.
+  - >-
+    Pending Product Owner decision R513-TELEMETRY-SCOPE: approve or reject bounded additions - (i) log-derived
+    reproducible queries versus a bounded stdlib histogram/route-template metric extension, (ii) deployed revision
+    identifier on admin /health/detailed plus log context and build-info gauge, (iii) CPU/memory headroom and T2
+    query-cost bounded signals versus typed unmeasured with owner/re-entry, (iv) frontend performance signals
+    versus the client-errors-only boundary, (v) isolated staging/synthetic alert-recovery exercise authority.
+    Unblocks 517 implementation seams/tests and 518 production-signal and staged alert/recovery verification.
+    Nothing is authored against it until answered.
+  rationale: >-
+    REPLAN 2026-12-21 (observed HEAD 9668a98b): both blockers are satisfied and removed. The Product Owner
+    answered R513-TELEMETRY-THRESHOLDS and R513-TELEMETRY-SCOPE on 2026-12-21 through the Tech Lead decision
+    pack recorded at .ai/tmp/batch-512/po-decisions-2.md; the answers are recorded verbatim in the
+    acceptance_criteria amendment below and encoded in description, acceptance_criteria and source_findings.
+    No blocker remains for 517: depends_on 513 is closed done (go at b83fad68) and no other external gate is
+    recorded. The unblocked text stays inspectable above and is now satisfied; no status changed.
+- actor: planner
+  date: '2026-12-21'
+  field: description
+  superseded: >-
+    Reuse current health, request duration, processing stage/queue and database instrumentation; add only
+    bounded justified gaps for real dashboard workload. Provide bounded low-overhead metrics, trends, deployed
+    revision correlation, typed four-class classification (capacity refusal / correctness failure / missing data
+    / SLO regression) with absence-not-zero, and actionable alerts with a named owner and runbook. Reconcile
+    unmeasured axes honestly (queue oldest-job age, T2 query cost, CPU/memory headroom, supported frontend
+    boundary) and do not invent thresholds; the Product Owner decisions R513-TELEMETRY-THRESHOLDS and
+    R513-TELEMETRY-SCOPE are pending. Do not introduce a new observability platform or dependency. Serialize
+    docs/10-deployment/deployment.md with 522. Do not claim production telemetry before deployment.
+  rationale: >-
+    REPLAN 2026-12-21 (observed HEAD 9668a98b): the pending PO decisions are answered; encode the approved
+    bounded stdlib metrics mechanism, the revision identifier and CPU/memory headroom additions, T2 typed
+    unmeasured with owner/re-entry, the unchanged client-errors-only frontend boundary, the approved threshold
+    set, the named alert/escalation owner (maintainer manicko) and runbook owner (Tech Lead), and the
+    operator-gated receiver provisioning. The replaced text stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: acceptance_criteria
+  superseded:
+  - >-
+    Measure and report request p95/error/refusal by route or bounded operation, T1 stages and throughput, T2
+    query cost, queue waits, CPU/memory/storage and supported frontend signals, correlating to stage and
+    deployed revision with one bounded deployment identity (admin /health/detailed plus log context and
+    build-info gauge if metrics are exposed; never a per-request high-cardinality label and never change
+    /health's exact two-key body). Preserve pinned contracts: /health/detailed admin gating, component set and
+    Redis 503 semantics; request_duration fields and redaction; queue_exporter metric names, queue label,
+    /healthz, absent-not-zero and healthy-empty semantics; managed_batch_stage names and fields; typed RFC 9457
+    refusal codes and Retry-After; no high-cardinality personal labels, raw queries/parameters or secrets; no
+    duplicate monitoring stack or new dependency.
+  - >-
+    Choose one canonical bounded mechanism per signal only after the pending PO scope decision, reusing existing
+    instrumentation first and adding only bounded justified gaps. Reconcile mkobi_rq_queue_oldest_job_age_seconds
+    honestly (510 hosted cells recorded oldest_job_read_unavailable): probe/fix or document the limitation with
+    absent-never-zero; record T2 query cost (no live per-statement counter; pg_stat_statements not enabled) and
+    CPU/memory headroom as typed unmeasured with owner and re-entry unless bounded additions are approved; state
+    the supported frontend boundary honestly (only bounded POST /api/v1/client-errors; no web-vitals or
+    performance marks unless approved).
+  - >-
+    Thresholds derive only from an approved envelope figure or an explicit Product Owner/owner decision recorded
+    before implementation, never from observed noise or agent choice; approved figures include admission limit 4
+    and worst-case wall 4500 s, storage 50 GiB budget and 4 GiB reserve, compose CPU/memory limits, 200 ms
+    filter p95 (production applicability caveat), reconciler 300 s sweep, and RPO/RTO. No approved numbers exist
+    for generic route p95/error/refusal rates, stage-duration/throughput alerts, T2 query cost, resource warning
+    percentages, queue oldest-age alert value or 10x/30 s; leave these fail-closed and pending
+    R513-TELEMETRY-THRESHOLDS and invent none.
+  - >-
+    Exercise alert and recovery on an isolated staging/synthetic scenario labelled staged/synthetic (never
+    production telemetry) covering at least a capacity refusal classified as capacity, a correctness failure,
+    missing telemetry that fails visibly and is not read as zero or pass, and an SLO threshold breach with
+    healthy telemetry, then recovery to normal. Route to a named operator with a reproducible diagnostic command
+    and runbook steps sourced from the owner decision; no operator name may be invented. Verify low overhead
+    under a bounded representative workload using the 515 runner/report schema (method, conditions, scope,
+    provenance per PERF-R8).
+  rationale: >-
+    REPLAN 2026-12-21 (observed HEAD 9668a98b) after the Product Owner answered R513-TELEMETRY-THRESHOLDS and
+    R513-TELEMETRY-SCOPE (decision pack 2, .ai/tmp/batch-512/po-decisions-2.md): rewrite four criteria to
+    encode the approved alert threshold set with its verbatim refinement, the named alert/escalation and
+    runbook owners, the approved bounded stdlib metrics mechanism, the bounded revision and CPU/memory
+    additions with T2 query cost typed unmeasured, the approved isolated staging/synthetic exercise and the
+    unchanged client-errors-only frontend boundary. Criteria 3 and 6 are unchanged; the four replaced criteria
+    stay verbatim in superseded. The Product Owner answers are recorded verbatim below.
+  po_decisions_2026_12_21_verbatim:
+    source: .ai/tmp/batch-512/po-decisions-2.md (Product Owner, 2026-12-21)
+    R513-TELEMETRY-THRESHOLDS:
+      selected: Approve proposed set (Recommended) with the recorded refinement
+      original_ru: |-
+        Выбираем вариант 1 — Approve proposed set, но с уточнением:
+        - 80% памяти и 25% CPU throttling — предварительные пороги предупреждений, которые можно откалибровать на основании реальной эксплуатации.
+        - Штатные отказы при достижении установленных лимитов не считать критическими сбоями.
+        - Не вводить автоматические ограничения, остановки или перезапуски системы на основании этих порогов.
+        - Не устанавливать пороги производительности на основании недостоверного baseline.
+      english_rendering: |-
+        - Warning thresholds: memory 80% of the declared container limit and 25% CPU throttling are preliminary warning thresholds, calibratable from real operation (replaces the proposed 90% memory figure; 25% CPU throttling unchanged).
+        - Normal refusals when configured limits are reached are not critical failures.
+        - Do not introduce automatic limits, stops or restarts based on these thresholds.
+        - Do not set performance thresholds from an unreliable baseline.
+      approved_threshold_set: |-
+        - capacity_refusal: any typed 503 storage/queue refusal in a 5-minute window (classified as capacity, not a critical correctness failure; normal refusals at configured limits are not critical failures).
+        - correctness_failure: any non-refusal 5xx or failed settled batch in 5 minutes.
+        - missing_data: scrape_up 0 or a required series absent for more than 5 minutes; missing is never zero and never a pass.
+        - slo_regression: options/filter p95 > 200 ms over 5 minutes when telemetry is healthy and no correctness failure takes precedence.
+        - queue: admission depth at limit 4 sustained 5 minutes, oldest job age > 4500 s worst-case wall, or admission refusal > 0 in 5 minutes.
+        - storage: free headroom below the 4 GiB reserve or budget refusal > 0.
+        - resources: service memory > 80% of declared container limit or CPU throttling > 25% sustained 5 minutes (preliminary warnings, calibratable from real operation).
+        - stage/throughput: reported as trends only; no threshold derived from the noise-rejected reference.
+        - No automatic mitigation: these thresholds never trigger automatic limits, stops or restarts.
+      ownership_selected: Maintainer as alert owner, Tech Lead as runbook owner (Recommended)
+      ownership_detail: |-
+        - Named alert/escalation owner: maintainer (manicko).
+        - Runbook and diagnostic-command owner: Tech Lead.
+        - Receiver provisioning stays operator-gated until real deployment.
+    R513-TELEMETRY-SCOPE:
+      mechanism_selected: Bounded stdlib metrics extension (Recommended)
+      mechanism_detail: |-
+        Extend the existing internal stdlib exposition pattern: route-template histogram plus status-class counters, stage durations, one build-info gauge; bounded labels only; no new stack/dependency.
+      scope_selected: Revision + CPU/mem signal, T2 unmeasured (Recommended)
+      scope_detail: |-
+        - Deployed revision identifier on admin /health/detailed, structured log context and one build-info gauge.
+        - Add a bounded CPU/memory headroom signal (cgroup where available; absent-not-zero elsewhere).
+        - Record T2 query cost as typed unmeasured with owner and re-entry condition; no pg_stat_statements extension.
+      staging_selected: Approve isolated staging/synthetic exercise (Recommended)
+      staging_detail: Exercise capacity refusal, correctness failure, missing telemetry (visible failure), SLO breach and recovery on isolated compose/test/synthetic data; explicitly staged, never claimed as production telemetry.
+      frontend_selected: Approve option 1 for task 517. Frontend performance regression checks should be covered by 515/516 using existing browser testing tools. No additional frontend telemetry infrastructure or dependencies at this stage.
+      frontend_detail: Keep the bounded POST /api/v1/client-errors boundary; document frontend performance as unmeasured in 517; frontend performance regression coverage belongs to 515/516 using existing browser testing tools.
