@@ -1060,6 +1060,25 @@ def _check_override_preserves_production_pins(path: Path) -> list[str]:
     return problems
 
 
+def _declared_cross_revision_pull_request(request: QualificationRequest) -> bool:
+    """Whether the arm is a declared cross-revision pull_request checkout.
+
+    On the ``pull_request`` lane the workflow checkout is the PR merge
+    revision while the base arm origin is the PR base revision (and the
+    candidate arm origin is the PR head revision). When the declared arm
+    revision differs from the workflow-checkout revision, production parity
+    verifies the origin compose independently against the approved pins and
+    limits instead of requiring byte equality with the workflow checkout.
+    Manual-dispatch and same-revision runs keep the byte-equality contract.
+    """
+    if request.lane.lane != LANE_PULL_REQUEST:
+        return False
+    workflow_revision = request.workflow_sha or request.lane.merge_sha
+    if workflow_revision is None:
+        return False
+    return request.revision_sha != workflow_revision
+
+
 def _production_parity(
     request: QualificationRequest,
 ) -> tuple[dict[str, Any], list[str]]:
@@ -1109,13 +1128,14 @@ def _production_parity(
         problems.extend(root_problems)
     except (OSError, ValueError, yaml.YAMLError) as error:
         problems.append(f"production compose is not parseable: {type(error).__name__}")
+    cross_revision = _declared_cross_revision_pull_request(request)
     origin_path = request.origin / PRODUCTION_COMPOSE
     origin_sha = _sha256_file(origin_path)
     parity["compose_sha256"]["origin"] = origin_sha
     if origin_sha is None:
         problems.append(f"origin checkout is missing {PRODUCTION_COMPOSE}")
     else:
-        if root_sha is not None and origin_sha != root_sha:
+        if not cross_revision and origin_sha != root_sha:
             problems.append(
                 f"origin {PRODUCTION_COMPOSE} differs from the workflow checkout"
             )
@@ -1126,6 +1146,24 @@ def _production_parity(
             problems.append(
                 f"origin production compose is not parseable: {type(error).__name__}"
             )
+    if cross_revision:
+        origin_override_path = request.origin / QUALIFICATION_OVERRIDE
+        origin_override_sha = _sha256_file(origin_override_path)
+        if origin_override_sha is None:
+            problems.append(f"origin checkout is missing {QUALIFICATION_OVERRIDE}")
+        else:
+            try:
+                problems.extend(
+                    f"origin: {item}"
+                    for item in _check_override_preserves_production_pins(
+                        origin_override_path
+                    )
+                )
+            except (OSError, ValueError, yaml.YAMLError) as error:
+                problems.append(
+                    "origin qualification override is not parseable: "
+                    f"{type(error).__name__}"
+                )
     return parity, problems
 
 

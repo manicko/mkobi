@@ -76,6 +76,10 @@ class Layout:
             _REPO_ROOT / "docker" / "docker-compose.yml",
             self.origin / "docker" / "docker-compose.yml",
         )
+        shutil.copyfile(
+            _REPO_ROOT / "docker" / "docker-compose.qualification.yml",
+            self.origin / "docker" / "docker-compose.qualification.yml",
+        )
         self.revision = _REVISION
 
     def write_manifest(
@@ -7096,3 +7100,318 @@ def test_unapproved_scenario_group_is_rejected_before_any_process(
     )
     assert code == 3
     assert host.calls == []
+
+
+# --- Cross-revision production parity (task 526) --------------------------
+
+
+def _parity_request(
+    runner: types.ModuleType,
+    layout: Layout,
+    *,
+    revision: str,
+    workflow_sha: str | None,
+    lane: Any = None,
+) -> Any:
+    return runner.QualificationRequest(
+        mode="smoke",
+        revision_sha=revision,
+        workflow_sha=workflow_sha,
+        origin=layout.origin,
+        manifest=None,
+        runner_policy="local",
+        repo_root=layout.repo,
+        scratch_root=layout.scratch,
+        run_key="123456-2",
+        invocation_token=_INVOCATION_TOKEN,
+        lane=lane or runner.LaneIdentity(),
+    )
+
+
+def _pull_request_identity(
+    runner: types.ModuleType, *, base: str, head: str, merge: str
+) -> Any:
+    return runner.LaneIdentity(
+        lane="pull_request",
+        event_name="pull_request",
+        lane_ref="refs/pull/42/merge",
+        base_sha=base,
+        head_sha=head,
+        merge_sha=merge,
+    )
+
+
+def _strip_app_revision_env(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert "APP__REVISION" in text
+    stripped = (
+        "\n".join(line for line in text.splitlines() if "APP__REVISION" not in line)
+        + "\n"
+    )
+    path.write_text(stripped, encoding="utf-8")
+
+
+def _copy_origin_override(layout: Layout) -> Path:
+    target = layout.origin / "docker" / "docker-compose.qualification.yml"
+    shutil.copyfile(layout.repo / "docker" / "docker-compose.qualification.yml", target)
+    return target
+
+
+@pytest.mark.parametrize("arm", ["base", "head"])
+def test_cross_revision_pull_request_parity_accepts_benign_env_only_difference(
+    runner: types.ModuleType, layout: Layout, arm: str
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    _strip_app_revision_env(layout.origin / "docker" / "docker-compose.yml")
+    _copy_origin_override(layout)
+    request = _parity_request(
+        runner,
+        layout,
+        revision=base if arm == "base" else head,
+        workflow_sha=merge,
+        lane=_pull_request_identity(runner, base=base, head=head, merge=merge),
+    )
+    parity, problems = runner._production_parity(request)
+    assert problems == []
+    assert parity["postgres_image"] == runner.PRODUCTION_DB_IMAGE
+    assert parity["redis_image"] == runner.PRODUCTION_REDIS_IMAGE
+    assert parity["limits"] == runner.PRODUCTION_LIMITS
+    assert parity["declared_images"]["db"] == runner.PRODUCTION_DB_IMAGE
+    assert parity["declared_images"]["redis"] == runner.PRODUCTION_REDIS_IMAGE
+    assert parity["declared_limits"] == runner.PRODUCTION_LIMITS
+    assert (
+        parity["compose_sha256"]["origin"] != parity["compose_sha256"]["workflow_root"]
+    )
+
+
+def test_manual_dispatch_and_same_revision_keep_byte_equality_contract(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    manual_request = _parity_request(
+        runner,
+        layout,
+        revision=layout.revision,
+        workflow_sha=layout.revision,
+    )
+    _parity, problems = runner._production_parity(manual_request)
+    assert problems == []
+    _strip_app_revision_env(layout.origin / "docker" / "docker-compose.yml")
+    _parity, problems = runner._production_parity(manual_request)
+    expected = (
+        f"origin {Path('docker', 'docker-compose.yml')} differs from the "
+        "workflow checkout"
+    )
+    assert problems == [expected]
+
+    same_revision_request = _parity_request(
+        runner,
+        layout,
+        revision=merge,
+        workflow_sha=merge,
+        lane=_pull_request_identity(runner, base=base, head=head, merge=merge),
+    )
+    _parity, problems = runner._production_parity(same_revision_request)
+    assert problems == [expected]
+
+
+@pytest.mark.parametrize(
+    ("mutated_side", "mutation", "expected"),
+    [
+        (
+            "workflow",
+            (
+                "3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650",
+                "0" * 64,
+            ),
+            "production compose image for db does not match the approved pin",
+        ),
+        (
+            "origin",
+            (
+                "858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499",
+                "1" * 64,
+            ),
+            "origin: production compose image for redis does not match the approved pin",
+        ),
+        (
+            "workflow",
+            ("DB_CPUS:-1.0", "DB_CPUS:-2.0"),
+            "production compose limits for db do not match the approved limits",
+        ),
+        (
+            "origin",
+            ("DB_MEMORY_BYTES:-1073741824", "DB_MEMORY_BYTES:-2147483648"),
+            "origin: production compose limits for db do not match the approved limits",
+        ),
+        (
+            "origin",
+            ("WORKER_MEMORY_BYTES:-536870912", "WORKER_MEMORY_BYTES:-1073741824"),
+            "origin: production compose limits for rq-worker do not match the approved limits",
+        ),
+    ],
+)
+def test_cross_revision_parity_fails_closed_on_changed_pin_or_limit(
+    runner: types.ModuleType,
+    layout: Layout,
+    mutated_side: str,
+    mutation: tuple[str, str],
+    expected: str,
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    _copy_origin_override(layout)
+    root = layout.repo if mutated_side == "workflow" else layout.origin
+    compose = root / "docker" / "docker-compose.yml"
+    text = compose.read_text(encoding="utf-8")
+    assert mutation[0] in text
+    compose.write_text(text.replace(*mutation), encoding="utf-8")
+    request = _parity_request(
+        runner,
+        layout,
+        revision=base,
+        workflow_sha=merge,
+        lane=_pull_request_identity(runner, base=base, head=head, merge=merge),
+    )
+    _parity, problems = runner._production_parity(request)
+    assert expected in problems
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("image", "mkobi/app:altered"),
+        ("build", "."),
+        ("deploy", "{}"),
+        ("mem_limit", "2g"),
+        ("memswap_limit", "3g"),
+    ],
+)
+def test_cross_revision_parity_fails_closed_on_origin_override_pin_alteration(
+    runner: types.ModuleType,
+    layout: Layout,
+    key: str,
+    value: str,
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    override = _copy_origin_override(layout)
+    override.write_text(f"services:\n  app:\n    {key}: {value}\n", encoding="utf-8")
+    request = _parity_request(
+        runner,
+        layout,
+        revision=base,
+        workflow_sha=merge,
+        lane=_pull_request_identity(runner, base=base, head=head, merge=merge),
+    )
+    _parity, problems = runner._production_parity(request)
+    assert "origin: qualification override alters pin/limit keys" in problems
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_prefix"),
+    [
+        (
+            "missing_compose",
+            f"origin checkout is missing {Path('docker', 'docker-compose.yml')}",
+        ),
+        ("unparseable_compose", "origin production compose is not parseable:"),
+        (
+            "missing_override",
+            "origin checkout is missing "
+            f"{Path('docker', 'docker-compose.qualification.yml')}",
+        ),
+        (
+            "unparseable_override",
+            "origin qualification override is not parseable:",
+        ),
+    ],
+)
+def test_cross_revision_parity_fails_closed_on_missing_or_unparseable_origin_files(
+    runner: types.ModuleType,
+    layout: Layout,
+    case: str,
+    expected_prefix: str,
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    compose = layout.origin / "docker" / "docker-compose.yml"
+    override = layout.origin / "docker" / "docker-compose.qualification.yml"
+    if case == "missing_compose":
+        _copy_origin_override(layout)
+        compose.unlink()
+    elif case == "unparseable_compose":
+        _copy_origin_override(layout)
+        compose.write_text("services: [unclosed\n", encoding="utf-8")
+    elif case == "missing_override":
+        override.unlink()
+    else:
+        override.write_text("services: [unclosed\n", encoding="utf-8")
+    request = _parity_request(
+        runner,
+        layout,
+        revision=base,
+        workflow_sha=merge,
+        lane=_pull_request_identity(runner, base=base, head=head, merge=merge),
+    )
+    _parity, problems = runner._production_parity(request)
+    assert any(problem.startswith(expected_prefix) for problem in problems)
+
+
+def test_cross_revision_pull_request_suitability_passes_with_benign_difference(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    _strip_app_revision_env(layout.origin / "docker" / "docker-compose.yml")
+    _copy_origin_override(layout)
+    host = FakeHost(layout, origin_head=base, workflow_head=merge)
+    env = _hosted_env(
+        merge,
+        GITHUB_EVENT_NAME="pull_request",
+        GITHUB_WORKFLOW="ci",
+        GITHUB_REF="refs/pull/42/merge",
+        GITHUB_REF_NAME="42/merge",
+        GITHUB_SHA=merge,
+    )
+    deps, _ = _deps(runner, host, env=env)
+    output = layout.root / "cross-revision-suitability.json"
+    code = runner.main(
+        [
+            "suitability",
+            *_lane_args(
+                layout,
+                revision=base,
+                workflow_sha=merge,
+                lane="pull_request",
+                event_name="pull_request",
+                lane_ref="refs/pull/42/merge",
+                base_sha=base,
+                head_sha=head,
+                merge_sha=merge,
+            ),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert code == 0, document.get("failures")
+    assert document["verdict"] == "passed"
+    parity_check = next(
+        check for check in document["checks"] if check["name"] == "production_parity"
+    )
+    assert parity_check["passed"] is True
+    parity = document["production_parity"]
+    assert parity["limits"] == runner.PRODUCTION_LIMITS
+    assert (
+        parity["compose_sha256"]["origin"] != parity["compose_sha256"]["workflow_root"]
+    )

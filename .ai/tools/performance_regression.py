@@ -238,6 +238,30 @@ _FORBIDDEN_REPORT_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?i)(?:password|secret|token)\s*[:=]\s*\S+"),
 )
 
+# Bounded, sanitized runner failure attribution (task 526). Only typed
+# failures/error_code and a bounded stderr excerpt reach the report and gate
+# output; never secrets, raw measurement data or absolute host paths.
+FAILURE_ATTRIBUTION_MAX_ENTRIES = 8
+FAILURE_ATTRIBUTION_MAX_TEXT_CHARS = 240
+FAILURE_ATTRIBUTION_MAX_STDERR_CHARS = 240
+FAILURE_ATTRIBUTION_MAX_STDOUT_SCAN_CHARS = 64 * 1024
+_FAILURE_REDACTED = "<redacted>"
+_FAILURE_PATH = "<path>"
+_FAILURE_SECRET_ASSIGNMENT_RE = re.compile(
+    r"""(?ix)
+    ["']?[\w.-]*(?:password|passwd|secret|token|api[_-]?key|authorization|credential)[\w.-]*["']?
+    \s*[:=]\s*
+    (?:"[^"]*"|'[^']*'|\S+)
+    """
+)
+_FAILURE_BEARER_RE = re.compile(r"(?i)\bbearer\s+\S+")
+_FAILURE_TOKEN_RE = re.compile(
+    r"(?i)\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|"
+    r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b"
+)
+_FAILURE_WINDOWS_PATH_RE = re.compile(r"(?i)(?<![\w])[a-z]:[\\/][^\s'\"<>|]*")
+_FAILURE_POSIX_PATH_RE = re.compile(r"(?<![\w.])/(?:[^\s'\"`<>|,;)\]}]+)")
+
 
 class PerformanceRegressionError(ValueError):
     """Base error for typed fail-closed comparison failures."""
@@ -3865,6 +3889,128 @@ def _cleanup_passed_evidence(document: Mapping[str, Any] | None) -> bool | None:
     return cleanup if isinstance(cleanup, bool) else None
 
 
+def _sanitize_attribution_text(value: Any, *, max_chars: int) -> str | None:
+    """Return bounded sanitized text for one failure attribution field."""
+    if not isinstance(value, str):
+        return None
+    text = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return None
+    for root in (str(_REPO_ROOT), str(_REPO_ROOT).replace("\\", "/")):
+        text = text.replace(root, "<repo>")
+    text = _FAILURE_BEARER_RE.sub(_FAILURE_REDACTED, text)
+    text = _FAILURE_SECRET_ASSIGNMENT_RE.sub(_FAILURE_REDACTED, text)
+    text = _FAILURE_TOKEN_RE.sub(_FAILURE_REDACTED, text)
+    text = _FAILURE_WINDOWS_PATH_RE.sub(_FAILURE_PATH, text)
+    text = _FAILURE_POSIX_PATH_RE.sub(_FAILURE_PATH, text)
+    text = "".join(ch if ch.isprintable() or ch in "\n\t" else " " for ch in text)
+    text = text.strip()
+    if not text:
+        return None
+    if len(text) > max_chars:
+        text = text[: max_chars - 3].rstrip() + "..."
+    return text
+
+
+def _bounded_attribution_failures(value: Any) -> list[str]:
+    """Return a bounded, deduplicated, sanitized failure-code list."""
+    if isinstance(value, str):
+        items: Sequence[Any] = [value]
+    elif isinstance(value, (list, tuple)):
+        items = value[:FAILURE_ATTRIBUTION_MAX_ENTRIES]
+    else:
+        return []
+    failures: list[str] = []
+    for item in items:
+        text = _sanitize_attribution_text(
+            item, max_chars=FAILURE_ATTRIBUTION_MAX_TEXT_CHARS
+        )
+        if text is not None and text not in failures:
+            failures.append(text)
+        if len(failures) >= FAILURE_ATTRIBUTION_MAX_ENTRIES:
+            break
+    return failures
+
+
+def _structured_failure_fields(
+    document: Mapping[str, Any] | None,
+) -> tuple[list[str], str | None]:
+    """Extract only the typed failures/error_code fields from a document."""
+    if not isinstance(document, Mapping):
+        return [], None
+    failures = _bounded_attribution_failures(document.get("failures"))
+    error_code = _sanitize_attribution_text(document.get("error_code"), max_chars=120)
+    return failures, error_code
+
+
+def _parse_runner_stdout_json(stdout: str) -> Mapping[str, Any] | None:
+    """Parse the bounded runner stdout JSON summary, never storing raw output."""
+    if not isinstance(stdout, str):
+        return None
+    text = stdout[-FAILURE_ATTRIBUTION_MAX_STDOUT_SCAN_CHARS:]
+    if not text.strip():
+        return None
+    candidates = [text.strip()]
+    candidates.extend(
+        line.strip() for line in reversed(text.splitlines()) if line.strip()
+    )
+    for candidate in candidates:
+        if not candidate.startswith("{"):
+            continue
+        try:
+            loaded = json.loads(candidate)
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            continue
+        if isinstance(loaded, Mapping):
+            return loaded
+    return None
+
+
+def _stderr_failure_excerpt(stderr: str) -> str | None:
+    """Return a bounded sanitized stderr excerpt, or None when unhelpful."""
+    if not isinstance(stderr, str) or not stderr.strip():
+        return None
+    bounded = stderr[-FAILURE_ATTRIBUTION_MAX_STDERR_CHARS * 4 :]
+    return _sanitize_attribution_text(
+        bounded, max_chars=FAILURE_ATTRIBUTION_MAX_STDERR_CHARS
+    )
+
+
+def _runner_failure_attribution(
+    *,
+    arm: str,
+    returncode: int | None,
+    classification: str,
+    result_document: Mapping[str, Any] | None,
+    runner_stdout: str,
+    runner_stderr: str,
+) -> dict[str, Any]:
+    """Build the bounded sanitized runner failure attribution record."""
+    stdout_document = _parse_runner_stdout_json(runner_stdout)
+    stdout_failures, stdout_error = _structured_failure_fields(stdout_document)
+    document_failures, document_error = _structured_failure_fields(result_document)
+    failure: dict[str, Any] = {
+        "arm": arm,
+        "returncode": returncode,
+        "classification": classification,
+    }
+    failures: list[str] = []
+    for item in (*stdout_failures, *document_failures):
+        if item not in failures:
+            failures.append(item)
+        if len(failures) >= FAILURE_ATTRIBUTION_MAX_ENTRIES:
+            break
+    if failures:
+        failure["failures"] = failures
+    error_code = stdout_error or document_error
+    if error_code is not None:
+        failure["error_code"] = error_code
+    excerpt = _stderr_failure_excerpt(runner_stderr)
+    if excerpt is not None:
+        failure["stderr_excerpt"] = excerpt
+    return failure
+
+
 def _runner_failure_report(
     *,
     reference: ProtectedReference,
@@ -3880,6 +4026,8 @@ def _runner_failure_report(
     returncode: int | None,
     base_doc: Mapping[str, Any] | None = None,
     candidate_doc: Mapping[str, Any] | None = None,
+    runner_stdout: str = "",
+    runner_stderr: str = "",
     confirmation_rerun: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     report = _empty_report(
@@ -3902,11 +4050,17 @@ def _runner_failure_report(
         "candidate_passed": _cleanup_passed_evidence(candidate_doc),
         "cell_cleanup_proved": False,
     }
-    report["runner_invocation_failure"] = {
-        "arm": arm,
-        "returncode": returncode,
-        "classification": reason_code,
-    }
+    result_document = (
+        base_doc if arm == "base" else candidate_doc if arm == "candidate" else None
+    )
+    report["runner_invocation_failure"] = _runner_failure_attribution(
+        arm=arm,
+        returncode=returncode,
+        classification=reason_code,
+        result_document=result_document,
+        runner_stdout=runner_stdout,
+        runner_stderr=runner_stderr,
+    )
     return _finalize_report(
         report,
         verdict=verdict,
@@ -3914,6 +4068,28 @@ def _runner_failure_report(
         reason=reason,
         noise_status="unavailable",
     )
+
+
+def _failure_summary_line(document: Mapping[str, Any]) -> str | None:
+    """Return a concise single-line gate summary for a runner failure."""
+    failure = document.get("runner_invocation_failure")
+    if not isinstance(failure, Mapping):
+        return None
+    parts = ["runner_invocation_failure"]
+    for key in ("arm", "returncode", "classification", "error_code"):
+        value = failure.get(key)
+        if value is not None and not isinstance(value, (Mapping, list, tuple)):
+            parts.append(f"{key}={value}")
+    failures = failure.get("failures")
+    if isinstance(failures, (list, tuple)) and failures:
+        parts.append("failures=" + "; ".join(str(item) for item in failures))
+    excerpt = failure.get("stderr_excerpt")
+    if isinstance(excerpt, str) and excerpt:
+        parts.append("stderr=" + " ".join(excerpt.split()))
+    line = " ".join(parts)
+    if len(line) > 512:
+        line = line[:509].rstrip() + "..."
+    return line
 
 
 def _default_read_result(path: Path) -> Mapping[str, Any] | None:
@@ -4031,7 +4207,10 @@ def execute_comparison(
     wall budget. Arms run sequentially, never in parallel. Lane identity is
     validated with the runner's own validator before any runner arm is
     invoked; runner timeouts, usage errors and unavailable exits become typed
-    reports with explicit reasons rather than uncaught exceptions.
+    reports with explicit reasons rather than uncaught exceptions. When an arm
+    exits non-zero its captured stdout/stderr and readable result document are
+    reduced to bounded, sanitized failure attribution under
+    ``runner_invocation_failure``.
     """
     normalized_lane = normalize_lane_identity(lane_identity)
     policy = _normalize_runner_policy(runner_policy)
@@ -4133,7 +4312,7 @@ def execute_comparison(
         if base_arm_remaining <= 0:
             confirmation["reason"] = "wall_budget_exhausted"
             break
-        base_code, _, _ = _call_invoker(
+        base_code, base_stdout, base_stderr = _call_invoker(
             invoke, base_argv, repo_root, max(1.0, base_arm_remaining)
         )
         base_doc = read_result(base_output)
@@ -4152,6 +4331,8 @@ def execute_comparison(
                 arm="base",
                 returncode=base_code,
                 base_doc=base_doc,
+                runner_stdout=base_stdout,
+                runner_stderr=base_stderr,
                 confirmation_rerun=confirmation,
             )
         candidate_arm_remaining = float(envelope.max_wall_seconds) - (
@@ -4177,7 +4358,7 @@ def execute_comparison(
                 base_doc=base_doc,
                 confirmation_rerun=confirmation,
             )
-        candidate_code, _, _ = _call_invoker(
+        candidate_code, candidate_stdout, candidate_stderr = _call_invoker(
             invoke, candidate_argv, repo_root, max(1.0, candidate_arm_remaining)
         )
         candidate_doc = read_result(candidate_output)
@@ -4197,6 +4378,8 @@ def execute_comparison(
                 returncode=candidate_code,
                 base_doc=base_doc,
                 candidate_doc=candidate_doc,
+                runner_stdout=candidate_stdout,
+                runner_stderr=candidate_stderr,
                 confirmation_rerun=confirmation,
             )
         confirmation["attempts"] = attempt
@@ -4288,6 +4471,9 @@ def _print(document: Mapping[str, Any]) -> None:
     sys.stdout.write(
         json.dumps(document, sort_keys=True, ensure_ascii=True, allow_nan=False) + "\n"
     )
+    summary = _failure_summary_line(document)
+    if summary is not None:
+        sys.stdout.write(summary + "\n")
 
 
 def _parse_paths_argument(values: Sequence[str] | None, file_path: str | None) -> Any:
@@ -4447,6 +4633,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print({
                 "regression_verdict": report["regression_verdict"],
                 "target_verdict": report["target_verdict"],
+                "runner_invocation_failure": report.get("runner_invocation_failure"),
                 "exit_code": report["exit_code"],
             })
             return int(report["exit_code"])
@@ -4514,12 +4701,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             if args.output:
                 write_report(Path(args.output), report)
-            _print({
+            summary: dict[str, Any] = {
                 "regression_verdict": report["regression_verdict"],
                 "target_verdict": report["target_verdict"],
                 "confirmation_rerun": report.get("confirmation_rerun"),
                 "exit_code": report["exit_code"],
-            })
+            }
+            failure = report.get("runner_invocation_failure")
+            if isinstance(failure, Mapping):
+                summary["runner_invocation_failure"] = dict(failure)
+            _print(summary)
             return int(report["exit_code"])
     except UsageError as error:
         _print({"status": "invalid", "error": str(error)})

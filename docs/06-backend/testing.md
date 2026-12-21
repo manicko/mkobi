@@ -1350,8 +1350,19 @@ The suitability step records, before any service runs:
   [docker-compose.qualification.yml](../../docker/docker-compose.qualification.yml)
   override only redirects secret mounts to a run-scoped synthetic directory
   and adds ownership labels; it never changes an image pin, build target or
-  resource limit, and the origin's production compose must match the workflow
-  checkout.
+  resource limit. On `manual_dispatch` and same-revision runs the origin's
+  `docker/docker-compose.yml` must match the workflow checkout byte for byte.
+  On a declared matched cross-revision `pull_request` lane (where the arm's
+  declared revision differs from the workflow-checkout revision, for example
+  the base arm origin at the PR base revision while the workflow checkout is
+  the PR merge revision) the origin compose is verified independently against
+  the same approved image pins and declared db/app/rq-worker/redis limits, and
+  the origin's `docker/docker-compose.qualification.yml` must preserve image,
+  build, deploy, `mem_limit` and `memswap_limit` keys; non-pin environment
+  entries such as `APP__REVISION` may differ from the workflow checkout on that
+  lane. Missing or unparseable origin compose or override fails closed with a
+  typed static reason, and any changed approved image pin or resource limit on
+  either side fails closed on every lane.
 
 ### Bounded smoke
 
@@ -1820,6 +1831,18 @@ non-zero exits map to typed `fail` (`runner_failed`, never
 `wall_budget_exhausted` (`1`), preserving whatever cleanup evidence was read.
 The report records the normalized lane identity (`manual_dispatch` included)
 matching the runner's `revisions.lane_identity`.
+
+For any non-zero runner arm exit the comparison retains the captured runner
+stdout/stderr and the readable arm result document and records bounded,
+sanitized failure attribution under `runner_invocation_failure`: at minimum
+`arm`, `returncode` and `classification`, plus any parseable `failures` /
+`error_code` values from the runner stdout JSON and/or the arm result document
+and an optional bounded stderr excerpt. The attribution never contains
+secrets, raw measurement data or absolute host paths; the bounded sanitized
+artifact and byte caps still apply. The CLI gate output prints a concise
+runner-failure summary beside the typed JSON document, while the verdict
+status, reason code and exit-code mapping for every existing failure class are
+unchanged.
 
 **Two independent verdict objects.** Every report emits:
 

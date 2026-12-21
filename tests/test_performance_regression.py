@@ -2288,6 +2288,7 @@ def test_execute_comparison_maps_runner_failures_to_typed_reports(
         "arm": "base",
         "returncode": returncode,
         "classification": expected_reason,
+        "stderr_excerpt": "runner output",
     }
 
 
@@ -2329,8 +2330,228 @@ def test_execute_comparison_timeout_is_typed_report_with_cleanup_evidence(
         "arm": "candidate",
         "returncode": pr.RUNNER_TIMEOUT_RETURNCODE,
         "classification": "runner_timeout",
+        "stderr_excerpt": "runner_timeout",
     }
     assert report["cleanup"]["base_passed"] is True
+
+
+@pytest.mark.parametrize(
+    ("returncode", "expected_status", "expected_reason", "expected_exit"),
+    [
+        (1, "fail", "runner_failed", 1),
+        (2, "unavailable", "runner_unavailable", 2),
+        (4, "unavailable", "runner_blocked", 2),
+    ],
+)
+def test_runner_failure_attribution_surfaces_bounded_codes_and_drops_raw_data(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    returncode: int,
+    expected_status: str,
+    expected_reason: str,
+    expected_exit: int,
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    stdout_document = {
+        "status": "unavailable",
+        "failures": [
+            "production_parity: origin compose altered",
+            "production_parity: origin compose altered",
+        ],
+        "error_code": "runner_failure_code",
+        "measured": {"raw_ms": [111.111, 222.222]},
+        "sample_array": [3333, 4444],
+    }
+    result_document = {
+        "status": "unavailable",
+        "failures": ["result_failure: origin override altered"],
+        "error_code": "result_failure_code",
+        "metrics": {"raw_ms": [555.555]},
+    }
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        output = Path(cli[cli.index("--output") + 1])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(result_document), encoding="utf-8")
+        return returncode, json.dumps(stdout_document) + "\n", "fatal detail line"
+
+    report = pr.execute_comparison(
+        repo_root=_REPO_ROOT,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        workflow_sha=MERGE,
+        lane_identity=_pull_request_lane(),
+        scratch_root=tmp_path / "scratch",
+        origin_base=tmp_path / "origin-base",
+        origin_candidate=tmp_path / "origin-candidate",
+        run_key="ci-attribution",
+        invocation_token="a" * 64,
+        invoker=invoker,
+        reference=reference,
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == expected_status
+    assert verdict["reason_code"] == expected_reason
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == expected_exit
+    assert report["runner_invocation_failure"] == {
+        "arm": "base",
+        "returncode": returncode,
+        "classification": expected_reason,
+        "failures": [
+            "production_parity: origin compose altered",
+            "result_failure: origin override altered",
+        ],
+        "error_code": "runner_failure_code",
+        "stderr_excerpt": "fatal detail line",
+    }
+    serialized = json.dumps(report, sort_keys=True)
+    assert "111.111" not in serialized
+    assert "555.555" not in serialized
+    assert "raw_ms" not in serialized
+    assert "sample_array" not in serialized
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_runner_failure_attribution_sanitizes_secrets_and_absolute_paths(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    secret_value = "synthetic-qual-secret-" + "s" * 24
+    token_value = "ghp_" + "A" * 36
+    stdout_document = {
+        "failures": [
+            f"origin /home/runner/work/repo failed with password={secret_value}",
+            f"C:\\Users\\runner\\work\\repo\\compose.yml token: {token_value}",
+            f"repo {_REPO_ROOT}/docker/docker-compose.yml Authorization: Bearer {secret_value}",
+        ],
+        "error_code": f"secret: {secret_value}",
+    }
+    result_document = {
+        "failures": [
+            f"result failure at /Users/runner/work/x with secret={secret_value}"
+        ],
+        "error_code": "result_code",
+    }
+    stderr_text = (
+        f"stderr C:\\Users\\runner\\x password={secret_value} "
+        f"{token_value} /home/runner/work/repo"
+    )
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        output = Path(cli[cli.index("--output") + 1])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(result_document), encoding="utf-8")
+        return 2, json.dumps(stdout_document) + "\n", stderr_text
+
+    report = pr.execute_comparison(
+        repo_root=_REPO_ROOT,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        workflow_sha=MERGE,
+        lane_identity=_pull_request_lane(),
+        scratch_root=tmp_path / "scratch",
+        origin_base=tmp_path / "origin-base",
+        origin_candidate=tmp_path / "origin-candidate",
+        run_key="ci-sanitize",
+        invocation_token="a" * 64,
+        invoker=invoker,
+        reference=reference,
+    )
+    text = json.dumps(report, sort_keys=True)
+    assert secret_value not in text
+    assert token_value not in text
+    assert "C:\\\\Users" not in text
+    assert "C:/Users" not in text
+    assert "/home/runner" not in text
+    assert "/Users/runner" not in text
+    assert pr.find_sanitization_problems(report) == []
+    failure = report["runner_invocation_failure"]
+    assert failure["arm"] == "base"
+    assert failure["classification"] == "runner_unavailable"
+    assert failure["failures"]
+    assert failure["error_code"] == "<redacted>"
+    assert failure["stderr_excerpt"]
+    assert secret_value not in failure["stderr_excerpt"]
+    output = tmp_path / "report.json"
+    assert pr.write_report(output, report) > 0
+    assert len(output.read_bytes()) <= pr.ARTIFACT_MAX_BYTES
+
+
+def test_cli_run_gate_output_prints_sanitized_runner_failure_summary(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    secret_value = "gate-secret-" + "z" * 24
+    stdout_document = {
+        "status": "unavailable",
+        "failures": [
+            "production_parity: origin docker/docker-compose.yml differs "
+            "from the workflow checkout"
+        ],
+        "error_code": "origin_production_parity_refused",
+    }
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        return (
+            2,
+            json.dumps(stdout_document) + "\n",
+            f"stderr at C:\\Users\\runner\\x password={secret_value}",
+        )
+
+    monkeypatch.setattr(pr, "_default_invoke_runner", invoker)
+    output = tmp_path / "report.json"
+    code = pr.main([
+        "run",
+        "--candidate-sha",
+        CANDIDATE,
+        "--base-sha",
+        BASE,
+        "--origin-base",
+        str(tmp_path / "origin-base"),
+        "--origin-candidate",
+        str(tmp_path / "origin-candidate"),
+        "--scratch-root",
+        str(tmp_path / "scratch"),
+        "--run-key",
+        "ci-gate",
+        "--invocation-token",
+        "a" * 64,
+        "--runner-policy",
+        "local",
+        "--output",
+        str(output),
+    ])
+    captured = capsys.readouterr()
+    assert code == 2
+    output_text = captured.out
+    assert secret_value not in output_text
+    assert "C:\\Users" not in output_text
+    assert "/home/runner" not in output_text
+    lines = output_text.strip().splitlines()
+    assert len(lines) == 2
+    printed = json.loads(lines[0])
+    assert printed["runner_invocation_failure"]["arm"] == "base"
+    assert (
+        printed["runner_invocation_failure"]["classification"] == "runner_unavailable"
+    )
+    assert (
+        printed["runner_invocation_failure"]["error_code"]
+        == "origin_production_parity_refused"
+    )
+    assert "runner_invocation_failure arm=base returncode=2" in lines[1]
+    assert "classification=runner_unavailable" in lines[1]
+    assert "error_code=origin_production_parity_refused" in lines[1]
+    assert "origin docker/docker-compose.yml differs" in lines[1]
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert (
+        report["runner_invocation_failure"]["failures"] == stdout_document["failures"]
+    )
+    assert pr.find_sanitization_problems(report) == []
 
 
 def test_default_invoke_runner_timeout_returns_sentinel(
