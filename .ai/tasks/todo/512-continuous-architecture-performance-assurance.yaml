@@ -1,7 +1,7 @@
 id: '512'
 title: Continuous Architecture and Performance Assurance
 type: batch
-status: pending
+status: in-progress
 priority: high
 risk: high
 roadmap_milestone: PERF-04
