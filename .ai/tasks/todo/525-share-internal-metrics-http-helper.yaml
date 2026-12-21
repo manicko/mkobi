@@ -1,0 +1,149 @@
+id: '525'
+title: Deduplicate the internal metrics HTTP handling with one shared helper
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on:
+- '517'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: Architecture and quality gates
+source_findings:
+- R516-STATIC-CLONE-01
+description: >-
+  Rework of closed task 517 (done at 1154bf87; that closed record is cited here and is never reopened or
+  edited). The 517 result is insufficient because the new code it introduced creates an unlisted jscpd
+  clone pair that fails the canonical static-quality gate wired by 516's local implementation at 7e56f9ba:
+  `.\Makefile.ps1 static-quality` reports "[FAIL] static-quality: unlisted jscpd clone pair:
+  src/mkobi/core/operational_metrics.py <-> src/mkobi/queue_exporter.py (22 lines, 128 tokens)" and exits 1
+  (manifest-comparison). The pair is absent from 514's reviewed baseline
+  tests/fixtures/static_quality_exceptions.json, and 516's implementor correctly did not weaken the gate or
+  grow the manifest. The duplicated block is the internal-exposition HTTP request handling (request-line
+  parse, the method, /healthz, /metrics and 404 branching, response building and the bounded header drain)
+  repeated in mkobi.core.operational_metrics (handle_process_metrics_client) and mkobi.queue_exporter
+  (_handle_client). Remediate by refactoring the duplicate away, not by growing the baseline: extract that
+  handling into one shared helper owned by a single module (preferably a new small module under
+  src/mkobi/core/, for example src/mkobi/core/metrics_http.py) that both modules import, and remove each
+  module's own copy. Keep the caller-facing handlers as thin wrappers so their names and signatures, and
+  therefore the existing tests, stay unchanged. Preserve each surface's own bounds instead of unifying them
+  (request timeout 5.0 s on both; request header line cap 32 for the process listener and 64 for the queue
+  exporter) and preserve the exact wire responses and error handling. tests/fixtures/static_quality_exceptions.json
+  must stay byte-identical: no new jscpd entry and the 3 reviewed baseline clone pairs unchanged; no gate,
+  threshold, tool config or checker is weakened or edited. Only if refactoring were genuinely inappropriate
+  may this task propose (never silently add) an independently reviewed, owned manifest entry with a named
+  owner, rationale and re-entry condition to the Tech Lead; the default and expected outcome is refactor
+  with no baseline growth. The 513 go verdict already settles the toolchain and threshold (reached through
+  depends_on 517), so no new research gate is opened. 516's hosted acceptance (R513-HOSTED-ACTIONS) is a
+  separate prerequisite and is not part of this task.
+batch_parent: '512'
+files:
+- path: src/mkobi/core/operational_metrics.py
+  targets:
+  - type: function
+    name: handle_process_metrics_client
+  - type: function
+    name: _http_response
+  - type: function
+    name: _discard_request_headers
+- path: src/mkobi/queue_exporter.py
+  targets:
+  - type: function
+    name: _handle_client
+  - type: function
+    name: _http_response
+  - type: function
+    name: _discard_request_headers
+- path: src/mkobi/core/metrics_http.py
+  targets:
+  - type: module
+    name: New shared helper module under src/mkobi/core/ owning the internal metrics HTTP request handling reused by both listeners (proposed path/name; the implementer may choose a clearer name in the same location)
+acceptance_criteria:
+- >-
+  The unlisted clone pair is eliminated by one shared implementation, not by suppression:
+  src/mkobi/core/operational_metrics.py and src/mkobi/queue_exporter.py no longer each carry the duplicated
+  request-handling block; both reuse one shared helper owned by a single module (a new module under
+  src/mkobi/core/, or one existing module if no cycle is introduced), and `.\Makefile.ps1 static-quality`
+  exits 0 at the task revision with jscpd at the approved 20 lines / 100 tokens reporting no unlisted clone
+  pair.
+- >-
+  No baseline growth and no gate change: tests/fixtures/static_quality_exceptions.json is byte-identical to
+  514's reviewed manifest (no new jscpd-clone-pair entry; the 3 reviewed clone pairs and every owned entry
+  unchanged), and frontend/.jscpd.json, frontend/knip.json, .ai/tools/static_quality_gate.py, the
+  static-quality target in Makefile.ps1, tests/test_architecture_hygiene.py and tests/test_api_layering.py
+  are unchanged. The only permitted alternative is a proposal, never an edit: an independently reviewed,
+  owned manifest entry with named owner, rationale and re-entry, submitted to the Tech Lead; the default
+  and expected closure is refactor with zero baseline growth.
+- >-
+  Exact wire behaviour preserved: the shared helper reproduces the pinned handler behaviour byte for byte -
+  _http_response status line, Content-Type, exact Content-Length, Connection: close, HEAD body omission and
+  latin-1 encoding; GET/HEAD accepted, any other method 405 with body "method not allowed\n"; /healthz 200
+  with body "ok\n"; /metrics 200 with the Prometheus content type and the caller's renderer output; any
+  other path 404 with body "not found\n"; TimeoutError and ConnectionError return silently; an unexpected
+  exception is logged and a best-effort 500 "internal error\n" is written; the connection is always closed
+  and wait_closed errors are swallowed.
+- >-
+  Per-surface bounds and surfaces are not unified or altered: the process listener keeps its 5.0 s request
+  timeout and 32-line request header drain while the queue exporter keeps its 5.0 s request timeout and
+  64-line drain; the process metrics listener keeps port 9102 and the queue exporter keeps port 9101 with
+  the same default bind hosts and the same /metrics and /healthz paths; no metric name, label, family,
+  absence-not-zero rule, /health two-key body or /health/detailed contract changes.
+- >-
+  Test-facing and module contracts preserved with no test edited: mkobi.queue_exporter._handle_client(reader,
+  writer) stays importable and callable with its current signature (including as the asyncio.start_server
+  callback), mkobi.core.operational_metrics.handle_process_metrics_client(reader, writer, *, render=None)
+  keeps its keyword-only render contract, and the queue exporter patch points
+  mkobi.queue_exporter.get_async_redis_client and mkobi.queue_exporter.sample_container_resources keep
+  resolving through module globals. The 19 architecture/hygiene tests, the 148 selected telemetry tests and
+  test-fast pass unchanged; scoped ruff check and ruff format --check on the changed files are clean.
+- >-
+  No new hygiene finding and no orphaned symbol: the shared helper imports only the standard library (and
+  no module that creates an import cycle); every top-level function or class it adds is referenced by both
+  callers so the pure-AST zero-reference-symbol census records no new unlisted symbol; no module is left
+  unimported and no unrelated module or tests file is created or changed. The closure reports honest
+  evidence: the exact static-quality output, proof the manifest is byte-identical and the test results.
+acceptance_evidence:
+- >-
+  `.\Makefile.ps1 static-quality` exits 0 at the closure revision with the unlisted clone pair gone and the
+  3 reviewed clone pairs matched against the unchanged manifest, plus `git diff --exit-code 7e56f9ba --
+  tests/fixtures/static_quality_exceptions.json` (and the diff of the gate/config files) empty proving no
+  baseline growth and no gate change.
+- >-
+  `uv run --no-sync pytest -q --no-cov tests/test_api_layering.py tests/test_architecture_hygiene.py` -> 19
+  passed; `.\Makefile.ps1 test-select tests/test_health.py tests/test_request_duration.py
+  tests/test_queue_exporter.py tests/test_processing_logs.py` -> 148 passed; `.\Makefile.ps1 test-fast` ->
+  passing; scoped `uv run --no-sync ruff check` and `ruff format --check` on the changed files -> clean.
+- >-
+  The diff is limited to src/mkobi/core/operational_metrics.py, src/mkobi/queue_exporter.py and the one
+  shared helper module; no test, doc, manifest, config or gate file appears in the diff. If the alternative
+  manifest-entry proposal were ever raised, its text (named owner, rationale, re-entry, independent review)
+  is reported as a proposal only and not applied.
+tests_to_run:
+- .\Makefile.ps1 static-quality
+- uv run --no-sync pytest -q --no-cov tests/test_api_layering.py tests/test_architecture_hygiene.py
+- .\Makefile.ps1 test-select tests/test_health.py tests/test_request_duration.py tests/test_queue_exporter.py tests/test_processing_logs.py
+- .\Makefile.ps1 test-fast
+- uv run --no-sync ruff check src/mkobi/core src/mkobi/queue_exporter.py
+- uv run --no-sync ruff format --check src/mkobi/core src/mkobi/queue_exporter.py
+out_of_scope:
+- >-
+  Editing tests/fixtures/static_quality_exceptions.json (the reviewed baseline stays byte-identical),
+  frontend/.jscpd.json, frontend/knip.json, .ai/tools/static_quality_gate.py, the static-quality target in
+  Makefile.ps1, tests/test_architecture_hygiene.py, tests/test_api_layering.py or any other 514/516 gate
+  artifact; lowering the jscpd threshold or excluding the two modules; editing, weakening or deleting any
+  existing test; changing metric names, labels or families, the absence-not-zero rule, the /health or
+  /health/detailed contracts, the listener ports (9101/9102), the request timeout values or the two
+  different request header line caps; any unrelated refactor outside the two modules and the one shared
+  helper; 516's hosted acceptance evidence (R513-HOSTED-ACTIONS, Product Owner) and 522's scheduled/release
+  workflow; docs and decision-register edits; new dependencies.
+documentation_impact:
+  no_impact_reason: >-
+    The refactor moves an internal stdlib HTTP request-handling helper into one shared owner module without
+    changing any documented behaviour: the metric names, labels, absence-not-zero semantics, listener ports
+    (app/rq-worker 9102, queue-metrics 9101), /health and /health/detailed contracts and the static-quality
+    gate contract stay as documented in docs/05-health/health-api.md, docs/10-deployment/deployment.md,
+    docs/06-backend/architecture.md and docs/06-backend/testing.md. No path, symbol or count those documents
+    name changes (the 3 reviewed baseline clone pairs in docs/06-backend/testing.md stay exactly 3), so no
+    document is edited.

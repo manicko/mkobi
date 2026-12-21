@@ -198,6 +198,26 @@ batch_context:
       default-branch merge of the reviewed qualification workflow, authorized dispatches and read-only
       GH_READ_TOKEN); 516 (local implementation) is dispatchable now and 522 after 516 closes; 518 waits on
       516/517/522. No status, milestone state, closed record, new task or dependency edge changed.
+  - revision: 7e56f9bacc0f1ad43e7595841c7e6dfd322a2232
+    note: >-
+      EXTEND 2026-12-21 (observed HEAD 7e56f9ba; 516 committed locally at 7e56f9ba and still pending hosted
+      acceptance R513-HOSTED-ACTIONS): new finding R516-STATIC-CLONE-01 from the canonical
+      `.\Makefile.ps1 static-quality` gate: "[FAIL] static-quality: unlisted jscpd clone pair:
+      src/mkobi/core/operational_metrics.py <-> src/mkobi/queue_exporter.py (22 lines, 128 tokens)", exit 1
+      (manifest-comparison). The pair is new code from closed 517 (1154bf87) and is not in 514's reviewed
+      baseline tests/fixtures/static_quality_exceptions.json; 516's implementor correctly did not weaken
+      the gate or grow the manifest. Disposition: the closed 517 record cannot be reopened, so 517 is cited
+      by new member 525 (rework: extract one shared internal metrics HTTP helper reused by
+      core/operational_metrics.py and queue_exporter.py, with the reviewed manifest byte-identical and no
+      baseline growth; an independently reviewed owned manifest entry may only be proposed, never silently
+      added). Created member 525 (implementation, DeepSeek, priority high, risk medium, depends_on 517,
+      batch_parent 512, objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R516-STATIC-CLONE-01). Edges: 517 -> 525 added; 518 amended to add 525 to verifies and depends_on
+      (original lists kept in superseded; executor, criteria, steps and evidence unchanged). The Product
+      Owner decisions of 2026-12-21 (jscpd 20 lines/100 tokens; 3 reviewed baseline clone pairs; exceptions
+      cannot silently grow) and the 513 toolchain selection stand and are not reopened. Closed
+      513/514/515/517 records, 516 and 522 are not edited; no status or milestone state changed; plan 112
+      records the same EXTEND.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

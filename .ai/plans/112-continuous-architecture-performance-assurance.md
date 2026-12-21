@@ -162,6 +162,43 @@ both failure detection and economical selection. Preserve the existing dependenc
   members are blockers" wording in *Integrated acceptance*. The 516 acceptance criteria, 513's closed record
   and 514/515/517's closed records are unchanged.
 
+## EXTEND — 2026-12-21 (R516-STATIC-CLONE-01 clone pair from 517; observed HEAD 7e56f9ba)
+
+- **Finding.** The canonical `.\Makefile.ps1 static-quality` gate wired by 516's local implementation at
+  `7e56f9ba` fails honestly: `[FAIL] static-quality: unlisted jscpd clone pair:
+  src/mkobi/core/operational_metrics.py <-> src/mkobi/queue_exporter.py (22 lines, 128 tokens)`, exit 1
+  (`manifest-comparison`). jscpd 5.4.4 at the approved 20 lines / 100 tokens reports 4 clone pairs; 3 are
+  the reviewed 514 baseline and the fourth is the duplicated internal-exposition HTTP request handling
+  (`handle_process_metrics_client` / `_handle_client`: request-line parse, method / `/healthz` / `/metrics`
+  / 404 branching, response building and bounded header drain). The pair is new code from closed 517
+  (`1154bf87`) and is absent from `tests/fixtures/static_quality_exceptions.json`; 516's implementor
+  correctly did not weaken the gate or grow the manifest. Finding id: `R516-STATIC-CLONE-01`.
+- **Disposition and new member.** `reopen 517` is not available for a closed record, so closed 517 is cited
+  by new member **525** (`.ai/tasks/todo/525-share-internal-metrics-http-helper.yaml`, implementation,
+  DeepSeek, priority high, risk medium, `depends_on: ['517']`, `batch_parent: '512'`, objective `OBJ-033`,
+  milestone `PERF-04`, `source_findings: [R516-STATIC-CLONE-01]`). 525 refactors the duplicate away:
+  one shared helper owned by a single module (preferably a new small module under `src/mkobi/core/`, e.g.
+  `src/mkobi/core/metrics_http.py`) imported by both `core/operational_metrics.py` and `queue_exporter.py`,
+  with the caller-facing handlers kept as thin wrappers, per-surface bounds preserved (5.0 s request
+  timeout on both; header drain cap 32 for the process listener and 64 for the queue exporter), exact wire
+  behaviour preserved, and `tests/fixtures/static_quality_exceptions.json` byte-identical. Only if
+  refactoring were genuinely inappropriate may 525 propose — never silently add — an independently
+  reviewed, owned manifest entry (named owner, rationale, re-entry) to the Tech Lead; the default is
+  refactor with no baseline growth. The closed 517 record, 514's manifest and 516's gate are not edited.
+- **Edges and unchanged records.** `517 -> 525` is added (the only prerequisite: 525 touches only 517's
+  modules; the gate already exists at `7e56f9ba`, and 516's hosted acceptance `R513-HOSTED-ACTIONS` is a
+  separate acceptance prerequisite, not a dispatch block). 518 is amended to add `525` to `verifies` and
+  `depends_on` (original lists verbatim in its `amendments`; executor, criteria, steps and evidence
+  unchanged). Closed 513/514/515/517 records, 516, 522, all statuses, milestone state and the Product
+  Owner decisions of 2026-12-21 (jscpd threshold 20 lines / 100 tokens, 3 reviewed baseline pairs,
+  exceptions cannot silently grow) are untouched; nothing is reopened. 525 is a member of batch 512 and is
+  verified by 518 under the batch's existing independent-validator rule.
+- **Evidence for closure.** `.\Makefile.ps1 static-quality` exit 0 with the manifest byte-identical; 19
+  architecture/hygiene tests; 148 selected telemetry tests (`test_health`, `test_request_duration`,
+  `test_queue_exporter`, `test_processing_logs`); `test-fast`; scoped ruff check/format; a diff limited to
+  the two 517 modules and the one shared helper. 516's local implementation and hosted acceptance remain
+  as recorded (`R513-HOSTED-ACTIONS` still the only open Product Owner item).
+
 ## Tools and gate design
 
 513 inventories and pilots current checks before comparing off-the-shelf tools. Evaluate actual coverage, runtime,
@@ -292,7 +329,8 @@ via the 515 report schema; serialize `docs/10-deployment/deployment.md` with 522
 | 516 | DeepSeek implementor | 514, 515 | Bounded required PR checks after callable guards; owns ci.yml/Makefile.ps1 wiring and workflow tests; no new workflow; dispatchable for local implementation (514/515 closed done); `R513-HOSTED-ACTIONS` is an outstanding acceptance prerequisite. |
 | 522 | DeepSeek implementor | 515, 516 | Separate scheduled/release qualification under the PO final authority of 2026-12-21 (weekly Monday 06:17 UTC, manual workflow_dispatch on an approved revision, five approved first-stage scenarios, ubuntu-24.04, 120-min workflow / at-most-90-min measurement, 30-day/7-day retention, Maintainer owner); owns performance-qualification.yml and policy tests; `R513-HOSTED-ACTIONS` is an outstanding acceptance prerequisite; serialize shared CI/docs. |
 | 517 | DeepSeek implementor | 513 | Independent telemetry/alert oracle with no overlap in CI wiring; PO threshold/scope decisions answered 2026-12-21 (approved thresholds, named owners, stdlib metrics mechanism, revision + CPU/memory additions, T2 typed unmeasured, isolated staging exercise, client-errors-only frontend boundary); serialize deployment.md with 522. |
-| 518 | Codex validator | 516, 517, 522 | Independent integrated verification of actual enforcement and operational alert. |
+| 525 | DeepSeek implementor | 517 | Rework of closed 517 (R516-STATIC-CLONE-01): eliminate the unlisted jscpd clone pair between core/operational_metrics.py and queue_exporter.py with one shared helper; no manifest growth; verified by 518. |
+| 518 | Codex validator | 516, 517, 522, 525 | Independent integrated verification of actual enforcement and operational alert; also verifies the 525 clone-pair rework (EXTEND 2026-12-21). |
 
 ## Integrated acceptance
 
@@ -325,6 +363,7 @@ flowchart LR
     I["516 · DeepSeek · pending"]
     M["517 · DeepSeek · done"]
     S["522 · DeepSeek · pending"]
+    P["525 · DeepSeek · pending"]
     V["518 · Codex · pending"]
     G516["R513-HOSTED-ACTIONS · PO · open acceptance prerequisite"]
     R --> A
@@ -338,12 +377,14 @@ flowchart LR
     I --> S
     S --> V
     M --> V
+    M --> P
+    P --> V
     G516 -.-> I
     G516 -.-> S
     G516 -.-> V
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
-    class A,B,C,I,M,R,S,V task
+    class A,B,C,I,M,P,R,S,V task
     class G516 gate
 ```
 
@@ -352,7 +393,8 @@ The Tech Lead released 512 after 505 integrated acceptance (505 closed accepted 
 describe the authoring snapshot only. Dashed arrows are external decisions/actions, not task dependencies.
 `R513-SCHEDULE-AUTHORITY` is answered (2026-12-21) and `R513-ROOT-NODE-TOOLCHAIN` is resolved by the
 tech-lead decision; the dashed `R513-HOSTED-ACTIONS` gate is an outstanding acceptance prerequisite for
-516/522/518, not a dispatch block, and 516 is dispatchable for local implementation.
+516/522/518, not a dispatch block, and 516 is dispatchable for local implementation. `P` is 525, the
+2026-12-21 EXTEND rework of closed 517 (`R516-STATIC-CLONE-01`): `517 -> 525 -> 518`, verified by 518.
 
 ## Finding dispositions and handoff
 
@@ -400,6 +442,18 @@ tech-lead decision; the dashed `R513-HOSTED-ACTIONS` gate is an outstanding acce
   verification. No hosted evidence exists yet; agents never push, dispatch or mutate branch protection.
 - `R513-FRONTEND-BOUNDARY`, `R513-TEST-SHADOW` → `verified_no_change` at `4cec23eb` (documented boundary;
   test-shadow stays advisory).
+
+### R516-STATIC-CLONE-01 disposition (EXTEND 2026-12-21, observed HEAD 7e56f9ba)
+
+- `R516-STATIC-CLONE-01` → `reopen 517` by citation: the 517 record is closed (`done`, `1154bf87`) and is
+  not reopened or edited, so the new member **525** cites 517 and states why its result is insufficient —
+  the code 517 introduced creates an unlisted jscpd clone pair
+  (`src/mkobi/core/operational_metrics.py <-> src/mkobi/queue_exporter.py`, 22 lines, 128 tokens at the
+  approved 20/100 threshold) that fails the canonical `.\Makefile.ps1 static-quality` gate at `7e56f9ba`.
+  Owner: DeepSeek implementor (525); evidence: the exact gate failure plus the jscpd report (4 pairs: 3
+  reviewed baseline + 1 unlisted); target: task 525. Default remediation is refactor with the reviewed
+  manifest byte-identical; a manifest entry may only be proposed with named owner/rationale/re-entry and
+  independent review, never silently added. Verified by 518 (`verifies` and `depends_on` amended).
 
 ### Live planning handoff — REPLAN 2026-12-21 (observed HEAD b83fad68)
 
@@ -492,3 +546,42 @@ tech-lead decision; the dashed `R513-HOSTED-ACTIONS` gate is an outstanding acce
   `tests/test_roadmap_render.py`; the Implementor must re-pin `LIVE_REGION_SHA256` from
   `fcdb8ab4ad3f353eedbd6ca7c601495b8f44ede03c645123155cda8b8ce229e7` to
   `862a455f79d3e8dd39c131bc088376d7fe84439f18a80cbd0f9a2c0dfed5ab64` in the same commit.
+
+### Live planning handoff — EXTEND 2026-12-21 (observed HEAD 7e56f9ba, R516-STATIC-CLONE-01)
+
+- Pending operation: none open. EXTEND created member **525**
+  (`.ai/tasks/todo/525-share-internal-metrics-http-helper.yaml`), appended 512 `batch_context.updates`,
+  amended 518 (`verifies` and `depends_on` gain `525`; original lists verbatim in its `amendments`),
+  updated this plan and rendered `docs/ROADMAP.md`. Closed 513/514/515/517 records, 516, 522, all
+  statuses, milestone state and the registry are untouched; no original statement, criterion or list
+  entry was rewritten (the 518 lists keep their originals verbatim in `superseded`).
+- Finding disposition: `R516-STATIC-CLONE-01` → `reopen 517` by citation (closed 517 is cited by 525,
+  which states why the 517 result is insufficient: the new unlisted jscpd clone pair
+  `core/operational_metrics.py <-> queue_exporter.py`, 22 lines / 128 tokens, failing
+  `.\Makefile.ps1 static-quality` at `7e56f9ba`). Default and expected remediation is refactor with the
+  reviewed manifest byte-identical; a manifest entry may only be proposed with named owner/rationale/re-entry
+  and independent review.
+- Pending decisions: `R513-HOSTED-ACTIONS` — owner Product Owner, still the only open item (candidate
+  push/open PR, branch-protection/ruleset required handle(s), default-branch merge of the reviewed
+  qualification workflow, authorized dispatches and read-only `GH_READ_TOKEN`); unblocks 516/522 acceptance
+  evidence and 518 hosted verification. None of the Product Owner decisions of 2026-12-21 is reopened.
+- Blockers: 525 has no dispatch blocker: `depends_on` 517 is closed `done` (`1154bf87`) and the
+  `static-quality` gate already exists at `7e56f9ba`; 516's hosted acceptance (`R513-HOSTED-ACTIONS`) is a
+  separate acceptance prerequisite and not a prerequisite of 525. 518 waits on 516, 517, 522 and 525. 522
+  still waits on 516 and its own acceptance prerequisite. A pushed branch without a recorded matching run,
+  or an unavailable runner, is an acceptance blocker and never a pass.
+- Next actions: (1) Tech Lead dispatches 525 (DeepSeek implementor) when the batch's dispatch slot frees —
+  it is ready now; (2) 516's local scope remains dispatched as recorded (acceptance still requires
+  `R513-HOSTED-ACTIONS`); (3) after 516 closes, dispatch 522; (4) Product Owner performs
+  `R513-HOSTED-ACTIONS`; (5) after 516/522/525 are terminal, dispatch 518 (Codex validator), which now also
+  verifies 525. No runtime scheduler exists; the trigger is the next dispatch and, for acceptance, the
+  recorded Product Owner action. Do not release on individual member completion.
+- Render note: `roadmap render` regenerated `docs/ROADMAP.md` (525 added to the PERF-04 hierarchy, the
+  batch 512 internal-order graph and the global task graph; batch 512 now has 5 open members). The Now
+  block reads "512 in progress; next member 525 - Deduplicate the internal metrics HTTP handling with one
+  shared helper" because 525 has a shallower dependency depth than 516 at equal priority (517 is closed);
+  516 remains ready too and the dispatch order stays the Tech Lead's. `roadmap check` exits 0 with 0 fail
+  and the pre-existing 53 warnings. The planner cannot edit `tests/test_roadmap_render.py`; the Implementor
+  must re-pin `LIVE_REGION_SHA256` from
+  `862a455f79d3e8dd39c131bc088376d7fe84439f18a80cbd0f9a2c0dfed5ab64` to
+  `9c897218eb27858f7660013d1156e187e5bc94f2926970518201ce526687cd59` in the same commit.
