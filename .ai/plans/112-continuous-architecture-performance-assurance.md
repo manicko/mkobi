@@ -258,6 +258,59 @@ both failure detection and economical selection. Preserve the existing dependenc
   `.\Makefile.ps1 static-quality`, `.\Makefile.ps1 test-fast` and scoped ruff check/format passing; diff
   limited to the two tools modules, the two test modules and `docs/06-backend/testing.md`.
 
+## EXTEND — 2026-12-21 (R526-CELL-FAILURE-DETAIL-01 per-cell runner failure attribution; observed HEAD 99c335d0)
+
+- **Finding.** The second hosted execution of the 516 PR gate at `99c335d0` (run 50850903884, attempt 1,
+  event `pull_request`, head `99c335d0e67a802ea56a6cdea73bab7f05d339b3`, merge
+  `3523fb33bc628c9ebd898b9a3b690b3baf1502b1`, job `ci-assurance-performance` id 156947359079, artifact
+  `assurance-performance-50850903884-1` id 17460402012) now passes the runner parity/suitability and the base
+  arm completed (cleanup `base_passed: true`, candidate cleanup passed); the candidate arm exited 1 with
+  report `regression_verdict: {status: fail, reason_code: runner_failed, reason: "candidate arm:
+  qualification runner exited with code 1"}` and `runner_invocation_failure: {arm: candidate, returncode: 1,
+  failures: ["read_3x:failed"]}`. Failure attribution stops at the top-level `failures`/`error_code` fields of
+  the runner result document. The arm result document (read as `candidate_doc` by `performance_regression`)
+  carries `cells`: per-cell results including `failures` entries (e.g. `scenario_exit:*`,
+  `scenario_result_failure` codes added by `qualification_runner._run_cell_scenario`/`_run_first_stage`) and
+  `oracles.correctness.checks` entries from the scenario, where a failed check is named `failure:<code>`
+  (e.g. `failure:oracle_mismatch`, `failure:response_failure`, `failure:unexpected_http_status`) with a
+  `detail` text. `performance_regression._structured_failure_fields` reads only top-level fields, so the typed
+  per-cell failure code/detail that would attribute the `read_3x` failure is never surfaced in the comparison
+  report or gate output. Finding id: `R526-CELL-FAILURE-DETAIL-01` (observed at `99c335d0`).
+- **Disposition and new member.** Closed 526 cannot be reopened, so closed 526 (implementation at `99c335d0`,
+  record in `done/`) is cited by new member **527**
+  (`.ai/tasks/todo/527-surface-per-cell-runner-failure-attribution.yaml`, implementation, DeepSeek, priority
+  high, risk medium, `depends_on: ['526']`, `batch_parent: '512'`, objective `OBJ-033`, milestone `PERF-04`,
+  `source_findings: [R526-CELL-FAILURE-DETAIL-01]`). 527 extends the bounded sanitized runner failure
+  attribution in `performance_regression` to collect per-cell failure entries from the arm result document:
+  for each failed cell its name with its `failures` entries and failing `oracles.correctness.checks` names
+  plus a bounded sanitized `detail` excerpt (e.g. `read_3x:failure:oracle_mismatch` with a bounded detail
+  excerpt, `read_3x:scenario_exit:1` from the cell failures), bounded to the existing attribution entry and
+  character limits (`FAILURE_ATTRIBUTION_MAX_ENTRIES`, `FAILURE_ATTRIBUTION_MAX_TEXT_CHARS`), passing
+  `_sanitize_attribution_text` (no secrets, no raw measurement data, no absolute host paths), surfaced under
+  `runner_invocation_failure` and in the printed gate summary (`_print`/`_failure_summary_line`), with every
+  existing attribution field and behaviour unchanged. Tests add positive and negative controls in
+  `tests/test_performance_regression.py`; the attribution contract in `docs/06-backend/testing.md` is
+  extended. No pin, limit, threshold, protected reference, manifest, dependency or gate is changed; the
+  actual `read_3x` defect remediation is a later step informed by the surfaced code and is not part of 527.
+- **Edges and unchanged records.** `526 -> 527` is added (the only prerequisite: 527 touches 526's comparison
+  module and test file; 526 is closed done and its modules are already delivered). 518 is amended to add `527`
+  to `verifies` and `depends_on` (current lists kept verbatim in its `amendments`; executor, criteria, steps
+  and evidence unchanged). Closed 513/514/515/517/525/526 records, 516, 522, all statuses, milestone state,
+  the Product Owner decisions of 2026-12-21 (5% noise rule, +10% regression boundary, protected immutable
+  reference, no threshold/pin/limit relaxation), the 513 toolchain selection and the batch constraints are
+  untouched; nothing is reopened. 527 is a member of batch 512 and is verified by 518 under the batch's
+  existing independent-validator rule. `R513-HOSTED-ACTIONS` remains the only open Product Owner item.
+- **Evidence for closure.** Hosted run/job/artifact evidence cited above (base arm passed; candidate arm exit 1
+  with `read_3x:failed` top-level attribution while the arm result document carried the per-cell failures and
+  `oracles.correctness.checks` evidence); local report excerpt for a simulated failed `read_3x` cell showing
+  bounded sanitized per-cell attribution (for example `read_3x:failure:oracle_mismatch` with a bounded detail
+  excerpt) under `runner_invocation_failure` with `find_sanitization_problems == []` and no raw measurement
+  values, secrets or absolute host paths; printed gate summary naming the per-cell attribution;
+  `uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py`, `.\Makefile.ps1
+  static-quality`, `.\Makefile.ps1 test-fast` and scoped ruff check/format passing; diff limited to
+  `.ai/tools/performance_regression.py`, `tests/test_performance_regression.py` and
+  `docs/06-backend/testing.md`.
+
 ## Tools and gate design
 
 513 inventories and pilots current checks before comparing off-the-shelf tools. Evaluate actual coverage, runtime,
@@ -389,8 +442,9 @@ via the 515 report schema; serialize `docs/10-deployment/deployment.md` with 522
 | 522 | DeepSeek implementor | 515, 516 | Separate scheduled/release qualification under the PO final authority of 2026-12-21 (weekly Monday 06:17 UTC, manual workflow_dispatch on an approved revision, five approved first-stage scenarios, ubuntu-24.04, 120-min workflow / at-most-90-min measurement, 30-day/7-day retention, Maintainer owner); owns performance-qualification.yml and policy tests; `R513-HOSTED-ACTIONS` is an outstanding acceptance prerequisite; serialize shared CI/docs. |
 | 517 | DeepSeek implementor | 513 | Independent telemetry/alert oracle with no overlap in CI wiring; PO threshold/scope decisions answered 2026-12-21 (approved thresholds, named owners, stdlib metrics mechanism, revision + CPU/memory additions, T2 typed unmeasured, isolated staging exercise, client-errors-only frontend boundary); serialize deployment.md with 522. |
 | 525 | DeepSeek implementor | 517 | Rework of closed 517 (R516-STATIC-CLONE-01): eliminate the unlisted jscpd clone pair between core/operational_metrics.py and queue_exporter.py with one shared helper; no manifest growth; verified by 518. |
-| 526 | DeepSeek implementor | 515 | Rework of closed 515 (R516-ASSURANCE-PARITY-01): verify each arm origin's production pins/limits independently on declared cross-revision pull_request lanes (keeping manual_dispatch/same-revision byte equality and fail-closed pins/limits) and surface bounded sanitized runner failure attribution in the comparison report and gate output; verified by 518. |
-| 518 | Codex validator | 516, 517, 522, 525, 526 | Independent integrated verification of actual enforcement and operational alert; also verifies the 525 clone-pair rework and the 526 cross-revision parity/failure-attribution rework (EXTEND 2026-12-21). |
+| 526 | DeepSeek implementor | 515 | Rework of closed 515 (R516-ASSURANCE-PARITY-01): verify each arm origin's production pins/limits independently on declared cross-revision pull_request lanes (keeping manual_dispatch/same-revision byte equality and fail-closed pins/limits) and surface bounded sanitized runner failure attribution in the comparison report and gate output; verified by 518. Closed done at 99c335d0. |
+| 527 | DeepSeek implementor | 526 | Rework of closed 526 (R526-CELL-FAILURE-DETAIL-01): extend the bounded sanitized runner failure attribution to collect per-cell failure entries from the arm result document (cell failures and failing oracles.correctness.checks names plus bounded sanitized detail excerpt) under runner_invocation_failure and in the gate summary, keeping existing fields/behaviour and the existing attribution limits/sanitizer; verified by 518. |
+| 518 | Codex validator | 516, 517, 522, 525, 526, 527 | Independent integrated verification of actual enforcement and operational alert; also verifies the 525 clone-pair rework, the 526 cross-revision parity/failure-attribution rework and the 527 per-cell attribution rework (EXTEND 2026-12-21). |
 
 ## Integrated acceptance
 
@@ -424,7 +478,8 @@ flowchart LR
     M["517 · DeepSeek · done"]
     S["522 · DeepSeek · pending"]
     P["525 · DeepSeek · done"]
-    Q["526 · DeepSeek · pending"]
+    Q["526 · DeepSeek · done"]
+    T["527 · DeepSeek · pending"]
     V["518 · Codex · pending"]
     G516["R513-HOSTED-ACTIONS · PO · open acceptance prerequisite"]
     R --> A
@@ -442,12 +497,14 @@ flowchart LR
     P --> V
     C --> Q
     Q --> V
+    Q --> T
+    T --> V
     G516 -.-> I
     G516 -.-> S
     G516 -.-> V
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
-    class A,B,C,I,M,P,Q,R,S,V task
+    class A,B,C,I,M,P,Q,R,S,T,V task
     class G516 gate
 ```
 
@@ -459,7 +516,9 @@ tech-lead decision; the dashed `R513-HOSTED-ACTIONS` gate is an outstanding acce
 516/522/518, not a dispatch block, and 516 is dispatchable for local implementation. `P` is 525, the
 2026-12-21 EXTEND rework of closed 517 (`R516-STATIC-CLONE-01`): `517 -> 525 -> 518`, verified by 518. `Q` is
 526, the 2026-12-21 EXTEND rework of closed 515 (`R516-ASSURANCE-PARITY-01`): `515 -> 526 -> 518`, verified
-by 518.
+by 518 and closed done at `99c335d0`. `T` is 527, the 2026-12-21 EXTEND rework of closed 526
+(`R526-CELL-FAILURE-DETAIL-01`): `526 -> 527 -> 518`, verified by 518; the actual `read_3x` defect
+remediation remains a later step informed by the surfaced per-cell code.
 
 ## Finding dispositions and handoff
 
@@ -712,3 +771,66 @@ by 518.
   must re-pin `LIVE_REGION_SHA256` from
   `862a455f79d3e8dd39c131bc088376d7fe84439f18a80cbd0f9a2c0dfed5ab64` to
   `74d3769d4d1dc5cd619bf3da5caa800042c4c51af0b288fd3498cfa51d4bb519` in the same commit.
+
+### R526-CELL-FAILURE-DETAIL-01 disposition (EXTEND 2026-12-21, observed HEAD 99c335d0)
+
+- `R526-CELL-FAILURE-DETAIL-01` → `reopen 526` by citation: the 526 record is closed (`done`, its record is
+  in `.ai/tasks/done/`, implementation committed at `99c335d0`) and is not reopened or edited, so the new
+  member **527** cites 526 and states why its result is insufficient — the second hosted execution of the 516
+  PR gate (run 50850903884, attempt 1, event `pull_request`, head `99c335d0`, merge `3523fb33`, job
+  `ci-assurance-performance` id 156947359079, artifact `assurance-performance-50850903884-1` id 17460402012)
+  passes runner parity/suitability and the base arm (cleanup base_passed true; candidate cleanup passed) but
+  the candidate arm exited 1 with `regression_verdict` fail/`runner_failed` and
+  `runner_invocation_failure: {arm: candidate, returncode: 1, failures: ["read_3x:failed"]}`: the attribution
+  stops at the top-level fields while the arm result document's `cells` carry the per-cell `failures` and
+  `oracles.correctness.checks` evidence (`failure:<code>` names with `detail`) that would attribute the
+  `read_3x` failure. Owner: DeepSeek implementor (527); evidence: the hosted run/report/artifact identity
+  plus `qualification_runner` cell result shape; target: task 527. 527 extends the bounded sanitized runner
+  failure attribution to collect per-cell failure entries (cell name, its `failures`, failing
+  `oracles.correctness.checks` names and a bounded sanitized detail excerpt) within the existing attribution
+  entry/character limits and sanitizer, surfaced under `runner_invocation_failure` and in the printed gate
+  summary, keeping every existing field/behaviour; no pin, limit, threshold, reference, manifest or gate
+  change; the actual `read_3x` defect remediation is a later step informed by the surfaced code. Verified by
+  518 (`verifies` and `depends_on` amended).
+
+### Live planning handoff — EXTEND 2026-12-21 (observed HEAD 99c335d0, R526-CELL-FAILURE-DETAIL-01)
+
+- Pending operation: none open. EXTEND created member **527**
+  (`.ai/tasks/todo/527-surface-per-cell-runner-failure-attribution.yaml`), appended 512
+  `batch_context.updates`, amended 518 (`verifies` and `depends_on` gain `527`; prior lists verbatim in its
+  `amendments`), updated this plan and rendered `docs/ROADMAP.md`. Closed 513/514/515/517/525/526 records,
+  516, 522, all statuses, milestone state and the registry are untouched; no original statement, criterion or
+  list entry was rewritten (the 518 lists keep their originals verbatim in `superseded`).
+- Finding disposition: `R526-CELL-FAILURE-DETAIL-01` → `reopen 526` by citation (closed 526 is cited by 527,
+  which states why the 526 result is insufficient: the hosted candidate-arm failure `read_3x:failed`
+  is attributed only at the top level while the arm result document carries the typed per-cell failure codes
+  and check details; remediation is bounded sanitized per-cell attribution in the report and gate output).
+- Pending decisions: `R513-HOSTED-ACTIONS` — owner Product Owner, still the only open item (candidate
+  push/open PR, branch-protection/ruleset required handle(s), default-branch merge of the reviewed
+  qualification workflow, authorized dispatches and read-only `GH_READ_TOKEN`); unblocks 516/522 acceptance
+  evidence and 518 hosted verification. None of the Product Owner decisions of 2026-12-21 (5% noise rule,
+  +10% regression boundary, protected immutable reference, no threshold/pin/limit relaxation), the 513
+  toolchain selection or the batch constraints is reopened.
+- Blockers: 527 has no dispatch blocker: `depends_on` 526 is closed `done` and the comparison module/tests
+  already exist at `99c335d0` (516's hosted acceptance `R513-HOSTED-ACTIONS` is a separate acceptance
+  prerequisite and not a prerequisite of 527). 516 remains dispatchable/pending hosted acceptance at its
+  local implementation; 522 stays `depends_on` 516 and 515; 518 waits on 516, 517 (closed), 522, 525
+  (closed), 526 (closed) and 527. A pushed branch without a recorded matching run, or an unavailable runner,
+  is an acceptance blocker and never a pass.
+- Next actions: (1) Tech Lead dispatches 527 (DeepSeek implementor) — it is ready now — or continues the
+  recorded 516/522 local/hosted lane; (2) Product Owner performs `R513-HOSTED-ACTIONS` (push/open PR,
+  branch protection required handle(s), default-branch workflow merge, authorized runs, read-only
+  `GH_READ_TOKEN`) so 516/522 acceptance and 518 hosted verification can be evidenced read-only via 521;
+  (3) after 516 closes, dispatch 522; (4) after 516/522/527 are terminal, dispatch 518 (Codex validator),
+  which now also verifies 527; the actual `read_3x` defect remediation is a later step informed by the
+  surfaced per-cell code. No runtime scheduler exists; the trigger is the next dispatch and, for acceptance,
+  the recorded Product Owner action. Do not release on individual member completion.
+- Render note: `roadmap render` regenerated `docs/ROADMAP.md` (527 added to the PERF-04 hierarchy, the
+  batch 512 internal-order graph and the global task graph; batch 512 now has 5 open entries including
+  the parent). The Now block reads "512 in progress; next member 516 - Require bounded assurance gates
+  in PR CI" because 516 and 527 share priority and dependency depth and the lower id is rendered first;
+  both are ready and the dispatch order stays the Tech Lead's. `roadmap check` exits 0 with 0 fail and
+  the pre-existing 53 warnings. The planner cannot edit `tests/test_roadmap_render.py`; the Implementor
+  must re-pin `LIVE_REGION_SHA256` from
+  `862a455f79d3e8dd39c131bc088376d7fe84439f18a80cbd0f9a2c0dfed5ab64` to
+  `a9d5089d3252b3df8d3d14fc7acdff3d5ff8421db54ac873ce40df22f0635f94` in the same commit.

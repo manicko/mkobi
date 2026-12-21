@@ -1,0 +1,173 @@
+id: '527'
+title: Surface per-cell runner failure attribution from the arm result document
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on:
+- '526'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: Performance regression gate
+source_findings:
+- R526-CELL-FAILURE-DETAIL-01
+description: >-
+  Rework of closed task 526 (implementation committed at 99c335d0e67a802ea56a6cdea73bab7f05d339b3
+  per its DONE record; that closed record is cited here and is never reopened or edited). The 526
+  attribution result is insufficient for the second hosted execution of the 516 PR gate (run
+  50850903884, attempt 1, event pull_request, head 99c335d0e67a802ea56a6cdea73bab7f05d339b3, merge
+  3523fb33bc628c9ebd898b9a3b690b3baf1502b1, job ci-assurance-performance id 156947359079, artifact
+  assurance-performance-50850903884-1 id 17460402012): the runner parity/suitability now passes and
+  the base arm completed (cleanup base_passed true, candidate cleanup passed), but the candidate arm
+  exited 1 with report regression_verdict {status: fail, reason_code: runner_failed, reason
+  "candidate arm: qualification runner exited with code 1"} and runner_invocation_failure {arm:
+  candidate, returncode: 1, failures: ["read_3x:failed"]}. The failure attribution stops at the
+  top-level failures/error_code fields of the runner result document. The arm result document (read
+  by performance_regression as candidate_doc) contains cells: per-cell results including failures
+  entries (for example scenario_exit:*, scenario_result_failure codes added by
+  qualification_runner._run_cell_scenario/_run_first_stage) and oracles.correctness.checks entries
+  from the scenario, where a failed check is named failure:<code> (for example
+  failure:oracle_mismatch, failure:response_failure, failure:unexpected_http_status) with a detail
+  text and other typed check entries; reason/detail may contain bounded diagnostic strings. The
+  current performance_regression._structured_failure_fields reads only the top-level
+  failures/error_code fields, so the typed per-cell failure code/detail that would attribute the
+  read_3x failure is never surfaced in the comparison report or gate output. Extend the bounded
+  sanitized runner failure attribution (performance_regression) to also collect per-cell failure
+  entries from the arm result document: for each failed cell at least the cell name and its
+  failures entries and failing oracles.correctness.checks names plus a bounded sanitized detail
+  excerpt (for example read_3x:failure:oracle_mismatch with a bounded detail excerpt, and
+  read_3x:scenario_exit:1 from the cell failures), bounded to the existing attribution entry limits
+  and character lengths (FAILURE_ATTRIBUTION_MAX_ENTRIES, FAILURE_ATTRIBUTION_MAX_TEXT_CHARS),
+  passing the existing sanitizer (_sanitize_attribution_text: no secrets, no raw measurement data,
+  no absolute host paths), surfaced under runner_invocation_failure in the comparison report and
+  in the printed gate summary (_print via _failure_summary_line), while keeping every existing
+  attribution field and behaviour unchanged (top-level failures/error_code, bounded stderr excerpt,
+  verdict status, reason_code and exit-code mapping). Tests add positive controls (cell
+  oracles.correctness.checks failure name/detail and cell failures surface bounded and sanitized)
+  and negative/control controls (no raw data, secrets or absolute paths leak; existing cases
+  unchanged). No pin, limit, threshold, protected reference, manifest or gate changes; the actual
+  read_3x defect remediation remains a later step informed by the surfaced code and is not part of
+  this task.
+batch_parent: '512'
+files:
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: _sanitize_attribution_text
+  - type: function
+    name: _bounded_attribution_failures
+  - type: function
+    name: _structured_failure_fields
+  - type: function
+    name: _runner_failure_attribution
+  - type: function
+    name: _failure_summary_line
+- path: tests/test_performance_regression.py
+  targets:
+  - type: contract
+    name: Per-cell failure attribution (cell name, cell failures, failing oracles.correctness.checks
+      names and bounded sanitized detail excerpt) under runner_invocation_failure and in gate output,
+      with positive and negative controls
+- path: docs/06-backend/testing.md
+  targets:
+  - type: contract
+    name: Bounded sanitized runner failure attribution contract in the callable runner, report and
+      exit contract section (per-cell failure codes/detail excerpt included)
+acceptance_criteria:
+- >-
+  Per-cell attribution is collected from the arm result document: when an arm exits non-zero and the
+  arm result document carries a cells list, performance_regression collects for each cell entry that
+  has string-level failure evidence at least the cell name with each entry of that cell's failures
+  list (for example read_3x:scenario_exit:1 or read_3x:scenario_result_failure) and each failing
+  oracles.correctness.checks entry (passed false) by its name (for example
+  read_3x:failure:oracle_mismatch) plus a bounded sanitized excerpt of its detail when present, and
+  surfaces them under runner_invocation_failure (in the failures list, or a clearly named bounded
+  field alongside it) and in the concise summary printed by _print. Top-level failures/error_code,
+  the bounded stderr excerpt, the arm/returncode/classification fields and every existing behaviour
+  stay unchanged.
+- >-
+  Bounds and sanitization hold: per-cell collection uses the existing attribution limits
+  (FAILURE_ATTRIBUTION_MAX_ENTRIES entries and FAILURE_ATTRIBUTION_MAX_TEXT_CHARS characters per
+  entry, with a bounded total and a deterministic order) and passes every collected text through
+  _sanitize_attribution_text, so the report and gate output contain no secrets, no raw measurement
+  data and no absolute host paths (Windows or POSIX) or repository-root paths; malformed or
+  unexpected cells entries (non-mapping cells, non-list failures, missing or non-boolean passed,
+  absent detail, huge or non-string values) are skipped or bounded without raising, and the existing
+  sanitization/bounded-artifact checks (find_sanitization_problems, ARTIFACT_MAX_BYTES) still pass.
+- >-
+  Gate output and compatibility: the printed gate summary (_failure_summary_line) names the
+  per-cell failure attribution concisely beside the typed JSON document; every existing
+  attribution test and every failure class keeps its current verdict status, reason_code and
+  exit-code mapping; no pin, limit, threshold, noise rule, protected reference/manifest or gate is
+  changed, and nothing in qualification_runner.py, the runner scenario/oracles, CI workflows or the
+  exception manifest is edited.
+- >-
+  Tests and closure evidence: tests/test_performance_regression.py adds a positive control proving
+  a candidate arm result document with a failed cell surfaces the cell name, its failures entries
+  and its failing oracles.correctness.checks name plus bounded sanitized detail excerpt under
+  runner_invocation_failure and in the printed gate summary, and negative/control tests proving no
+  raw measurement data, secret, token or absolute host path leaks from cell failures or check
+  details and that the existing attribution cases and the no-cells path are unchanged. All listed
+  tests_to_run pass, the diff is limited to the listed files, and docs/06-backend/testing.md states
+  the extended attribution contract. No dependency, manifest growth, gate change,
+  threshold/pin/limit/reference change or closed-record edit.
+acceptance_evidence:
+- >-
+  Observed hosted evidence from run 50850903884 (attempt 1, event pull_request, head 99c335d0,
+  merge 3523fb33, job ci-assurance-performance id 156947359079, artifact
+  assurance-performance-50850903884-1 id 17460402012): base arm passed with cleanup base_passed
+  true and candidate cleanup passed; candidate arm exit 1 with report regression_verdict
+  fail/runner_failed reason "candidate arm: qualification runner exited with code 1" and
+  runner_invocation_failure {arm: candidate, returncode: 1, failures: ["read_3x:failed"]},
+  attributed only at the top-level fields while the arm result document's cells carried the typed
+  per-cell failures and oracles.correctness.checks evidence.
+- >-
+  Local comparison/test evidence: `uv run --no-sync pytest -q --no-cov
+  tests/test_performance_regression.py` passing with the new test names and counts recorded; a
+  report excerpt from a simulated candidate arm result document with a failed read_3x cell showing
+  bounded sanitized per-cell attribution (for example read_3x:failure:oracle_mismatch with a
+  bounded detail excerpt) under runner_invocation_failure with find_sanitization_problems == [] and
+  no raw measurement values, secrets or absolute host paths; the printed gate summary naming the
+  per-cell attribution; existing attribution tests unchanged and passing.
+- >-
+  Checks and diff scope: `.\Makefile.ps1 static-quality` passing with the reviewed exception
+  manifest byte-identical; `.\Makefile.ps1 test-fast` passing; scoped `uv run --no-sync ruff check`
+  and `ruff format --check` on the changed Python files clean; git diff limited to
+  .ai/tools/performance_regression.py, tests/test_performance_regression.py and
+  docs/06-backend/testing.md plus the task move and rendered roadmap (no pin, limit, threshold,
+  protected reference, manifest, dependency, workflow or gate change).
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py
+- .\Makefile.ps1 static-quality
+- .\Makefile.ps1 test-fast
+- uv run --no-sync ruff check .ai/tools/performance_regression.py tests/test_performance_regression.py
+- uv run --no-sync ruff format --check .ai/tools/performance_regression.py tests/test_performance_regression.py
+out_of_scope:
+- >-
+  Changing any approved image pin, resource limit, threshold, noise rule (+10% regression boundary
+  or 5% noise-rejection rule), protected reference/manifest or exception manifest; relaxing,
+  bypassing or editing any gate, jscpd/knip configuration or baseline clone pairs; adding a
+  dependency, workflow file or new test framework.
+- >-
+  Remediating the actual read_3x scenario/correctness defect behind the hosted candidate-arm exit;
+  that remains a later step informed by the per-cell code surfaced here and is not diagnosed or
+  fixed in this task.
+- >-
+  Editing .ai/tools/qualification_runner.py, the runner scenario/oracles/fixture, 516's CI wiring
+  or 522's scheduled/release workflow; implementing 516's hosted acceptance (R513-HOSTED-ACTIONS,
+  Product Owner); editing closed 513/514/515/517/525/526 records, 516 or 522 requirement fields,
+  any task status or milestone state; editing docs other than docs/06-backend/testing.md
+  (decision-register entries belong to the owning tasks).
+documentation_impact:
+  affected:
+  - path: docs/06-backend/testing.md
+    action: >-
+      Extend the bounded sanitized runner failure attribution statement in the "Callable runner,
+      report and exit contract" section so it states that, when the arm result document carries
+      cells, the attribution also collects per-cell failure entries — the cell name with its
+      failures entries and failing oracles.correctness.checks names plus a bounded sanitized detail
+      excerpt — bounded to the existing attribution entry/character limits, surfaced under
+      runner_invocation_failure and in the printed gate summary, with no secrets, raw measurement
+      data or absolute host paths and unchanged verdict/exit mapping.

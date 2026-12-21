@@ -13,6 +13,7 @@ depends_on:
 - '522'
 - '525'
 - '526'
+- '527'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings: []
@@ -62,6 +63,7 @@ verifies:
 - '522'
 - '525'
 - '526'
+- '527'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -125,5 +127,37 @@ amendments:
   rationale: >-
     EXTEND 2026-12-21 (finding R516-ASSURANCE-PARITY-01; observed HEAD b9c9e5ee): add '526' so 518 cannot run
     before the 515 rework is terminal (526 itself depends only on closed 515). The original list stays
+    verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
+    unchanged.
+- actor: planner
+  date: '2026-12-21'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R526-CELL-FAILURE-DETAIL-01; observed HEAD 99c335d0): append '527', the
+    rework of closed 526 that extends the bounded sanitized runner failure attribution with per-cell
+    failure entries from the arm result document (cell failures and failing oracles.correctness.checks
+    names plus a bounded sanitized detail excerpt), so the integrated verification covers the
+    remediation as well. The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R526-CELL-FAILURE-DETAIL-01; observed HEAD 99c335d0): add '527' so 518 cannot
+    run before the 526 rework is terminal (527 itself depends only on closed 526). The original list stays
     verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
     unchanged.

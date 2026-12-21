@@ -250,6 +250,43 @@ batch_context:
       threshold/pin/limit relaxation), the 513 toolchain selection and batch constraints stand and are not
       reopened. Closed 513/514/515/517/525 records, 516/522 fields, statuses and milestone state are not
       edited; plan 112 records the same EXTEND.
+  - revision: 99c335d0e67a802ea56a6cdea73bab7f05d339b3
+    note: >-
+      EXTEND 2026-12-21 (observed HEAD 99c335d0; 526 closed done with its record in done/ and its
+      implementation landed at 99c335d0; 516 local implementation and hosted acceptance
+      R513-HOSTED-ACTIONS still pending): new finding R526-CELL-FAILURE-DETAIL-01 from the second
+      hosted execution of the 516 PR gate (run 50850903884, attempt 1, event pull_request, head
+      99c335d0e67a802ea56a6cdea73bab7f05d339b3, merge 3523fb33bc628c9ebd898b9a3b690b3baf1502b1, job
+      ci-assurance-performance id 156947359079, artifact assurance-performance-50850903884-1 id
+      17460402012): the runner parity/suitability and the base arm now pass (cleanup base_passed
+      true, candidate cleanup passed), but the candidate arm exited 1 with report
+      regression_verdict {status: fail, reason_code: runner_failed, reason: "candidate arm:
+      qualification runner exited with code 1"} and runner_invocation_failure {arm: candidate,
+      returncode: 1, failures: ["read_3x:failed"]}. Closed 526's attribution stops at the top-level
+      failures/error_code fields of the runner result document; the arm result document (candidate
+      arm doc) carries cells with per-cell failures (scenario_exit:*, scenario_result_failure
+      codes) and oracles.correctness.checks entries where a failed check is named failure:<code>
+      (e.g. failure:oracle_mismatch, failure:response_failure, failure:unexpected_http_status)
+      with a detail text, so the typed per-cell code/detail that would attribute the read_3x
+      failure is not surfaced. Disposition: closed 526 cannot be reopened, so it is cited by new
+      member 527 (implementation, DeepSeek, priority high, risk medium, depends_on 526,
+      batch_parent 512, objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R526-CELL-FAILURE-DETAIL-01). 527 extends performance_regression's bounded sanitized
+      runner failure attribution to collect per-cell failure entries from the arm result document
+      (cell name + its failures entries + failing oracles.correctness.checks names plus a bounded
+      sanitized detail excerpt, e.g. read_3x:failure:oracle_mismatch) within the existing
+      entry/character limits and sanitizer, surfaced under runner_invocation_failure and in the
+      printed gate summary while keeping existing fields/behaviour; tests add positive and
+      negative controls in tests/test_performance_regression.py; the attribution contract in
+      docs/06-backend/testing.md is updated. Edges: 526 -> 527 added; 518 amended to add 527 to
+      verifies and depends_on (original lists kept verbatim in superseded; executor, criteria,
+      steps and evidence unchanged). The Product Owner decisions of 2026-12-21 (5% noise rule,
+      +10% regression boundary, protected immutable reference, no threshold/pin/limit
+      relaxation), the 513 toolchain selection and the batch constraints stand and are not
+      reopened. No pin/limit/threshold/reference/manifest change; the actual read_3x defect
+      remediation is a later step informed by the surfaced code. Closed 513/514/515/517/525/526
+      records, 516/522 fields, statuses and milestone state are not edited; plan 112 records the
+      same EXTEND.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:
