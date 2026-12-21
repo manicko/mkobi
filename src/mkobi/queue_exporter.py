@@ -36,7 +36,6 @@ import time
 from collections.abc import Awaitable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from http import HTTPStatus
 from typing import Final
 
 import redis.asyncio as aioredis
@@ -47,6 +46,7 @@ from rq.worker_registration import WORKERS_BY_QUEUE_KEY
 
 from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
+from mkobi.core.metrics_http import serve_metrics_http_client
 from mkobi.core.operational_metrics import (
     ContainerResourceSnapshot,
     render_build_info_lines,
@@ -68,9 +68,6 @@ logger = logging.getLogger(__name__)
 # ``expose`` (container-network only) and never maps it to the host.
 DEFAULT_LISTEN_HOST: Final = "0.0.0.0"
 DEFAULT_LISTEN_PORT: Final = 9101
-
-PROMETHEUS_CONTENT_TYPE: Final = "text/plain; version=0.0.4; charset=utf-8"
-PLAIN_TEXT_CONTENT_TYPE: Final = "text/plain; charset=utf-8"
 
 # Every Redis round-trip is bounded. The redis client already carries the
 # declared settings socket timeouts; the outer ``asyncio.wait_for`` ceiling
@@ -343,97 +340,19 @@ async def collect_metrics_text() -> str:
     )
 
 
-def _http_response(
-    status_code: int,
-    content_type: str,
-    body: bytes,
-    *,
-    head_only: bool = False,
-) -> bytes:
-    """Build a minimal HTTP/1.1 response with an exact ``Content-Length``."""
-    reason = HTTPStatus(status_code).phrase
-    headers = (
-        f"HTTP/1.1 {status_code} {reason}\r\n"
-        f"Content-Type: {content_type}\r\n"
-        f"Content-Length: {len(body)}\r\n"
-        "Connection: close\r\n"
-        "\r\n"
-    ).encode("latin-1")
-    return headers + (b"" if head_only else body)
-
-
-async def _discard_request_headers(reader: asyncio.StreamReader) -> None:
-    """Consume the request headers so the response is not lost to a TCP reset.
-
-    Only the request line is needed. Closing with unread bytes in the receive
-    buffer can turn the close into a reset and discard the response, so the
-    remaining header block is drained under the same bounded budget.
-    """
-    try:
-        async with asyncio.timeout(HTTP_REQUEST_TIMEOUT_SECONDS):
-            for _ in range(MAX_REQUEST_HEADER_LINES):
-                line = await reader.readline()
-                if line in (b"\r\n", b"\n", b""):
-                    return
-    except TimeoutError:
-        return
-
-
 async def _handle_client(
     reader: asyncio.StreamReader, writer: asyncio.StreamWriter
 ) -> None:
     """Serve one scrape or liveness request, then close the connection."""
-    method = ""
-    try:
-        request_line = await asyncio.wait_for(
-            reader.readline(), timeout=HTTP_REQUEST_TIMEOUT_SECONDS
-        )
-        parts = request_line.decode("latin-1", errors="replace").split()
-        method = parts[0] if parts else ""
-        path = parts[1].split("?", 1)[0] if len(parts) >= 2 else ""
-        await _discard_request_headers(reader)
-
-        if method not in ("GET", "HEAD"):
-            response = _http_response(
-                405,
-                PLAIN_TEXT_CONTENT_TYPE,
-                b"method not allowed\n",
-                head_only=method == "HEAD",
-            )
-        elif path == "/healthz":
-            response = _http_response(
-                200, PLAIN_TEXT_CONTENT_TYPE, b"ok\n", head_only=method == "HEAD"
-            )
-        elif path == "/metrics":
-            response = _http_response(
-                200,
-                PROMETHEUS_CONTENT_TYPE,
-                (await collect_metrics_text()).encode("utf-8"),
-                head_only=method == "HEAD",
-            )
-        else:
-            response = _http_response(
-                404, PLAIN_TEXT_CONTENT_TYPE, b"not found\n", head_only=method == "HEAD"
-            )
-        writer.write(response)
-        await writer.drain()
-    except (TimeoutError, ConnectionError):
-        return
-    except Exception:
-        logger.exception("Queue metrics request failed")
-        try:
-            writer.write(
-                _http_response(500, PLAIN_TEXT_CONTENT_TYPE, b"internal error\n")
-            )
-            await writer.drain()
-        except (ConnectionError, OSError):
-            pass
-    finally:
-        writer.close()
-        try:
-            await writer.wait_closed()
-        except (ConnectionError, OSError):
-            pass
+    await serve_metrics_http_client(
+        reader,
+        writer,
+        render_metrics=collect_metrics_text,
+        request_timeout_seconds=HTTP_REQUEST_TIMEOUT_SECONDS,
+        max_header_lines=MAX_REQUEST_HEADER_LINES,
+        logger=logger,
+        failure_message="Queue metrics request failed",
+    )
 
 
 async def serve(

@@ -1,7 +1,7 @@
 id: '525'
 title: Deduplicate the internal metrics HTTP handling with one shared helper
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -147,3 +147,72 @@ documentation_impact:
     docs/06-backend/architecture.md and docs/06-backend/testing.md. No path, symbol or count those documents
     name changes (the 3 reviewed baseline clone pairs in docs/06-backend/testing.md stay exactly 3), so no
     document is edited.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-21
+  revision: afa4d845e79e060c09e1612de595ae7350d1e977
+  evidence:
+    - >-
+      Finding removed by one shared owner, not suppression. New stdlib-only module
+      src/mkobi/core/metrics_http.py owns the internal-exposition HTTP request handling
+      (request-line parse, method and /healthz /metrics / 404 / 405 branching,
+      _http_response building, bounded header drain, TimeoutError/ConnectionError silent
+      return, unexpected-exception log plus best-effort 500 "internal error\n", always
+      close and swallowed wait_closed errors). It imports only asyncio, logging,
+      collections.abc, http and typing (no mkobi module, no cycle). Both listeners import
+      serve_metrics_http_client and keep thin wrappers:
+      mkobi.core.operational_metrics.handle_process_metrics_client(reader, writer, *,
+      render=None) (keyword-only render preserved) and mkobi.queue_exporter._handle_client
+      (reader, writer) (still the asyncio.start_server callback). The queue exporter patch
+      points mkobi.queue_exporter.get_async_redis_client and
+      mkobi.queue_exporter.sample_container_resources still resolve through module globals
+      because collect_metrics_text is passed as the renderer. Each module's own
+      _http_response, _discard_request_headers and duplicated content-type constants were
+      removed.
+    - >-
+      Wire behaviour and per-surface bounds preserved byte for byte: GET/HEAD accepted,
+      any other method 405 "method not allowed\n"; /healthz 200 "ok\n"; /metrics 200
+      text/plain; version=0.0.4; charset=utf-8 with the caller renderer output; any other
+      path 404 "not found\n"; exact Content-Length, Connection: close, HEAD body omission,
+      latin-1 headers. Process listener keeps timeout 5.0 s and 32-line header drain, RQ
+      queue exporter keeps timeout 5.0 s and 64-line drain (not unified); ports 9102 and
+      9101, bind hosts, paths, metric names/labels/families, absent-not-zero and /health
+      contracts unchanged.
+    - >-
+      Canonical static-quality gate at the closure revision: `.\Makefile.ps1 static-quality`
+      exit 0. Pure-AST guards: 19 passed in 3.89s. Knip: unused_files=1
+      unused_dependencies=0 advisory_exports=180 advisory_types=276. jscpd (20 lines / 100
+      tokens): jscpd clone_pairs=3 matched_manifest_entries=4; verdict: 0 fail ->
+      "static-quality passed". The prior unlisted pair
+      src/mkobi/core/operational_metrics.py <-> src/mkobi/queue_exporter.py is gone; the 3
+      reviewed baseline clone pairs match the unchanged manifest.
+    - >-
+      No baseline growth and no gate/config change:
+      `git diff --exit-code 7e56f9ba -- tests/fixtures/static_quality_exceptions.json
+      frontend/.jscpd.json frontend/knip.json .ai/tools/static_quality_gate.py
+      tests/test_architecture_hygiene.py tests/test_api_layering.py Makefile.ps1` exited 0
+      (empty diff); the manifest is byte-identical to 514's reviewed 3-clone-pair baseline.
+    - >-
+      Tests: `uv run --no-sync pytest -q --no-cov tests/test_api_layering.py
+      tests/test_architecture_hygiene.py` -> 19 passed in 5.50s (pure-AST zero-reference
+      and unimported-module censuses report no new symbol or module);
+      `.\Makefile.ps1 test-select tests/test_health.py tests/test_request_duration.py
+      tests/test_queue_exporter.py tests/test_processing_logs.py` -> 148 passed in 19.04s;
+      `.\Makefile.ps1 test-fast` -> 162 passed in 8.05s (includes test_api_layering and
+      test_architecture_hygiene).
+    - >-
+      Lint and types: `uv run --no-sync ruff check src/mkobi/core
+      src/mkobi/queue_exporter.py` -> All checks passed!; `uv run --no-sync ruff format
+      --check src/mkobi/core src/mkobi/queue_exporter.py` -> 16 files already formatted.
+      `uv run --no-sync mypy src/mkobi/core/metrics_http.py
+      src/mkobi/core/operational_metrics.py src/mkobi/queue_exporter.py` -> metrics_http.py
+      and operational_metrics.py clean; only the pre-existing queue_exporter.py:162
+      _admission_limit no-any-return error in an untouched function remains (recorded by
+      517).
+    - >-
+      Diff limited to src/mkobi/core/operational_metrics.py src/mkobi/queue_exporter.py and
+      the new src/mkobi/core/metrics_http.py; no test, doc, manifest, config, gate, task
+      (other than this closure/move), frontend or decision-register file changed. No test
+      was edited; existing pinned tests are the oracle and pass unchanged. No manifest
+      entry was proposed or added (refactor was appropriate).

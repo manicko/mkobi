@@ -33,14 +33,12 @@ import math
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from http import HTTPStatus
 from pathlib import Path
 from typing import Final
 
-logger = logging.getLogger(__name__)
+from mkobi.core.metrics_http import serve_metrics_http_client
 
-PROMETHEUS_CONTENT_TYPE: Final = "text/plain; version=0.0.4; charset=utf-8"
-PLAIN_TEXT_CONTENT_TYPE: Final = "text/plain; charset=utf-8"
+logger = logging.getLogger(__name__)
 
 #: Fixed request-duration bucket boundaries in seconds. The ``+Inf`` bucket is
 #: implicit in the exposition. A fixed set keeps the series count bounded.
@@ -622,37 +620,6 @@ def render_process_metrics(
     return PROCESS_METRICS.render(revision=revision, resources=snapshot)
 
 
-def _http_response(
-    status_code: int,
-    content_type: str,
-    body: bytes,
-    *,
-    head_only: bool = False,
-) -> bytes:
-    """Build a minimal HTTP/1.1 response with an exact ``Content-Length``."""
-    reason = HTTPStatus(status_code).phrase
-    headers = (
-        f"HTTP/1.1 {status_code} {reason}\r\n"
-        f"Content-Type: {content_type}\r\n"
-        f"Content-Length: {len(body)}\r\n"
-        "Connection: close\r\n"
-        "\r\n"
-    ).encode("latin-1")
-    return headers + (b"" if head_only else body)
-
-
-async def _discard_request_headers(reader: asyncio.StreamReader) -> None:
-    """Drain request headers under the same bounded budget as the exporter."""
-    try:
-        async with asyncio.timeout(HTTP_REQUEST_TIMEOUT_SECONDS):
-            for _ in range(MAX_REQUEST_HEADER_LINES):
-                line = await reader.readline()
-                if line in (b"\r\n", b"\n", b""):
-                    return
-    except TimeoutError:
-        return
-
-
 async def handle_process_metrics_client(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
@@ -661,62 +628,15 @@ async def handle_process_metrics_client(
 ) -> None:
     """Serve one internal scrape or liveness request, then close."""
     renderer = render or render_process_metrics
-    try:
-        request_line = await asyncio.wait_for(
-            reader.readline(), timeout=HTTP_REQUEST_TIMEOUT_SECONDS
-        )
-        parts = request_line.decode("latin-1", errors="replace").split()
-        method = parts[0] if parts else ""
-        path = parts[1].split("?", 1)[0] if len(parts) >= 2 else ""
-        await _discard_request_headers(reader)
-
-        if method not in ("GET", "HEAD"):
-            response = _http_response(
-                405,
-                PLAIN_TEXT_CONTENT_TYPE,
-                b"method not allowed\n",
-                head_only=method == "HEAD",
-            )
-        elif path == "/healthz":
-            response = _http_response(
-                200,
-                PLAIN_TEXT_CONTENT_TYPE,
-                b"ok\n",
-                head_only=method == "HEAD",
-            )
-        elif path == "/metrics":
-            response = _http_response(
-                200,
-                PROMETHEUS_CONTENT_TYPE,
-                renderer().encode("utf-8"),
-                head_only=method == "HEAD",
-            )
-        else:
-            response = _http_response(
-                404,
-                PLAIN_TEXT_CONTENT_TYPE,
-                b"not found\n",
-                head_only=method == "HEAD",
-            )
-        writer.write(response)
-        await writer.drain()
-    except (TimeoutError, ConnectionError):
-        return
-    except Exception:
-        logger.exception("Process metrics request failed")
-        try:
-            writer.write(
-                _http_response(500, PLAIN_TEXT_CONTENT_TYPE, b"internal error\n")
-            )
-            await writer.drain()
-        except (ConnectionError, OSError):
-            pass
-    finally:
-        writer.close()
-        try:
-            await writer.wait_closed()
-        except (ConnectionError, OSError):
-            pass
+    await serve_metrics_http_client(
+        reader,
+        writer,
+        render_metrics=renderer,
+        request_timeout_seconds=HTTP_REQUEST_TIMEOUT_SECONDS,
+        max_header_lines=MAX_REQUEST_HEADER_LINES,
+        logger=logger,
+        failure_message="Process metrics request failed",
+    )
 
 
 async def start_process_metrics_server(
