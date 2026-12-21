@@ -1,6 +1,5 @@
 """Resource relationships and the agreed Theiss definition contract."""
 
-import ast
 import fnmatch
 import hashlib
 import io
@@ -40,15 +39,6 @@ from mkobi.models.enums import (
 )
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-FORBIDDEN_PACKAGE_IMPORTS = (
-    "mkobi.api",
-    "mkobi.db",
-    "mkobi.workers",
-    "mkobi.core.task_queue",
-    "mkobi.services",
-    "mkobi.main",
-    "mkobi.app",
-)
 
 V1_THEISS_FINGERPRINTS = (
     "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57",
@@ -1268,47 +1258,18 @@ def test_catalog_rejects_an_invalid_registered_release_visibly(monkeypatch) -> N
         catalog.build_catalog(EnvironmentEnum.TEST)
 
 
-def _imported_modules(path: Path) -> set[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    modules: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module is not None:
-            modules.add(node.module)
-    return modules
-
-
 def test_package_modules_never_import_application_layers() -> None:
-    """Trusted package code cannot reach routes, ORM, queue, services or app."""
-    root = REPOSITORY_ROOT / "src" / "mkobi" / "dashboard_packages"
-    paths = sorted(root.rglob("*.py"))
-    assert paths
-    for path in paths:
-        for module in _imported_modules(path):
-            assert not any(
-                module == forbidden or module.startswith(f"{forbidden}.")
-                for forbidden in FORBIDDEN_PACKAGE_IMPORTS
-            ), (path, module)
+    """Trusted package code cannot reach application layers (delegated guard)."""
+    from tests.dashboard_packages import test_template_compliance as compliance
+
+    compliance.assert_no_forbidden_package_imports()
 
 
 def test_shared_preparation_does_not_import_a_template_package() -> None:
-    """The shared batch path imports only the shared package leaves."""
-    path = (
-        REPOSITORY_ROOT / "src" / "mkobi" / "data" / "processing" / "package_batch.py"
-    )
-    modules = _imported_modules(path)
-    assert not any(
-        module.startswith("mkobi.dashboard_packages.theiss") for module in modules
-    ), modules
-    package_imports = {
-        module for module in modules if module.startswith("mkobi.dashboard_packages")
-    }
-    assert package_imports <= {
-        "mkobi.dashboard_packages.declarations",
-        "mkobi.dashboard_packages.models",
-        "mkobi.dashboard_packages.registry",
-    }, package_imports
+    """The shared batch path imports only shared package leaves (delegated guard)."""
+    from tests.dashboard_packages import test_template_compliance as compliance
+
+    compliance.assert_shared_preparation_imports_only_shared_package_leaves()
 
 
 # --- Task 489: deterministic scaffold, distinct Demo and environment scope ---

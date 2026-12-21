@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/knip/schema.json",
+  "include": ["files", "dependencies", "devDependencies", "exports", "types"],
+  "rules": {
+    "files": "error",
+    "dependencies": "error",
+    "devDependencies": "error",
+    "optionalPeerDependencies": "off",
+    "exports": "warn",
+    "types": "warn"
+  },
+  "ignore": ["src/shared/api/generated/**", "src/test/**"]
+}

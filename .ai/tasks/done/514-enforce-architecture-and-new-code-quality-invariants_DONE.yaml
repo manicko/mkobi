@@ -1,7 +1,7 @@
 id: '514'
 title: Enforce architecture and new-code quality invariants
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -247,3 +247,90 @@ amendments:
     REPLAN after 513 go verdict: the testing document also records the exception manifest ownership and the
     negative-control classes; the create-dashboard obligation is unchanged. Original action text stays in
     superseded.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-21
+  revision: f3dffa3d78c9f639eaff729021b08be237c9884f
+  evidence:
+    - >-
+      Host-bounded architecture and hygiene checks at the observed working revision:
+      uv run --no-sync pytest -q --no-cov tests/test_api_layering.py tests/test_architecture_hygiene.py
+      -> 19 passed, exit 0. tests/test_api_layering.py resolves routes/services/repositories from
+      Path(__file__) and imports no mkobi module (host collection no longer fails on libmagic); it keeps
+      the existing raw-SQL call/import tests, commit-boundary check and anti-vacuity floors and adds
+      direct-only route-imports-db, service-imports-api-or-fastapi and
+      repository-imports-services-or-api rules. The two documented route-to-repository debt edges,
+      api/deps.py composition root and documented lazy enqueue/seeding boundaries are matched against
+      tests/fixtures/static_quality_exceptions.json; tmp_path mini-trees prove unlisted direct edges fail,
+      matching entries pass, stale exceptions and stale documented boundaries fail, and direct-only
+      rules ignore transitive DI/util paths.
+    - >-
+      tests/test_architecture_hygiene.py (pure ast/ tomllib, no mkobi import) enforces the unimported
+      module census, zero-reference top-level symbol census over src/tests/alembic/.ai/tools and the
+      declared-dependency census over pyproject.toml with an explicit distribution-to-module map
+      (python-jose->jose, python-multipart->multipart, python-magic->magic,
+      email-validator->email_validator, pydantic-settings->pydantic_settings) plus owned implicit-use
+      exceptions (uvicorn, aiofiles, email-validator, python-multipart); 0 unused Python dependencies.
+      The AST census found two unimported docstring-only modules: mkobi.api.routes.filters (the reviewed
+      513 candidate) and mkobi.data.processing.registry (masked in the 513 pilot by its leaf-name text
+      filter because another test mentions registry.py); both are recorded as owned exceptions with
+      rationale/re-entry rather than deleted out of scope. All 16 zero-reference symbols are individually
+      recorded. The manifest has 34 entries with gate/rule/target/owner/rationale/reentry; tmp_path
+      negative controls prove unlisted violations, stale entries, missing metadata, duplicate entries,
+      unknown gate/rule, malformed fingerprints and expired re-entry fail, while the repository clean
+      path passes. The baseline is shrink-only: growth requires reviewed manifest metadata.
+    - >-
+      Template compliance and registry-wide structural invariants: .\Makefile.ps1 template-compliance
+      -> 162 passed in 81.15s, exit 0. .\Makefile.ps1 template-compliance --negative-control
+      forbidden-dependency -> 1 failed, 161 passed, exit 1, failing at
+      test_package_import_graph_never_reaches_application_layers with
+      injected_forbidden_dependency.py: mkobi.api, so the control still fails the gate. The new
+      REGISTERED_KEYS-parametrized preparation witness passed for theiss and demo: each template's own
+      processing declaration yields a generic source row whose preprocessor output covers exactly the
+      declared canonical and derived fields and every chart dimension/measure, prepare_batch executes the
+      canonical transformation once per member and produces one template per distinct stored_graph_key.
+      Its negative controls (_derived_coverage_problems, _single_pass_problems and the replayed-plan
+      counter fixture) fail on injected missing coverage/extra execution. The duplicated
+      forbidden-package tuple and shared-preparation leaf guard were removed from
+      tests/dashboard_packages/test_resource_contracts.py, whose two tests delegate to the single owner
+      in tests/dashboard_packages/test_template_compliance.py.
+    - >-
+      Existing required checks: .\Makefile.ps1 test-fast -> 143 passed in 7.28s, exit 0;
+      .\Makefile.ps1 fe-lint -> exit 0 after locked npm ci (eslint clean); .\Makefile.ps1 fe-test ->
+      exit 0 (coverage statements 91.63%, branches 85.38%, functions 93.78%, lines 94.33%). Host lint/type
+      checks: uv run --no-sync ruff check src/ tests/ alembic/env.py alembic/versions/ -> exit 0; ruff
+      format --check -> 414 files already formatted; uv run --no-sync mypy src/ alembic/env.py ->
+      success, 166 source files; mypy tests/test_api_layering.py tests/test_architecture_hygiene.py ->
+      success.
+    - >-
+      Frontend static quality: frontend/package.json and frontend/package-lock.json pin exact dev
+      dependencies knip 6.57.0 and jscpd 5.4.4 (no other direct dependency change; lockfile adds the two
+      tools' transitive closure and the range-refreshed transitive versions those packages require).
+      frontend/knip.json sets include files,dependencies,devDependencies,exports,types with files/
+      dependencies/devDependencies error and exports/types warn, ignoring src/shared/api/generated and
+      src/test. npm --prefix frontend run static:knip (knip 6.57.0) reported 1 unused file
+      src/shared/hooks/useApiError.ts, 0 unused dependencies and 0 unused devDependencies (exit 1 on the
+      baseline file); a temporary config ignoring only that baseline file exited 0 while export/type
+      warnings remained, proving the advisory baseline cannot fail the gate; an isolated temp fixture
+      with one unused file and one unused dependency exited 1. frontend/.jscpd.json sets minLines 20 and
+      minTokens 100 and ignores generated/test paths; npm --prefix frontend run static:jscpd (jscpd
+      5.4.4) reported 3 clones in 263 files matching the reviewed fingerprints b23ba100e9dd1cef
+      (RegistrationRequests.tsx <-> UserManagement.tsx), 2a25d68f78c3ce39 (src/mkobi/core/security.py
+      intra-file) and 2817af8b5786c089 (ingestion_batch_repo.py intra-file); an isolated clone fixture
+      under frontend/static_quality_probe_514 (removed after the run) with --exit-code reported 1 clone
+      (30 lines, 136 tokens) and exited 1. Clone signals are not proven behavioral duplication and
+      require human/agent semantic review. No rejected tool was added; root package.json toolchain
+      remains excluded under R513-ROOT-NODE-TOOLCHAIN.
+    - >-
+      Documentation updated in docs/06-backend/testing.md (architecture/static-quality gate usage,
+      exception manifest ownership and shrink-only ratchet, negative-control classes, semantic-duplicate
+      review requirement, knip/jscpd scope and baselines, template compliance registry witness) and
+      docs/11-guides/create-dashboard.md (common invariants and fixture evidence required for every
+      template). docs/00-overview/decision-register.md was not edited. Roadmap closure:
+      uv run --no-sync python .ai/tools/roadmap.py render updated docs/ROADMAP.md and
+      LIVE_REGION_SHA256 in tests/test_roadmap_render.py was re-pinned to
+      2de53e6a2cb7e6374e3de6d88fb5107f69898b277e7e5bfd0f0f72ecf8e06bd8; roadmap.py check exited 0 with
+      no FAIL and uv run --no-sync pytest tests/test_roadmap_render.py -q passed. Post-commit read-only
+      check_task_move.py verify is run with the snapshot digests of the original todo record and this
+      commit; it must report the protected fields unchanged and the move verified.

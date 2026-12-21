@@ -17,8 +17,10 @@ temporary fault so the mandatory command fails deliberately.
 from __future__ import annotations
 
 import ast
+import csv
 import fnmatch
 import gzip
+import io
 import json
 import os
 import re
@@ -29,6 +31,7 @@ import sysconfig
 import tomllib
 import zipfile
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from importlib.resources import files as resource_files
 from pathlib import Path
@@ -892,8 +895,14 @@ def _assert_no_forbidden_imports(
     )
 
 
-def test_package_import_graph_never_reaches_application_layers() -> None:
-    """Transitive package imports never reach routes, ORM, queue or service layers."""
+def assert_no_forbidden_package_imports() -> None:
+    """Transitive package imports never reach routes, ORM, queue or service layers.
+
+    Single owner for the trusted-package forbidden-import guard: the owner test
+    below and the delegated resource-contract test both call this function. The
+    deliberate ``forbidden-dependency`` control adds its temporary probe through
+    ``_EXTRA_DEPENDENCY_SCAN_PATHS``.
+    """
     source_root = REPOSITORY_ROOT / "src"
     package_root = source_root / "mkobi" / "dashboard_packages"
     package_paths = sorted(package_root.rglob("*.py"))
@@ -908,8 +917,12 @@ def test_package_import_graph_never_reaches_application_layers() -> None:
     )
 
 
-def test_shared_preparation_imports_only_shared_package_leaves() -> None:
-    """The shared batch path imports only shared package leaves, never Theiss."""
+def assert_shared_preparation_imports_only_shared_package_leaves() -> None:
+    """The shared batch path imports only shared package leaves, never Theiss.
+
+    Single owner for the shared-preparation leaf guard, delegated to by
+    ``tests/dashboard_packages/test_resource_contracts.py``.
+    """
     path = (
         REPOSITORY_ROOT / "src" / "mkobi" / "data" / "processing" / "package_batch.py"
     )
@@ -924,6 +937,248 @@ def test_shared_preparation_imports_only_shared_package_leaves() -> None:
         "mkobi.dashboard_packages.models",
         "mkobi.dashboard_packages.registry",
     }, package_imports
+
+
+def test_package_import_graph_never_reaches_application_layers() -> None:
+    """Transitive package imports never reach routes, ORM, queue or service layers."""
+    assert_no_forbidden_package_imports()
+
+
+def test_shared_preparation_imports_only_shared_package_leaves() -> None:
+    """The shared batch path imports only shared package leaves, never Theiss."""
+    assert_shared_preparation_imports_only_shared_package_leaves()
+
+
+# ---------------------------------------------------------------------------
+# Registry-wide preparation witness and derived-coverage structural checks
+# ---------------------------------------------------------------------------
+
+
+def _sample_source_row(processing: Any) -> dict[str, str]:
+    """Build one valid source row from a package's own processing declaration."""
+    from mkobi.models.enums import PackageParser
+
+    row: dict[str, str] = {}
+    for item in processing.fields:
+        if item.parser == PackageParser.DATE:
+            value = "2024-01-03"
+        elif item.parser == PackageParser.DECIMAL:
+            value = f"1{processing.decimal_separator}5" if item.required else ""
+        elif item.parser == PackageParser.ELIGIBILITY:
+            value = processing.eligibility_value or "yes"
+        else:
+            value = "Value"
+        row[item.source] = value
+    return row
+
+
+def _registered_batch_input(
+    definition: Any, row: dict[str, str], tmp_path: Path, *, members: int = 2
+) -> tuple[Any, Any, Any]:
+    from mkobi.config import ManagedBatchSettings
+    from mkobi.models.dashboard_package import (
+        DashboardPackageBinding,
+        DashboardPackageRuntimeIds,
+        definition_fingerprints,
+    )
+    from mkobi.models.enums import FileExtensionEnum
+    from mkobi.models.ingestion_batch import (
+        BatchAdmission,
+        BatchMemberDeclaration,
+        ExecutionClaim,
+        FrozenBatchContext,
+        execution_policy_snapshot,
+    )
+    from mkobi.utils.batch_staging import BatchStaging
+
+    fingerprint, data_fingerprint = definition_fingerprints(definition)
+    manifest = definition.manifest
+    graph_keys = {chart.stored_graph_key for chart in definition.charts}
+    binding = DashboardPackageBinding(
+        package_key=manifest.key,
+        schema_version=manifest.schema_version,
+        version=manifest.version,
+        processor_key=manifest.processor,
+        processor_version=manifest.processor_version,
+        snapshot=definition,
+        fingerprint=fingerprint,
+        data_contract_fingerprint=data_fingerprint,
+        definition_revision=1,
+        runtime_ids=DashboardPackageRuntimeIds(
+            graphs={key: uuid4() for key in graph_keys}
+        ),
+    )
+    admission = BatchAdmission(
+        id=uuid4(),
+        context=FrozenBatchContext(
+            dashboard_id=uuid4(),
+            uploader_id=uuid4(),
+            binding=binding,
+            reset_epoch=0,
+        ),
+        members=tuple(
+            BatchMemberDeclaration(
+                id=uuid4(),
+                ordinal=index,
+                filename=f"member{index}.csv",
+                extension=FileExtensionEnum.CSV,
+            )
+            for index in range(members)
+        ),
+        policy=execution_policy_snapshot(ManagedBatchSettings()),
+    )
+    claim = ExecutionClaim(batch_id=admission.id, generation=1, token=uuid4())
+    staging = BatchStaging(tmp_path, admission.id)
+    text = io.StringIO(newline="")
+    writer = csv.DictWriter(
+        text,
+        fieldnames=list(row),
+        delimiter=definition.processing.delimiter,
+        lineterminator="\n",
+    )
+    writer.writeheader()
+    writer.writerow(row)
+    payload = text.getvalue().encode("utf-8")
+    for member in admission.members:
+        staging.create_parent(member.original_reference).write_bytes(payload)
+    return admission, claim, staging
+
+
+def _canonical_execution_counts(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    """Count canonical-transformation executions across ``prepare_batch``."""
+    import polars as pl
+
+    counts = {"canonical": 0}
+    original_collect = pl.LazyFrame.collect
+    original_batches = pl.LazyFrame.collect_batches
+
+    def record(frame: Any) -> None:
+        plan = frame.explain()
+        if "Csv" not in plan and "OPAQUE_PYTHON" in plan:
+            counts["canonical"] += 1
+
+    def counting_collect(self: Any, *args: Any, **kwargs: Any) -> Any:
+        record(self)
+        return original_collect(self, *args, **kwargs)
+
+    def counting_batches(self: Any, *args: Any, **kwargs: Any) -> Any:
+        record(self)
+        return original_batches(self, *args, **kwargs)
+
+    monkeypatch.setattr(pl.LazyFrame, "collect", counting_collect)
+    monkeypatch.setattr(pl.LazyFrame, "collect_batches", counting_batches)
+    return counts
+
+
+def _single_pass_problems(counts: dict[str, int], member_count: int) -> list[str]:
+    executed = counts.get("canonical", 0)
+    if executed != member_count:
+        return [
+            "canonical transformation executed "
+            f"{executed} times for {member_count} members"
+        ]
+    return []
+
+
+def _derived_coverage_problems(definition: Any, columns: Sequence[str]) -> list[str]:
+    """Compare canonical columns and chart references with the declaration."""
+    processing = definition.processing
+    declared = {
+        item.field
+        for item in processing.fields
+        if item.field != processing.eligibility_field
+    } | set(processing.derived_fields)
+    observed = set(columns)
+    problems: list[str] = []
+    if observed != declared:
+        problems.append(
+            "canonical columns mismatch: "
+            f"missing={sorted(declared - observed)} extra={sorted(observed - declared)}"
+        )
+    measure_fields = {
+        measure.id: measure.field for measure in definition.metrics.measures
+    }
+    for chart in definition.charts:
+        missing_dimensions = sorted(set(chart.dimensions) - observed)
+        if missing_dimensions:
+            problems.append(f"{chart.id}: missing dimensions {missing_dimensions}")
+        for measure_id in chart.measure_ids:
+            field = measure_fields.get(measure_id)
+            if field is None or field not in observed:
+                problems.append(f"{chart.id}: missing measure field {measure_id}")
+    return problems
+
+
+@pytest.mark.parametrize("key", REGISTERED_KEYS)
+def test_registered_release_preparation_is_single_pass_with_derived_coverage(
+    key: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every template transforms once per member and covers its declared fields."""
+    import polars as pl
+
+    from mkobi.config import ManagedBatchSettings
+    from mkobi.data.processing.package_batch import prepare_batch
+
+    release = registry.load_package_release(key)
+    definition = release.definition
+    row = _sample_source_row(definition.processing)
+    canonical = release.preprocessor(pl.DataFrame([row]).lazy()).collect()
+    assert canonical.height == 1
+    assert _derived_coverage_problems(definition, canonical.columns) == []
+
+    admission, claim, staging = _registered_batch_input(definition, row, tmp_path)
+    counts = _canonical_execution_counts(monkeypatch)
+    result = prepare_batch(
+        admission, claim, staging, ManagedBatchSettings(chunk_rows=1)
+    )
+    assert _single_pass_problems(counts, len(admission.members)) == []
+    assert counts["canonical"] == len(admission.members) == 2
+    graph_keys = {chart.stored_graph_key for chart in definition.charts}
+    assert (
+        len(result.graphs)
+        == len({graph.graph_id for graph in result.graphs})
+        == len(graph_keys)
+    )
+    assert all(len(member.graphs) == len(graph_keys) for member in result.members)
+    assert result.counts.source_rows == len(admission.members)
+    assert result.counts.eligible_rows == len(admission.members)
+    assert result.counts.excluded_rows == 0
+
+
+@pytest.mark.parametrize("key", REGISTERED_KEYS)
+def test_registry_structural_helpers_reject_injected_violations(key: str) -> None:
+    """Negative control: missing derived coverage and replayed transforms fail."""
+    release = registry.load_package_release(key)
+    definition = release.definition
+    processing = definition.processing
+    declared_columns = [
+        *(
+            item.field
+            for item in processing.fields
+            if item.field != processing.eligibility_field
+        ),
+        *processing.derived_fields,
+    ]
+    assert _derived_coverage_problems(definition, declared_columns) == []
+    assert _derived_coverage_problems(definition, declared_columns[:-1]) != []
+    assert _single_pass_problems({"canonical": 2}, 1) != []
+    assert _single_pass_problems({"canonical": 1}, 1) == []
+
+
+def test_canonical_execution_counter_detects_replayed_plan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Negative control: executing the canonical plan twice fails single-pass."""
+    import polars as pl
+
+    counts = _canonical_execution_counts(monkeypatch)
+    plan = pl.DataFrame({"value": [1]}).lazy().map_batches(lambda batch: batch)
+    plan.collect()
+    assert _single_pass_problems(counts, 1) == []
+    plan.collect()
+    assert _single_pass_problems(counts, 1) == [
+        "canonical transformation executed 2 times for 1 members"
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -576,6 +576,149 @@ argument prints the allowed classes and exits `2` before any Docker preflight, a
 the bare target exits `0` when compliant. See
 [ADR-009](../90-adr/adr-009-dashboard-template-package.md#delivered-mandatory-template-compliance-entry-point-task-493).
 
+**Registry-wide structural witness (every registered template).**
+`test_template_compliance.py` parameterizes the structural preparation
+witness over `REGISTERED_KEYS` (currently `theiss` and `demo`): one source row is
+built from each package's own `processing.json` declaration, the package
+preprocessor must produce exactly the declared canonical columns (including its
+declared derived fields) and every chart dimension/measure must resolve into
+that frame, and `prepare_batch` must execute the canonical transformation once
+per member while producing one stored-graph template per distinct
+`stored_graph_key`. The helper checks carry negative controls
+(`_derived_coverage_problems`, `_single_pass_problems` and a replayed-plan
+counter fixture) and no Theiss-only semantics are assumed for Demo. The
+forbidden-package import tuple and the shared-preparation leaf guard have one
+owner in `test_template_compliance.py`
+(`assert_no_forbidden_package_imports`,
+`assert_shared_preparation_imports_only_shared_package_leaves`);
+`tests/dashboard_packages/test_resource_contracts.py` delegates both tests to
+that owner instead of repeating the tuple or the direct scan, and the
+`forbidden-dependency` control still fails the gate.
+
+### Architecture and static-quality gates
+
+These deterministic guards run without importing `mkobi` (no `libmagic` needed)
+and are collected by `test-all`; the bounded host entry point is:
+
+```powershell
+uv run --no-sync pytest -q --no-cov tests/test_api_layering.py tests/test_architecture_hygiene.py
+```
+
+CI/Makefile wiring for the canonical `static-quality` host target belongs to
+task 516; this section documents the callable checks and the manifest contract.
+
+**Backend direct layer direction (`tests/test_api_layering.py`).** The module
+resolves `src/mkobi` and the route/services/repository directories from
+`Path(__file__)` and imports no `mkobi` module. It keeps the route raw-SQL call
+and SQLAlchemy-constructor bans, the request-boundary `await db.commit()` check
+and the anti-vacuity floor, and adds direct-only rules:
+
+| Rule | Forbidden direct imports |
+| --- | --- |
+| `route-imports-db` | `src/mkobi/api/routes/*.py` must not import `mkobi.db` |
+| `service-imports-api-or-fastapi` | `src/mkobi/services/*.py` must not import `mkobi.api` or `fastapi` |
+| `repository-imports-services-or-api` | `src/mkobi/db/repositories/*.py` must not import `mkobi.services` or `mkobi.api` |
+
+Only direct imports are checked; a path through `api/deps.py` or a helper is not
+a violation. The two accepted route-to-repository debts
+(`api/routes/admin.py`, `api/routes/auth.py`), the `api/deps.py` DI composition
+root and the documented lazy enqueue/seeding boundaries
+(`services/file_processing.py` → workers, `db/seeders/demo_dashboard.py` →
+services, `utils/staging_capacity.py` → services, `utils/exceptions.py` →
+FastAPI, `models/auth.py` → core security) are recorded in the manifest; an
+unlisted edge fails and an entry that no longer matches an observed edge fails
+as stale.
+
+**Hygiene census (`tests/test_architecture_hygiene.py`).** Pure `ast` plus
+`tomllib` over the repository:
+
+- **Unimported modules:** every `src/mkobi/**/*.py` module must be imported
+  (statically or through a dynamic reference), an entrypoint, or an owned
+  manifest exception. Reviewed baseline: two unimported docstring-only
+  placeholders — `mkobi.api.routes.filters` (not in the app routers) and
+  `mkobi.data.processing.registry` (left after the dead DataPipeline removal;
+  the 513 leaf-name text filter masked it because another test mentions
+  `registry.py`). Both are retained and recorded rather than deleted here.
+- **Zero-reference top-level symbols:** undecorated top-level functions/classes
+  in `src/mkobi` with no identifier occurrence outside their definition across
+  `src/`, `tests/`, `alembic/` and `.ai/tools/`. Reviewed baseline: 16
+  individually reviewed signals (`theiss/preprocessing.py:metrics_definition`,
+  `db/repositories/dashboard_query_repo.py:_measure_text`,
+  `interfaces/service_interfaces.py:IDashboardQueryService`,
+  `models/dashboard_query.py:QueryChartSelection`, eight vocabulary models in
+  `models/types.py`, `services/file_processing.py:get_and_validate_processing_log`
+  and three exception subclasses in `utils/exceptions.py`). These are signals,
+  not proof of behavioral deadness; each has its own rationale and re-entry.
+- **Declared dependencies:** `[project].dependencies` from `pyproject.toml`
+  compared with top-level imports in production source using an explicit
+  distribution-to-import map (`python-jose`→`jose`,
+  `python-multipart`→`multipart`, `python-magic`→`magic`,
+  `email-validator`→`email_validator`, `pydantic-settings`→`pydantic_settings`).
+  Reviewed baseline: **0** unused Python dependencies; the four implicit runtime
+  uses (`uvicorn`, `aiofiles`, `email-validator`, `python-multipart`) are owned
+  exceptions. Missing-distribution (`DEP001`-style) noise is not gated.
+
+**One exception manifest and the shrink-only ratchet.**
+`tests/fixtures/static_quality_exceptions.json` is the single committed
+machine-readable manifest for every static-quality gate
+(`backend-layering`, `architecture-hygiene`, `dependency-declaration-census`,
+`frontend-static-quality`). Every entry carries `gate`, `rule`, its exact
+target identity (`path`, `module`, `target`, or the normalized clone
+`fingerprint` with `paths`), `owner`, `rationale` and `reentry`
+(`condition` + ISO `expires` date). The checkers fail on an unlisted finding, a
+stale or unmatched entry, missing metadata, duplicate entries, malformed
+targets/fingerprints, or an expired `reentry`. There are no blanket
+suppressions and no line-count targets. The checked-in baseline may only
+shrink: removing a fixed finding requires removing its stale entry, while
+growing the baseline requires an explicit manifest change with owner,
+rationale, re-entry metadata and independent review (see the batch rules in
+[development process](../00-overview/development-process.md#execution-batches)).
+Backend layering matching lives in `test_api_layering.py`, Python census
+matching and manifest schema/expiry validation in
+`test_architecture_hygiene.py`, and frontend tool entries are compared by the
+canonical static-quality command that runs knip and jscpd.
+
+**Negative controls.** Each guard proves its failure mechanism without
+mutating production artifacts:
+
+- pure `tmp_path` mini-trees build a violating route/service/repository import,
+  an unimported module, a zero-reference symbol, a stale/expired/missing-field
+  manifest entry or an unused declared dependency and assert the exact failure;
+- the existing off-by-default `MKOBI_TEMPLATE_COMPLIANCE_CONTROL` seam injects
+  the six template compliance fault classes; `forbidden-dependency` still fails
+  the gate after the single-owner consolidation;
+- knip and jscpd run against a tiny isolated fixture directory with a
+  deliberate unused file/dependency or clone and fail non-zero, never by editing
+  production files; the normal repository run is the positive control.
+
+**Frontend static quality (PO-approved 2026-12-21).** Two pinned dev
+dependencies are declared in `frontend/package.json` and
+`frontend/package-lock.json`:
+
+- **knip `6.57.0`** — config `frontend/knip.json`; blocking issue types are
+  `files`, `dependencies` and `devDependencies` (`error`), while `exports` and
+  `types` are advisory (`warn`) so the 83-entry export/type baseline cannot fail
+  the gate. Generated API (`src/shared/api/generated`) and dynamic test fixture
+  sources (`src/test`) are ignored. Canonical command:
+  `npm --prefix frontend run static:knip`. Reviewed baseline: 1 unused file
+  (`frontend/src/shared/hooks/useApiError.ts`), 0 unused dependencies/devDependencies.
+- **jscpd `5.4.4`** — config `frontend/.jscpd.json`; `minLines: 20`,
+  `minTokens: 100`, scans `src/mkobi` and `frontend/src`, ignores generated and
+  test paths. Canonical command: `npm --prefix frontend run static:jscpd`.
+  Reviewed baseline: 3 clone pairs recorded by normalized jscpd fingerprint in
+  the manifest — two admin dialogs (`RegistrationRequests.tsx` ↔
+  `UserManagement.tsx`), an intra-file pair in `src/mkobi/core/security.py`, and
+  an intra-file pair in `src/mkobi/db/repositories/ingestion_batch_repo.py`.
+
+Clone signals are **not** proven behavioral duplicates: any new pair requires
+human/agent semantic review before it may be accepted or refactored, and the
+three reviewed pairs remain explicit baseline entries. The rejected tools
+(`import-linter`, `vulture`, `deptry`, `pylint duplicate-code`, custom ESLint
+layer rules) are not adopted. Root `package.json` toolchain
+(`ts-morph`, `ts-node`, `tsx`, `js-yaml`) is outside this scope and remains the
+pending tech-lead decision `R513-ROOT-NODE-TOOLCHAIN`; it is neither deleted nor
+given a manifest exception.
+
 ### Fast local checks
 
 Run `.\Makefile.ps1 uv-sync` once to install the locked Python dependencies and
