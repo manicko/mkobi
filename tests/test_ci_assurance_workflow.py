@@ -20,6 +20,7 @@ import copy
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -65,6 +66,22 @@ _EXISTING_HANDLES = (
 )
 
 _ASSURANCE_HANDLES = ("ci-assurance-static", "ci-assurance-performance")
+
+# Contexts GitHub allows at ``jobs.<job_id>.env``. ``runner`` (and ``steps``,
+# ``job``, ``secrets`` and friends) are step-only: a workflow using one there
+# is rejected as invalid and runs zero jobs (hosted run 50837809894, ci.yml
+# lines 946-947).
+_JOBS_ENV_ALLOWED_CONTEXTS = frozenset({
+    "github",
+    "needs",
+    "strategy",
+    "matrix",
+    "vars",
+    "inputs",
+})
+_JOB_ENV_EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+_STRING_LITERAL = re.compile(r"'[^']*'")
+_EXPRESSION_IDENTIFIER = re.compile(r"(?<![\w.])([A-Za-z_][A-Za-z0-9_]*)\b(?!\s*\()")
 
 _PRE_516_JOB_SHAPES: dict[str, dict[str, Any]] = {
     "ci-static-and-frontend": {
@@ -370,8 +387,24 @@ def test_new_assurance_jobs_are_always_reporting_and_bounded(
     assert "github.event.pull_request.base.sha" in env["PERF_BASE_SHA"]
     assert "github.sha" in env["PERF_MERGE_SHA"]
     assert "github.ref" in env["PERF_LANE_REF"]
-    assert "runner.temp" in env["PERF_SCRATCH_ROOT"]
-    assert "runner.temp" in env["PERF_ARTIFACT_DIR"]
+    assert "PERF_SCRATCH_ROOT" not in env
+    assert "PERF_ARTIFACT_DIR" not in env
+
+    prepare = next(
+        step
+        for step in performance_job["steps"]
+        if step.get("name") == "Prepare assurance evidence and invocation identity"
+    )
+    prepare_run = str(prepare["run"])
+    assert 'scratch_root="${RUNNER_TEMP}/assurance-performance/work"' in prepare_run
+    assert (
+        'artifact_dir="${RUNNER_TEMP}/assurance-performance/artifacts"' in prepare_run
+    )
+    assert 'export PERF_SCRATCH_ROOT="${scratch_root}"' in prepare_run
+    assert 'export PERF_ARTIFACT_DIR="${artifact_dir}"' in prepare_run
+    assert "PERF_SCRATCH_ROOT=%s" in prepare_run
+    assert "PERF_ARTIFACT_DIR=%s" in prepare_run
+    assert '"${GITHUB_ENV}"' in prepare_run
 
     cleanup = next(
         step
@@ -399,6 +432,48 @@ def test_new_assurance_jobs_are_always_reporting_and_bounded(
     upload_paths = str(upload["with"]["path"])
     for required in ("event.json", "routing.json", "report.json", "cleanup.json"):
         assert required in upload_paths
+
+
+def _job_level_env_context_problems(workflow: dict[str, Any]) -> list[str]:
+    problems: list[str] = []
+    for handle, job in _jobs(workflow).items():
+        env = job.get("env", {})
+        if not isinstance(env, dict):
+            problems.append(f"{handle}: env is not a mapping")
+            continue
+        for name, value in env.items():
+            for expression in _JOB_ENV_EXPRESSION.findall(str(value)):
+                stripped = _STRING_LITERAL.sub("", expression)
+                for context in _EXPRESSION_IDENTIFIER.findall(stripped):
+                    if context not in _JOBS_ENV_ALLOWED_CONTEXTS:
+                        problems.append(
+                            f"{handle}.env.{name}: unavailable context {context!r}"
+                        )
+    return problems
+
+
+def test_job_level_env_only_uses_contexts_available_at_jobs_env(
+    workflow: dict[str, Any],
+) -> None:
+    assert _job_level_env_context_problems(workflow) == []
+
+    for handle in _ASSURANCE_HANDLES:
+        env = _jobs(workflow)[handle].get("env") or {}
+        assert "PERF_SCRATCH_ROOT" not in env, handle
+        assert "PERF_ARTIFACT_DIR" not in env, handle
+
+    # Negative control: the rejected hosted shape must be caught.
+    broken = copy.deepcopy(workflow)
+    performance_env = broken["jobs"]["ci-assurance-performance"].setdefault("env", {})
+    performance_env["PERF_SCRATCH_ROOT"] = (
+        "${{ runner.temp }}/assurance-performance/work"
+    )
+    problems = _job_level_env_context_problems(broken)
+    assert any(
+        "ci-assurance-performance.env.PERF_SCRATCH_ROOT" in problem
+        and "'runner'" in problem
+        for problem in problems
+    ), problems
 
 
 def test_workflow_states_that_the_new_handles_need_a_po_protection_action() -> None:

@@ -942,9 +942,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      # Run-scoped scratch and evidence directories on the ephemeral runner.
-      PERF_SCRATCH_ROOT: ${{ runner.temp }}/assurance-performance/work
-      PERF_ARTIFACT_DIR: ${{ runner.temp }}/assurance-performance/artifacts
       # PR event identity: the merge commit is GITHUB_SHA; the comparison and
       # routing use the exact PR head and base revisions. On workflow_dispatch
       # the pull_request payload is absent, so the identity is empty and 515's
@@ -992,7 +989,19 @@ jobs:
       - name: Prepare assurance evidence and invocation identity
         run: |
           set -euo pipefail
-          mkdir -p "${PERF_ARTIFACT_DIR}" "${PERF_SCRATCH_ROOT}"
+          # `runner` context is unavailable in job-level `env`, so derive the
+          # run-scoped scratch and evidence directories from the runner's
+          # default RUNNER_TEMP environment variable here and persist them for
+          # later steps via GITHUB_ENV.
+          scratch_root="${RUNNER_TEMP}/assurance-performance/work"
+          artifact_dir="${RUNNER_TEMP}/assurance-performance/artifacts"
+          mkdir -p "${artifact_dir}" "${scratch_root}"
+          export PERF_SCRATCH_ROOT="${scratch_root}"
+          export PERF_ARTIFACT_DIR="${artifact_dir}"
+          {
+            printf 'PERF_SCRATCH_ROOT=%s\n' "${scratch_root}"
+            printf 'PERF_ARTIFACT_DIR=%s\n' "${artifact_dir}"
+          } >> "${GITHUB_ENV}"
           python3 - <<'PY'
           import json
           import os
