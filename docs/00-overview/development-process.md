@@ -349,6 +349,66 @@ One compatibility rule governs the first two rows while the window is open: a le
 
 A test that observes the live corpus derives its expectation from that corpus, or names each finding it expects with the finding's owner; it never pins a count, a total or a member list that a lawful admission invalidates. A live test reddened by state the registry legitimately records is a defect of the test, not of the corpus, and it is repaired by deriving the expectation - as `399` did for two stale live assertions at `177cb192` and the sibling repair at `40eaf034` did for the live claim count - never by widening the class, filtering the finding or suppressing the assertion. This is the test-side complement of the re-render and re-pin rule in [Closure](#closure), not a restatement of it.
 
+## Required PR assurance gates
+
+`.github/workflows/ci.yml` runs on every `pull_request` and `workflow_dispatch`
+with `permissions: contents: read`. The six preserved job handles are
+`ci-static-and-frontend`, `ci-backend-tests`, `ci-postgresql18-parity`,
+`ci-config`, `ci-deployable-images` and `ci-host-contracts`. Two new
+always-reporting handles were added for the continuous assurance gates:
+`ci-assurance-static` (deterministic architecture and static-quality checks) and
+`ci-assurance-performance` (bounded runtime comparison). They are named handles
+in the file, not configured required checks: `main` has no branch protection or
+ruleset today, so the Product Owner must add the new handles as required checks
+outside the repository. No claim of required enforcement is made before that
+action. A push without an open pull request is not assumed to run the workflow,
+and agents never push or dispatch; hosted evidence is read only through the 521
+protocol.
+
+Every PR runs the deterministic gates with no skip, each through one canonical
+callable entry point: the 514 pure-AST guards (`tests/test_api_layering.py`,
+`tests/test_architecture_hygiene.py`; included in `test-fast` and
+`static-quality`), `.\Makefile.ps1 static-quality` for knip and jscpd against
+the single reviewed exception manifest `tests/fixtures/static_quality_exceptions.json`,
+`.\Makefile.ps1 template-compliance`, frontend lint/tests (`fe-lint`,
+`fe-test`) and the full backend suite (`test-all`) in the preserved jobs. There
+is no workflow `paths:` filter and no job-level `if` skip for a required gate.
+
+The bounded performance lane is `.\Makefile.ps1 performance-gate`, which reuses
+515's typed selector and event-neutral `qualification_runner.py` with the
+approved PR envelope (maximum 15-minute job, bounded read/options matched
+base/candidate arms, at most 1 confirmation rerun, scratch <= 3 GiB, sanitized
+artifacts retained 7 days). Runtime comparison runs only for performance-relevant
+changes; shared, cross-cutting, unknown, empty or missing scope defaults to the
+complete bounded relevant suite. Only an explicitly reviewed proven non-impact
+allowlist (for example documentation-only or planning metadata) records a typed
+runtime skip with a reason, and it never skips deterministic checks. See
+[PR assurance gates](../06-backend/testing.md#pr-assurance-gates-task-516).
+
+**Independent baseline approval and bounded exceptions.** The protected
+performance reference is immutable and authoritative by its committed identity
+and digest (`PERF-R12`). Reseeding the reference, adding a new scale reference,
+changing a threshold or granting a bounded exception requires an attributed
+Product Owner or maintainer decision, independent review and a recorded new
+identity or entry. Every manifest exception carries a named owner, rationale
+and re-entry condition/expiry, and the checked-in baseline may only shrink; a
+new unlisted violation, stale entry, missing metadata or expired re-entry fails
+the gate. No agent may change the reference, a threshold or the manifest merely
+to obtain a green check; unauthorized reference changes fail closed as
+`invalid_reference`. Threshold authority is recorded in `PERF-R17`.
+
+**No-pass policy.** A required gate fails non-zero on a detected regression
+(greater than +10 % slowdown on a noise-stable comparison, with the approved 5 %
+noise rule unchanged), bad correctness, missing/inconclusive/unavailable required
+evidence, an invalid or unauthorized reference, invalid routing, an unauthorized
+skip, or a resource/cleanup failure. Noise drift above 5 % or insufficient
+samples is inconclusive and may run at most one bounded confirmation rerun
+within the budget, after which it is no-pass; unavailable or blocked is never a
+pass. Recording a pre-existing absolute target miss stays visible in its owning
+requirement and is not converted into a regression pass (`PERF-R13`). Required
+artifacts are verified present and bounded before upload; a skipped, cancelled,
+absent, stale or wrong-SHA hosted run is never a pass.
+
 ## What a skill must not do
 
 - Do not restate this lifecycle, the artifact table or the status vocabulary in skill text; link here.

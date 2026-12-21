@@ -604,8 +604,11 @@ and are collected by `test-all`; the bounded host entry point is:
 uv run --no-sync pytest -q --no-cov tests/test_api_layering.py tests/test_architecture_hygiene.py
 ```
 
-CI/Makefile wiring for the canonical `static-quality` host target belongs to
-task 516; this section documents the callable checks and the manifest contract.
+The canonical host entry point is `.\Makefile.ps1 static-quality` (task 516), which
+runs these pure-AST modules, then knip and jscpd, and compares the frontend tool
+reports with the single manifest; see [PR assurance gates](#pr-assurance-gates-task-516).
+`test-fast` also includes both pure-AST modules for edit-loop feedback. This
+section documents the callable checks and the manifest contract.
 
 **Backend direct layer direction (`tests/test_api_layering.py`).** The module
 resolves `src/mkobi` and the route/services/repository directories from
@@ -732,7 +735,9 @@ below for edit-loop feedback without Docker, PostgreSQL, Redis or coverage.
 ```
 
 `test-fast` runs the reviewed files for time utilities, validators, Pydantic models,
-graph services and layout services. `fe-test-fast` defaults to the shared enum tests
+graph services and layout services, plus the pure-AST architecture/hygiene guards
+(`tests/test_api_layering.py`, `tests/test_architecture_hygiene.py`).
+`fe-test-fast` defaults to the shared enum tests
 and accepts Vitest filename filters. An unmatched selection fails.
 For changed API, database or worker contracts, start the test stack with
 `.\Makefile.ps1 test-up` and use `.\Makefile.ps1 test-select <pytest-args>`.
@@ -2027,6 +2032,117 @@ Tests:
 uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py tests/test_qualification_runner.py
 uv run --no-sync pytest tests/dashboard_packages/test_qualification_first_stage_reference.py tests/dashboard_packages/test_qualification_first_stage_scenario.py -q --no-cov
 ```
+
+## PR assurance gates (task 516)
+
+`.github/workflows/ci.yml` runs two always-reporting PR assurance jobs beside the
+six preserved job handles (`ci-static-and-frontend`, `ci-backend-tests`,
+`ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`,
+`ci-host-contracts`):
+
+- **`ci-assurance-static`** runs the canonical deterministic static-quality entry
+  `.\Makefile.ps1 static-quality` on every `pull_request` (and
+  `workflow_dispatch`), plus the contract tests
+  `tests/test_ci_assurance_workflow.py`. The existing jobs keep their canonical
+  entries for template compliance, frontend lint/tests and the full backend
+  suite.
+- **`ci-assurance-performance`** runs the canonical bounded performance entry
+  `.\Makefile.ps1 performance-gate` with the approved PR envelope. Its job
+  timeout is at most 15 minutes; the runner uses an isolated
+  `mkobi-qual-<run_key>` Compose project and run-scoped scratch, cleans up with
+  `if: always()`, and uploads sanitized artifacts retained 7 days.
+
+`ci-assurance-static` and `ci-assurance-performance` are **new handles**, not
+configured required checks: `main` has no branch protection or ruleset today,
+so the Product Owner must add the new required handles outside the repository
+file. Before that action no required-status enforcement is claimed. The six
+existing handles, triggers (`pull_request`, `workflow_dispatch`), `contents:
+read` permission, concurrency group, pinned action SHAs and per-job timeouts
+are unchanged; there is no `push` trigger, no workflow `paths:` filter and no
+job-level `if` skip for a required gate.
+
+### Canonical static-quality entry
+
+```powershell
+.\Makefile.ps1 static-quality
+```
+
+`.\Makefile.ps1 static-quality` is host-only and accumulates failures: it runs
+`tests/test_api_layering.py` and `tests/test_architecture_hygiene.py` (pure-AST
+guards, no `mkobi` import), then `npm --prefix frontend run --silent static:knip
+-- --reporter json` (blocking `files`, `dependencies` and `devDependencies`;
+`exports`/`types` counted as advisory; generated API and test fixtures ignored
+by `frontend/knip.json`) and `npm --prefix frontend run --silent static:jscpd --
+--reporters json` (20 lines / 100 tokens via `frontend/.jscpd.json`). Tool
+reports go to a temporary directory that is removed on exit; no production file
+is mutated. The temporary reports are compared with the single manifest
+`tests/fixtures/static_quality_exceptions.json` by
+`.ai/tools/static_quality_gate.py`, which reuses the 514 manifest
+schema/expiry metadata validation.
+
+- **Matching:** knip unused files are matched by repository-relative path
+  (`frontend/...`); jscpd clone pairs are matched by the normalized sorted set
+  of involved repository-relative paths (stable under line drift, with the
+  entry's fingerprint and owner/rationale/re-entry metadata validated). Any
+  unused dependency/devDependency is an unlisted violation because the reviewed
+  baseline is zero.
+- **Ratchet:** an observed blocking finding absent from the manifest, a manifest
+  entry with no observed finding (stale), missing metadata, an expired re-entry,
+  or a malformed/missing tool report fails non-zero. Exit codes are `0` clean,
+  `1` findings, `2` unavailable/invalid tool report, `3` usage.
+- **Controls:** the committed repository is the positive control when its
+  reviewed baseline matches the tool reports; isolated `tmp_path` fixtures run
+  the real pinned knip and jscpd tools with a deliberate unused file/dependency
+  or clone and assert the unlisted failure. The pure-AST manifest negative
+  controls remain in `tests/test_architecture_hygiene.py`.
+
+`tests/test_ci_assurance_workflow.py` pins the workflow contract (six preserved
+handles and their pre-516 shape, triggers, permissions, pinned actions,
+always-reporting jobs, cleanup, 7-day artifacts) and the selection logic below.
+
+### Canonical bounded performance entry
+
+```powershell
+.\Makefile.ps1 performance-gate --route-only --base-sha <40-hex> --candidate-sha <40-hex> --changed-paths-file <json>
+.\Makefile.ps1 performance-gate    # reads the PERF_* environment from the CI job
+```
+
+`.\Makefile.ps1 performance-gate` never measures anything itself: it calls
+`.ai/tools/performance_regression.py route` (typed `mkobi.impact-routing/v1`
+decision written to `routing.json`) and then `run` (matched base/candidate plus
+fixed reference comparison, written to `report.json`), reusing
+`.ai/tools/qualification_runner.py` as the single-revision executor. It
+materializes disposable base/candidate origin worktrees (`git worktree add
+--detach`) only when the typed decision is `runtime_required`, and removes them
+with `git worktree remove --force` in a `finally` block. `--route-only` writes
+only the routing decision for local evidence.
+
+The CI job passes `github.event.pull_request.base.sha` and
+`github.event.pull_request.head.sha` as `PERF_BASE_SHA`/`PERF_CANDIDATE_SHA`,
+the merge commit `github.sha` as `PERF_MERGE_SHA` (and `--workflow-sha`), and
+`github.ref` as `PERF_LANE_REF`; the job checkout uses `fetch-depth: 0` only for
+this lane so both PR revisions are available for the origin worktrees. The
+bounded envelope (`pr_bounded`) is the approved maximum 15-minute wall,
+`baseline_1x`/`read_3x` read/options cells, at most 1 confirmation rerun,
+scratch <= 3 GiB and 7-day sanitized artifact retention. Artifacts are
+`assurance-performance-<run_id>-<run_attempt>` containing `event.json`,
+`routing.json`, `report.json` and `cleanup.json`; a verification step fails the
+job if a required file is absent or above the 16 MiB bound, and cleanup/upload
+run with `if: always()`.
+
+Selection is 515's conservative typed decision: deterministic checks always run
+on every PR; runtime comparison is `runtime_required` for performance-relevant
+changes and for shared/cross-cutting/unknown/empty/missing scope (all bounded
+relevant scenarios); only the reviewed non-impact allowlist (for example
+documentation-only or planning metadata) records `runtime_skip_non_impact` with
+a reason, never skipping deterministic checks; invalid routing fails.
+Detected regression (greater than +10 % slowdown on a noise-stable comparison;
+the 5 % noise rule is unchanged), missing/inconclusive/unavailable required
+evidence, invalid reference, invalid routing, an unauthorized skip or a
+resource/cleanup failure fails the gate non-zero (`1` fail/regression/invalid
+reference, `2` inconclusive/unavailable no-pass, `3` usage). Hosted PR evidence
+is read-only via the 521 protocol after the Product Owner pushes the branch and
+opens the PR; no agent pushes or dispatches.
 
 ## Coverage Areas
 
