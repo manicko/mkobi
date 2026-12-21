@@ -121,6 +121,47 @@ both failure detection and economical selection. Preserve the existing dependenc
   closed record, new task or dependency edge changed; 516, 518 and 522 (`R513-SCHEDULE-AUTHORITY`,
   `R513-HOSTED-ACTIONS`) and `R513-ROOT-NODE-TOOLCHAIN` stay exactly as recorded.
 
+## REPLAN — 2026-12-21 (PO pack 3 schedule authority and root toolchain; observed HEAD 1154bf87)
+
+- **Answers and owner ruling.** The Product Owner's final decision of 2026-12-21 recorded at
+  `.ai/tmp/batch-512/po-decisions-3.md` answered `R513-SCHEDULE-AUTHORITY` (superseding the initial pack
+  selections): weekly schedule every Monday **06:17 UTC** (`17 6 * * 1`; the offset avoids the GitHub Actions
+  top-of-hour load warning); manual `workflow_dispatch` on an approved revision as the pre-release check;
+  only the five previously approved first-stage scenarios; standard `ubuntu-24.04` hosted runner; workflow
+  timeout **120 minutes** with the measurement itself at most **90 minutes** (manifest budget 5400 s); result
+  retention **30 days for small reports, 7 days for bulky artifacts** (this scheduled/release lane; the
+  PR-lane 7-day decision is unchanged); **Maintainer** as owner with verification that they actually receive
+  the failure notifications; use the existing testing mechanism and the reliable protected baseline — do not
+  create a separate periodic-testing framework, do not expand the matrix, do not update the baseline
+  automatically; GitHub's automatic disabling of a schedule after 60 days of repository inactivity applies to
+  public repositories (this repository is public). The Russian original and English rendering are recorded
+  verbatim in 522's `amendments` and encoded in its description, files, acceptance criteria, evidence and
+  documentation impact. The tech-lead decision named in the 513 residual closed `R513-ROOT-NODE-TOOLCHAIN`:
+  **retain the root `package.json`/`package-lock.json` toolchain unchanged** (`ts-morph`, `ts-node`, `tsx`,
+  `js-yaml`, `typescript`, `@types/*`); it is unexercised, no adopted gate scans the repository root (knip is
+  scoped to `frontend/`), it is excluded from 514's dead-dependency scope, no exception entry is added, and
+  it is revisited only if a future gate adopts the root toolchain (closed 514 is not edited).
+- **State.** 513, 514, 515 and 517 are closed `done` (`b83fad68`, `84534dc0`, `9668a98b`, `1154bf87`); 516,
+  522 and 518 are pending. 516's dispatch-blocking `blocked_by` is removed because its `depends_on` 514 and
+  515 are closed done (the free-text gate contradicted its own record, which permits local implementation).
+  522's `R513-SCHEDULE-AUTHORITY` blocker is removed (answered) and its `R513-HOSTED-ACTIONS` entry moves
+  from `blocked_by` to an explicit outstanding **acceptance prerequisite** — the same treatment as 516 —
+  because the Product Owner hosted action gates closure, acceptance and 518 hosted verification, not local
+  workflow implementation once `depends_on` 516 and 515 are terminal; a `blocked_by` free-text gate would
+  leave 522 undispatched after 516 closes and contradict the granted schedule authority. 522 remains
+  `depends_on` 516 and 515; no `depends_on`/`verifies` edge changed; 518 unchanged. Both records keep the
+  replaced field text in `superseded`; 516's acceptance criteria, evidence, files and `tests_to_run` are
+  unchanged. Only `R513-HOSTED-ACTIONS` stays open (Product Owner).
+- **Superseded plan statements (kept readable above, no longer in force).** The "pending tech-lead decision
+  `R513-ROOT-NODE-TOOLCHAIN`" wording in *Tools and gate design* and the `pending_decision` row for that
+  finding in *513 residual dispositions*; the "`R513-HOSTED-ACTIONS` is recorded as 516's acceptance
+  blocker" wording in *CI integration*; the "519 grants no schedule/release trigger authority … only
+  trigger-neutral preparation is permitted" wording in *Scheduled and release qualification workflow* and
+  the two `blocked_by` rows on 516/522; the delivery-order 516/522 rationale rows; the Mermaid graph node
+  labels and the `R513-SCHEDULE-AUTHORITY` gate; the "pending decisions and PO actions recorded on the
+  members are blockers" wording in *Integrated acceptance*. The 516 acceptance criteria, 513's closed record
+  and 514/515/517's closed records are unchanged.
+
 ## Tools and gate design
 
 513 inventories and pilots current checks before comparing off-the-shelf tools. Evaluate actual coverage, runtime,
@@ -136,8 +177,11 @@ exports/types advisory or reviewed; generated API ignored) and `jscpd 5.4.4` (20
 and test paths excluded, 3 reviewed baseline clone pairs). Rejected on the measured comparison: `import-linter
 2.18`, `vulture 2.16`, `deptry 0.25.1`, `pylint duplicate-code` and custom ESLint layer rules. One canonical
 callable entry point per gate family; 516 owns `Makefile.ps1`/`ci.yml` wiring and the `static-quality` host
-target. The root Node toolchain remains the pending tech-lead decision `R513-ROOT-NODE-TOOLCHAIN` and is not
-deleted, adopted or given an exception entry.
+target. The root `package.json`/`package-lock.json` toolchain is **retained unchanged** by the tech-lead
+decision of 2026-12-21 (`R513-ROOT-NODE-TOOLCHAIN` resolved): `ts-morph`, `ts-node`, `tsx`, `js-yaml`,
+`typescript` and `@types/*` are unexercised, no adopted gate scans the repository root (knip is scoped to
+`frontend/`), it is excluded from 514's dead-dependency scope, no exception entry is added, and it is
+revisited only if a future gate adopts the root toolchain.
 
 ## Architecture and quality gates
 
@@ -188,7 +232,9 @@ needed, choose only a narrow explicit approved trigger. Agents read evidence wit
 handle(s) consuming 515's event-neutral entry point and one canonical callable entry point per gate family
 (including the `static-quality` host target for knip/jscpd and the pure-AST tests). No `paths:` filter or
 job-level `if` skip for a required gate. No branch protection/ruleset exists today: the PO must add the new required
-handle outside the file; `R513-HOSTED-ACTIONS` is recorded as 516's acceptance blocker.
+handle outside the file; `R513-HOSTED-ACTIONS` is recorded as 516's outstanding acceptance prerequisite (not a
+dispatch block: 514 and 515 are closed done and local implementation is dispatchable; closure and acceptance
+still require exact hosted 521 evidence at the matching SHA/run/attempt).
 
 ## Scheduled and release qualification workflow
 
@@ -201,10 +247,21 @@ runner accessibility or trigger approval is a blocker, not a local proxy for suc
 
 522 extends `.github/workflows/performance-qualification.yml` and its policy tests
 `tests/test_performance_qualification_workflow.py` only; no new workflow file and no `pull_request` trigger.
-519 grants no schedule/release trigger authority: `R513-SCHEDULE-AUTHORITY` (exact UTC cron, permitted refs,
-release trigger form, scope/envelope, budget, notification/alert owner) and `R513-HOSTED-ACTIONS` (default-branch
-merge, dispatch, read-only evidence) are recorded blockers; only trigger-neutral preparation is permitted until
-the PO rules and the 520 manual dispatch contract stays intact.
+The Product Owner's final decision of 2026-12-21 (`R513-SCHEDULE-AUTHORITY`, answered) grants the
+scheduled/release authority: weekly schedule every Monday **06:17 UTC** (cron `17 6 * * 1`; avoids the GitHub
+Actions top-of-hour load); manual `workflow_dispatch` on an approved revision as the pre-release check; only
+the five previously approved first-stage scenarios; standard `ubuntu-24.04` hosted runner; workflow timeout
+**120 minutes** with the measurement itself at most **90 minutes** (manifest budget 5400 s); result retention
+**30 days for small reports, 7 days for bulky artifacts** (this scheduled/release lane; PR-lane 7-day
+retention unchanged); **Maintainer** owner with verification that failure notifications are actually
+received; use the existing testing mechanism and the reliable protected baseline — no separate
+periodic-testing framework, no matrix expansion, no automatic baseline update; GitHub auto-disables a
+schedule after 60 days of repository inactivity on public repositories (this repository is public). The
+existing manual `workflow_dispatch` contract stays intact. `R513-HOSTED-ACTIONS` remains an outstanding
+acceptance prerequisite (not a dispatch block: 522 stays `depends_on` 516, and is dispatchable for local
+implementation once 516 closes): the PO merges the reviewed workflow to the default branch, lets the schedule
+run or dispatches authorized runs on the approved revision, and keeps `GH_READ_TOKEN` read-only for 521
+evidence.
 
 ## Operational monitoring
 
@@ -232,8 +289,8 @@ via the 515 report schema; serialize `docs/10-deployment/deployment.md` with 522
 | 513 | DeepSeek research | - | Risk containment: ready-made tools versus reuse, approve thresholds and CI/env policy first. Closed done (go) at b83fad68. |
 | 514 | DeepSeek implementor | 513 | Deterministic guard oracle separate from noisy timing evidence; owns static quality implementation including approved knip/jscpd, hygiene module, manifest and tool configs. |
 | 515 | DeepSeek implementor | 513, 514 | Independent benchmark/comparison oracle; owns comparison module and event-neutral entry point, reuses 510 runner/scenario (not retired load_profile); serialize shared fixture and testing documentation edits. |
-| 516 | DeepSeek implementor | 514, 515 | Bounded required PR checks after callable guards; owns ci.yml/Makefile.ps1 wiring and workflow tests; no new workflow; hosted evidence PO-gated. |
-| 522 | DeepSeek implementor | 515, 516 | Separate heavy scheduled/release trigger and evidence; owns performance-qualification.yml and policy tests; blocked on PO schedule/hosted authority; serialize shared CI/docs. |
+| 516 | DeepSeek implementor | 514, 515 | Bounded required PR checks after callable guards; owns ci.yml/Makefile.ps1 wiring and workflow tests; no new workflow; dispatchable for local implementation (514/515 closed done); `R513-HOSTED-ACTIONS` is an outstanding acceptance prerequisite. |
+| 522 | DeepSeek implementor | 515, 516 | Separate scheduled/release qualification under the PO final authority of 2026-12-21 (weekly Monday 06:17 UTC, manual workflow_dispatch on an approved revision, five approved first-stage scenarios, ubuntu-24.04, 120-min workflow / at-most-90-min measurement, 30-day/7-day retention, Maintainer owner); owns performance-qualification.yml and policy tests; `R513-HOSTED-ACTIONS` is an outstanding acceptance prerequisite; serialize shared CI/docs. |
 | 517 | DeepSeek implementor | 513 | Independent telemetry/alert oracle with no overlap in CI wiring; PO threshold/scope decisions answered 2026-12-21 (approved thresholds, named owners, stdlib metrics mechanism, revision + CPU/memory additions, T2 typed unmeasured, isolated staging exercise, client-errors-only frontend boundary); serialize deployment.md with 522. |
 | 518 | Codex validator | 516, 517, 522 | Independent integrated verification of actual enforcement and operational alert. |
 
@@ -249,8 +306,8 @@ immutable reference identity/digest guard, separate regression vs target verdict
 +10% regression boundary, at most one bounded confirmation rerun then no-pass, conservative routing including
 unknown/shared changes, `static-quality` knip/jscpd baselines and exception manifest, typed four-class telemetry
 classification with absence-not-zero, staged alert/recovery, 7-day retention and hosted evidence via 521 only.
-Pending decisions and PO actions recorded on the members are blockers, never passes; a local or branch-only
-proxy is never hosted evidence.
+Open PO actions recorded on the members are outstanding acceptance prerequisites (not dispatch blocks), never
+passes; a local or branch-only proxy is never hosted evidence.
 
 Objective documentation obligations: backend testing, development process required gates and authority,
 new-dashboard authoring guidance, health and deployment operational runbook; document decisions constraining
@@ -263,14 +320,13 @@ future work in the existing register before acceptance (proposed rows `PERF-R12`
 flowchart LR
     B["512 · DeepSeek · in-progress"]
     R["513 · DeepSeek · done"]
-    A["514 · DeepSeek · pending"]
-    C["515 · DeepSeek · pending"]
-    I["516 · DeepSeek · pending blocked: PO hosted"]
-    M["517 · DeepSeek · pending"]
-    S["522 · DeepSeek · pending blocked: PO schedule+hosted"]
+    A["514 · DeepSeek · done"]
+    C["515 · DeepSeek · done"]
+    I["516 · DeepSeek · pending"]
+    M["517 · DeepSeek · done"]
+    S["522 · DeepSeek · pending"]
     V["518 · Codex · pending"]
-    G522["R513-SCHEDULE-AUTHORITY · PO · pending decision"]
-    G516["R513-HOSTED-ACTIONS · PO · pending action"]
+    G516["R513-HOSTED-ACTIONS · PO · open acceptance prerequisite"]
     R --> A
     R --> C
     A --> C
@@ -282,19 +338,21 @@ flowchart LR
     I --> S
     S --> V
     M --> V
-    G522 -.-> S
     G516 -.-> I
     G516 -.-> S
     G516 -.-> V
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
     class A,B,C,I,M,R,S,V task
-    class G516,G522 gate
+    class G516 gate
 ```
 
 The Tech Lead released 512 after 505 integrated acceptance (505 closed accepted at `2c31f189`; `depends_on`
 505 stays recorded and satisfied). Membership comes from batch_parent, not scheduling edges. Graph labels
 describe the authoring snapshot only. Dashed arrows are external decisions/actions, not task dependencies.
+`R513-SCHEDULE-AUTHORITY` is answered (2026-12-21) and `R513-ROOT-NODE-TOOLCHAIN` is resolved by the
+tech-lead decision; the dashed `R513-HOSTED-ACTIONS` gate is an outstanding acceptance prerequisite for
+516/522/518, not a dispatch block, and 516 is dispatchable for local implementation.
 
 ## Finding dispositions and handoff
 
@@ -316,17 +374,30 @@ describe the authoring snapshot only. Dashed arrows are external decisions/actio
 - `R513-GATE-RULE`, `R513-PR-ENVELOPE`, `R513-RETENTION` → `mapped_to_objective` OBJ-033/C3 (PO decisions
   of 2026-12-21 encoded in 515/516/522 requirements).
 - `R513-REJECTED-TOOLS` → `rejected` (measured comparison; no task authored).
-- `R513-ROOT-NODE-TOOLCHAIN` → `pending_decision` owner tech-lead: retain with owned exception, retire in
-  bounded cleanup, or adopt; unblocks root toolchain disposition and 514 dead-dependency scope. 514 excludes
-  root `package.json` while pending; nothing authored against it.
+- `R513-ROOT-NODE-TOOLCHAIN` → resolved by the tech-lead decision of 2026-12-21 (the owner named in the 513
+  residual): retain the root `package.json`/`package-lock.json` toolchain unchanged (`ts-morph`, `ts-node`,
+  `tsx`, `js-yaml`, `typescript`, `@types/*`); it is unexercised, no adopted gate scans the repository root
+  (knip is scoped to `frontend/`), it is excluded from 514's dead-dependency scope, no exception entry is
+  added, and it is revisited only if a future gate adopts the root toolchain. Closed 513/514 records are not
+  edited; the resolved pending decision is removed from the plan's pending lists.
 - `R513-TELEMETRY-THRESHOLDS`, `R513-TELEMETRY-SCOPE` → `pending_decision` owner Product Owner; recorded on
   517 `blocked_by`/`unblocked`; unblocks 517 alert rules/seams/tests/runbook/staged exercise and 518 telemetry
   verification. **Answered 2026-12-21** by the Product Owner; both findings now `reopen 517` (unstarted 517
   amended, answers recorded verbatim in its `amendments`; blocker removed; see the REPLAN entry above).
-- `R513-SCHEDULE-AUTHORITY` → `pending_decision` owner Product Owner; recorded on 522 `blocked_by`/`unblocked`;
-  unblocks 522 trigger/scope/contract-test changes, schedule activation and hosted evidence.
-- `R513-HOSTED-ACTIONS` → `pending_decision` owner Product Owner; recorded on 516/522 `blocked_by`/`unblocked`;
-  unblocks 516/522 acceptance evidence and 518 independent hosted verification.
+- `R513-SCHEDULE-AUTHORITY` → answered 2026-12-21 by the Product Owner (final decision pack 3; supersedes
+  the initial pack selections); `reopen 522` (unstarted 522 amended, verbatim Russian original and English
+  rendering recorded in its `amendments` and encoded in description/files/acceptance criteria/evidence/docs;
+  blocker removed). Fixes weekly Monday 06:17 UTC (`17 6 * * 1`), manual `workflow_dispatch` on an approved
+  revision, five previously approved first-stage scenarios, standard `ubuntu-24.04`, 120-minute workflow
+  timeout with at most 90-minute measurement (5400 s manifest budget), 30-day small-report / 7-day
+  bulky-artifact retention (PR-lane 7 days unchanged), Maintainer owner with notification-receipt
+  verification, existing testing mechanism and reliable protected baseline, no separate framework, no
+  matrix expansion, no automatic baseline update; 60-day inactivity disabling applies to public repositories.
+- `R513-HOSTED-ACTIONS` → `pending_decision` owner Product Owner (still open; the only open ruling or
+  action); recorded on 516 and 522 as an explicit outstanding acceptance prerequisite (removed from
+  `blocked_by` so local implementation is dispatchable once `depends_on` is satisfied) and on 518 as
+  hosted-verification input; unblocks 516/522 closure and acceptance evidence and 518 independent hosted
+  verification. No hosted evidence exists yet; agents never push, dispatch or mutate branch protection.
 - `R513-FRONTEND-BOUNDARY`, `R513-TEST-SHADOW` → `verified_no_change` at `4cec23eb` (documented boundary;
   test-shadow stays advisory).
 
@@ -381,3 +452,43 @@ describe the authoring snapshot only. Dashed arrows are external decisions/actio
   `tests/test_roadmap_render.py`; the Implementor must re-pin `LIVE_REGION_SHA256` from
   `199d8f59daa732f1eb45c154424e73222548e897a9cd44915d5d1f9a6e8b7e8f` to
   `65764bd9980e9e6cfe2159e7d3266e6bb4b2a829fc35fdbf854b563c72fb0b98` in the same commit.
+
+### Live planning handoff — REPLAN 2026-12-21 (observed HEAD 1154bf87, PO pack 3 schedule authority and root toolchain)
+
+- Pending operation: none open. REPLAN amended unstarted 516 (dispatch-blocking `blocked_by` removed,
+  description/unblocked rewritten with originals in `superseded`, attributed amendment with the outstanding
+  acceptance prerequisite; acceptance criteria, evidence, files, `tests_to_run` and `out_of_scope`
+  unchanged) and unstarted 522 (`R513-SCHEDULE-AUTHORITY` and `R513-HOSTED-ACTIONS` removed from
+  `blocked_by`, final PO decision recorded verbatim — Russian original plus English rendering — in
+  `amendments` and encoded in description/files/acceptance criteria/evidence/documentation impact/
+  `out_of_scope`, `source_findings` appends `R513-SCHEDULE-AUTHORITY`, `R513-HOSTED-ACTIONS` recorded as an
+  outstanding acceptance prerequisite); appended 512 `batch_context.updates`; updated this plan and rendered
+  `docs/ROADMAP.md`. Closed 513/514/515/517 records, 518, statuses, milestone state, new tasks and
+  dependency edges are untouched.
+- Pending decisions: `R513-HOSTED-ACTIONS` — owner Product Owner, the only open item (candidate push/open
+  PR, branch-protection/ruleset required handle(s), default-branch merge of the reviewed qualification
+  workflow, authorized dispatches and read-only `GH_READ_TOKEN`); unblocks 516/522 acceptance evidence and
+  518 hosted verification. Answered for planning: `R513-SCHEDULE-AUTHORITY` (Product Owner final decision,
+  2026-12-21; `reopen 522`). Resolved by owner ruling: `R513-ROOT-NODE-TOOLCHAIN` (tech-lead, 2026-12-21:
+  retain the root `package.json`/`package-lock.json` toolchain unchanged; no exception entry; revisit only
+  if a future gate adopts it). `R513-TELEMETRY-THRESHOLDS` and `R513-TELEMETRY-SCOPE` answered (`reopen
+  517`).
+- Blockers: no dispatch blocker remains on 516: `depends_on` 514 and 515 are closed done (`84534dc0`,
+  `9668a98b`), so the Tech Lead may dispatch 516 (DeepSeek implementor) for local wiring and
+  workflow/selection tests; closure and acceptance still require `R513-HOSTED-ACTIONS` and exact hosted 521
+  evidence at the matching SHA/run/attempt. 522 stays `depends_on` 516 and 515 (515 closed done): it is
+  dispatchable for local implementation once 516 closes, with the same outstanding acceptance prerequisite
+  `R513-HOSTED-ACTIONS`. 517 is closed done (`1154bf87`). 518 waits on 516/517/522. A pushed branch without
+  a recorded matching run, or an unavailable runner, is an acceptance blocker and never a pass.
+- Next actions: (1) Tech Lead dispatches 516 (DeepSeek implementor) now with the recorded local scope;
+  (2) after 516 closes `done`, Tech Lead dispatches 522 under the granted PO schedule/release authority
+  (serialize shared CI/docs); (3) Product Owner performs `R513-HOSTED-ACTIONS` so 516/522 acceptance and
+  518 hosted verification can be evidenced read-only via 521; (4) Tech Lead dispatches 518 (Codex validator)
+  after 516/517/522 are terminal. No runtime scheduler exists; the trigger is the next dispatch and, for
+  acceptance, the recorded Product Owner action. Do not release on individual member completion.
+- Render note: `roadmap render` regenerated `docs/ROADMAP.md` (516/522 external blocker gates removed; Now
+  block reads "512 in progress; next member 516 - Require bounded assurance gates in PR CI") and
+  `roadmap check` exits 0 with 0 fail and the pre-existing 53 warnings. The planner cannot edit
+  `tests/test_roadmap_render.py`; the Implementor must re-pin `LIVE_REGION_SHA256` from
+  `fcdb8ab4ad3f353eedbd6ca7c601495b8f44ede03c645123155cda8b8ce229e7` to
+  `862a455f79d3e8dd39c131bc088376d7fe84439f18a80cbd0f9a2c0dfed5ab64` in the same commit.

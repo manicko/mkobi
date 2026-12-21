@@ -167,6 +167,37 @@ batch_context:
       superseded, verbatim PO answers appended in amendments; files, tests_to_run, acceptance_evidence,
       out_of_scope and documentation_impact unchanged. No status, milestone state, closed record, new task or
       dependency edge changed; 516/518/522 and R513-ROOT-NODE-TOOLCHAIN untouched.
+  - revision: 1154bf87975720e058b9eb285c5438a39c7e11e2
+    note: >-
+      REPLAN 2026-12-21 (observed HEAD 1154bf87; 513/514/515/517 closed done): Product Owner decision pack 3
+      (.ai/tmp/batch-512/po-decisions-3.md, final) answered R513-SCHEDULE-AUTHORITY; the tech-lead closed
+      R513-ROOT-NODE-TOOLCHAIN. Approved schedule/release authority for 522 (Russian original and English
+      rendering recorded verbatim in 522's amendments): weekly schedule every Monday 06:17 UTC (cron
+      17 6 * * 1; avoids the GitHub Actions top-of-hour load warning); manual workflow_dispatch on an approved
+      revision as the pre-release check; only the five previously approved first-stage scenarios; standard
+      ubuntu-24.04 hosted runner; workflow timeout 120 minutes with the measurement itself at most 90 minutes
+      (manifest budget 5400 s); result retention 30 days for small reports and 7 days for bulky artifacts
+      (this scheduled/release lane; PR-lane 7-day retention unchanged); Maintainer as owner with verification
+      that they actually receive the failure notifications; use the existing testing mechanism and the
+      reliable protected baseline, no separate periodic-testing framework, no matrix expansion, no automatic
+      baseline update; GitHub auto-disables a schedule after 60 days of repository inactivity on public
+      repositories (this repository is public). Tech-lead decision R513-ROOT-NODE-TOOLCHAIN: retain the root
+      package.json/package-lock.json toolchain unchanged (ts-morph, ts-node, tsx, js-yaml, typescript,
+      @types/*); it is unexercised, no adopted gate scans the repository root (knip is scoped to frontend/),
+      it is excluded from 514's dead-dependency scope, no exception entry is added, and it is revisited only
+      if a future gate adopts the root toolchain (closed 514 is not edited). 516 amended: the
+      dispatch-blocking blocked_by entry is removed (depends_on 514 and 515 are closed done, 84534dc0 and
+      9668a98b) and R513-HOSTED-ACTIONS is recorded as an explicit outstanding acceptance prerequisite in
+      description, unblocked and an attributed amendment; acceptance criteria, evidence, files and
+      tests_to_run are unchanged. 522 amended: R513-SCHEDULE-AUTHORITY and R513-HOSTED-ACTIONS removed from
+      blocked_by; description, files, acceptance criteria, acceptance evidence, documentation_impact and
+      out_of_scope encode the approved decision and source_findings appends R513-SCHEDULE-AUTHORITY;
+      R513-HOSTED-ACTIONS is an explicit outstanding acceptance prerequisite, not a dispatch block, and 522
+      stays depends_on 516 and 515 (no edge changed). Only R513-HOSTED-ACTIONS remains open (owner Product
+      Owner: candidate push/open PR, branch protection/ruleset requiring the new gate handle(s),
+      default-branch merge of the reviewed qualification workflow, authorized dispatches and read-only
+      GH_READ_TOKEN); 516 (local implementation) is dispatchable now and 522 after 516 closes; 518 waits on
+      516/517/522. No status, milestone state, closed record, new task or dependency edge changed.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

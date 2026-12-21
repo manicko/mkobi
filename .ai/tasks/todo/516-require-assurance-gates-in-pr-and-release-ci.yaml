@@ -25,24 +25,20 @@ description: >-
   family, plus a new static-quality host target if needed. The 522 member owns separately scheduled and
   release full qualification. Conservative impact mapping and explicit safe skip policy must default to all
   relevant bounded scenarios for unknown/shared changes; detected regression, missing/inconclusive evidence,
-  invalid reference or unauthorized skip fails the gate. Hosted evidence is PO-gated and read via 521 only.
+  invalid reference or unauthorized skip fails the gate. Local implementation is dispatchable because
+  depends_on 514 and 515 are closed done, and is not held for Product Owner actions; R513-HOSTED-ACTIONS
+  remains an outstanding acceptance prerequisite (not a dispatch block): closure and acceptance still cannot
+  pass without exact hosted 521 evidence at the matching SHA/run/attempt, and hosted evidence is PO-gated and
+  read via 521 only.
 batch_parent: '512'
-blocked_by:
-- >-
-  Hosted acceptance evidence is blocked on Product Owner actions (R513-HOSTED-ACTIONS): push the candidate
-  branch and open the first PR to main (no PR has ever existed), configure branch protection/ruleset on main
-  requiring the new gate handle(s) (main is currently unprotected), trigger the controlled failing and passing
-  PR runs, and keep or provide GH_READ_TOKEN for read-only 521 evidence retrieval. Local implementation and
-  workflow/selection contract tests may proceed; closure and acceptance require hosted evidence at exact
-  SHA/run/attempt, and a queued, skipped, cancelled, absent, stale or wrong-SHA run, a branch-only/local proxy
-  or a push without a matching run is never a pass. Owner: Product Owner for hosted actions; DeepSeek 516
-  implementor / Tech Lead for local implementation and handoff.
 unblocked: >-
-  The Product Owner pushes the candidate branch, opens a PR, configures the new required check handle(s) in
-  branch protection/ruleset, triggers the controlled failing and passing PR runs, and provides read-only
-  GH_READ_TOKEN retrieval via the 521 protocol; agents then record exact repository, workflow, event, PR head
-  SHA, run ID, attempt, conclusion and artifact digest. The unblock is the matching hosted run's existence and
-  readable evidence, never a favourable assumption.
+  Outstanding acceptance prerequisite only (R513-HOSTED-ACTIONS, owner Product Owner); it does not block
+  dispatch of local implementation. The Product Owner pushes the candidate branch, opens a PR, configures the
+  new required check handle(s) in branch protection/ruleset, triggers the controlled failing and passing PR
+  runs, and provides read-only GH_READ_TOKEN retrieval via the 521 protocol; agents then record exact
+  repository, workflow, event, PR head SHA, run ID, attempt, conclusion and artifact digest. The unblock is the
+  matching hosted run's existence and readable evidence at the closure revision, never a favourable
+  assumption.
 files:
 - path: .github/workflows/ci.yml
   targets:
@@ -257,3 +253,57 @@ amendments:
   rationale: >-
     REPLAN after 513 go verdict: keep 522's scheduled/release workflow, new workflow files and branch-protection
     external actions out of 516. Original out_of_scope was absent.
+- actor: planner
+  date: '2026-12-21'
+  field: blocked_by
+  superseded:
+  - >-
+    Hosted acceptance evidence is blocked on Product Owner actions (R513-HOSTED-ACTIONS): push the candidate
+    branch and open the first PR to main (no PR has ever existed), configure branch protection/ruleset on main
+    requiring the new gate handle(s) (main is currently unprotected), trigger the controlled failing and passing
+    PR runs, and keep or provide GH_READ_TOKEN for read-only 521 evidence retrieval. Local implementation and
+    workflow/selection contract tests may proceed; closure and acceptance require hosted evidence at exact
+    SHA/run/attempt, and a queued, skipped, cancelled, absent, stale or wrong-SHA run, a branch-only/local proxy
+    or a push without a matching run is never a pass. Owner: Product Owner for hosted actions; DeepSeek 516
+    implementor / Tech Lead for local implementation and handoff.
+  rationale: >-
+    REPLAN 2026-12-21 (observed HEAD 1154bf87975720e058b9eb285c5438a39c7e11e2): remove the dispatch-blocking
+    blocked_by entry. depends_on 514 and 515 are closed done (84534dc0, 9668a98b), so the declared prerequisites
+    are satisfied; the free-text gate contradicted the task's own record ("Local implementation and
+    workflow/selection contract tests may proceed; closure and acceptance require hosted evidence").
+    R513-HOSTED-ACTIONS remains an explicit outstanding acceptance prerequisite recorded in description,
+    unblocked and this amendment, not a dispatch gate; closure and acceptance still cannot pass without exact
+    hosted 521 evidence at the matching SHA/run/attempt. Acceptance criteria, acceptance_evidence, files,
+    tests_to_run, documentation_impact and out_of_scope are unchanged.
+- actor: planner
+  date: '2026-12-21'
+  field: unblocked
+  superseded: >-
+    The Product Owner pushes the candidate branch, opens a PR, configures the new required check handle(s) in
+    branch protection/ruleset, triggers the controlled failing and passing PR runs, and provides read-only
+    GH_READ_TOKEN retrieval via the 521 protocol; agents then record exact repository, workflow, event, PR head
+    SHA, run ID, attempt, conclusion and artifact digest. The unblock is the matching hosted run's existence and
+    readable evidence, never a favourable assumption.
+  rationale: >-
+    REPLAN 2026-12-21: restate the text as the outstanding acceptance prerequisite it describes rather than a
+    dispatch block; the Product Owner actions and read-only 521 evidence are unchanged. Original text stays
+    verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: description
+  superseded: >-
+    Wire the 513-selected deterministic architecture/code-quality gates (514 guards, knip 6.57.0, jscpd 5.4.4,
+    exception manifest) and the bounded performance lane (515 event-neutral runner and selector) into existing
+    required PR CI. Reuse .github/workflows/ci.yml only: no new workflow file, preserve pull_request plus
+    workflow_dispatch, contents: read, existing concurrency and all six existing job handles
+    (ci-static-and-frontend, ci-backend-tests, ci-postgresql18-parity, ci-config, ci-deployable-images,
+    ci-host-contracts); add always-reporting job handle(s) and one canonical callable entry point per gate
+    family, plus a new static-quality host target if needed. The 522 member owns separately scheduled and
+    release full qualification. Conservative impact mapping and explicit safe skip policy must default to all
+    relevant bounded scenarios for unknown/shared changes; detected regression, missing/inconclusive evidence,
+    invalid reference or unauthorized skip fails the gate. Hosted evidence is PO-gated and read via 521 only.
+  rationale: >-
+    REPLAN 2026-12-21: record that 516 is dispatchable for local implementation now that 514 and 515 are closed
+    done, while R513-HOSTED-ACTIONS stays an outstanding acceptance prerequisite (not a dispatch block) and
+    closure and acceptance still require exact hosted 521 evidence. Original description stays verbatim in
+    superseded.
