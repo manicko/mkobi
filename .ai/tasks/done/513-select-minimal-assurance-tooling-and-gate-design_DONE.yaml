@@ -1,0 +1,300 @@
+id: '513'
+title: Select minimal assurance tooling and gate design
+type: research
+status: done
+priority: high
+risk: low
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on: []
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: Tools and gate design
+source_findings:
+- A-365-STRUCTURAL-GUARD
+description: Inventory actual lint/typechecker, tests, Template Compliance, CI, existing workload tools and telemetry.
+  Compare ready-made candidates (Import Linter, Knip, jscpd, Python dead-code analysis, k6/Locust/pytest benchmarking
+  as appropriate) against actual gaps; choose reuse or minimal extension first. Consider runtime/maintenance/privacy/cost,
+  false positives, pinned dependency and runner complexity.
+batch_parent: '512'
+files:
+- path: .github/workflows/ci.yml
+  targets:
+  - type: contract
+    name: Existing required PR lanes
+- path: pyproject.toml
+  targets:
+  - type: contract
+    name: Existing Python tools and locks
+- path: frontend/package.json
+  targets:
+  - type: contract
+    name: Existing frontend checks and locks
+- path: .ai/tools/load_profile.py
+  targets:
+  - type: contract
+    name: Existing load instrumentation
+acceptance_criteria:
+- Compare coverage and gaps per existing architecture requirement, current tests and tool alternatives. Demonstrate
+  representative positive and negative controls for proposed tools; distinguish dead-code/clone signals from proven
+  behavioral duplication.
+- Choose one minimal toolchain and canonical entry points with trade-offs and explicitly rejected alternatives.
+  New dependencies, external CI services, paid tools, additional runners and undefined policy thresholds require
+  owner approval.
+- Define the smallest effective impact routing, noise calibration, measurement/CI resource budget, absolute and
+  cumulative relative thresholds, history retention, reference reseed authority and fail/inconclusive states. Use
+  deterministic gates on all PRs; justify runtime tests only for changes that may affect performance, default to the
+  bounded relevant suite on unknown/shared changes, and justify heavier scheduled/release coverage separately.
+  Distinguish baseline-relative regression verdicts from existing absolute product targets; report known misses
+  to their owners, never silently bless them or redefine the baseline. No new threshold is accepted without authorization.
+- Define production telemetry and alerts using actual existing instrumentation first, without unbounded labels,
+  secrets, or a duplicate metrics stack. Record findings, verdict and dispositions.
+- Compare existing ci.yml PR/manual-dispatch and dependency-maintenance.yml scheduled lanes with 520 qualification
+  workflow. Decide whether to reuse or add a shared performance workflow; propose exact PR trigger, narrow push
+  behavior if needed, scheduled/full and release triggers, and permissions/artifact contract. Use 521 read-only
+  evidence handoff. No new workflow per stage unless a distinct execution or acceptance boundary justifies it.
+acceptance_evidence:
+- '.ai/research/513-assurance-tool-selection.md: comparison matrix, candidate pilots, decision and proposed gate
+  contract.'
+tests_to_run: []
+documentation_impact:
+  no_impact_reason: Research only; owning gates document selected behavior.
+amendments:
+- actor: planner
+  date: '2026-12-20'
+  field: scope_and_acceptance
+  rationale: |-
+    PO clarification 2026-12-20 (REPLAN PERF-03/PERF-04); 519 decision recorded at 6057cdde in tidy-circuit. Select a minimal sustainable gate design, not an exhaustive performance campaign for every change.
+    Original text preserved for traceability:
+    - Define impact routing, noise calibration, measurement/CI resource budget, absolute and cumulative relative thresholds,
+      history retention, reference reseed authority and fail/inconclusive states. Preserve existing mandatory targets;
+      no new threshold is claimed accepted without authorization.
+research_verdict: go
+residual_items:
+  - id: A-365-STRUCTURAL-GUARD
+    disposition: reopen 514
+    owner: implementor
+    detail: >-
+      365 scratch witnesses SERVICE_FLOW_OK and STATEMENT_SHAPES_OK are absent from this worktree, and the
+      durable oracle archive half skips without a hard-coded Windows path
+      (tests/dashboard_packages/test_theiss_witness_oracle.py:35). 514 encodes registry-wide structural
+      invariants over REGISTERED_KEYS (theiss, demo) and recreates or promotes durable witnesses without
+      assuming scratch scripts are copyable.
+  - id: R513-LOAD-PROFILE-RETIRED
+    disposition: reopen 515
+    owner: implementor
+    detail: >-
+      Four of the five load_profile.py request shapes target retired routes (/api/v1/layouts,
+      /api/v1/upload/status/{task_id}, /api/v1/data/aggregated, /api/v1/upload/{dashboard_id}); only
+      managed_staging is live. Reuse .ai/tools/qualification_runner.py and
+      tests/dashboard_packages/qualification_first_stage_scenario.py; 515 must not build the comparison on
+      load_profile.py. Aligns with 519 A-507-LOAD-PROFILE-LEGACY-ROUTES.
+  - id: R513-REFERENCE-INITIAL
+    disposition: reopen 515
+    owner: implementor
+    detail: >-
+      The 510 first-stage reference is initial/noise-rejected: comparison_permitted is false in every
+      cell, 4 of 5 cells rejected, capacity_claim none, raw samples absent, and its artifact expires
+      2026-12-28. 515 pins the immutable reference identity/digest guard, re-evaluates noise per
+      comparison, returns inconclusive/no-pass where comparison is not permitted, and never rewrites the
+      reference.
+  - id: R513-GATE-RULE
+    disposition: mapped_to_objective
+    owner: tech-lead
+    detail: >-
+      OBJ-033/C3. PO decision 2026-12-21 gives the +10% slowdown regression boundary with the 5%
+      noise-rejection rule unchanged, inconclusive -> at most one bounded confirmation rerun -> no-pass,
+      and separate regression versus absolute target verdicts.
+  - id: R513-PR-ENVELOPE
+    disposition: mapped_to_objective
+    owner: tech-lead
+    detail: >-
+      OBJ-033/C3. PO decision 2026-12-21 gives the 15-minute bounded read+options matched base+candidate
+      PR envelope, at most 1 confirmation rerun within budget, scratch <=3 GiB, deterministic guards on
+      every PR, and runtime only for performance-relevant or unknown/shared changes.
+  - id: R513-RETENTION
+    disposition: mapped_to_objective
+    owner: tech-lead
+    detail: >-
+      OBJ-033/C3. PO decision 2026-12-21 gives 7-day retention for PR comparison and scheduled/release
+      assurance artifacts; no durable history store beyond GitHub artifacts + committed reference +
+      decision records.
+  - id: R513-NEW-DEPS
+    disposition: reopen 514
+    owner: implementor
+    detail: >-
+      PO approved on 2026-12-21 knip 6.57.0 and jscpd 5.4.4 plus the 20 lines / 100 tokens clone
+      threshold and the 3 reviewed baseline clone pairs. Planning assigns frontend/package.json and
+      lockfile ownership; 514/516 implement the gates and one canonical host entry point.
+  - id: R513-REJECTED-TOOLS
+    disposition: rejected
+    owner: tech-lead
+    detail: >-
+      Rejected 2026-12-21 on the measured comparison: import-linter 2.18 (duplicate direct contracts;
+      transitive conflicts with DI; deprecated ignore options), vulture 2.16 (491 findings at confidence
+      60, mostly framework hooks), deptry 0.25.1 (equivalent coverage by tomllib + AST census; optional
+      owner swap only), pylint duplicate-code (unpiloted, Python-only, heavier), and custom ESLint layer
+      rules (no project graph; duplicates the Vitest layering test).
+  - id: R513-DUPLICATE-IMPORT-GUARD
+    disposition: reopen 514
+    owner: implementor
+    detail: >-
+      test_resource_contracts.py duplicates the forbidden-package tuple and shared-preparation leaf
+      guard owned by test_template_compliance.py; consolidate to one owner without a third copy; keep
+      the forbidden-dependency negative control failing.
+  - id: R513-DEAD-SIGNALS
+    disposition: reopen 514
+    owner: implementor
+    detail: >-
+      Baseline signals: 1 unimported module (retired placeholder api/routes/filters.py, not in app.py
+      routers), 16 zero-reference top-level symbols (heuristic, not proven dead), 1 knip unused file
+      (frontend/src/shared/hooks/useApiError.ts), and 0 unused Python/frontend deps. Review each; remove
+      genuinely dead legacy or record an owned exception with owner/rationale/re-entry in one
+      machine-readable manifest; no blanket suppression, no blind deletion.
+  - id: R513-API-LAYERING-HOST
+    disposition: reopen 514
+    owner: implementor
+    detail: >-
+      tests/test_api_layering.py cannot collect on host because importing mkobi.api.routes pulls
+      libmagic; 514 resolves the routes path via Path(__file__) and keeps the file import-free so bounded
+      host checks run it; 516 appends the pure-AST meta-test files to the bounded entry point.
+  - id: R513-ROOT-NODE-TOOLCHAIN
+    disposition: pending_decision
+    owner: tech-lead
+    detail: >-
+      Decision request: root package.json declares ts-morph/ts-node/tsx/js-yaml but root node_modules is
+      absent and research 207 records them as never invoked; decide retain with owned exception, retire
+      in bounded cleanup, or adopt; outside frontend knip scope; no blind deletion. What the answer
+      unblocks: root toolchain disposition and 514 dead-dependency scope.
+  - id: R513-TELEMETRY-THRESHOLDS
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision request: approve numeric alert thresholds/expressions/severity/duration for route
+      p95/error/refusal, queue depth/oldest-age/refusal, T1 stage/throughput, T2 query cost,
+      CPU/memory/storage headroom, frontend/client errors and missing telemetry; name operator/alert
+      owner, escalation path, receiver provisioning and runbook owner (approved figures exist only for
+      200 ms filter p95, admission limit 4/worst-case wall 4500 s, 50 GiB/4 GiB storage, compose limits,
+      reconciler 300 s, RPO/RTO). What the answer unblocks: 517 alert rules/tests/runbook and staged
+      exercise; 518 simulated operational regression/alert-recovery acceptance.
+  - id: R513-TELEMETRY-SCOPE
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision request: approve/reject bounded additions: (i) log-derived reproducible queries vs
+      bounded stdlib histogram/route-template metric extension, (ii) deployed revision identifier on
+      admin /health/detailed + log context + build-info gauge, (iii) CPU/memory headroom and T2
+      query-cost bounded signals vs typed unmeasured with owner/re-entry, (iv) frontend performance
+      signals vs keeping client-errors-only boundary, (v) isolated staging/synthetic alert-recovery
+      exercise authority. What the answer unblocks: 517 implementation seams/tests and 518
+      production-signal and staged alert/recovery verification.
+  - id: R513-SCHEDULE-AUTHORITY
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision request: 519 grants no schedule/trigger authorization; authorize 522 exact UTC cron
+      cadence, permitted refs, release trigger form (operator dispatch on approved ref vs narrowly
+      approved event/tag), scenario/scale/cardinality/concurrency/sustained envelope (existing five
+      approved cells only vs heavier), runner/time/storage/cost limits, periodic-failure
+      notification/re-entry and alert owner. What the answer unblocks: all 522 trigger/contract-test
+      changes, schedule activation and hosted evidence; absent authorization stays unavailable and never
+      a pass.
+  - id: R513-HOSTED-ACTIONS
+    disposition: pending_decision
+    owner: Product Owner
+    detail: >-
+      Decision/action request: push the candidate branch and open the first PR for 516 positive/negative
+      controls, configure branch protection/ruleset on main requiring the new gate handle(s), merge the
+      reviewed qualification workflow to the default branch and perform authorized dispatches for 522,
+      keep/provide GH_READ_TOKEN for read-only 521 evidence retrieval. What the answer unblocks: 516/522
+      acceptance evidence and 518 independent hosted verification; local or branch-only evidence is
+      never a pass.
+  - id: R513-TELEMETRY-SEAMS
+    disposition: reopen 517
+    owner: implementor
+    detail: >-
+      Deployed revision is absent from health/logs/metrics; queue oldest-job age is typed unavailable in
+      all 510 hosted cells; T2 query cost has no live per-statement counter (pg_stat_statements not
+      enabled); CPU/memory have no exported series. 517 adds only bounded justified signals or records
+      typed unmeasured axes with owner/re-entry, reconciles oldest-job age honestly, defines the
+      four-class refusal/correctness/missing-data/SLO-regression mapping with absence-not-zero, and
+      serializes docs/10-deployment/deployment.md with 522.
+  - id: R513-FRONTEND-BOUNDARY
+    disposition: verified_no_change
+    owner: tech-lead
+    detail: >-
+      At 4cec23eb the only supported frontend signal is bounded POST /api/v1/client-errors; no
+      web-vitals/PerformanceObserver/performance.mark. Document the boundary honestly; additions are
+      covered by R513-TELEMETRY-SCOPE.
+  - id: R513-TEST-SHADOW
+    disposition: verified_no_change
+    owner: tech-lead
+    detail: >-
+      test-shadow stays advisory unchanged; the mandatory impact selector is a new pure callable in the
+      515 runner invoked by an always-reporting required 516 job.
+  - id: R513-WORKFLOW-REUSE
+    disposition: reopen 516
+    owner: implementor
+    detail: >-
+      No new workflow file; 516 adds always-reporting job(s) inside existing ci.yml preserving
+      pull_request + workflow_dispatch, contents: read, the six stable handles, no broad push and no
+      path filter, consuming 515's event-neutral entry point; 522 extends existing
+      performance-qualification.yml and its policy tests only under R513-SCHEDULE-AUTHORITY.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-21
+  revision: 41a150fa32a6034ccc082cfb31049ec65004a17e
+  evidence:
+    - >-
+      Durable research report .ai/research/513-assurance-tool-selection.md (SHA-256
+      35afc1363e27692dacafa11c83d4b32d9c6e990bc39dc804d42c19cf39383b7b), authored by the implementor
+      lane from the two signed researcher lane reports. It holds the existing-facilities inventory and
+      gaps, the candidate comparison matrix with measured pilots (knip 6.57.0 and jscpd 5.4.4 adopted;
+      import-linter 2.18, vulture 2.16, deptry 0.25.1, pylint duplicate-code and custom ESLint layer
+      rules rejected), the selected minimal toolchain and canonical entry points, the full performance
+      gate contract, the operational telemetry/alert design, the workflow reuse decision, the verbatim
+      Product Owner decisions of 2026-12-21, proposed decision-register candidates PERF-R12..PERF-R17
+      (register not edited), handoff contracts for 514/515/516/517/522 and 518 expectations, and
+      residual dispositions for every material finding.
+    - >-
+      Source evidence observed at revision 4cec23ebb90c5c5fdc56d0c139781bc2cf05db84: signed researcher
+      lane reports .ai/tmp/513-research-toolchain.md (static architecture/code-quality half) and
+      .ai/tmp/513-research-gate-design.md (performance regression, telemetry and workflow half), plus
+      signed audit inputs .ai/tmp/audit-513.md, audit-514.md, audit-515.md, audit-516.md, audit-517.md,
+      audit-518.md, audit-522.md and .ai/tmp/batch-512/context.md. Both researcher lanes were read-only
+      on code/tasks/docs/Git with ephemeral pilots only under .ai/tmp/513-pilot (gitignored; no repo
+      installs, no lockfile edits, no Docker start/stop, no hosted Actions operations; git status
+      --porcelain 0 lines at start and end).
+    - >-
+      Verbatim Product Owner decisions of 2026-12-21, obtained through the Tech Lead decision pack
+      (authority Product Owner): (1) new pinned dev dependencies: "Approve both knip + jscpd
+      (Recommended)" - knip 6.57.0 frontend unused files/deps, ~3.8 s, files/dependencies/devDependencies
+      blocking, exports/types advisory/reviewed, generated API ignored; jscpd 5.4.4 cross-language clone
+      signals, ~1.9 s; core AST census still has no new dependency. (2) clone threshold: "20 lines / 100
+      tokens (Recommended)" - fails only on new clone pairs beyond the 3 reviewed baseline pairs;
+      generated/test paths excluded; clone signals require human/agent semantic review. (3) regression
+      rule: "+10% slowdown = regression" - on a noise-stable comparison a slowdown greater than +10%
+      against matched base or the fixed reference is a regression; the approved 5% A/A and host-drift
+      noise-rejection rule is unchanged; noise drift >5% or insufficient samples is inconclusive (at most
+      one bounded confirmation rerun, then no-pass); regression verdicts stay separate from absolute
+      product target verdicts. (4) PR runtime envelope: "15 min, bounded read+options, 1 rerun
+      (Recommended)" - maximum 15-minute PR runtime job, matched base+candidate arms on the bounded
+      read/options scenario group, at most 1 confirmation rerun within budget, scratch <=3 GiB;
+      deterministic guards run on every PR regardless. (5) artifact retention: "7 days" - PR comparison
+      and scheduled/release assurance artifacts retained 7 days; no durable store beyond GitHub
+      artifacts + committed reference + decision records.
+    - >-
+      Verification: research observations were made at revision
+      4cec23ebb90c5c5fdc56d0c139781bc2cf05db84; the closure lifecycle was written at parent-start
+      revision 41a150fa32a6034ccc082cfb31049ec65004a17e. No source, test, dependency, lockfile,
+      workflow or decision-register file changed. .\Makefile.ps1 roadmap-render regenerated
+      docs/ROADMAP.md (roadmap-tree region) and LIVE_REGION_SHA256 in tests/test_roadmap_render.py was
+      re-pinned to the rendered region digest in this same commit; .\Makefile.ps1 roadmap-check exited
+      0 with no FAIL; uv run --no-sync pytest tests/test_roadmap_render.py -q passed; post-commit
+      read-only python .agents/skills/implement-multiple-tasks/scripts/check_task_move.py verify
+      .ai/tasks/todo/513-select-minimal-assurance-tooling-and-gate-design.yaml
+      9fddb1ae48fa43ce954c23fd63b81a7371e197d8daa7de73ff2eb6df306d16a8
+      ceb2cf2300ef79ff8f787cd790644bf79c51575f38203c4f495629b0d1c96ff7 <closure commit> --milestone
+      PERF-04 exited 0 (Verified task move), proving the protected digest unchanged, the done path
+      committed and the todo path omitted.
