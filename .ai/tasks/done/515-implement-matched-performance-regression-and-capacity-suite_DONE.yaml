@@ -1,7 +1,7 @@
 id: '515'
 title: Implement matched performance regression and capacity suite
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PERF-04
@@ -247,3 +247,119 @@ amendments:
   rationale: >-
     REPLAN after 513 go verdict: record the stale load_profile.py premise, protected reference immutability and
     the 516/522/517 boundaries so the task cannot silently absorb them. Original out_of_scope was absent.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-21
+  revision: 84534dc05ca36733fecee915572075e0d5b48c30
+  evidence:
+    - >-
+      Callable runner, typed report and two independent verdicts. New focused module
+      .ai/tools/performance_regression.py emits mkobi.performance-regression-report/v1 and
+      mkobi.impact-routing/v1 with exit codes 0 pass / 1 fail / 2 inconclusive-unavailable no-pass /
+      3 usage; it reports per-cell/scenario p95 and median deltas, exact-oracle correctness,
+      CPU/memory/storage/SQL/queue counters, confidence/spread, cold/warm (warm-ups vs measured
+      samples), environment drift and typed missing measurements (sql.statement_counts and
+      queue.oldest_wait_ms typed unavailable, never zero), p95 only where valid (n >= 15,
+      510 nearest-rank ceil(0.95n); non-nearest-rank methods refused), sanitized bounded atomic
+      artifacts with 7-day retention policy and capacity_claim none. Separate verdict objects:
+      regression_verdict (pass/regression/inconclusive/unavailable/skip_non_impact/
+      invalid_reference/fail) and target_verdict (dia_200ms_p95 bounded-fixture-only with the
+      269,892-row caveat, obj_011_c1_10x_30s unmeasured, obj_011_c2_refusal unmeasured,
+      task_362 blocked, affects_gate false). Runs reuse qualification_runner.py once per revision
+      (base then candidate, sequential, never parallel) and never use load_profile.py.
+    - >-
+      Event-neutral callable entry point. .ai/tools/qualification_runner.py now accepts an explicit
+      caller-supplied lane/event identity (--lane manual_dispatch default unchanged with every
+      original hosted manual check and report pin preserved; pull_request with --head-sha,
+      --base-sha, --lane-ref refs/pull/<n>/merge and optional --merge-sha; schedule with
+      refs/heads/<branch>; release with refs/tags|heads/<name>), records it in
+      revisions.lane_identity, binds reused suitability reports with report_lane_identity, and
+      supports --scenario-group read_options (executes baseline_1x/read_3x and records the other
+      approved cells as not_selected under the unchanged manifest contract). 516 and 522 call this
+      same runner; tests/test_qualification_runner.py pins extended with 13 new lane/scenario-group
+      cases without weakening existing pins (223 passed).
+    - >-
+      Protected reference identity/digest guard and fail-closed invalid_reference. Deterministic
+      guard in tests/dashboard_packages/test_qualification_first_stage_reference.py and runtime pin
+      in performance_regression.py: path, canonical-LF content SHA-256 d9167f4d6ab18179b9eba9d705036ba2eb593b6fcb64b962233e7069b14865b5,
+      schema mkobi.qualification-reference/v1, fixture/recipe theiss-first-stage-synthetic-v1
+      sha256 6152abea9430d3004ab086fd8bc02cab5024addc23074ceb038a863465767af6, canonical oracle digest
+      de4be91709ca886101465ff27ee40503a27063e9f79a31a9279fd635100761fd, fixture module digest
+      2fb3c0aa23b856ee9b14af58939a1e96a582f9bac8de46ef625665b4ccdc4324, linked manifest digest
+      780cab456193016d1084627ff6e116cf24db6fb099616da36d18fc99eaaac91b, recorded provenance 20d87c24
+      run 50674529338 attempt 2 with attempt-1 caveat, reference_status completed, capacity_claim
+      none. Audit 515-F4 resolved: digests are canonical-LF (CRLF working-tree manifest/reference
+      equal the LF recorded/blob digest); recorded reference and manifest values unchanged. Run-start
+      verification returns typed invalid_reference (exit 1) before any runner invocation for
+      missing/malformed/mismatched reference or manifest (8 mutation controls); the reference is
+      never written or overwritten.
+    - >-
+      Comparison rule, noise and bounded rerun controls. Approved 5% A/A and host-drift
+      noise-rejection rule unchanged (NOISE_MAX_DRIFT_FRACTION 0.05) and re-evaluated per comparison;
+      +10% slowdown regression boundary strictly greater-than on noise-stable matched base/candidate
+      and fixed-reference comparisons; same approved +10% boundary on required work/resource
+      counters with no invented separate threshold; rejected/unavailable comparisons never derive a
+      regression verdict; noise >5%, cross-arm host drift and insufficient samples are inconclusive
+      with at most one bounded confirmation rerun within the 15-minute/3 GiB envelope then no-pass
+      (exit 2); wall-budget exhaustion skips the rerun; regression/correctness/missing evidence are
+      never retried. Fixed-reference comparison re-evaluates noise and returns inconclusive/no-pass
+      where comparison is not permitted: the real 510 initial/noise-rejected reference
+      (comparison_permitted false everywhere, 4/5 rejected cells) yields fixed-reference
+      inconclusive with reason reference_comparison_not_permitted and its recorded values are never
+      treated as calibrated thresholds.
+    - >-
+      Conservative impact routing and envelope controls. Pure route_impact and
+      validate_routing_document: runtime_skip_non_impact only for the reviewed docs-only /
+      planning-metadata / root-markdown allowlist with recorded rule id, owner, rationale and
+      re-entry while deterministic checks remain required; runtime_required for performance-relevant
+      changes and for shared/cross-cutting/unknown/empty/missing/unresolvable scope escalated to all
+      bounded relevant scenarios; invalid_routing fails closed on invalid revision SHAs or malformed
+      documents; failed deterministic guards turn a skip into fail; unauthorised envelope selection
+      fails closed; test-shadow stays advisory unchanged. Bounded PR envelope: max 900 s, bounded
+      read/options cells baseline_1x/read_3x, max 1 confirmation rerun, scratch <= 3 GiB, 7-day
+      sanitized artifacts; first_stage_approved is refused for the bounded PR lane without a
+      separate PO envelope decision; Apply/render/export and 10x/cardinality/concurrency/sustained
+      are typed unmeasured with reasons and preserve 10x/30 s and 200 ms targets.
+    - >-
+      Controls (deterministic synthetic inputs, no production artifact mutation). Clean positive
+      control passes with both verdict objects; negatives: injected +30% time regression, injected
+      1.5x extra SQL work counter regression, injected 200 vs 120 MiB memory regression, scratch
+      bound exceeded fail, cumulative drift vs fixed reference (matched base pass, fixed reference
+      regression), wrong-output correctness failure even with faster timing, missing required metric
+      fail, non-nearest-rank p95 refused, p95 below 15 samples inconclusive and never invented,
+      noisy environment >5% inconclusive not regression, recorded rejection honoured, cross-arm
+      host drift rejected, environment drift inconclusive; target-miss vs regression separation
+      (pre-existing target miss does not fail the gate and regression never alters target verdict);
+      reference immutability and invalid-reference mutation controls.
+    - >-
+      Test/check results at observed HEAD 84534dc05ca36733fecee915572075e0d5b48c30:
+      uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py
+      tests/test_qualification_runner.py -> 277 passed in 40.42s; .\Makefile.ps1 test-fast -> 143
+      passed in 2.67s; uv run --no-sync pytest -q --no-cov tests/test_api_layering.py
+      tests/test_architecture_hygiene.py -> 19 passed in 3.09s; .\Makefile.ps1 test-select
+      tests/dashboard_packages/test_qualification_first_stage_reference.py
+      tests/dashboard_packages/test_qualification_first_stage_scenario.py -s -> 43 passed in 7.57s;
+      .\Makefile.ps1 test-select
+      tests/dashboard_packages/test_managed_options_latency_benchmark.py -s -> 2 passed in 44.49s;
+      uv run --no-sync ruff check and ruff format --check on the changed Python files -> clean;
+      uv run --no-sync mypy .ai/tools/performance_regression.py -> Success; mypy on
+      qualification_runner.py reports only pre-existing errors in untouched functions (HEAD baseline
+      has the same errors). Roadmap render/check and tests/test_roadmap_render.py re-pin verified in
+      the closure commit.
+    - >-
+      Documentation. docs/06-backend/testing.md gains the "Matched performance regression gate
+      (task 515)" section (callable runner/report/exit contract, two verdicts, event-neutral entry
+      point, sample policy/thresholds, reference identity/digest protection and CRLF canonical-LF
+      note, routing, bounded envelope/coverage/retention, result interpretation and local
+      non-capacity caveat) keeping 514's additions. docs/00-overview/decision-register.md appends
+      PERF-R12 (immutable reference and reseed authority), PERF-R13 (separate regression and
+      product-target verdicts) and PERF-R14 (conservative impact routing) in its existing
+      append-only row format; no other row edited.
+    - >-
+      Non-capacity statement: all timings and controls here ran on the local Windows host or
+      container and are strictly non-capacity; capacity_claim remains none and no hosted capacity
+      or 10x/30 s claim is made. Hosted 516/522 lanes and any reference reseed remain blocked on
+      Product Owner actions/decisions (R513-HOSTED-ACTIONS, R513-SCHEDULE-AUTHORITY, reseed
+      authority); an initial noise-rejected reference returns inconclusive/no-pass rather than
+      inventing calibrated thresholds.

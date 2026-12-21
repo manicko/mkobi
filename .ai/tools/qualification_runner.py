@@ -13,7 +13,13 @@ clarification of 2026-12-20
 * the **corrected revision alone** is qualified with a pinned manifest and a
   disposable origin. PERF-03 does not check out or compare a previous
   revision; the regression comparison suite belongs to task 515, which can
-  call this runner once per revision;
+  call this runner once per revision. Task 515 extends this runner with an
+  event-neutral callable entry point: the caller declares the lane and event
+  identity explicitly (``manual_dispatch`` keeps every original manual
+  ``workflow_dispatch`` check; ``pull_request`` binds head, base and merge ref;
+  ``schedule`` binds the scheduled ref; ``release`` binds an approved release
+  ref) and may select the bounded ``read_options`` scenario group without
+  changing the approved manifest contract;
 * a bounded synthetic suitability smoke (task 520) and a first-stage mode
   contract for the approved 60-90 minute campaign cells (task 510 owns the
   real harness/fixture implementation);
@@ -112,6 +118,42 @@ FIRST_STAGE_CELL_KINDS: dict[str, str] = {
     "concurrent_load": "concurrency",
 }
 APPROVED_FIRST_STAGE_BUDGET_SECONDS = (3600, 5400)
+
+# Event-neutral callable lanes. The manual dispatch lane keeps every check of
+# the original Product-Owner manual qualification contract; the other lanes are
+# explicit caller-supplied identities used by the bounded PR lane (516) and the
+# scheduled/release lane (522) against this same single-revision executor.
+LANE_MANUAL_DISPATCH = "manual_dispatch"
+LANE_PULL_REQUEST = "pull_request"
+LANE_SCHEDULE = "schedule"
+LANE_RELEASE = "release"
+CALLABLE_LANES: tuple[str, ...] = (
+    LANE_MANUAL_DISPATCH,
+    LANE_PULL_REQUEST,
+    LANE_SCHEDULE,
+    LANE_RELEASE,
+)
+LANE_EVENTS: dict[str, tuple[str, ...]] = {
+    LANE_MANUAL_DISPATCH: ("workflow_dispatch",),
+    LANE_PULL_REQUEST: ("pull_request",),
+    LANE_SCHEDULE: ("schedule",),
+    LANE_RELEASE: ("release", "workflow_dispatch"),
+}
+_PULL_REQUEST_REF_RE = re.compile(r"^refs/pull/[0-9]+/merge$")
+_SCHEDULE_REF_RE = re.compile(r"^refs/heads/[A-Za-z0-9][A-Za-z0-9._/-]*$")
+_RELEASE_REF_RE = re.compile(r"^refs/(?:tags|heads)/[A-Za-z0-9][A-Za-z0-9._/-]*$")
+RAW_LANE_REF_INPUT_MAX_CHARS = 4096
+
+# Bounded scenario groups select approved first-stage cells without changing
+# the approved manifest contract: every approved cell is still declared, and
+# cells outside the selected group are reported as `not_selected` with the
+# selection recorded rather than executed or counted as blocked.
+SCENARIO_GROUP_ALL = "all"
+SCENARIO_GROUP_READ_OPTIONS = "read_options"
+SCENARIO_GROUPS: dict[str, tuple[str, ...]] = {
+    SCENARIO_GROUP_ALL: APPROVED_FIRST_STAGE_CELLS,
+    SCENARIO_GROUP_READ_OPTIONS: ("baseline_1x", "read_3x"),
+}
 
 NOISE_MAX_DRIFT_FRACTION = 0.05
 
@@ -322,6 +364,40 @@ class RunnerDeps:
 
 
 @dataclass(frozen=True)
+class LaneIdentity:
+    """Explicit caller-supplied lane and event identity for one invocation.
+
+    ``manual_dispatch`` defaults to the original ``workflow_dispatch`` manual
+    lane. ``pull_request`` binds a PR head, base and merge ref; ``schedule``
+    binds the scheduled default-branch ref; ``release`` binds an approved
+    release ref. The runner never infers a lane from the environment: the
+    caller declares it and the live GitHub context is checked against it.
+    """
+
+    lane: str = LANE_MANUAL_DISPATCH
+    event_name: str = "workflow_dispatch"
+    lane_ref: str | None = None
+    base_sha: str | None = None
+    head_sha: str | None = None
+    merge_sha: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        document: dict[str, Any] = {
+            "lane": self.lane,
+            "event_name": self.event_name,
+        }
+        if self.lane_ref is not None:
+            document["ref"] = self.lane_ref
+        if self.base_sha is not None:
+            document["base_sha"] = self.base_sha
+        if self.head_sha is not None:
+            document["head_sha"] = self.head_sha
+        if self.merge_sha is not None:
+            document["merge_sha"] = self.merge_sha
+        return document
+
+
+@dataclass(frozen=True)
 class QualificationRequest:
     """Validated invocation of the approved single-revision lane."""
 
@@ -335,6 +411,12 @@ class QualificationRequest:
     scratch_root: Path
     run_key: str
     invocation_token: str
+    lane: LaneIdentity = field(
+        default_factory=lambda: LaneIdentity(
+            lane=LANE_MANUAL_DISPATCH, event_name="workflow_dispatch"
+        )
+    )
+    scenario_group: str = SCENARIO_GROUP_ALL
 
 
 @dataclass(frozen=True)
@@ -504,7 +586,7 @@ def _resolve_run_key(
     return normalized
 
 
-def _validate_sha(value: str, label: str) -> str:
+def _validate_sha(value: object, label: str) -> str:
     if not isinstance(value, str) or len(value) > RAW_SHA_INPUT_MAX_CHARS:
         raise UsageError(
             f"{label} must be an exact 40-character hexadecimal SHA within the "
@@ -540,6 +622,134 @@ def _resolve_invocation_token(explicit: object, env: Mapping[str, str]) -> str:
             "invocation token or set QUALIFICATION_INVOCATION_TOKEN"
         )
     return _validate_invocation_token(raw)
+
+
+def _validate_lane_ref(value: object, label: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > RAW_LANE_REF_INPUT_MAX_CHARS:
+        raise UsageError(
+            f"{label} must be a bounded Git ref within the "
+            f"{RAW_LANE_REF_INPUT_MAX_CHARS}-character raw input bound"
+        )
+    normalized = value.strip()
+    if not normalized:
+        raise UsageError(f"{label} must not be empty")
+    return normalized
+
+
+def _validate_optional_lane_sha(value: object, label: str) -> str | None:
+    if value is None:
+        return None
+    return _validate_sha(value, label)
+
+
+def _validate_lane_identity(argv: argparse.Namespace) -> LaneIdentity:
+    """Validate the explicit caller-supplied lane and event identity."""
+    raw_lane = getattr(argv, "lane", None)
+    if raw_lane is None or (isinstance(raw_lane, str) and not raw_lane.strip()):
+        lane = LANE_MANUAL_DISPATCH
+    else:
+        if not isinstance(raw_lane, str) or len(raw_lane) > RAW_MODE_MAX_CHARS:
+            raise UsageError("--lane must be one of: " + ", ".join(CALLABLE_LANES))
+        lane = raw_lane.strip().lower()
+        if lane not in CALLABLE_LANES:
+            raise UsageError("--lane must be one of: " + ", ".join(CALLABLE_LANES))
+    raw_event = getattr(argv, "event_name", None)
+    if raw_event is None:
+        event_name = LANE_EVENTS[lane][0]
+    else:
+        if (
+            not isinstance(raw_event, str)
+            or len(raw_event) > RAW_MODE_MAX_CHARS
+            or not raw_event.strip()
+        ):
+            raise UsageError("--event-name must be a non-empty bounded event name")
+        event_name = raw_event.strip()
+        if event_name not in LANE_EVENTS[lane]:
+            raise UsageError(
+                f"--event-name {event_name!r} is not valid for --lane {lane!r}; "
+                f"approved events: {', '.join(LANE_EVENTS[lane])}"
+            )
+    lane_ref = _validate_lane_ref(getattr(argv, "lane_ref", None), "--lane-ref")
+    base_sha = _validate_optional_lane_sha(
+        getattr(argv, "base_sha", None), "--base-sha"
+    )
+    head_sha = _validate_optional_lane_sha(
+        getattr(argv, "head_sha", None), "--head-sha"
+    )
+    merge_sha = _validate_optional_lane_sha(
+        getattr(argv, "merge_sha", None), "--merge-sha"
+    )
+    if lane == LANE_MANUAL_DISPATCH:
+        if any(
+            value is not None for value in (lane_ref, base_sha, head_sha, merge_sha)
+        ):
+            raise UsageError(
+                "--lane manual_dispatch does not accept pull-request, schedule "
+                "or release identity fields"
+            )
+    elif lane == LANE_PULL_REQUEST:
+        if base_sha is None or head_sha is None:
+            raise UsageError("--lane pull_request requires --base-sha and --head-sha")
+        if base_sha == head_sha:
+            raise UsageError(
+                "--lane pull_request requires distinct --base-sha and --head-sha"
+            )
+        if lane_ref is None or not _PULL_REQUEST_REF_RE.fullmatch(lane_ref):
+            raise UsageError(
+                "--lane pull_request requires --lane-ref matching "
+                "refs/pull/<number>/merge"
+            )
+        if merge_sha is not None and merge_sha in (base_sha, head_sha):
+            raise UsageError(
+                "--merge-sha must be distinct from --base-sha and --head-sha"
+            )
+    elif lane == LANE_SCHEDULE:
+        if any(value is not None for value in (base_sha, head_sha, merge_sha)):
+            raise UsageError(
+                "--lane schedule does not accept pull-request revision identity fields"
+            )
+        if lane_ref is None or not _SCHEDULE_REF_RE.fullmatch(lane_ref):
+            raise UsageError(
+                "--lane schedule requires --lane-ref matching refs/heads/<branch>"
+            )
+    else:
+        if any(value is not None for value in (base_sha, head_sha, merge_sha)):
+            raise UsageError(
+                "--lane release does not accept pull-request revision identity fields"
+            )
+        if lane_ref is None or not _RELEASE_REF_RE.fullmatch(lane_ref):
+            raise UsageError(
+                "--lane release requires --lane-ref matching "
+                "refs/tags/<name> or refs/heads/<name>"
+            )
+    return LaneIdentity(
+        lane=lane,
+        event_name=event_name,
+        lane_ref=lane_ref,
+        base_sha=base_sha,
+        head_sha=head_sha,
+        merge_sha=merge_sha,
+    )
+
+
+def _validate_scenario_group(argv: argparse.Namespace) -> str:
+    raw = getattr(argv, "scenario_group", None)
+    if raw is None:
+        return SCENARIO_GROUP_ALL
+    if not isinstance(raw, str) or len(raw) > RAW_MODE_MAX_CHARS or not raw.strip():
+        raise UsageError(
+            "unsupported --scenario-group; approved groups: "
+            + ", ".join(sorted(SCENARIO_GROUPS))
+        )
+    group = raw.strip().lower()
+    if group not in SCENARIO_GROUPS:
+        raise UsageError(
+            "unsupported --scenario-group; approved groups: "
+            + ", ".join(sorted(SCENARIO_GROUPS))
+        )
+    return group
 
 
 def _manifest_path_is_safe(raw: str) -> bool:
@@ -613,6 +823,23 @@ def validate_request(
         allowed = ", ".join(sorted(MODE_SETTINGS))
         raise UsageError(f"unsupported mode; approved modes: {allowed}")
     revision_sha = _validate_sha(getattr(argv, "revision_sha", ""), "--revision-sha")
+    lane_identity = _validate_lane_identity(argv)
+    if lane_identity.lane == LANE_PULL_REQUEST:
+        accepted_revisions = {
+            value
+            for value in (
+                lane_identity.base_sha,
+                lane_identity.head_sha,
+                lane_identity.merge_sha,
+            )
+            if value is not None
+        }
+        if revision_sha not in accepted_revisions:
+            raise UsageError(
+                "--revision-sha must be one of the declared pull-request "
+                "--base-sha, --head-sha or --merge-sha"
+            )
+    scenario_group = _validate_scenario_group(argv)
     workflow_sha_raw = getattr(argv, "workflow_sha", None)
     workflow_sha = (
         _validate_sha(workflow_sha_raw, "--workflow-sha") if workflow_sha_raw else None
@@ -657,6 +884,8 @@ def validate_request(
         scratch_root=scratch_root,
         run_key=run_key,
         invocation_token=invocation_token,
+        lane=lane_identity,
+        scenario_group=scenario_group,
     )
 
 
@@ -1355,7 +1584,39 @@ def _identity_verification(
 
     env_sha = env.get("GITHUB_SHA")
     env_sha_norm = env_sha.strip().lower() if env_sha else None
-    if env_sha_norm is not None:
+    lane = request.lane
+    if lane.lane == LANE_PULL_REQUEST:
+        declared = {
+            value
+            for value in (lane.base_sha, lane.head_sha, lane.merge_sha)
+            if value is not None
+        }
+        if env_sha_norm is not None:
+            if lane.merge_sha is not None:
+                check(
+                    "merge_sha_matches_github_sha",
+                    env_sha_norm == lane.merge_sha,
+                    "GITHUB_SHA on a pull_request event must equal the declared merge SHA",
+                )
+            check(
+                "revision_matches_lane_identity",
+                request.revision_sha in declared
+                or (lane.merge_sha is None and request.revision_sha == env_sha_norm),
+                "--revision-sha must be the declared PR base, head or merge SHA",
+            )
+        elif request.runner_policy == "hosted":
+            check(
+                "revision_matches_dispatch_sha",
+                False,
+                "GITHUB_SHA is required on the hosted lane",
+            )
+        else:
+            check(
+                "revision_matches_lane_identity",
+                request.revision_sha in declared,
+                "--revision-sha must be the declared PR base, head or merge SHA",
+            )
+    elif env_sha_norm is not None:
         check(
             "revision_matches_dispatch_sha",
             request.revision_sha == env_sha_norm,
@@ -1397,6 +1658,7 @@ def _identity_verification(
     revisions = {
         "revision_sha": request.revision_sha,
         "workflow_sha": workflow_sha,
+        "lane_identity": request.lane.to_dict(),
         "origin": {
             "requested_sha": request.revision_sha,
             "verified": origin_ok,
@@ -1491,46 +1753,102 @@ def _hosted_runner_eligibility_checks(
             "the approved runner image is Ubuntu (ubuntu-24.04)",
             {"image_os": runner["image_os"]},
         )
-        check(
-            "workflow_dispatch_event",
-            github["event_name"] == "workflow_dispatch",
-            "only manual workflow_dispatch is approved",
-            {"event_name": github["event_name"]},
-        )
-        check(
-            "workflow_identity",
-            github["workflow"] == WORKFLOW_NAME,
-            f"expected workflow {WORKFLOW_NAME!r}",
-            {"workflow": github["workflow"]},
-        )
-        check(
-            "run_identity",
-            bool(github["run_id"])
-            and str(github["run_id"]).isdigit()
-            and bool(github["run_attempt"])
-            and str(github["run_attempt"]).isdigit(),
-            "github.run_id and github.run_attempt must be present numeric identifiers",
-            {
-                "run_id": github["run_id"],
-                "run_attempt": github["run_attempt"],
-            },
-        )
         repository = github["repository"]
-        check(
-            "repository_identity",
+        repository_ok = (
             isinstance(repository, str)
             and "/" in repository
             and repository.split("/", 1)[0].strip() != ""
-            and repository.split("/", 1)[1].strip() != "",
-            "GITHUB_REPOSITORY must identify the intended repository",
-            {"repository": repository},
+            and repository.split("/", 1)[1].strip() != ""
         )
-        check(
-            "dispatch_ref",
-            isinstance(github["ref"], str) and bool(github["ref"].strip()),
-            "GITHUB_REF must be present for a manual dispatch",
-            {"ref": github["ref"]},
+        run_identity_ok = (
+            bool(github["run_id"])
+            and str(github["run_id"]).isdigit()
+            and bool(github["run_attempt"])
+            and str(github["run_attempt"]).isdigit()
         )
+        if request.lane.lane == LANE_MANUAL_DISPATCH:
+            # Original manual workflow_dispatch eligibility contract: unchanged
+            # check names and postures for the Product-Owner manual lane.
+            check(
+                "workflow_dispatch_event",
+                github["event_name"] == "workflow_dispatch",
+                "only manual workflow_dispatch is approved",
+                {"event_name": github["event_name"]},
+            )
+            check(
+                "workflow_identity",
+                github["workflow"] == WORKFLOW_NAME,
+                f"expected workflow {WORKFLOW_NAME!r}",
+                {"workflow": github["workflow"]},
+            )
+            check(
+                "run_identity",
+                run_identity_ok,
+                "github.run_id and github.run_attempt must be present numeric identifiers",
+                {
+                    "run_id": github["run_id"],
+                    "run_attempt": github["run_attempt"],
+                },
+            )
+            check(
+                "repository_identity",
+                repository_ok,
+                "GITHUB_REPOSITORY must identify the intended repository",
+                {"repository": repository},
+            )
+            check(
+                "dispatch_ref",
+                isinstance(github["ref"], str) and bool(github["ref"].strip()),
+                "GITHUB_REF must be present for a manual dispatch",
+                {"ref": github["ref"]},
+            )
+        else:
+            lane = request.lane
+            check(
+                "lane_event_name",
+                github["event_name"] in LANE_EVENTS[lane.lane]
+                and github["event_name"] == lane.event_name,
+                f"GITHUB_EVENT_NAME must match the declared {lane.lane} lane event "
+                f"{lane.event_name!r}",
+                {"event_name": github["event_name"], "expected": lane.event_name},
+            )
+            check(
+                "workflow_present",
+                isinstance(github["workflow"], str)
+                and bool(github["workflow"].strip()),
+                "GITHUB_WORKFLOW must be present for the declared lane",
+                {"workflow": github["workflow"]},
+            )
+            check(
+                "run_identity",
+                run_identity_ok,
+                "github.run_id and github.run_attempt must be present numeric identifiers",
+                {
+                    "run_id": github["run_id"],
+                    "run_attempt": github["run_attempt"],
+                },
+            )
+            check(
+                "repository_identity",
+                repository_ok,
+                "GITHUB_REPOSITORY must identify the intended repository",
+                {"repository": repository},
+            )
+            ref_check_name = {
+                LANE_PULL_REQUEST: "pull_request_ref",
+                LANE_SCHEDULE: "schedule_ref",
+                LANE_RELEASE: "release_ref",
+            }[lane.lane]
+            ref_value = github["ref"]
+            check(
+                ref_check_name,
+                isinstance(ref_value, str)
+                and bool(ref_value.strip())
+                and ref_value == lane.lane_ref,
+                f"GITHUB_REF must match the declared {lane.lane} lane ref "
+                f"{lane.lane_ref!r}",
+                {"ref": ref_value, "expected": lane.lane_ref},
+            )
     return checks, failures, runner, github
 
 
@@ -3901,7 +4219,11 @@ def _run_first_stage(
         "failures": [],
         "note": "no disposable services started",
     }
-    any_scenario = any(cell.scenario is not None for cell in manifest.cells)
+    selected_cells = set(SCENARIO_GROUPS[request.scenario_group])
+    any_scenario = any(
+        cell.scenario is not None and cell.name in selected_cells
+        for cell in manifest.cells
+    )
     setup_started = False
     owns_run_dir = False
     owns_staging_dir = False
@@ -3942,6 +4264,18 @@ def _run_first_stage(
                 pass
             _write_disposable_material(request, plan, deps)
         for cell in manifest.cells:
+            if cell.name not in selected_cells:
+                cell_results.append({
+                    "cell": cell.name,
+                    "kind": cell.kind,
+                    "status": "not_selected",
+                    "scenario_group": request.scenario_group,
+                    "selection_reason": (
+                        "bounded scenario group excludes this approved cell; "
+                        "the approved manifest declaration is unchanged"
+                    ),
+                })
+                continue
             if cell.scenario is None:
                 blockers.append({
                     "code": "cell_scenario_not_declared",
@@ -4028,6 +4362,7 @@ def _run_first_stage(
         "status": status,
         "exit_code": exit_code,
         "capacity_claim": "none",
+        "scenario_group": request.scenario_group,
         "runner": suitability["runner"],
         "github": suitability["github"],
         "revisions": suitability["revisions"],
@@ -5226,6 +5561,14 @@ def _suitability_report_identity_problems(
         "supplied suitability report workflow revision does not match the current checkout",
         {"report": report_workflow, "current": current_workflow},
     )
+    report_lane = report_revisions.get("lane_identity")
+    expected_lane = request.lane.to_dict()
+    check(
+        "report_lane_identity",
+        isinstance(report_lane, dict) and report_lane == expected_lane,
+        "supplied suitability report lane identity does not match the request lane",
+        {"report": report_lane, "request": expected_lane},
+    )
     report_origin = report_revisions.get("origin")
     if not isinstance(report_origin, dict):
         report_origin = {}
@@ -5893,6 +6236,50 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
         "--manifest",
         default=None,
         help="First-stage repo-relative manifest path (validated in the exact origin)",
+    )
+    parser.add_argument(
+        "--lane",
+        default=LANE_MANUAL_DISPATCH,
+        help=(
+            "Explicit caller-supplied lane: manual_dispatch (default), "
+            "pull_request, schedule or release"
+        ),
+    )
+    parser.add_argument(
+        "--event-name",
+        default=None,
+        help="Explicit event name for the declared lane (validated against it)",
+    )
+    parser.add_argument(
+        "--lane-ref",
+        default=None,
+        help=(
+            "Explicit lane ref: pull refs/pull/<n>/merge, scheduled "
+            "refs/heads/<branch> or approved release refs/tags|heads/<name>"
+        ),
+    )
+    parser.add_argument(
+        "--base-sha",
+        default=None,
+        help="Pull-request base revision SHA (pull_request lane)",
+    )
+    parser.add_argument(
+        "--head-sha",
+        default=None,
+        help="Pull-request head revision SHA (pull_request lane)",
+    )
+    parser.add_argument(
+        "--merge-sha",
+        default=None,
+        help="Pull-request merge revision SHA (pull_request lane)",
+    )
+    parser.add_argument(
+        "--scenario-group",
+        default=SCENARIO_GROUP_ALL,
+        help=(
+            "Approved scenario group: all (default first-stage contract) or "
+            "read_options (bounded read/options cells)"
+        ),
     )
 
 

@@ -6633,3 +6633,466 @@ def test_noise_rule_rejects_more_than_five_percent_drift(
         if item["component"] == "host_duty_cycle"
     )
     assert duty_component["available"] is False
+
+
+# --- Event-neutral callable entry point and bounded scenario group (task 515) -
+
+
+def _lane_args(
+    layout: Layout,
+    *,
+    mode: str = "smoke",
+    revision: str,
+    workflow_sha: str,
+    lane: str,
+    event_name: str | None = None,
+    lane_ref: str | None = None,
+    base_sha: str | None = None,
+    head_sha: str | None = None,
+    merge_sha: str | None = None,
+    scenario_group: str | None = None,
+) -> list[str]:
+    args = [
+        "--mode",
+        mode,
+        "--revision-sha",
+        revision,
+        "--workflow-sha",
+        workflow_sha,
+        "--invocation-token",
+        _INVOCATION_TOKEN,
+        "--origin",
+        str(layout.origin),
+        "--runner-policy",
+        "hosted",
+        "--repo-root",
+        str(layout.repo),
+        "--scratch-root",
+        str(layout.scratch),
+        "--run-key",
+        "123456-2",
+        "--lane",
+        lane,
+    ]
+    for flag, value in (
+        ("--event-name", event_name),
+        ("--lane-ref", lane_ref),
+        ("--base-sha", base_sha),
+        ("--head-sha", head_sha),
+        ("--merge-sha", merge_sha),
+        ("--scenario-group", scenario_group),
+    ):
+        if value is not None:
+            args.extend([flag, value])
+    return args
+
+
+def test_pull_request_lane_accepts_explicit_head_base_merge_identity(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    host = FakeHost(layout, origin_head=head, workflow_head=merge)
+    env = _hosted_env(
+        merge,
+        GITHUB_EVENT_NAME="pull_request",
+        GITHUB_WORKFLOW="ci",
+        GITHUB_REF="refs/pull/42/merge",
+        GITHUB_REF_NAME="42/merge",
+        GITHUB_SHA=merge,
+    )
+    deps, _ = _deps(runner, host, env=env)
+    output = layout.root / "pr-suitability.json"
+    code = runner.main(
+        [
+            "suitability",
+            *_lane_args(
+                layout,
+                revision=head,
+                workflow_sha=merge,
+                lane="pull_request",
+                event_name="pull_request",
+                lane_ref="refs/pull/42/merge",
+                base_sha=base,
+                head_sha=head,
+                merge_sha=merge,
+            ),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["verdict"] == "passed"
+    assert document["revisions"]["revision_sha"] == head
+    assert document["revisions"]["workflow_sha"] == merge
+    assert document["revisions"]["lane_identity"] == {
+        "lane": "pull_request",
+        "event_name": "pull_request",
+        "ref": "refs/pull/42/merge",
+        "base_sha": base,
+        "head_sha": head,
+        "merge_sha": merge,
+    }
+    passed_checks = {check["name"] for check in document["checks"] if check["passed"]}
+    assert {"lane_event_name", "pull_request_ref", "run_identity"} <= passed_checks
+
+
+@pytest.mark.parametrize(
+    ("overrides", "failing_check"),
+    [
+        ({"GITHUB_EVENT_NAME": "push"}, "lane_event_name"),
+        ({"GITHUB_REF": "refs/pull/43/merge"}, "pull_request_ref"),
+        ({"GITHUB_SHA": "f" * 40}, "merge_sha_matches_github_sha"),
+        ({"RUNNER_ENVIRONMENT": "self-hosted"}, "github_hosted_runner"),
+    ],
+)
+def test_pull_request_lane_rejects_live_identity_mismatch(
+    runner: types.ModuleType,
+    layout: Layout,
+    overrides: dict[str, str],
+    failing_check: str,
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    host = FakeHost(layout, origin_head=head, workflow_head=merge)
+    base_env = _hosted_env(
+        merge,
+        GITHUB_EVENT_NAME="pull_request",
+        GITHUB_WORKFLOW="ci",
+        GITHUB_REF="refs/pull/42/merge",
+        GITHUB_REF_NAME="42/merge",
+        GITHUB_SHA=merge,
+    )
+    env = {**base_env, **overrides}
+    deps, _ = _deps(runner, host, env=env)
+    output = layout.root / f"pr-rejected-{failing_check}.json"
+    code = runner.main(
+        [
+            "suitability",
+            *_lane_args(
+                layout,
+                revision=head,
+                workflow_sha=merge,
+                lane="pull_request",
+                event_name="pull_request",
+                lane_ref="refs/pull/42/merge",
+                base_sha=base,
+                head_sha=head,
+                merge_sha=merge,
+            ),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    failed = {check["name"] for check in document["checks"] if not check["passed"]}
+    assert failing_check in failed
+    assert _compose_provisioning_calls(host) == []
+
+
+def test_pull_request_lane_rejects_undeclared_revision_before_any_process(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    host = FakeHost(layout, origin_head=head, workflow_head=merge)
+    env = _hosted_env(
+        merge,
+        GITHUB_EVENT_NAME="pull_request",
+        GITHUB_WORKFLOW="ci",
+        GITHUB_REF="refs/pull/42/merge",
+        GITHUB_REF_NAME="42/merge",
+        GITHUB_SHA=merge,
+    )
+    deps, _ = _deps(runner, host, env=env)
+    args = [
+        "suitability",
+        *_lane_args(
+            layout,
+            revision="c" * 40,
+            workflow_sha=merge,
+            lane="pull_request",
+            event_name="pull_request",
+            lane_ref="refs/pull/42/merge",
+            base_sha=base,
+            head_sha=head,
+            merge_sha=merge,
+        ),
+    ]
+    assert runner.main(args, deps=deps) == 3
+    assert host.calls == []
+    # Invalid lane identity shapes are refused before any process as well.
+    bad = [
+        "suitability",
+        *_lane_args(
+            layout,
+            revision=head,
+            workflow_sha=merge,
+            lane="pull_request",
+            event_name="workflow_dispatch",
+            lane_ref="refs/pull/42/merge",
+            base_sha=base,
+            head_sha=head,
+            merge_sha=merge,
+        ),
+    ]
+    assert runner.main(bad, deps=deps) == 3
+    assert host.calls == []
+
+
+def test_schedule_lane_accepts_scheduled_ref(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    env = _hosted_env(
+        layout.revision,
+        GITHUB_EVENT_NAME="schedule",
+        GITHUB_WORKFLOW="performance-qualification",
+        GITHUB_REF="refs/heads/main",
+        GITHUB_REF_NAME="main",
+    )
+    deps, _ = _deps(runner, host, env=env)
+    output = layout.root / "schedule-suitability.json"
+    code = runner.main(
+        [
+            "suitability",
+            *_lane_args(
+                layout,
+                revision=layout.revision,
+                workflow_sha=layout.revision,
+                lane="schedule",
+                event_name="schedule",
+                lane_ref="refs/heads/main",
+            ),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["revisions"]["lane_identity"] == {
+        "lane": "schedule",
+        "event_name": "schedule",
+        "ref": "refs/heads/main",
+    }
+    assert any(
+        check["name"] == "schedule_ref" and check["passed"]
+        for check in document["checks"]
+    )
+
+
+def test_release_lane_accepts_approved_release_ref(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    env = _hosted_env(
+        layout.revision,
+        GITHUB_EVENT_NAME="release",
+        GITHUB_WORKFLOW="performance-qualification",
+        GITHUB_REF="refs/tags/v1.2.3",
+        GITHUB_REF_NAME="v1.2.3",
+    )
+    deps, _ = _deps(runner, host, env=env)
+    output = layout.root / "release-suitability.json"
+    code = runner.main(
+        [
+            "suitability",
+            *_lane_args(
+                layout,
+                revision=layout.revision,
+                workflow_sha=layout.revision,
+                lane="release",
+                event_name="release",
+                lane_ref="refs/tags/v1.2.3",
+            ),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["revisions"]["lane_identity"]["lane"] == "release"
+    assert any(
+        check["name"] == "release_ref" and check["passed"]
+        for check in document["checks"]
+    )
+
+
+def test_manual_lane_still_rejects_pull_request_event(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    env = _hosted_env(
+        layout.revision,
+        GITHUB_EVENT_NAME="pull_request",
+        GITHUB_WORKFLOW="ci",
+        GITHUB_REF="refs/pull/1/merge",
+        GITHUB_REF_NAME="1/merge",
+    )
+    deps, _ = _deps(runner, host, env=env)
+    output = layout.root / "manual-pr-rejected.json"
+    code = runner.main(
+        ["suitability", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    failed = {check["name"] for check in document["checks"] if not check["passed"]}
+    assert "workflow_dispatch_event" in failed
+    assert "workflow_identity" in failed
+
+
+def test_manual_lane_rejects_pull_request_identity_fields_before_any_process(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    args = [
+        "suitability",
+        *_common_args(layout),
+        "--head-sha",
+        "d" * 40,
+    ]
+    assert runner.main(args, deps=deps) == 3
+    assert host.calls == []
+
+
+def test_supplied_suitability_report_rejects_lane_identity_mismatch(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(
+        runner, layout, report_deps, name="manual-suitability.json"
+    )
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    # Keep the report schema-valid for the request revision but keep the
+    # original manual lane identity so only the lane binding rejects it.
+    report["revisions"]["revision_sha"] = head
+    report["revisions"]["origin"]["requested_sha"] = head
+    mismatched_report = layout.root / "manual-lane-for-pr.json"
+    mismatched_report.write_text(json.dumps(report), encoding="utf-8")
+    report_path = mismatched_report
+    run_host = FakeHost(layout, origin_head=head, workflow_head=merge)
+    env = _hosted_env(
+        merge,
+        GITHUB_EVENT_NAME="pull_request",
+        GITHUB_WORKFLOW="ci",
+        GITHUB_REF="refs/pull/9/merge",
+        GITHUB_REF_NAME="9/merge",
+        GITHUB_SHA=merge,
+    )
+    run_deps, _ = _deps(runner, run_host, env=env)
+    output = layout.root / "pr-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_lane_args(
+                layout,
+                revision=head,
+                workflow_sha=merge,
+                lane="pull_request",
+                event_name="pull_request",
+                lane_ref="refs/pull/9/merge",
+                base_sha=base,
+                head_sha=head,
+                merge_sha=merge,
+            ),
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=run_deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert any("report_lane_identity" in failure for failure in document["failures"])
+    assert _compose_provisioning_calls(run_host) == []
+
+
+def test_bounded_read_options_scenario_group_runs_only_read_cells(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    script = (
+        "import json, os\n"
+        "from pathlib import Path\n"
+        "cell = os.environ['MKOBI_QUALIFICATION_CELL']\n"
+        "Path(os.environ['MKOBI_QUALIFICATION_OUTPUT']).write_text(json.dumps({\n"
+        "  'schema_version': 'mkobi.qualification-cell/v1',\n"
+        "  'cell': cell,\n"
+        "  'status': 'passed',\n"
+        "  'metrics': {'cell_seen': cell},\n"
+        "  'oracles': {'correctness': {'passed': True, 'checks': []}},\n"
+        "}), encoding='utf-8')\n"
+    )
+    manifest_name = _scenario_manifest(runner, layout, script)
+    output = layout.root / "bounded-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--scenario-group",
+            "read_options",
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["scenario_group"] == "read_options"
+    statuses = {cell["cell"]: cell["status"] for cell in document["cells"]}
+    assert statuses == {
+        "baseline_1x": "passed",
+        "read_3x": "passed",
+        "fresh": "not_selected",
+        "append": "not_selected",
+        "concurrent_load": "not_selected",
+    }
+    for cell in document["cells"]:
+        if cell["status"] == "not_selected":
+            assert cell["scenario_group"] == "read_options"
+            assert "selection_reason" in cell
+        else:
+            assert cell["metrics"]["cell_seen"] == cell["cell"]
+    scenario_calls = [call for call in host.calls if call[:1] == [sys.executable]]
+    assert len(scenario_calls) == 2
+    assert document["cleanup"]["passed"] is True
+
+
+def test_unapproved_scenario_group_is_rejected_before_any_process(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    manifest_name = layout.write_manifest(_valid_manifest_dict())
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--scenario-group",
+            "ten_x",
+        ],
+        deps=deps,
+    )
+    assert code == 3
+    assert host.calls == []

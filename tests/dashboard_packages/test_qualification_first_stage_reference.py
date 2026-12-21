@@ -32,17 +32,50 @@ from tests.dashboard_packages import (
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _RUNNER_PATH = _REPO_ROOT / ".ai" / "tools" / "qualification_runner.py"
+_REGRESSION_TOOL_PATH = _REPO_ROOT / ".ai" / "tools" / "performance_regression.py"
 _MANIFEST_REL = (
     "tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml"
 )
 _MANIFEST_PATH = _REPO_ROOT / _MANIFEST_REL
-_REFERENCE_PATH = (
-    _REPO_ROOT
-    / "tests"
-    / "dashboard_packages"
-    / "fixtures"
-    / "qualification-first-stage.reference.json"
+_REFERENCE_REL = (
+    "tests/dashboard_packages/fixtures/qualification-first-stage.reference.json"
 )
+_REFERENCE_PATH = _REPO_ROOT / _REFERENCE_REL
+_FIXTURE_MODULE_REL = "tests/dashboard_packages/qualification_first_stage_fixture.py"
+
+# Frozen approved reference identity tuple (independent literal pin). Changing
+# the protected reference or manifest without an independently reviewed,
+# explicitly authorized reseed decision fails this deterministic guard.
+APPROVED_REFERENCE_IDENTITY: dict[str, str] = {
+    "reference_path": _REFERENCE_REL,
+    "reference_content_sha256": (
+        "d9167f4d6ab18179b9eba9d705036ba2eb593b6fcb64b962233e7069b14865b5"
+    ),
+    "reference_schema_version": "mkobi.qualification-reference/v1",
+    "fixture_id": "theiss-first-stage-synthetic-v1",
+    "recipe_name": "theiss-first-stage-synthetic-v1",
+    "recipe_sha256": (
+        "6152abea9430d3004ab086fd8bc02cab5024addc23074ceb038a863465767af6"
+    ),
+    "oracles_sha256": (
+        "de4be91709ca886101465ff27ee40503a27063e9f79a31a9279fd635100761fd"
+    ),
+    "fixture_module_path": _FIXTURE_MODULE_REL,
+    "fixture_module_sha256": (
+        "2fb3c0aa23b856ee9b14af58939a1e96a582f9bac8de46ef625665b4ccdc4324"
+    ),
+    "manifest_path": _MANIFEST_REL,
+    "manifest_sha256": (
+        "780cab456193016d1084627ff6e116cf24db6fb099616da36d18fc99eaaac91b"
+    ),
+    "manifest_schema_version": "mkobi.qualification-manifest/v1",
+    "recorded_revision": "20d87c24c1514b983c980ddde2b84096f77176e6",
+    "recorded_workflow": "performance-qualification",
+    "recorded_run_id": "50674529338",
+    "recorded_run_attempt": "2",
+    "reference_status": "completed",
+    "capacity_claim": "none",
+}
 
 
 def _load_runner() -> types.ModuleType:
@@ -62,8 +95,104 @@ def runner() -> types.ModuleType:
     return _load_runner()
 
 
+@pytest.fixture(scope="module")
+def regression_tool() -> types.ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "performance_regression_515_test", _REGRESSION_TOOL_PATH
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {_REGRESSION_TOOL_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _canonical_lf_sha256(raw: bytes) -> str:
+    """Canonical-LF content digest used for the protected identity tuple.
+
+    On a Windows checkout with ``core.autocrlf=true`` the working-tree manifest
+    and reference are CRLF while the recorded manifest digest (and the git
+    blob) is the LF digest. Canonical LF hashing makes the identity independent
+    of the checkout line endings; the recorded reference/manifest values are
+    never changed.
+    """
+    return hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _canonical_json_sha256(document: Any) -> str:
+    encoded = json.dumps(
+        document, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _reference() -> dict[str, Any]:
     return json.loads(_REFERENCE_PATH.read_text(encoding="utf-8"))
+
+
+# --- Protected reference identity pin guard ---------------------------------
+
+
+def test_protected_reference_identity_is_pinned_and_runtime_verified(
+    regression_tool: types.ModuleType,
+) -> None:
+    import yaml
+
+    reference = _reference()
+    manifest = yaml.safe_load(_MANIFEST_PATH.read_text(encoding="utf-8"))
+    measured = reference["measured_reference"]
+    hosted = measured["hosted_run"]
+    recomputed = {
+        "reference_path": _REFERENCE_REL,
+        "reference_content_sha256": _canonical_lf_sha256(_REFERENCE_PATH.read_bytes()),
+        "reference_schema_version": reference["schema_version"],
+        "fixture_id": reference["fixture_id"],
+        "recipe_name": reference["recipe"]["name"],
+        "recipe_sha256": reference["recipe"]["sha256"],
+        "oracles_sha256": _canonical_json_sha256(reference["oracles"]),
+        "fixture_module_path": _FIXTURE_MODULE_REL,
+        "fixture_module_sha256": _canonical_lf_sha256(
+            (_REPO_ROOT / _FIXTURE_MODULE_REL).read_bytes()
+        ),
+        "manifest_path": _MANIFEST_REL,
+        "manifest_sha256": _canonical_lf_sha256(_MANIFEST_PATH.read_bytes()),
+        "manifest_schema_version": manifest["schema_version"],
+        "recorded_revision": measured["candidate_revision"],
+        "recorded_workflow": hosted["workflow"],
+        "recorded_run_id": hosted["run_id"],
+        "recorded_run_attempt": str(hosted["run_attempt"]),
+        "reference_status": reference["reference_status"],
+        "capacity_claim": reference["capacity_claim"],
+    }
+    assert recomputed == APPROVED_REFERENCE_IDENTITY
+    # The runtime guard pins the same tuple independently of the fixture file.
+    assert dict(regression_tool.REFERENCE_IDENTITY_PIN) == APPROVED_REFERENCE_IDENTITY
+    assert (
+        measured["manifest"]["sha256"] == APPROVED_REFERENCE_IDENTITY["manifest_sha256"]
+    )
+    assert reference["recipe"]["sha256"] == qf.recipe_sha256()
+    before_reference = _REFERENCE_PATH.read_bytes()
+    before_manifest = _MANIFEST_PATH.read_bytes()
+    identity, problems = regression_tool.verify_reference_identity(_REPO_ROOT)
+    assert problems == ()
+    assert identity is not None
+    assert (
+        identity.content_sha256
+        == APPROVED_REFERENCE_IDENTITY["reference_content_sha256"]
+    )
+    assert identity.manifest_sha256 == APPROVED_REFERENCE_IDENTITY["manifest_sha256"]
+    assert identity.oracles_sha256 == APPROVED_REFERENCE_IDENTITY["oracles_sha256"]
+    assert (
+        identity.fixture_module_sha256
+        == APPROVED_REFERENCE_IDENTITY["fixture_module_sha256"]
+    )
+    # Reading/verifying the reference is never a write.
+    assert _REFERENCE_PATH.read_bytes() == before_reference
+    assert _MANIFEST_PATH.read_bytes() == before_manifest
+    # The 510 reference is initial/noise-rejected; it is never a calibrated baseline.
+    assert measured["comparison_permitted"] is False
+    assert reference["capacity_claim"] == "none"
 
 
 # --- Manifest contract through the canonical runner --------------------------
@@ -193,9 +322,8 @@ def test_reference_schema_binds_manifest_recipe_and_measured_hosted_reference() 
     )
     assert measured["workflow_revision"] == measured["candidate_revision"]
     assert measured["manifest"]["path"] == _MANIFEST_REL
-    assert (
-        measured["manifest"]["sha256"]
-        == hashlib.sha256(_MANIFEST_PATH.read_bytes()).hexdigest()
+    assert measured["manifest"]["sha256"] == _canonical_lf_sha256(
+        _MANIFEST_PATH.read_bytes()
     )
     assert measured["manifest"]["recipe_sha256"] == qf.recipe_sha256()
     assert measured["manifest"]["budget_seconds"] == 5400

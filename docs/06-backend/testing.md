@@ -1769,6 +1769,209 @@ and is never hosted evidence. The Product Owner start and revision-pinned
 handoff are in the
 [agent verification playbook](../99-reference/agent-verification-playbook.md).
 
+## Matched performance regression gate (task 515)
+
+This is the continuous comparison layer for PERF-04 / OBJ-033. It consumes the
+immutable 510 first-stage reference, manifest, deterministic fixture and exact
+oracles, and reuses `.ai/tools/qualification_runner.py` as the single
+single-revision executor (called **once per revision** per attempt, base arm
+then candidate arm, never in parallel). It does **not** build on the retired
+`.ai/tools/load_profile.py`, whose request shapes target retired routes, and it
+does not fork a parallel benchmark framework. The comparison module is
+`.ai/tools/performance_regression.py`; its deterministic controls are
+`tests/test_performance_regression.py`.
+
+### Callable runner, report and exit contract
+
+```powershell
+uv run --no-sync python .ai/tools/performance_regression.py route --base-sha <40-hex> --head-sha <40-hex> --changed-paths <path>...
+uv run --no-sync python .ai/tools/performance_regression.py compare --candidate-result <json> --base-result <json> --candidate-sha <40-hex> --base-sha <40-hex> [--output <json>]
+uv run --no-sync python .ai/tools/performance_regression.py run --candidate-sha <40-hex> --base-sha <40-hex> --origin-base <origin> --origin-candidate <origin> --scratch-root <dir> --run-key <key> --invocation-token <64-hex> --lane <lane> ... [--output <json>]
+```
+
+`compare` evaluates existing runner results offline; `run` invokes the
+qualification runner once for the base revision and once for the candidate
+revision and then evaluates. The typed report is
+`mkobi.performance-regression-report/v1`; a routing decision is
+`mkobi.impact-routing/v1`. Exit codes reuse the qualification-runner vocabulary
+shape: `0` pass, `1` fail (regression, bad correctness, missing required
+evidence, invalid reference, invalid routing, resource/cleanup failure), `2`
+inconclusive/unavailable after the bounded confirmation rerun (never a pass),
+`3` usage/validation error. A serialized report is bounded (<= 16 MiB),
+sanitized (no credentials, no raw samples, no absolute host paths), written
+atomically and never written over the protected reference or manifest.
+
+**Two independent verdict objects.** Every report emits:
+
+- `regression_verdict`: `pass | regression | inconclusive | unavailable |
+  skip_non_impact | invalid_reference | fail`, with reason code, noise
+  evidence, revisions, reference identity, gate flag and exit code. It reports
+  per-cell/per-scenario p95 deltas, median deltas, correctness, CPU/memory/
+  storage/SQL/queue counters, publication stage deltas, confidence/spread and
+  cold/warm (warm-ups vs measured samples), environment drift and typed missing
+  measurements (for example `sql.statement_counts` and `queue.oldest_wait_ms`
+  are recorded typed unavailable, never zero).
+- `target_verdict`: `dia_200ms_p95` (`met`/`miss`/`unmeasured` with
+  `bounded_fixture_only: true` and the 269,892-row caveat), `obj_011_c1_10x_30s`
+  (`unmeasured`), `obj_011_c2_refusal` (`unmeasured`, caps unchanged) and
+  `task_362` (`blocked`), with `affects_gate: false`. A known baseline target
+  miss stays a miss in its owning requirement; it is never converted into a
+  regression pass or a reason for an initial speedup. A regression never
+  alters a target verdict; a pre-existing target miss never fails the
+  regression gate by itself. Every report keeps `capacity_claim: none`.
+
+The overall gate fails on a real regression, bad correctness, missing/
+inconclusive/unavailable required evidence, invalid reference, unauthorized
+skip or resource/cleanup failure — not on the existence of a pre-existing
+target miss.
+
+### Event-neutral callable entry point
+
+`.ai/tools/qualification_runner.py` accepts an explicit caller-supplied lane
+and event identity, so task 516 (bounded PR) and task 522 (scheduled/release)
+call the same runner without a second harness:
+
+| `--lane` | Identity fields | Live hosted event/ref checks |
+| --- | --- | --- |
+| `manual_dispatch` (default) | none | Unchanged original manual lane: `workflow_dispatch`, workflow `performance-qualification`, numeric run/attempt, repository and ref present. Every existing check and pin is preserved. |
+| `pull_request` | `--head-sha`, `--base-sha`, `--lane-ref refs/pull/<n>/merge`, optional `--merge-sha` | Event `pull_request`, `GITHUB_REF` equals the declared merge ref, `GITHUB_SHA` equals the declared merge SHA when present, and `--revision-sha` is one of the declared base/head/merge SHAs. |
+| `schedule` | `--lane-ref refs/heads/<branch>` | Event `schedule`, `GITHUB_REF` equals the declared scheduled ref, `--revision-sha` equals `GITHUB_SHA`. |
+| `release` | `--lane-ref refs/tags/<name>` or `refs/heads/<name>` | Event `release` (or manual `workflow_dispatch` on an approved release ref), `GITHUB_REF` equals the declared release ref. |
+
+Invalid lane identities or identity fields supplied to the wrong lane are
+refused with exit `3` before any process runs. The lane identity is recorded in
+`suitability.json`/`result.json` (`revisions.lane_identity`) and a reused
+suitability report is bound to the same lane (`report_lane_identity`).
+`--scenario-group read_options` selects the bounded read/options cells
+(`baseline_1x`, `read_3x`) from the unchanged approved manifest: the other
+three approved cells are reported `not_selected` with the selection recorded,
+not executed and not treated as blocked; `--scenario-group all` (default)
+keeps the full five-cell first-stage contract. Unknown groups are refused
+before any process.
+
+### Sample policy and thresholds
+
+- p95 is reported only where valid: at least `15` measured samples with the
+  510 nearest-rank convention `nearest_rank_ceil_0.95n`; any other method
+  (such as `load_profile.py`'s linear interpolation) is refused as missing
+  required evidence. Below 15 samples no percentile is invented and the
+  comparison is `inconclusive` (`insufficient_samples`), never a pass.
+- Reported confidence/spread: sample count, warm-ups vs measured samples,
+  median, spread and spread fraction, temporal A/A median drift. Improvements
+  are reported as observed deltas; they never fail the regression gate and are
+  never claimed as an effect or a capacity statement.
+- The approved **5 % noise-rejection rule** (`NOISE_MAX_DRIFT_FRACTION = 0.05`)
+  is unchanged and is re-evaluated per comparison from the observed A/A probe
+  and host duty-cycle evidence: drift above 5 %, recorded rejection or missing
+  noise evidence rejects the comparison. A verdict is never derived from a
+  rejected comparison.
+- On a noise-stable comparison, a slowdown **greater than +10 %**
+  (`REGRESSION_MAX_SLOWDOWN_FRACTION = 0.10`, strictly greater; exactly +10 %
+  passes) against the matched base or the fixed reference is a regression.
+  The same approved +10 % relative boundary applies to required work/resource
+  counters (SQL `pg_delta`, storage scratch peak, resource peaks, queue depth,
+  database bytes); no separate numeric threshold is invented.
+- Environment drift between the compared arms (runner image, database version,
+  limits, parity deviations, fixture/batch counts) makes the comparison
+  inconclusive.
+- Noise drift > 5 % or insufficient samples is `inconclusive`: at most **one**
+  bounded confirmation rerun within the approved wall budget, then no-pass
+  (`exit 2`). A third attempt is never made; a rerun is never attempted for a
+  regression, invalid reference, correctness/resource failure or a reference
+  that does not permit comparison.
+
+### Reference identity and digest protection
+
+The protected reference identity tuple is pinned in both the deterministic
+guard test (`tests/dashboard_packages/test_qualification_first_stage_reference.py`)
+and the runtime module: path, content SHA-256, schema, `fixture_id`, recipe
+name/SHA-256, canonical oracle digest, fixture/oracle module digest, linked
+manifest path/SHA-256/schema/recipe, and the recorded hosted provenance
+(revision `20d87c24…`, workflow `performance-qualification`, run `50674529338`
+attempt `2`, attempt-1 caveat, `reference_status: completed`,
+`capacity_claim: none`).
+
+Digests are **canonical-LF** (`bytes.replace(b"\r\n", b"\n")`): on a Windows
+checkout with `core.autocrlf=true` the working-tree manifest and reference are
+CRLF while the recorded manifest digest (and the git blob) is the LF digest
+`780cab45…`. Canonical-LF hashing makes the identity independent of checkout
+line endings; the recorded reference and manifest values are never changed.
+The runtime verifies the tuple at run start for both arms and fails closed with
+a typed `invalid_reference` (exit `1`) before any runner process when the
+reference or manifest is missing, malformed or mismatched; reading/verifying
+never writes the reference. The 510 reference is **initial and
+noise-rejected** (`comparison_permitted: false` everywhere, 4 of 5 cells
+rejected, raw samples absent): noise is re-evaluated per comparison and the
+fixed-reference comparison returns `inconclusive`/no-pass while comparison is
+not permitted; its recorded values are never treated as calibrated thresholds.
+Reseeding or adding a scale reference requires an attributed Product Owner
+decision, independent review and a recorded new identity/digest (`PERF-R12`);
+no agent or CI may rewrite, regenerate, ratchet or auto-update the reference or
+lower a threshold to obtain a green check.
+
+### Conservative impact routing
+
+`route_impact(base_sha, candidate_sha, changed_paths, envelope)` is the pure
+callable selector for task 516; `validate_routing_document` validates a
+serialized decision and fails closed (`invalid_routing`) on a malformed or
+missing shape. Deterministic architecture/quality guards run on **every PR**
+regardless (`deterministic_checks: "required"`), and `test-shadow` stays
+advisory and unchanged (`test_shadow: "advisory_unchanged"`).
+
+- `runtime_required`: a performance-relevant change (`src/mkobi/**`,
+  `alembic/**`, dependencies/configuration/limits, frontend runtime, generated
+  API contracts, assurance tooling/reference/selector itself) or any
+  shared/cross-cutting/unknown/empty/missing/unresolvable scope. Empty,
+  missing, unknown or unresolvable scope escalates to **all bounded relevant
+  scenarios** rather than skipping.
+- `runtime_skip_non_impact`: only when every changed path matches the reviewed
+  non-impact allowlist (documentation `docs/**` and root `*.md`, planning
+  metadata under `.ai/`), with the rule id, owner, rationale and re-entry
+  recorded. A mixed path set containing any performance-relevant or unknown
+  path is never skipped. A skip never skips deterministic guards: a failed
+  deterministic check turns it into `fail`.
+- `invalid_routing`: invalid or missing revision identities (`--base-sha`/
+  `--head-sha` must be validated 40-hex SHAs) or an invalid selector output
+  shape; the gate fails closed. An unauthorised envelope selection fails
+  closed (`envelope_not_authorized`, exit `2`).
+
+No GitHub `paths:` filter and no job-level `if` may replace the selector for a
+required gate (task 516 wiring).
+
+### Bounded PR envelope, coverage and retention
+
+The approved bounded PR envelope (`BOUNDED_PR_ENVELOPE`) is a maximum
+**15-minute** job (`900 s`), matched base+candidate arms on the bounded
+read/options scenario group (`baseline_1x`, `read_3x`), at most **1**
+confirmation rerun within budget, scratch **<= 3 GiB**, and **7-day** sanitized
+artifact retention (bounded size, no credentials, no raw samples, no absolute
+host paths). Coverage is API-first and reuses the 510 scenario/fixture:
+
+| Surface | Bounded PR coverage |
+| --- | --- |
+| Ingestion/FRESH publication | `baseline_1x` (fresh_1x publication inside the read cell) |
+| Ingestion/APPEND publication | `append` in the full approved first-stage lane; typed not-selected in the bounded PR envelope |
+| Full-dashboard read | `baseline_1x`, `read_3x` (30-sample nearest-rank p95) |
+| Options read | `baseline_1x`, `read_3x` (200 ms target caveat below) |
+| Contractual counters | exact-oracle correctness, SQL `pg_delta`, storage, resource peaks, queue depth, database bytes |
+| Apply/render/export (browser) | **unmeasured** — the 510 reference records it unmeasured; re-entry requires a separately authorized scenario |
+| 10x, cardinality/period growth, concurrency/sustained | **unmeasured** — requires a separately PO-authorized envelope; missing authorization is not capacity proof |
+
+Heavier scale/cardinality/concurrency/sustained coverage runs only within a
+separately PO-authorized envelope (`first_stage_approved` is refused for the
+bounded PR lane without that decision). The existing 10×/30 s OBJ-011/C1
+target, the exact-cardinality refusal target, the 200 ms p95 options target and
+the `capacity_claim: none`/bounded-fixture caveat remain unchanged. Local
+Windows timings (and any local `--runner-policy local` output) are
+**non-capacity** and never substitute for hosted evidence.
+
+Tests:
+
+```powershell
+uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py tests/test_qualification_runner.py
+uv run --no-sync pytest tests/dashboard_packages/test_qualification_first_stage_reference.py tests/dashboard_packages/test_qualification_first_stage_scenario.py -q --no-cov
+```
+
 ## Coverage Areas
 
 | Area          | Description                                              |
