@@ -2554,6 +2554,324 @@ def test_cli_run_gate_output_prints_sanitized_runner_failure_summary(
     assert pr.find_sanitization_problems(report) == []
 
 
+def test_runner_failure_attribution_surfaces_per_cell_failures_and_check_details(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    candidate_document = {
+        "status": "failed",
+        "exit_code": 1,
+        "cleanup": {"passed": True, "failures": []},
+        "failures": ["read_3x:failed"],
+        "cells": [
+            {
+                "cell": "baseline_1x",
+                "status": "passed",
+                "failures": [],
+                "oracles": {
+                    "correctness": {
+                        "passed": True,
+                        "checks": [{"name": "oracle:full_dashboard", "passed": True}],
+                    }
+                },
+            },
+            {
+                "cell": "read_3x",
+                "status": "failed",
+                "failures": ["scenario_exit:1", "scenario_result_failure"],
+                "oracles": {
+                    "correctness": {
+                        "passed": False,
+                        "checks": [
+                            {"name": "oracle:options_only", "passed": True},
+                            {
+                                "name": "failure:oracle_mismatch",
+                                "passed": False,
+                                "detail": "read_3x: field rows mismatch",
+                            },
+                            {"name": "failure:response_failure", "passed": False},
+                        ],
+                    }
+                },
+                "metrics": {"raw_ms": [111.111, 222.222]},
+                "timings": {"shapes": {"read": {"raw_ms": [333.333]}}},
+            },
+        ],
+    }
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        if len(calls) == 1:
+            _write_run_for_argv(cli)
+            return 0, "", ""
+        output = Path(cli[cli.index("--output") + 1])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(candidate_document), encoding="utf-8")
+        return 1, "", ""
+
+    report = pr.execute_comparison(
+        repo_root=_REPO_ROOT,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        workflow_sha=MERGE,
+        lane_identity=_pull_request_lane(),
+        scratch_root=tmp_path / "scratch",
+        origin_base=tmp_path / "origin-base",
+        origin_candidate=tmp_path / "origin-candidate",
+        run_key="ci-cell-attribution",
+        invocation_token="a" * 64,
+        invoker=invoker,
+        reference=reference,
+    )
+    verdict = _verdict(report)
+    assert len(calls) == 2
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "runner_failed"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert report["runner_invocation_failure"] == {
+        "arm": "candidate",
+        "returncode": 1,
+        "classification": "runner_failed",
+        "failures": ["read_3x:failed"],
+        "cell_failures": [
+            "read_3x:scenario_exit:1",
+            "read_3x:scenario_result_failure",
+            "read_3x:failure:oracle_mismatch: read_3x: field rows mismatch",
+            "read_3x:failure:response_failure",
+        ],
+    }
+    serialized = json.dumps(report, sort_keys=True)
+    assert "111.111" not in serialized
+    assert "222.222" not in serialized
+    assert "333.333" not in serialized
+    assert "raw_ms" not in serialized
+    assert "oracle:options_only" not in serialized
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_runner_failure_attribution_sanitizes_and_bounds_per_cell_entries(
+    pr: types.ModuleType,
+) -> None:
+    secret_value = "synthetic-cell-secret-" + "c" * 24
+    token_value = "ghp_" + "D" * 36
+    huge_detail = "detail " * 400
+    document = {
+        "failures": ["read_3x:failed"],
+        "cells": [
+            "not-a-cell",
+            {"cell": 123, "failures": ["ignored"]},
+            {
+                "cell": "baseline_1x",
+                "failures": "not-a-list",
+                "oracles": {"correctness": {"checks": {"not": "a-list"}}},
+            },
+            {
+                "cell": "read_3x",
+                "failures": [
+                    r"scenario_exit:1 at C:\Users\runner\work\x",
+                    f"password={secret_value}",
+                    17,
+                    None,
+                ],
+                "oracles": {
+                    "correctness": {
+                        "passed": False,
+                        "checks": [
+                            "not-a-check",
+                            {"name": "failure:missing_passed", "detail": "ignored"},
+                            {"name": 42, "passed": False},
+                            {
+                                "name": "failure:passed",
+                                "passed": True,
+                                "detail": "must-not-appear",
+                            },
+                            {
+                                "name": "failure:oracle_mismatch",
+                                "passed": False,
+                                "detail": (
+                                    f"mismatch /Users/runner/work/x token "
+                                    f"{token_value} password={secret_value}"
+                                ),
+                            },
+                            {
+                                "name": "failure:huge_detail",
+                                "passed": False,
+                                "detail": huge_detail,
+                            },
+                            {"name": "failure:no_detail", "passed": False},
+                        ],
+                    }
+                },
+                "metrics": {"raw_ms": [987.654, 321.123]},
+                "timings": {"shapes": {"read": {"raw_ms": [444.444]}}},
+            },
+            {
+                "cell": "append",
+                "failures": [],
+                "oracles": {
+                    "correctness": {
+                        "passed": False,
+                        "checks": [
+                            {"name": f"failure:extra_{index}", "passed": False}
+                            for index in range(10)
+                        ],
+                    }
+                },
+            },
+        ],
+    }
+    failure = pr._runner_failure_attribution(
+        arm="candidate",
+        returncode=1,
+        classification="runner_failed",
+        result_document=document,
+        runner_stdout="",
+        runner_stderr="",
+    )
+    assert failure["arm"] == "candidate"
+    assert failure["failures"] == ["read_3x:failed"]
+    cell_failures = failure["cell_failures"]
+    assert len(cell_failures) == pr.FAILURE_ATTRIBUTION_MAX_ENTRIES - 1
+    assert all(
+        len(item) <= pr.FAILURE_ATTRIBUTION_MAX_TEXT_CHARS for item in cell_failures
+    )
+    assert cell_failures[0] == "read_3x:scenario_exit:1 at <path>"
+    assert cell_failures[1] == "read_3x:<redacted>"
+    assert any(
+        item.startswith("read_3x:failure:oracle_mismatch:") for item in cell_failures
+    )
+    huge = next(
+        item for item in cell_failures if item.startswith("read_3x:failure:huge_detail")
+    )
+    assert huge.endswith("...")
+    assert len(huge) <= pr.FAILURE_ATTRIBUTION_MAX_TEXT_CHARS
+    assert "read_3x:failure:no_detail" in cell_failures
+    assert "append:failure:extra_0" in cell_failures
+    assert "append:failure:extra_1" in cell_failures
+    assert "append:failure:extra_2" not in cell_failures
+    serialized = json.dumps(failure, sort_keys=True)
+    assert secret_value not in serialized
+    assert token_value not in serialized
+    assert "C:\\\\Users" not in serialized
+    assert "C:/Users" not in serialized
+    assert "/Users/runner" not in serialized
+    assert "987.654" not in serialized
+    assert "321.123" not in serialized
+    assert "444.444" not in serialized
+    assert "raw_ms" not in serialized
+    assert "must-not-appear" not in serialized
+    assert "failure:passed" not in serialized
+    assert "failure:missing_passed" not in serialized
+    assert pr._failure_summary_line({"runner_invocation_failure": failure}) is not None
+    bare = pr._runner_failure_attribution(
+        arm="base",
+        returncode=2,
+        classification="runner_unavailable",
+        result_document={"failures": ["production_parity_refused"]},
+        runner_stdout="",
+        runner_stderr="",
+    )
+    assert "cell_failures" not in bare
+
+
+def test_cli_run_gate_output_prints_sanitized_per_cell_failure_summary(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    secret_value = "cell-gate-secret-" + "y" * 24
+    token_value = "ghp_" + "B" * 36
+    candidate_document = {
+        "status": "failed",
+        "exit_code": 1,
+        "cleanup": {"passed": True, "failures": []},
+        "failures": ["read_3x:failed"],
+        "cells": [
+            {
+                "cell": "read_3x",
+                "status": "failed",
+                "failures": ["scenario_exit:1"],
+                "oracles": {
+                    "correctness": {
+                        "passed": False,
+                        "checks": [
+                            {
+                                "name": "failure:oracle_mismatch",
+                                "passed": False,
+                                "detail": (
+                                    f"read_3x: mismatch at C:\\Users\\runner\\work\\x "
+                                    f"password={secret_value} token {token_value}"
+                                ),
+                            }
+                        ],
+                    }
+                },
+            }
+        ],
+    }
+    calls: list[int] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        calls.append(1)
+        cli = list(argv)
+        if len(calls) == 1:
+            _write_run_for_argv(cli)
+            return 0, "", ""
+        output = Path(cli[cli.index("--output") + 1])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(candidate_document), encoding="utf-8")
+        return 1, "", ""
+
+    monkeypatch.setattr(pr, "_default_invoke_runner", invoker)
+    output = tmp_path / "report.json"
+    code = pr.main([
+        "run",
+        "--candidate-sha",
+        CANDIDATE,
+        "--base-sha",
+        BASE,
+        "--origin-base",
+        str(tmp_path / "origin-base"),
+        "--origin-candidate",
+        str(tmp_path / "origin-candidate"),
+        "--scratch-root",
+        str(tmp_path / "scratch"),
+        "--run-key",
+        "ci-cell-gate",
+        "--invocation-token",
+        "a" * 64,
+        "--runner-policy",
+        "local",
+        "--output",
+        str(output),
+    ])
+    captured = capsys.readouterr()
+    assert code == 1
+    output_text = captured.out
+    assert secret_value not in output_text
+    assert token_value not in output_text
+    assert "C:\\Users" not in output_text
+    assert "/Users/runner" not in output_text
+    lines = output_text.strip().splitlines()
+    assert len(lines) == 2
+    printed = json.loads(lines[0])
+    cell_failures = printed["runner_invocation_failure"]["cell_failures"]
+    assert "read_3x:scenario_exit:1" in cell_failures
+    assert any(
+        item.startswith("read_3x:failure:oracle_mismatch:") for item in cell_failures
+    )
+    assert "cell_failures=" in lines[1]
+    assert "read_3x:scenario_exit:1" in lines[1]
+    assert "read_3x:failure:oracle_mismatch" in lines[1]
+    assert "password=" not in lines[1]
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert pr.find_sanitization_problems(report) == []
+
+
 def test_default_invoke_runner_timeout_returns_sentinel(
     pr: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:

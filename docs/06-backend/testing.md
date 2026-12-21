@@ -1837,12 +1837,21 @@ stdout/stderr and the readable arm result document and records bounded,
 sanitized failure attribution under `runner_invocation_failure`: at minimum
 `arm`, `returncode` and `classification`, plus any parseable `failures` /
 `error_code` values from the runner stdout JSON and/or the arm result document
-and an optional bounded stderr excerpt. The attribution never contains
-secrets, raw measurement data or absolute host paths; the bounded sanitized
-artifact and byte caps still apply. The CLI gate output prints a concise
-runner-failure summary beside the typed JSON document, while the verdict
-status, reason code and exit-code mapping for every existing failure class are
-unchanged.
+and an optional bounded stderr excerpt. When the arm result document carries
+`cells`, the attribution also collects per-cell failure entries under
+`runner_invocation_failure.cell_failures`: for each cell the cell name with
+each entry of its `failures` list (for example `read_3x:scenario_exit:1`) and
+each failing `oracles.correctness.checks` entry (`passed: false`) by its name
+plus a bounded sanitized `detail` excerpt (for example
+`read_3x:failure:oracle_mismatch: ...`), bounded to the same attribution
+entry/character limits (`FAILURE_ATTRIBUTION_MAX_ENTRIES`,
+`FAILURE_ATTRIBUTION_MAX_TEXT_CHARS`) with a deterministic order and the same
+sanitizer. The attribution never contains secrets, raw measurement data or
+absolute host paths; the bounded sanitized artifact and byte caps still apply.
+The CLI gate output prints a concise runner-failure summary (including the
+per-cell failure attribution) beside the typed JSON document, while the
+verdict status, reason code and exit-code mapping for every existing failure
+class are unchanged.
 
 **Two independent verdict objects.** Every report emits:
 

@@ -238,9 +238,10 @@ _FORBIDDEN_REPORT_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?i)(?:password|secret|token)\s*[:=]\s*\S+"),
 )
 
-# Bounded, sanitized runner failure attribution (task 526). Only typed
-# failures/error_code and a bounded stderr excerpt reach the report and gate
-# output; never secrets, raw measurement data or absolute host paths.
+# Bounded, sanitized runner failure attribution (tasks 526/527). Only typed
+# failures/error_code, per-cell failure entries and a bounded stderr excerpt
+# reach the report and gate output; never secrets, raw measurement data or
+# absolute host paths.
 FAILURE_ATTRIBUTION_MAX_ENTRIES = 8
 FAILURE_ATTRIBUTION_MAX_TEXT_CHARS = 240
 FAILURE_ATTRIBUTION_MAX_STDERR_CHARS = 240
@@ -3943,6 +3944,92 @@ def _structured_failure_fields(
     return failures, error_code
 
 
+def _cell_failure_check_entries(
+    cell_name: str,
+    cell: Mapping[str, Any],
+    *,
+    limit: int,
+) -> list[str]:
+    """Return bounded sanitized entries for failing correctness checks of a cell."""
+    if limit <= 0:
+        return []
+    oracles = cell.get("oracles")
+    if not isinstance(oracles, Mapping):
+        return []
+    correctness = oracles.get("correctness")
+    if not isinstance(correctness, Mapping):
+        return []
+    checks = correctness.get("checks")
+    if not isinstance(checks, (list, tuple)):
+        return []
+    entries: list[str] = []
+    for check in checks:
+        if len(entries) >= limit:
+            break
+        if not isinstance(check, Mapping):
+            continue
+        if check.get("passed") is not False:
+            continue
+        name = check.get("name")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        name_text = name.strip()
+        detail = check.get("detail")
+        composed = f"{cell_name}:{name_text}"
+        if isinstance(detail, str) and detail.strip():
+            composed = f"{composed}: {detail.strip()}"
+        text = _sanitize_attribution_text(
+            composed, max_chars=FAILURE_ATTRIBUTION_MAX_TEXT_CHARS
+        )
+        if text is not None and text not in entries:
+            entries.append(text)
+    return entries
+
+
+def _cell_failure_attribution(
+    document: Mapping[str, Any] | None,
+    *,
+    max_entries: int,
+) -> list[str]:
+    """Collect bounded sanitized per-cell failure entries from an arm document."""
+    if max_entries <= 0 or not isinstance(document, Mapping):
+        return []
+    cells = document.get("cells")
+    if not isinstance(cells, (list, tuple)):
+        return []
+    entries: list[str] = []
+    for cell in cells:
+        if len(entries) >= max_entries:
+            break
+        if not isinstance(cell, Mapping):
+            continue
+        name = cell.get("cell")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        cell_name = name.strip()
+        failures = cell.get("failures")
+        if isinstance(failures, (list, tuple)):
+            for item in failures:
+                if len(entries) >= max_entries:
+                    break
+                if not isinstance(item, str):
+                    continue
+                text = _sanitize_attribution_text(
+                    f"{cell_name}:{item}",
+                    max_chars=FAILURE_ATTRIBUTION_MAX_TEXT_CHARS,
+                )
+                if text is not None and text not in entries:
+                    entries.append(text)
+        for text in _cell_failure_check_entries(
+            cell_name, cell, limit=max_entries - len(entries)
+        ):
+            if len(entries) >= max_entries:
+                break
+            if text not in entries:
+                entries.append(text)
+    return entries
+
+
 def _parse_runner_stdout_json(stdout: str) -> Mapping[str, Any] | None:
     """Parse the bounded runner stdout JSON summary, never storing raw output."""
     if not isinstance(stdout, str):
@@ -4005,6 +4092,12 @@ def _runner_failure_attribution(
     error_code = stdout_error or document_error
     if error_code is not None:
         failure["error_code"] = error_code
+    cell_failures = _cell_failure_attribution(
+        result_document,
+        max_entries=FAILURE_ATTRIBUTION_MAX_ENTRIES - len(failures),
+    )
+    if cell_failures:
+        failure["cell_failures"] = cell_failures
     excerpt = _stderr_failure_excerpt(runner_stderr)
     if excerpt is not None:
         failure["stderr_excerpt"] = excerpt
@@ -4082,7 +4175,15 @@ def _failure_summary_line(document: Mapping[str, Any]) -> str | None:
             parts.append(f"{key}={value}")
     failures = failure.get("failures")
     if isinstance(failures, (list, tuple)) and failures:
-        parts.append("failures=" + "; ".join(str(item) for item in failures))
+        parts.append(
+            "failures=" + "; ".join(" ".join(str(item).split()) for item in failures)
+        )
+    cell_failures = failure.get("cell_failures")
+    if isinstance(cell_failures, (list, tuple)) and cell_failures:
+        parts.append(
+            "cell_failures="
+            + "; ".join(" ".join(str(item).split()) for item in cell_failures)
+        )
     excerpt = failure.get("stderr_excerpt")
     if isinstance(excerpt, str) and excerpt:
         parts.append("stderr=" + " ".join(excerpt.split()))

@@ -1,7 +1,7 @@
 id: '527'
 title: Surface per-cell runner failure attribution from the arm result document
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -171,3 +171,63 @@ documentation_impact:
       excerpt — bounded to the existing attribution entry/character limits, surfaced under
       runner_invocation_failure and in the printed gate summary, with no secrets, raw measurement
       data or absolute host paths and unchanged verdict/exit mapping.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-21
+  revision: 8bdf0cebbc47eeff45a9c4d3b1ac24272d18987c
+  evidence:
+    - >-
+      Hosted context: run 50850903884 (attempt 1, event pull_request, head
+      99c335d0e67a802ea56a6cdea73bab7f05d339b3, merge
+      3523fb33bc628c9ebd898b9a3b690b3baf1502b1, job ci-assurance-performance id
+      156947359079, artifact assurance-performance-50850903884-1 id 17460402012)
+      where the base arm passed, the candidate arm exited 1 with regression_verdict
+      fail/runner_failed and runner_invocation_failure {arm: candidate, returncode: 1,
+      failures: ["read_3x:failed"]} while the arm result document's cells carried the
+      typed per-cell failures and failing oracles.correctness.checks evidence.
+    - >-
+      Per-cell attribution implemented in .ai/tools/performance_regression.py:
+      _cell_failure_attribution and _cell_failure_check_entries collect from the
+      failing arm's result document cells, for each named cell, cell failures entries
+      as <cell>:<failure> (for example read_3x:scenario_exit:1) and failing
+      oracles.correctness.checks entries (passed is False) as <cell>:<name> with a
+      bounded sanitized detail excerpt (for example
+      read_3x:failure:oracle_mismatch: read_3x: full_dashboard mismatch at <path>
+      <redacted>), surfaced under runner_invocation_failure.cell_failures and named
+      in the _failure_summary_line gate output. Entries use the existing limits
+      FAILURE_ATTRIBUTION_MAX_ENTRIES (total across failures and cell_failures,
+      deterministic order) and FAILURE_ATTRIBUTION_MAX_TEXT_CHARS, pass every
+      collected text through _sanitize_attribution_text, skip malformed or unexpected
+      cells entries without raising, and never collect raw metrics/timings samples.
+      Top-level failures/error_code, bounded stderr excerpt, arm/returncode/
+      classification fields, verdict status, reason_code and exit-code mapping,
+      ARTIFACT_MAX_BYTES and find_sanitization_problems are unchanged.
+    - >-
+      Tests: uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py
+      -> 100 passed; tests/test_performance_regression.py adds
+      test_runner_failure_attribution_surfaces_per_cell_failures_and_check_details,
+      test_runner_failure_attribution_sanitizes_and_bounds_per_cell_entries and
+      test_cli_run_gate_output_prints_sanitized_per_cell_failure_summary, while the
+      existing attribution tests are unchanged and passing.
+    - >-
+      Checks: .\Makefile.ps1 static-quality -> 19 passed, knip unused_files=1
+      unused_dependencies=0, jscpd clone_pairs=3 matched_manifest_entries=4, verdict
+      0 fail, manifest byte-identical; .\Makefile.ps1 test-fast -> 162 passed; uv run
+      --no-sync ruff check on .ai/tools/performance_regression.py and
+      tests/test_performance_regression.py -> All checks passed; ruff format --check
+      -> 2 files already formatted; uv run --no-sync mypy
+      .ai/tools/performance_regression.py -> Success. Simulated candidate read_3x
+      report excerpt shows cell_failures ["read_3x:scenario_exit:1",
+      "read_3x:failure:oracle_mismatch: read_3x: full_dashboard mismatch at <path>
+      <redacted>"], summary line naming cell_failures, sanitization_problems=[] and no
+      secret, raw measurement value or absolute host path.
+    - >-
+      Documentation and diff scope: docs/06-backend/testing.md extends the bounded
+      sanitized runner failure attribution contract in the "Callable runner, report
+      and exit contract" section to include per-cell failure entries under
+      runner_invocation_failure.cell_failures and in the gate summary with unchanged
+      verdict/exit mapping. Diff is limited to .ai/tools/performance_regression.py,
+      tests/test_performance_regression.py and docs/06-backend/testing.md plus the
+      task move and re-pinned rendered roadmap; no pin, limit, threshold, protected
+      reference, manifest, dependency, workflow or gate change.
