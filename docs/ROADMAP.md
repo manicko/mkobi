@@ -510,6 +510,11 @@ flowchart TD
 ```mermaid
 flowchart TD
     b_512["512 · batch · in_progress · DeepSeek"]
+    g_external_516_0["blocked_by · Hosted acceptance evidence is blocked on Product Owner actions (R513-HOSTED-ACTIONS): push the candidate branch and open the first PR to main (no…"]
+    g_external_517_0["blocked_by · Pending Product Owner decision R513-TELEMETRY-THRESHOLDS: approve numeric alert thresholds, expressions, severity and duration for route p95/error…"]
+    g_external_517_1["blocked_by · Pending Product Owner decision R513-TELEMETRY-SCOPE: approve or reject bounded additions - (i) log-derived reproducible queries versus a bounded s…"]
+    g_external_522_0["blocked_by · Pending Product Owner decision R513-SCHEDULE-AUTHORITY: 519 grants no schedule/trigger authorization. Authorize exact UTC cron cadence, permitted…"]
+    g_external_522_1["blocked_by · Pending Product Owner actions R513-HOSTED-ACTIONS: merge the reviewed workflow to the default branch main (scheduled and workflow_dispatch workflo…"]
     g_stage_OBJ_033["planned · Dispatch assurance batch 512 after independent reference qualification (trigger: 505)"]
     m_PERF_04["PERF-04 · Continuous Architecture & Performance Assurance · planned"]
     o_OBJ_033["OBJ-033 · active"]
@@ -525,15 +530,22 @@ flowchart TD
     b_512 ==> t_517
     b_512 ==> t_518
     b_512 ==> t_522
+    g_external_516_0 -.-> t_516
+    g_external_517_0 -.-> t_517
+    g_external_517_1 -.-> t_517
+    g_external_522_0 -.-> t_522
+    g_external_522_1 -.-> t_522
     g_stage_OBJ_033 -.-> o_OBJ_033
     m_PERF_04 --> o_OBJ_033
     o_OBJ_033 --> b_512
     classDef batch fill:#cffafe,stroke:#0891b2,color:#000000
+    classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class b_512 batch
+    class g_external_516_0,g_external_517_0,g_external_517_1,g_external_522_0,g_external_522_1 blocker
     class g_stage_OBJ_033 gate
     class m_PERF_04 milestone
     class o_OBJ_033 objective
@@ -544,12 +556,22 @@ flowchart TD
 
 ```mermaid
 flowchart LR
+    g_external_516_0["blocked_by · Hosted acceptance evidence is blocked on Product Owner actions (R513-HOSTED-ACTIONS): push the candidate branch and open the first PR to main (no…"]
+    g_external_517_0["blocked_by · Pending Product Owner decision R513-TELEMETRY-THRESHOLDS: approve numeric alert thresholds, expressions, severity and duration for route p95/error…"]
+    g_external_517_1["blocked_by · Pending Product Owner decision R513-TELEMETRY-SCOPE: approve or reject bounded additions - (i) log-derived reproducible queries versus a bounded s…"]
+    g_external_522_0["blocked_by · Pending Product Owner decision R513-SCHEDULE-AUTHORITY: 519 grants no schedule/trigger authorization. Authorize exact UTC cron cadence, permitted…"]
+    g_external_522_1["blocked_by · Pending Product Owner actions R513-HOSTED-ACTIONS: merge the reviewed workflow to the default branch main (scheduled and workflow_dispatch workflo…"]
     t_514["514 · pending · implementation"]
     t_515["515 · pending · implementation"]
     t_516["516 · pending · implementation"]
     t_517["517 · pending · implementation"]
     t_518["518 · pending · verification"]
     t_522["522 · pending · implementation"]
+    g_external_516_0 -.-> t_516
+    g_external_517_0 -.-> t_517
+    g_external_517_1 -.-> t_517
+    g_external_522_0 -.-> t_522
+    g_external_522_1 -.-> t_522
     t_514 --> t_515
     t_514 --> t_516
     t_515 --> t_516
@@ -558,7 +580,9 @@ flowchart LR
     t_516 --> t_522
     t_517 --> t_518
     t_522 --> t_518
+    classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
+    class g_external_516_0,g_external_517_0,g_external_517_1,g_external_522_0,g_external_522_1 blocker
     class t_514,t_515,t_516,t_517,t_518,t_522 task
 ```
 

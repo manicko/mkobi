@@ -11,41 +11,223 @@ depends_on:
 - '513'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Operational monitoring
-source_findings: []
-description: Reuse current health, request duration, processing stage/queue and database instrumentation; add only
-  justified gaps for real dashboard workload. Provide bounded low-overhead metrics, trends and actionable alerts
-  with an owner and runbook. Do not introduce a new observability platform if existing components suffice.
+source_findings:
+- R513-TELEMETRY-SEAMS
+description: >-
+  Reuse current health, request duration, processing stage/queue and database instrumentation; add only
+  bounded justified gaps for real dashboard workload. Provide bounded low-overhead metrics, trends, deployed
+  revision correlation, typed four-class classification (capacity refusal / correctness failure / missing data
+  / SLO regression) with absence-not-zero, and actionable alerts with a named owner and runbook. Reconcile
+  unmeasured axes honestly (queue oldest-job age, T2 query cost, CPU/memory headroom, supported frontend
+  boundary) and do not invent thresholds; the Product Owner decisions R513-TELEMETRY-THRESHOLDS and
+  R513-TELEMETRY-SCOPE are pending. Do not introduce a new observability platform or dependency. Serialize
+  docs/10-deployment/deployment.md with 522. Do not claim production telemetry before deployment.
 batch_parent: '512'
+blocked_by:
+- >-
+  Pending Product Owner decision R513-TELEMETRY-THRESHOLDS: approve numeric alert thresholds, expressions,
+  severity and duration for route p95/error/refusal, queue depth/oldest-age/refusal, T1 stage/throughput, T2
+  query cost, CPU/memory/storage headroom, frontend/client errors and missing telemetry; name operator/alert
+  owner, escalation path, receiver provisioning and runbook owner. Unblocks 517 alert rules, threshold tests
+  and runbook/staged exercise, and 518 simulated operational regression/alert-recovery acceptance. Nothing is
+  authored against it until answered; absent values stay fail-closed.
+- >-
+  Pending Product Owner decision R513-TELEMETRY-SCOPE: approve or reject bounded additions - (i) log-derived
+  reproducible queries versus a bounded stdlib histogram/route-template metric extension, (ii) deployed revision
+  identifier on admin /health/detailed plus log context and build-info gauge, (iii) CPU/memory headroom and T2
+  query-cost bounded signals versus typed unmeasured with owner/re-entry, (iv) frontend performance signals
+  versus the client-errors-only boundary, (v) isolated staging/synthetic alert-recovery exercise authority.
+  Unblocks 517 implementation seams/tests and 518 production-signal and staged alert/recovery verification.
+  Nothing is authored against it until answered.
+unblocked: >-
+  The Product Owner records R513-TELEMETRY-SCOPE and R513-TELEMETRY-THRESHOLDS with the exact approved
+  mechanisms, numeric thresholds/expressions/severity/duration, operator and alert owner, escalation path,
+  receiver provisioning and staged-exercise authority; 517 then implements only the approved bounded seams,
+  classification/tests and runbook. No alert threshold or operator name is invented before that.
 files:
 - path: src/mkobi
   targets:
   - type: contract
-    name: Existing health, request duration, managed batch stage and queue instrumentation
+    name: Existing health, request duration, managed batch stage and queue instrumentation; bounded additive seams only
+- path: tests/test_health.py
+  targets:
+  - type: contract
+    name: Existing pinned health contract tests (negative controls added; none weakened)
+- path: tests/test_request_duration.py
+  targets:
+  - type: contract
+    name: Existing pinned request-duration redaction and field contract tests
+- path: tests/test_queue_exporter.py
+  targets:
+  - type: contract
+    name: Existing pinned queue exporter metrics, label and absent-not-zero tests
+- path: tests/test_processing_logs.py
+  targets:
+  - type: contract
+    name: Existing pinned stage and processing log contract tests
 - path: docs/05-health/health-api.md
   targets:
   - type: contract
-    name: Health/metric boundaries
+    name: Health/metric boundaries and absent readings
 - path: docs/10-deployment/deployment.md
   targets:
   - type: contract
-    name: Operational troubleshooting and alarm routing
+    name: Operational troubleshooting and alarm routing (serialize with 522)
 acceptance_criteria:
-- Measure request p95/error/refusal by route or bounded operation, T1 stages and throughput, T2 query cost, queue
-  waits, CPU/memory/storage, and supported frontend signals; correlate to stage and deployed revision without high-cardinality
-  personal identifiers or raw queries.
-- Distinguish typed capacity refusals, correctness failures, missing data and actual SLO regression; thresholds
-  derive from approved envelope or owner decision, not observed noise alone. Verify low overhead under representative
-  workload.
-- Exercise alert and recovery on isolated staging/synthetic scenario, route to named operator, provide reproducible
-  diagnostic command and runbook, fail visibly if telemetry is missing. Do not claim real production telemetry before
-  deployed.
+- >-
+  Measure and report request p95/error/refusal by route or bounded operation, T1 stages and throughput, T2
+  query cost, queue waits, CPU/memory/storage and supported frontend signals, correlating to stage and
+  deployed revision with one bounded deployment identity (admin /health/detailed plus log context and
+  build-info gauge if metrics are exposed; never a per-request high-cardinality label and never change
+  /health's exact two-key body). Preserve pinned contracts: /health/detailed admin gating, component set and
+  Redis 503 semantics; request_duration fields and redaction; queue_exporter metric names, queue label,
+  /healthz, absent-not-zero and healthy-empty semantics; managed_batch_stage names and fields; typed RFC 9457
+  refusal codes and Retry-After; no high-cardinality personal labels, raw queries/parameters or secrets; no
+  duplicate monitoring stack or new dependency.
+- >-
+  Choose one canonical bounded mechanism per signal only after the pending PO scope decision, reusing existing
+  instrumentation first and adding only bounded justified gaps. Reconcile mkobi_rq_queue_oldest_job_age_seconds
+  honestly (510 hosted cells recorded oldest_job_read_unavailable): probe/fix or document the limitation with
+  absent-never-zero; record T2 query cost (no live per-statement counter; pg_stat_statements not enabled) and
+  CPU/memory headroom as typed unmeasured with owner and re-entry unless bounded additions are approved; state
+  the supported frontend boundary honestly (only bounded POST /api/v1/client-errors; no web-vitals or
+  performance marks unless approved).
+- >-
+  Define and test the typed four-class classification contract with precedence: capacity_refusal (typed 503
+  storage/queue refusal with finite Retry-After and admission counter, separate from generic errors),
+  correctness_failure (non-refusal 5xx, failed processing/state, oracle mismatch), missing_data (scrape_up 0,
+  absent series, health unavailable/unknown, typed unavailable; missing is never zero and never a pass) and
+  slo_regression (measured healthy signal breaches an owner-approved threshold; missing telemetry takes
+  precedence and correctness failure owns attribution first). Document in docs/05-health/health-api.md and
+  docs/10-deployment/deployment.md.
+- >-
+  Thresholds derive only from an approved envelope figure or an explicit Product Owner/owner decision recorded
+  before implementation, never from observed noise or agent choice; approved figures include admission limit 4
+  and worst-case wall 4500 s, storage 50 GiB budget and 4 GiB reserve, compose CPU/memory limits, 200 ms
+  filter p95 (production applicability caveat), reconciler 300 s sweep, and RPO/RTO. No approved numbers exist
+  for generic route p95/error/refusal rates, stage-duration/throughput alerts, T2 query cost, resource warning
+  percentages, queue oldest-age alert value or 10x/30 s; leave these fail-closed and pending
+  R513-TELEMETRY-THRESHOLDS and invent none.
+- >-
+  Exercise alert and recovery on an isolated staging/synthetic scenario labelled staged/synthetic (never
+  production telemetry) covering at least a capacity refusal classified as capacity, a correctness failure,
+  missing telemetry that fails visibly and is not read as zero or pass, and an SLO threshold breach with
+  healthy telemetry, then recovery to normal. Route to a named operator with a reproducible diagnostic command
+  and runbook steps sourced from the owner decision; no operator name may be invented. Verify low overhead
+  under a bounded representative workload using the 515 runner/report schema (method, conditions, scope,
+  provenance per PERF-R8).
+- >-
+  Do not claim real production telemetry before deployment; preserve production correctness, resource caps and
+  existing tests; record decision row PERF-R16 in docs/00-overview/decision-register.md; serialize
+  docs/10-deployment/deployment.md with 522.
 acceptance_evidence:
-- Metric schema and bounded cardinality, sampled overhead, staged alert/recovery evidence and operator runbook.
+- Metric schema and bounded cardinality, sampled overhead, typed four-class absence-not-zero tests, staged
+  alert/recovery evidence and operator runbook.
 tests_to_run:
 - .\Makefile.ps1 test-select tests/test_health.py tests/test_request_duration.py tests/test_queue_exporter.py tests/test_processing_logs.py
+out_of_scope:
+- CI wiring, regression runner and scheduled/release workflow belong to 516/515/522; production deployment,
+  alert receiver provisioning and escalation provisioning remain operator/PO-owned and are never claimed
+  before deployment; no new observability stack or dependency; do not change /health shape or admin gating;
+  do not invent alert thresholds or operator names.
 documentation_impact:
   affected:
   - path: docs/05-health/health-api.md
-    action: Document available metrics and absent readings.
+    action: Document available metrics, absent readings and the four-class classification boundaries.
   - path: docs/10-deployment/deployment.md
-    action: Document alerts, thresholds, ownership and recovery/runbook.
+    action: Document alerts, thresholds, ownership, runbook/recovery, staged versus production and monitoring gaps; serialize with 522.
+  - path: docs/00-overview/decision-register.md
+    action: Record approved row PERF-R16 (existing-surface telemetry reuse, bounded gaps, absence-not-zero, typed classification).
+amendments:
+- actor: planner
+  date: '2026-12-21'
+  field: source_findings
+  rationale: >-
+    REPLAN after 513 go verdict: append R513-TELEMETRY-SEAMS (reopen 517). Original source_findings was empty.
+- actor: planner
+  date: '2026-12-21'
+  field: description
+  superseded: 'Reuse current health, request duration, processing stage/queue and database instrumentation; add
+    only justified gaps for real dashboard workload. Provide bounded low-overhead metrics, trends and actionable
+    alerts with an owner and runbook. Do not introduce a new observability platform if existing components suffice.'
+  rationale: >-
+    REPLAN after 513 go verdict (R513-TELEMETRY-SEAMS) and pending PO decisions R513-TELEMETRY-THRESHOLDS and
+    R513-TELEMETRY-SCOPE: name the four-class classification, revision correlation, honest unmeasured axes and
+    pending decisions. The original description stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: files
+  superseded:
+  - path: src/mkobi
+    targets:
+    - type: contract
+      name: Existing health, request duration, managed batch stage and queue instrumentation
+  - path: docs/05-health/health-api.md
+    targets:
+    - type: contract
+      name: Health/metric boundaries
+  - path: docs/10-deployment/deployment.md
+    targets:
+    - type: contract
+      name: Operational troubleshooting and alarm routing
+  rationale: >-
+    REPLAN after 513 go verdict: name the four mandatory pinned test modules as contract targets and mark the
+    517-owned src/mkobi seams and docs (serialize deployment.md with 522); original targets stay.
+- actor: planner
+  date: '2026-12-21'
+  field: acceptance_criteria
+  superseded:
+  - Measure request p95/error/refusal by route or bounded operation, T1 stages and throughput, T2 query cost, queue
+    waits, CPU/memory/storage, and supported frontend signals; correlate to stage and deployed revision without high-cardinality
+    personal identifiers or raw queries.
+  - Distinguish typed capacity refusals, correctness failures, missing data and actual SLO regression; thresholds
+    derive from approved envelope or owner decision, not observed noise alone. Verify low overhead under representative
+    workload.
+  - Exercise alert and recovery on isolated staging/synthetic scenario, route to named operator, provide reproducible
+    diagnostic command and runbook, fail visibly if telemetry is missing. Do not claim real production telemetry before
+    deployed.
+  rationale: >-
+    REPLAN after 513 go verdict (R513-TELEMETRY-SEAMS) and pending PO decisions: encode the preserved pinned
+    contracts, one bounded mechanism per signal, the typed four-class classification with precedence, honest
+    oldest-job-age/T2/CPU-memory/frontend boundaries, the threshold authority rule, staged alert/recovery proof
+    labelled staged/synthetic, low-overhead evidence and the PERF-R16 row. The original three criteria stay
+    verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: acceptance_evidence
+  superseded: Metric schema and bounded cardinality, sampled overhead, staged alert/recovery evidence and operator runbook.
+  rationale: >-
+    REPLAN after 513 go verdict: add typed four-class absence-not-zero tests to the evidence. Original line
+    stays in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: documentation_impact
+  superseded:
+    affected:
+    - path: docs/05-health/health-api.md
+      action: Document available metrics and absent readings.
+    - path: docs/10-deployment/deployment.md
+      action: Document alerts, thresholds, ownership and recovery/runbook.
+  rationale: >-
+    REPLAN after 513 go verdict: add four-class classification, staged versus production boundary, serialize
+    deployment.md with 522 and assign proposed row PERF-R16 to the owning task. Original actions stay in
+    superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: blocked_by
+  rationale: >-
+    REPLAN after 513 go verdict: record the two pending Product Owner decisions (R513-TELEMETRY-THRESHOLDS and
+    R513-TELEMETRY-SCOPE) as blockers so no threshold or unapproved seam is authored and acceptance cannot pass
+    by omission. Original blocked_by was absent.
+- actor: planner
+  date: '2026-12-21'
+  field: unblocked
+  rationale: >-
+    REPLAN after 513 go verdict: name the two PO decisions and the exact fields they settle. Original unblocked
+    was absent.
+- actor: planner
+  date: '2026-12-21'
+  field: out_of_scope
+  rationale: >-
+    REPLAN after 513 go verdict: keep CI wiring, regression runner, scheduled workflow, production deployment,
+    receiver provisioning and new monitoring stack out of 517. Original out_of_scope was absent.

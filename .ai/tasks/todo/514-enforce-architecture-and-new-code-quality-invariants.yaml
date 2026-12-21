@@ -11,52 +11,239 @@ depends_on:
 - '513'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Architecture and quality gates
-source_findings: []
-description: Extend existing test_api_layering, Template Compliance, backend/frontend tests and lint or the justified
-  selected tool. Enforce shared API/service/repository/frontend/package boundaries, Managed-only first-write and
-  registry contract, single transformation/derived coverage, duplicate SQL work, DIA draft isolation, API parity
-  and bounded resource use. Detect new dead files/exports/dependencies and cloned code, with reviewed dynamic exceptions
-  and baseline ratchet.
+source_findings:
+- A-365-STRUCTURAL-GUARD
+- R513-NEW-DEPS
+- R513-DUPLICATE-IMPORT-GUARD
+- R513-DEAD-SIGNALS
+- R513-API-LAYERING-HOST
+description: >-
+  Extend existing test_api_layering, Template Compliance, backend/frontend tests and the 513-selected
+  toolchain. Enforce shared API/service/repository/frontend/package boundaries (direct-only, with documented
+  debts as owned exceptions), Managed-only first-write and registry contract across every registered template
+  (theiss, demo), single transformation/derived coverage, duplicate SQL work, DIA draft isolation, API parity
+  and bounded resource use. Fix host collectability of test_api_layering and add a pure-AST hygiene module for
+  dead modules, zero-reference symbols and declared dependencies. Add the two PO-approved pinned frontend dev
+  dependencies (knip 6.57.0, jscpd 5.4.4) with one tool-config location, one machine-readable exception manifest
+  with owner/rationale/re-entry and a shrink-only ratchet, and reviewed baselines: 1 unimported module candidate,
+  16 zero-reference symbol signals, 1 unused frontend file and 3 jscpd clone pairs at 20 lines/100 tokens. Do
+  not add rejected tools (import-linter, vulture, deptry, pylint duplicate-code, custom ESLint layer rules).
 batch_parent: '512'
 files:
 - path: tests/test_api_layering.py
   targets:
   - type: contract
-    name: Layer dependency guards
+    name: Backend direct layer-direction guards and raw-SQL guard (host-runnable, import-free)
+- path: tests/test_architecture_hygiene.py
+  targets:
+  - type: module
+    name: Pure-AST dead-module, zero-reference-symbol and declared-dependency census with exception-manifest enforcement
 - path: tests/dashboard_packages/test_template_compliance.py
   targets:
   - type: contract
-    name: Registry-parametrized checks
-- path: frontend/eslint.config.js
+    name: Registry-parametrized structural and package-compliance checks (theiss, demo) and single import-guard owner
+- path: tests/dashboard_packages/test_resource_contracts.py
   targets:
   - type: contract
-    name: Selected frontend static rule integration
+    name: Dedupe forbidden-package tuple and shared-preparation leaf guard by delegating to the single owner
 - path: tests/dashboard_packages
   targets:
   - type: contract
     name: Structural single-pass/read and options regression checks
+- path: frontend/eslint.config.js
+  targets:
+  - type: contract
+    name: Existing type-aware ESLint config and generated ignores; no custom layer-rule duplication
+- path: frontend/package.json
+  targets:
+  - type: configuration
+    name: Pinned devDependencies knip 6.57.0 and jscpd 5.4.4
+- path: frontend/package-lock.json
+  targets:
+  - type: configuration
+    name: Lockfile for the two pinned devDependencies
+- path: frontend/knip.json
+  targets:
+  - type: configuration
+    name: Knip scope files/dependencies/devDependencies blocking; exports/types advisory; generated API ignored
+- path: frontend/.jscpd.json
+  targets:
+  - type: configuration
+    name: Jscpd threshold 20 lines/100 tokens, generated and test paths excluded, 3 reviewed baseline clone pairs
+- path: tests/fixtures/static_quality_exceptions.json
+  targets:
+  - type: configuration
+    name: One machine-readable exception manifest (gate, rule, target or clone fingerprint, owner, rationale, reentry)
 acceptance_criteria:
-- Encode every enforceable approved invariant in callable deterministic checks, reuse existing tests rather than
-  duplicate, cover every eligible template and actual registered release; promote validated 365 witnesses where
-  useful.
-- Fail on actual prohibited dependency, duplicate transformation/reduction, extra chart read/Plotly render on draft,
-  or bypass of shared package rules. Negative controls prove exact failure mechanism without mutating production
-  artifacts.
-- Find new unused code/dependencies and clone signals with appropriate ignore rules for generated/dynamic sources.
-  Existing exceptions have owner, rationale and re-entry; no blanket suppressions or arbitrary line-count targets.
-  Require human/agent review for semantic duplicates static tools cannot prove.
-- Use explicit type-safe configs, pinned dev dependencies only if selected, and keep the fast check bounded; validate
-  passing normal path and deliberate failure.
+- >-
+  Encode every enforceable approved invariant in callable deterministic checks, reuse existing tests rather
+  than duplicate, cover every eligible template and actual registered release (REGISTERED_KEYS theiss and
+  demo), and recreate or promote durable structural witnesses without assuming the absent 365 scratch scripts
+  (SERVICE_FLOW_OK, STATEMENT_SHAPES_OK) are copyable; existing single-pass, EXPLAIN, options, coverage and
+  DIA tests remain the base.
+- >-
+  Encode direct-only backend layer rules in tests/test_api_layering.py: routes must not import mkobi.db;
+  services must not directly import mkobi.api or fastapi; repositories must not directly import mkobi.services
+  or mkobi.api; preserve the existing raw-SQL tests and anti-vacuity floor. Preserve documented legitimate
+  exceptions (route-to-repository debt in api/routes/admin.py and api/routes/auth.py, api/deps.py DI
+  composition root, lazy enqueue/seeding imports) as owned exceptions; do not add transitive layering rules;
+  new edges fail.
+- >-
+  Fix host collectability of tests/test_api_layering.py: resolve the routes path from Path(__file__) and
+  import no mkobi module so bounded host checks run without libmagic. Add the pure-AST hygiene module for
+  unimported modules, zero-reference top-level symbols and declared dependencies (tomllib plus AST over
+  pyproject.toml with explicit distribution-to-module mapping and owned implicit-use exceptions); the 1
+  unimported module candidate (mkobi.api.routes.filters), 16 zero-reference symbol candidates and 0 unused
+  dependencies are signals requiring review, not blind deletion or blanket suppression.
+- >-
+  Fail on actual prohibited dependency, duplicate transformation/reduction, extra chart read/Plotly render on
+  draft, or bypass of shared package rules, and consolidate the duplicate forbidden-package tuple and
+  shared-preparation leaf guard in tests/dashboard_packages/test_resource_contracts.py with its single owner
+  tests/dashboard_packages/test_template_compliance.py (no third copy); keep the transitive guard and the
+  forbidden-dependency negative control failing. Negative controls prove the exact failure mechanism without
+  mutating production artifacts. Extend registry-wide structural checks over theiss and demo; extend the
+  existing Vitest layering test only for approved rules with pure negative fixtures.
+- >-
+  Adopt only the 513-selected toolchain: no new Python dependency; PO-approved pinned frontend devDependencies
+  knip 6.57.0 and jscpd 5.4.4 in frontend/package.json and frontend/package-lock.json, with one tool-config
+  location under frontend/ (frontend/knip.json, frontend/.jscpd.json). Knip blocks on files, dependencies and
+  devDependencies (exports/types advisory or reviewed; generated API ignored); jscpd runs at --min-lines 20
+  --min-tokens 100 with generated and test paths excluded and the 3 reviewed baseline clone pairs; clone
+  signals require human/agent semantic review. Do not add rejected tools (import-linter, vulture, deptry,
+  pylint duplicate-code, custom ESLint layer rules).
+- >-
+  Keep one committed machine-readable manifest tests/fixtures/static_quality_exceptions.json with gate, rule,
+  exact path/module/target (or normalized clone fingerprint), owner, rationale and reentry; fail on unlisted
+  violations, stale or unmatched entries, missing metadata or expired re-entry, and let the baseline only
+  shrink. Root package.json toolchain (ts-morph, ts-node, tsx, js-yaml) is outside this task's dead-dependency
+  scope and remains the pending tech-lead decision R513-ROOT-NODE-TOOLCHAIN; do not delete, adopt or record an
+  exception for it here. Keep the fast check bounded and validate the passing normal path and deliberate
+  failures.
 acceptance_evidence:
-- Callable checks and negative-control evidence; existing contracts pass.
+- 'Callable checks and negative-control evidence: tests/test_api_layering.py and tests/test_architecture_hygiene.py
+  pass on the normal path and fail on injected fixtures; template-compliance passes and its forbidden-dependency
+  control fails; knip and jscpd match the reviewed baselines (1 unused file, 0 unused deps, 3 clone pairs) and
+  fail on injected unused/clone fixtures; existing fe-lint, fe-test and test-fast contracts pass; the exception
+  manifest carries owner/rationale/re-entry and rejects new violations or stale entries.'
 tests_to_run:
 - .\Makefile.ps1 test-fast
 - .\Makefile.ps1 template-compliance
 - .\Makefile.ps1 fe-lint
 - .\Makefile.ps1 fe-test
+- uv run --no-sync pytest -q --no-cov tests/test_api_layering.py tests/test_architecture_hygiene.py
+out_of_scope:
+- Root package.json/package-lock.json toolchain (ts-morph, ts-node, tsx, js-yaml) remains a pending tech-lead
+  decision (R513-ROOT-NODE-TOOLCHAIN); do not delete, adopt or record an exception for it in 514.
+- Rejected tools (import-linter, vulture, deptry, pylint duplicate-code, custom ESLint layer rules) are not
+  adopted; regression comparison, CI wiring, telemetry and scheduled/release workflow belong to 515/516/517/522.
 documentation_impact:
   affected:
   - path: docs/06-backend/testing.md
-    action: Record architectural and new-code quality gate usage and exception ownership.
+    action: Record architectural and new-code quality gate usage, exception manifest ownership and negative-control classes.
   - path: docs/11-guides/create-dashboard.md
     action: Require common invariants and fixture evidence for every template.
+amendments:
+- actor: planner
+  date: '2026-12-21'
+  field: source_findings
+  rationale: >-
+    REPLAN after 513 go verdict (report .ai/research/513-assurance-tool-selection.md at b83fad68): append
+    the reopened 514 residual findings. Original source_findings was empty.
+- actor: planner
+  date: '2026-12-21'
+  field: description
+  superseded: 'Extend existing test_api_layering, Template Compliance, backend/frontend tests and lint or the
+    justified selected tool. Enforce shared API/service/repository/frontend/package boundaries, Managed-only
+    first-write and registry contract, single transformation/derived coverage, duplicate SQL work, DIA draft
+    isolation, API parity and bounded resource use. Detect new dead files/exports/dependencies and cloned code,
+    with reviewed dynamic exceptions and baseline ratchet.'
+  rationale: >-
+    REPLAN after 513 go verdict and PO decisions of 2026-12-21 (report section 9.1): name the selected 513
+    toolchain and baselines without adding rejected tools. The original description stays verbatim in
+    superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: files
+  superseded:
+  - path: tests/test_api_layering.py
+    targets:
+    - type: contract
+      name: Layer dependency guards
+  - path: tests/dashboard_packages/test_template_compliance.py
+    targets:
+    - type: contract
+      name: Registry-parametrized checks
+  - path: frontend/eslint.config.js
+    targets:
+    - type: contract
+      name: Selected frontend static rule integration
+  - path: tests/dashboard_packages
+    targets:
+    - type: contract
+      name: Structural single-pass/read and options regression checks
+  rationale: >-
+    REPLAN after 513 go verdict: Tech Lead ownership assigns frontend/package.json, frontend/package-lock.json,
+    one tool-config location under frontend/ (knip.json and .jscpd.json), the pure-AST hygiene module
+    tests/test_architecture_hygiene.py and one machine-readable exception manifest
+    tests/fixtures/static_quality_exceptions.json. The original four targets stay.
+- actor: planner
+  date: '2026-12-21'
+  field: acceptance_criteria
+  superseded:
+  - Encode every enforceable approved invariant in callable deterministic checks, reuse existing tests rather than
+    duplicate, cover every eligible template and actual registered release; promote validated 365 witnesses where
+    useful.
+  - Fail on actual prohibited dependency, duplicate transformation/reduction, extra chart read/Plotly render on draft,
+    or bypass of shared package rules. Negative controls prove exact failure mechanism without mutating production
+    artifacts.
+  - Find new unused code/dependencies and clone signals with appropriate ignore rules for generated/dynamic sources.
+    Existing exceptions have owner, rationale and re-entry; no blanket suppressions or arbitrary line-count targets.
+    Require human/agent review for semantic duplicates static tools cannot prove.
+  - Use explicit type-safe configs, pinned dev dependencies only if selected, and keep the fast check bounded; validate
+    passing normal path and deliberate failure.
+  rationale: >-
+    REPLAN after 513 go verdict (residual items A-365-STRUCTURAL-GUARD, R513-NEW-DEPS,
+    R513-DUPLICATE-IMPORT-GUARD, R513-DEAD-SIGNALS, R513-API-LAYERING-HOST) and the PO decisions of
+    2026-12-21 approving knip 6.57.0 and jscpd 5.4.4 with 20 lines/100 tokens and 3 reviewed baseline clone
+    pairs: encode the exact direct-only layer rules and preserved exceptions, host-runnable test_api_layering,
+    pure-AST hygiene module, dedupe ownership, selected tool scope and the one exception manifest with
+    owner/rationale/re-entry. The original four criteria stay verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: acceptance_evidence
+  superseded: Callable checks and negative-control evidence; existing contracts pass.
+  rationale: >-
+    REPLAN after 513 go verdict: name the callable, baseline and negative-control evidence so acceptance cannot
+    pass on test presence alone. The original evidence line stays in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: tests_to_run
+  superseded:
+  - .\Makefile.ps1 test-fast
+  - .\Makefile.ps1 template-compliance
+  - .\Makefile.ps1 fe-lint
+  - .\Makefile.ps1 fe-test
+  rationale: >-
+    REPLAN after 513 go verdict (R513-API-LAYERING-HOST): test-fast does not select test_api_layering.py or the
+    new hygiene module, so add the direct bounded host pytest command. 516 later wires the canonical entry
+    point; the original commands stay.
+- actor: planner
+  date: '2026-12-21'
+  field: out_of_scope
+  rationale: >-
+    REPLAN after 513 go verdict (R513-ROOT-NODE-TOOLCHAIN pending decision, R513-REJECTED-TOOLS): keep root
+    package.json toolchain out of this task's dead-dependency scope and forbid authoring against the pending
+    decision or rejected tools. Original out_of_scope was absent.
+- actor: planner
+  date: '2026-12-21'
+  field: documentation_impact
+  superseded:
+    affected:
+    - path: docs/06-backend/testing.md
+      action: Record architectural and new-code quality gate usage and exception ownership.
+    - path: docs/11-guides/create-dashboard.md
+      action: Require common invariants and fixture evidence for every template.
+  rationale: >-
+    REPLAN after 513 go verdict: the testing document also records the exception manifest ownership and the
+    negative-control classes; the create-dashboard obligation is unchanged. Original action text stays in
+    superseded.

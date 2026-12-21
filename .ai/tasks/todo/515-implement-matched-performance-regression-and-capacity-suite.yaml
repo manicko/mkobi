@@ -12,49 +12,127 @@ depends_on:
 - '514'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Performance regression gate
-source_findings: []
-description: Reuse the qualified 505 manifest and 507/510 workload runner, adding only missing callable comparison
-  functionality. Use base/candidate matched repeated runs and comparison against approved durable reference, preserving
-  a cumulative regression ratchet; cover stage counters and resource bounds as well as timings. The same runner
-  supplies quick PR and full scheduled/release lanes.
+source_findings:
+- R513-LOAD-PROFILE-RETIRED
+- R513-REFERENCE-INITIAL
+description: >-
+  Reuse the qualified 510 first-stage reference, manifest, scenario and fixture plus
+  .ai/tools/qualification_runner.py (single-revision executor), adding only the missing event-neutral callable
+  entry point and a comparison/regression module. Use matched base/candidate repeated runs for regression
+  detection and calibration and comparison against the immutable protected reference for cumulative drift; the
+  first-stage reference is initial and noise-rejected (comparison_permitted is false in every cell, 4 of 5
+  cells rejected, capacity_claim none, raw samples absent) and must be re-evaluated per comparison, never
+  rewritten or treated as calibrated thresholds. Cover stage counters and resource bounds as well as timings,
+  emit separate regression and absolute-target verdicts, and return typed pass/regression/inconclusive/unavailable
+  verdicts. The same event-neutral runner/report supplies the bounded PR lane (516) and the scheduled/release
+  lane (522). Do not build the comparison on the retired-route .ai/tools/load_profile.py premise.
 batch_parent: '512'
 files:
 - path: tests/dashboard_packages
   targets:
   - type: contract
-    name: Versioned workload and acceptance reference from 510
-- path: .ai/tools/load_profile.py
+    name: Versioned workload, scenario and acceptance reference from 510 (shared with 514; serialize)
+- path: .ai/tools/qualification_runner.py
   targets:
   - type: contract
-    name: Reuse existing workload/metric instrumentation or selected compatible runner
+    name: Single-revision executor and event-neutral callable entry point reused by both arms and by 516/522
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: module
+    name: Comparison and regression module (matched base/candidate, fixed reference, routing, verdicts, bounded rerun, report)
+- path: tests/dashboard_packages/qualification_first_stage_scenario.py
+  targets:
+  - type: contract
+    name: Existing 510 scenario and exact-oracle contract
+- path: tests/dashboard_packages/qualification_first_stage_fixture.py
+  targets:
+  - type: contract
+    name: Existing deterministic synthetic fixture
+- path: tests/dashboard_packages/fixtures/qualification-first-stage.reference.json
+  targets:
+  - type: contract
+    name: Immutable protected reference identity (read-only; digest/identity guard; never rewrite)
+- path: tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml
+  targets:
+  - type: contract
+    name: Approved first-stage manifest (read-only)
+- path: tests/dashboard_packages/test_qualification_first_stage_reference.py
+  targets:
+  - type: contract
+    name: Existing reference contract tests plus deterministic reference-digest pin guard
+- path: tests/test_performance_regression.py
+  targets:
+  - type: contract
+    name: New comparison, routing, noise, rerun, reference-guard and negative-control tests
+- path: tests/test_qualification_runner.py
+  targets:
+  - type: contract
+    name: Existing runner contract tests extended for the event-neutral entry point without weakening pins
 acceptance_criteria:
-- A single callable headless runner takes explicit pinned workload, revisions and envelope, writes typed machine-readable
-  result and exit verdict. Report deltas per stage/scenario, correctness, CPU/memory/storage/SQL/queue, p95 where
-  valid, confidence/spread, cold/warm, environment drift and missing measurements.
-- On performance-relevant changes, compare candidate to the protected 510 baseline and support matched base/candidate
-  runs on comparable isolated hardware for regression detection and noise/environment calibration. A sequence of
-  small slowdowns cannot silently drift past the fixed baseline. Report relative regression and absolute product
-  target status separately; a known baseline target miss stays a miss in its owning gate, not a reason to require
-  initial speedup or quietly bless the target. No automatic baseline overwrite, unmeasured success or relaxation.
-  Inconclusive triggers bounded rerun or no pass.
-- Build bounded representative coverage of ingestion, FRESH/APPEND, read/options/Apply/render/export and contractual
-  counters (API-first, rendered evidence only where needed); select affected scenarios using 513 rather than measuring
-  everything on every PR. Extend heavier scale/cardinality/concurrency/sustained coverage only for justified, separately
-  authorized envelopes; missing authorization is not proof of capacity. Preserve existing 10x/30 s and 200 ms options
-  targets unless their owning objective records an explicit approved amendment.
-- Prove detection of an injected real extra work/time/resource regression, cumulative drift, wrong output, missing
-  metric and noisy environment, and normal positive control. Use deterministic synthetic inputs; no private data
-  or expensive full campaign on every PR.
+- >-
+  A single callable headless runner with an event-neutral entry point takes explicit pinned workload, reference
+  and revision identities and envelope, writes a typed machine-readable result and exit verdict, and reports
+  deltas per stage/scenario, correctness, CPU/memory/storage/SQL/queue, p95 where valid (n >= 15 with the 510
+  nearest-rank convention, not load_profile.py linear interpolation), confidence/spread, cold/warm, environment
+  drift and typed missing measurements. Reuse .ai/tools/qualification_runner.py once per revision; do not fork
+  a parallel benchmark or build on .ai/tools/load_profile.py (4 of 5 shapes target retired routes).
+- >-
+  Pin the protected reference identity (path, content SHA-256, schema, fixture/recipe/oracle identity and
+  linked manifest digest) in a deterministic guard test and verify it at run start; missing, malformed or
+  mismatched identity is a typed fail-closed invalid_reference. The first-stage reference is initial and
+  noise-rejected (comparison_permitted false in every cell, 4 of 5 cells rejected, capacity_claim none, raw
+  samples absent): re-evaluate noise per comparison, return inconclusive/no-pass where comparison is not
+  permitted, and never rewrite, regenerate or ratchet the reference or treat its values as calibrated
+  thresholds.
+- >-
+  On performance-relevant changes, compare candidate to base with matched base/candidate runs on comparable
+  isolated hardware for regression detection and calibration, and compare to the fixed reference for cumulative
+  drift so successive small slowdowns cannot silently drift past it. Keep the approved 5% A/A and host-drift
+  noise-rejection rule unchanged; on a noise-stable comparison, a slowdown greater than +10% against matched
+  base or the fixed reference is a regression. Noise drift >5% or insufficient samples is inconclusive: at most
+  one bounded confirmation rerun within the approved budget, then no-pass. Report relative regression and
+  absolute product target status as separate verdicts; a known baseline target miss stays a miss in its owning
+  gate, never a regression pass or a reason for initial speedup; no automatic baseline overwrite, unmeasured
+  success or relaxation.
+- >-
+  Provide the conservative impact selector/routing typed output for 516: runtime_required (performance-relevant
+  change, or shared/cross-cutting/unknown/empty/unresolvable scope defaults to all bounded relevant scenarios),
+  runtime_skip_non_impact only for reviewed proven non-impact allowlist paths with a recorded reason, and
+  invalid_routing failing closed. Deterministic guards run on every PR regardless; test-shadow stays advisory
+  and no GitHub paths filter or job-level if replaces the required selector.
+- >-
+  Build bounded representative coverage of ingestion, FRESH/APPEND, read/options/Apply/render/export and
+  contractual counters (API-first; rendered evidence only where needed) within the approved PR runtime envelope
+  (maximum 15-minute job, bounded read/options matched base+candidate group, at most 1 confirmation rerun
+  within budget, scratch <=3 GiB) and retain sanitized artifacts for 7 days. Heavier
+  scale/cardinality/concurrency/sustained coverage runs only within a justified, separately PO-authorized
+  envelope; missing authorization is not proof of capacity. Preserve existing 10x/30 s and 200 ms options
+  targets and the capacity_claim none/bounded-fixture caveat unless their owning objective records an explicit
+  approved amendment.
+- >-
+  Prove detection of an injected real extra work/time/resource regression, cumulative drift, wrong output,
+  missing metric, invalid reference and noisy environment, and a clean positive control. Use deterministic
+  synthetic inputs; no private data, no expensive full campaign on every PR, and never trade correctness for
+  timing.
 acceptance_evidence:
-- Runner, approved reference identity and typed report/exit contract, positive/negative controls plus matched on-run
-  evidence.
+- 'Runner, approved reference identity and typed report/exit contract, positive and negative controls plus matched
+  base/candidate comparison evidence produced by the runner/report schema; local Windows timing is non-capacity
+  and never substitutes for hosted capacity evidence.'
 tests_to_run:
 - .\Makefile.ps1 test-fast
 - .\Makefile.ps1 test-select tests/dashboard_packages/test_managed_options_latency_benchmark.py -s
+- uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py tests/test_qualification_runner.py
+- .\Makefile.ps1 test-select tests/dashboard_packages/test_qualification_first_stage_reference.py tests/dashboard_packages/test_qualification_first_stage_scenario.py -s
+out_of_scope:
+- Do not build the comparison on .ai/tools/load_profile.py (4 of 5 shapes target retired routes); do not rewrite
+  or regenerate the protected first-stage reference. CI wiring and the scheduled/release workflow belong to
+  516/522; telemetry and alerts belong to 517; rejected tools and the root Node toolchain are not in scope.
 documentation_impact:
   affected:
   - path: docs/06-backend/testing.md
-    action: Document callable runner, sample policy, thresholds, reference protection and result interpretation.
+    action: Document callable runner, event-neutral entry point, sample policy, thresholds, reference identity/digest protection, routing, retention and result interpretation.
+  - path: docs/00-overview/decision-register.md
+    action: Record approved gate rows PERF-R12 (immutable reference and reseed authority), PERF-R13 (separate regression and product-target verdicts) and PERF-R14 (conservative impact routing).
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -69,3 +147,103 @@ amendments:
       rendered evidence only); full suite includes 1x/3x/10x, true cardinality, concurrency, ingest/read, repeated APPEND
       and sustained load. Use approved resource and time envelope; preserve existing 10x/30 s and 200 ms options targets
       unless their owning objective records an explicit approved amendment.
+- actor: planner
+  date: '2026-12-21'
+  field: source_findings
+  rationale: >-
+    REPLAN after 513 go verdict: append the reopened 515 residual findings R513-LOAD-PROFILE-RETIRED and
+    R513-REFERENCE-INITIAL. Original source_findings was empty.
+- actor: planner
+  date: '2026-12-21'
+  field: description
+  superseded: 'Reuse the qualified 505 manifest and 507/510 workload runner, adding only missing callable comparison
+    functionality. Use base/candidate matched repeated runs and comparison against approved durable reference,
+    preserving a cumulative regression ratchet; cover stage counters and resource bounds as well as timings. The
+    same runner supplies quick PR and full scheduled/release lanes.'
+  rationale: >-
+    REPLAN after 513 go verdict (R513-LOAD-PROFILE-RETIRED, R513-REFERENCE-INITIAL) and PO decisions of
+    2026-12-21: replace the stale 507/load_profile premise with the real 510 reference/manifest/scenario,
+    .ai/tools/qualification_runner.py single-revision executor, event-neutral entry point, comparison module and
+    honest initial/noise-rejected reference semantics. The original description stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: files
+  superseded:
+  - path: tests/dashboard_packages
+    targets:
+    - type: contract
+      name: Versioned workload and acceptance reference from 510
+  - path: .ai/tools/load_profile.py
+    targets:
+    - type: contract
+      name: Reuse existing workload/metric instrumentation or selected compatible runner
+  rationale: >-
+    REPLAN after 513 go verdict: replace the stale .ai/tools/load_profile.py target with the real 510 paths
+    .ai/tools/qualification_runner.py, tests/dashboard_packages/qualification_first_stage_scenario.py and
+    qualification_first_stage_fixture.py plus the immutable reference/manifest and reference test; add the
+    comparison module .ai/tools/performance_regression.py and its tests. The original tests/dashboard_packages
+    target stays; load_profile.py is no longer a target.
+- actor: planner
+  date: '2026-12-21'
+  field: acceptance_criteria
+  superseded:
+  - A single callable headless runner takes explicit pinned workload, revisions and envelope, writes typed machine-readable
+    result and exit verdict. Report deltas per stage/scenario, correctness, CPU/memory/storage/SQL/queue, p95 where
+    valid, confidence/spread, cold/warm, environment drift and missing measurements.
+  - On performance-relevant changes, compare candidate to the protected 510 baseline and support matched base/candidate
+    runs on comparable isolated hardware for regression detection and noise/environment calibration. A sequence of
+    small slowdowns cannot silently drift past the fixed baseline. Report relative regression and absolute product
+    target status separately; a known baseline target miss stays a miss in its owning gate, not a reason to require
+    initial speedup or quietly bless the target. No automatic baseline overwrite, unmeasured success or relaxation.
+    Inconclusive triggers bounded rerun or no pass.
+  - Build bounded representative coverage of ingestion, FRESH/APPEND, read/options/Apply/render/export and contractual
+    counters (API-first, rendered evidence only where needed); select affected scenarios using 513 rather than measuring
+    everything on every PR. Extend heavier scale/cardinality/concurrency/sustained coverage only for justified, separately
+    authorized envelopes; missing authorization is not proof of capacity. Preserve existing 10x/30 s and 200 ms options
+    targets unless their owning objective records an explicit approved amendment.
+  - Prove detection of an injected real extra work/time/resource regression, cumulative drift, wrong output, missing
+    metric and noisy environment, and normal positive control. Use deterministic synthetic inputs; no private data
+    or expensive full campaign on every PR.
+  rationale: >-
+    REPLAN after 513 go verdict and the PO decisions of 2026-12-21 (+10% slowdown = regression with the 5%
+    noise-rejection rule unchanged; 15-minute bounded read+options matched base+candidate PR envelope with
+    1 confirmation rerun and scratch <=3 GiB; 7-day retention): encode the reference identity/digest guard
+    and initial/noise-rejected reference semantics, event-neutral callable entry point, two separate verdicts,
+    conservative impact routing, bounded rerun no-pass rule and bounded coverage; keep the original four criteria
+    verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: acceptance_evidence
+  superseded: Runner, approved reference identity and typed report/exit contract, positive/negative controls plus matched on-run
+    evidence.
+  rationale: >-
+    REPLAN after 513 go verdict: clarify that matched comparison evidence comes from the runner/report schema
+    and that local Windows timing is non-capacity, not hosted capacity proof. The original evidence line stays
+    in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: tests_to_run
+  superseded:
+  - .\Makefile.ps1 test-fast
+  - .\Makefile.ps1 test-select tests/dashboard_packages/test_managed_options_latency_benchmark.py -s
+  rationale: >-
+    REPLAN after 513 go verdict and audit-515 section 6.3: test-fast does not run the qualification/comparison
+    tests, so add the bounded host comparison/runner pytest command and the selected 510 reference/scenario
+    tests. The original commands stay.
+- actor: planner
+  date: '2026-12-21'
+  field: documentation_impact
+  superseded:
+    affected:
+    - path: docs/06-backend/testing.md
+      action: Document callable runner, sample policy, thresholds, reference protection and result interpretation.
+  rationale: >-
+    REPLAN after 513 go verdict: document the event-neutral entry point, reference identity/digest protection,
+    routing, retention and exit states in testing.md, and assign proposed decision rows PERF-R12, PERF-R13 and
+    PERF-R14 to the owning task in docs/00-overview/decision-register.md. Original action text stays in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: out_of_scope
+  rationale: >-
+    REPLAN after 513 go verdict: record the stale load_profile.py premise, protected reference immutability and
+    the 516/522/517 boundaries so the task cannot silently absorb them. Original out_of_scope was absent.

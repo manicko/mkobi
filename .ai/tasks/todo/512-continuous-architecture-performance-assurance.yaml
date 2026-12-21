@@ -116,6 +116,29 @@ batch_context:
       is removed; depends_on 505 stays recorded and satisfied. 512 is ready for its coordinated
       Tech Lead to dispatch its first member; no member is dispatched and the parent is not
       in-progress. 362 keeps its Product Owner gate; PERF-04 stays planned and unaccepted.
+  - revision: b83fad68f1f28ff62d74ce9f88051c0970114a0b
+    note: >-
+      REPLAN 2026-12-21 after closed research 513 (go at b83fad68; report
+      .ai/research/513-assurance-tool-selection.md; 20 residual items disposed). Product Owner
+      decisions of 2026-12-21 recorded verbatim in the report: approve both knip 6.57.0 and jscpd
+      5.4.4 pinned frontend dev dependencies; jscpd threshold 20 lines / 100 tokens with the 3
+      reviewed baseline clone pairs; regression rule +10% slowdown = regression with the approved
+      5% noise-rejection rule unchanged; bounded per-PR runtime envelope 15-minute job, matched
+      base+candidate on the bounded read/options scenario group, max 1 confirmation rerun within
+      budget, scratch <=3 GiB; artifact retention 7 days. Attributed amendments to unstarted
+      members 514, 515, 516, 517 and 522; 513 and 518 unchanged. Ownership: 514 owns
+      frontend/package.json and frontend/package-lock.json, one tool-config location under
+      frontend/ (knip.json, .jscpd.json), tests/test_architecture_hygiene.py and one machine-readable
+      exception manifest tests/fixtures/static_quality_exceptions.json; 516 owns Makefile.ps1 and
+      .github/workflows/ci.yml wiring plus tests/test_ci_assurance_workflow.py; 515 owns
+      .ai/tools/performance_regression.py and the event-neutral entry point in
+      .ai/tools/qualification_runner.py, replacing the stale .ai/tools/load_profile.py target with
+      the real 510 runner/scenario paths; 517 owns its telemetry seams/docs; 522 owns
+      .github/workflows/performance-qualification.yml and tests/test_performance_qualification_workflow.py.
+      Pending decisions left pending with nothing authored against them (R513-ROOT-NODE-TOOLCHAIN
+      owner tech-lead; R513-TELEMETRY-THRESHOLDS and R513-TELEMETRY-SCOPE owner Product Owner), and
+      PO-owned blockers recorded on 516/517/522 (R513-HOSTED-ACTIONS, R513-SCHEDULE-AUTHORITY).
+      No statuses, milestone state, closed records, new tasks or dependency edges changed.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

@@ -26,12 +26,77 @@ amend its owning requirement. Actual regression, missing required evidence, bad 
 changes remain failures. 513/515/516/522 specify this routing and comparison contract; 518 independently demonstrates
 both failure detection and economical selection. Preserve the existing dependencies, objective and independent gate.
 
+## REPLAN — 2026-12-21 (513 verdict, PO decisions and audits)
+
+- **Verdict and dispositions.** 513 closed done at `b83fad68` with verdict `go`; durable report
+  `.ai/research/513-assurance-tool-selection.md` (SHA-256 `35afc136…`) carries the inventory, measured comparison,
+  selected toolchain, full gate contract, handoffs, proposed decision-register rows `PERF-R12`..`PERF-R17` and
+  dispositions for all 20 material findings. `reopen 514`: `A-365-STRUCTURAL-GUARD`, `R513-NEW-DEPS`,
+  `R513-DUPLICATE-IMPORT-GUARD`, `R513-DEAD-SIGNALS`, `R513-API-LAYERING-HOST`. `reopen 515`:
+  `R513-LOAD-PROFILE-RETIRED`, `R513-REFERENCE-INITIAL`. `reopen 516`: `R513-WORKFLOW-REUSE`. `reopen 517`:
+  `R513-TELEMETRY-SEAMS`. `mapped_to_objective` (OBJ-033/C3): `R513-GATE-RULE`, `R513-PR-ENVELOPE`,
+  `R513-RETENTION`. `rejected`: `R513-REJECTED-TOOLS`. `pending_decision`: `R513-ROOT-NODE-TOOLCHAIN` (owner
+  tech-lead), `R513-TELEMETRY-THRESHOLDS`, `R513-TELEMETRY-SCOPE`, `R513-SCHEDULE-AUTHORITY`, `R513-HOSTED-ACTIONS`
+  (owner Product Owner). `verified_no_change`: `R513-FRONTEND-BOUNDARY`, `R513-TEST-SHADOW`.
+- **Approved Product Owner decisions (2026-12-21, verbatim in report §7):** approve both pinned frontend dev
+  dependencies `knip 6.57.0` and `jscpd 5.4.4`; jscpd threshold 20 lines / 100 tokens with the 3 reviewed
+  baseline clone pairs; regression rule "+10% slowdown = regression" with the approved 5% noise-rejection rule
+  unchanged; bounded per-PR runtime envelope 15-minute job, matched base+candidate on the bounded read/options
+  scenario group, max 1 confirmation rerun within budget, scratch ≤3 GiB; artifact retention 7 days. The plan
+  may not reopen these; no new workflow file, dependency beyond the two approved, protected-reference change or
+  new monitoring stack.
+- **Corrected premises.**
+  - `.ai/tools/load_profile.py` targets retired routes in 4 of 5 shapes; 515 replaces it as a target with the
+    real 510 paths `.ai/tools/qualification_runner.py`,
+    `tests/dashboard_packages/qualification_first_stage_scenario.py`,
+    `qualification_first_stage_fixture.py` and the immutable reference/manifest.
+  - The 510 first-stage reference is initial/noise-rejected (`comparison_permitted: false` everywhere, 4 of 5
+    cells rejected, `capacity_claim: none`, raw samples absent, artifact expires 2026-12-28); 515 pins its
+    identity/digest and re-evaluates noise per comparison, never treating values as calibrated thresholds or
+    rewriting the reference.
+  - The runner is pinned to `workflow_dispatch` and `performance-qualification`; 515 delivers the event-neutral
+    callable entry point consumed by 516 and 522.
+  - No branch protection/ruleset, PR or hosted `ci.yml` run exists; 516 preserves the six handles and the PO
+    adds the new required check handle. 519 grants no schedule/release trigger authority; 522 stays
+    trigger-neutral until the PO rules.
+- **Tech Lead ownership decisions.** 514 owns the static quality implementation files: `frontend/package.json`,
+  `frontend/package-lock.json`, one tool-config location under `frontend/` (`frontend/knip.json`,
+  `frontend/.jscpd.json`), the pure-AST module `tests/test_architecture_hygiene.py` and one machine-readable
+  exception manifest `tests/fixtures/static_quality_exceptions.json`; 516 owns `Makefile.ps1` and
+  `.github/workflows/ci.yml` wiring plus `tests/test_ci_assurance_workflow.py` (one canonical host entry point
+  `static-quality` if needed); 515 owns `.ai/tools/performance_regression.py` and the event-neutral entry point
+  in `.ai/tools/qualification_runner.py`; 517 owns its telemetry seams/docs; 522 owns
+  `.github/workflows/performance-qualification.yml` and its policy tests
+  `tests/test_performance_qualification_workflow.py`.
+- **Shared-file serialization.** `tests/dashboard_packages` (514 then 515); `docs/06-backend/testing.md`
+  (514 then 515 then 516, plus 522); `docs/00-overview/decision-register.md` append-only rows
+  (515 PERF-R12..R14, 516 PERF-R15/R17, 517 PERF-R16; serialize by dispatch order); `docs/10-deployment/deployment.md`
+  (serialize 517 with 522); `Makefile.ps1` and `ci.yml` only 516; `performance-qualification.yml` and its policy
+  tests only 522.
+- **Pending decisions and blockers.** Nothing is authored against a pending decision. 516 is blocked for
+  hosted acceptance evidence on `R513-HOSTED-ACTIONS` (local implementation may proceed; closure requires exact
+  521 evidence). 517 is blocked on `R513-TELEMETRY-THRESHOLDS` and `R513-TELEMETRY-SCOPE`. 522 is blocked on
+  `R513-SCHEDULE-AUTHORITY` and `R513-HOSTED-ACTIONS`. 514 excludes root `package.json` toolchain from its
+  dead-dependency scope while `R513-ROOT-NODE-TOOLCHAIN` stays pending with the tech-lead. No status, milestone,
+  closed record, new task or dependency edge changed.
+
 ## Tools and gate design
 
 513 inventories and pilots current checks before comparing off-the-shelf tools. Evaluate actual coverage, runtime,
 false positives, deployment/CI coupling, cost, maintenance, integration, and whether a tool adds anything beyond
 existing lint, tests, Template Compliance, options benchmark and load_profile. Select only justified capabilities.
 No new dependency/service, runner expense or unapproved policy threshold by assumption.
+
+**513 outcome:** extend the existing pure-AST pytest census (direct-only backend layer rules, dead-module,
+zero-reference-symbol and `tomllib`+AST declared-dependency census), registry-parameterized Template Compliance
+and the Vitest layering test; one committed exception manifest with owner/rationale/re-entry and a shrink-only
+ratchet; PO-approved pinned frontend devDependencies `knip 6.57.0` (files/dependencies/devDependencies blocking;
+exports/types advisory or reviewed; generated API ignored) and `jscpd 5.4.4` (20 lines / 100 tokens, generated
+and test paths excluded, 3 reviewed baseline clone pairs). Rejected on the measured comparison: `import-linter
+2.18`, `vulture 2.16`, `deptry 0.25.1`, `pylint duplicate-code` and custom ESLint layer rules. One canonical
+callable entry point per gate family; 516 owns `Makefile.ps1`/`ci.yml` wiring and the `static-quality` host
+target. The root Node toolchain remains the pending tech-lead decision `R513-ROOT-NODE-TOOLCHAIN` and is not
+deleted, adopted or given an exception entry.
 
 ## Architecture and quality gates
 
@@ -40,6 +105,13 @@ tools, including cross-template compliance, layering, single-pass, query count, 
 dependencies, parity, resource bounds, dead/duplicate new code and owned exceptions. Every new regression finding
 should gain a permanent guard whenever feasible. Prove negative controls, not merely test presence.
 
+514 also fixes host collectability of `tests/test_api_layering.py` (resolve routes from `Path(__file__)`, import
+no `mkobi`), adds the pure-AST `tests/test_architecture_hygiene.py`, dedupes the forbidden-package tuple and
+shared-preparation leaf guard between `test_resource_contracts.py` and the `test_template_compliance.py` owner,
+records the reviewed baseline signals in `tests/fixtures/static_quality_exceptions.json`, and keeps the existing
+Vitest layering test with pure negative fixtures. `files` ownership includes `frontend/package.json`,
+`frontend/package-lock.json`, `frontend/knip.json` and `frontend/.jscpd.json`.
+
 ## Performance regression gate
 
 515 uses the protected approved reference and matched base/candidate comparisons for regression detection and
@@ -47,6 +119,17 @@ calibration. Report absolute existing target violations independently, and rejec
 regressions or missing required evidence. Existing reference and measurements are used, not rewritten to make a gate green. Separate
 structural counters, bounded API-first PR cases, heavier scale/capacity campaigns only within a
 separately PO-authorized envelope, and rendered evidence where needed.
+
+515 owns the comparison/regression module `.ai/tools/performance_regression.py` and the event-neutral callable
+entry point in `.ai/tools/qualification_runner.py`, consuming the 510 reference/manifest/scenario/fixture (never
+building on `load_profile.py`). Required mechanics from 513 §6: immutable reference identity plus committed digest
+pin and fail-closed `invalid_reference`; two independent verdicts (`regression_verdict` vs `target_verdict`);
+matched base/candidate on comparable isolated hardware plus fixed-reference cumulative comparison; unchanged 5%
+noise-rejection rule; +10% slowdown = regression on a noise-stable comparison; inconclusive → at most one bounded
+confirmation rerun within budget → no-pass; conservative routing output (`runtime_required`,
+`runtime_skip_non_impact`, `invalid_routing`) with empty/unknown/shared scope escalating to all bounded relevant
+scenarios; 15-minute bounded read/options PR envelope, scratch ≤3 GiB, 7-day sanitized artifact retention; never
+rewrite, regenerate or ratchet the reference.
 
 ## CI integration
 
@@ -58,6 +141,14 @@ bounded artifacts; actual CI positive and negative controls are part of acceptan
 trigger pull_request; a push without a PR should not be assumed to run the current workflow. If another event is
 needed, choose only a narrow explicit approved trigger. Agents read evidence with 521, never write or dispatch.
 
+516 extends `.github/workflows/ci.yml` only (no new workflow file): preserve `pull_request` + `workflow_dispatch`,
+`contents: read`, existing concurrency and the six stable handles (`ci-static-and-frontend`, `ci-backend-tests`,
+`ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`, `ci-host-contracts`); add always-reporting job
+handle(s) consuming 515's event-neutral entry point and one canonical callable entry point per gate family
+(including the `static-quality` host target for knip/jscpd and the pure-AST tests). No `paths:` filter or
+job-level `if` skip for a required gate. No branch protection/ruleset exists today: the PO must add the new required
+handle outside the file; `R513-HOSTED-ACTIONS` is recorded as 516's acceptance blocker.
+
 ## Scheduled and release qualification workflow
 
 522 extends the approved 520 performance workflow and 515 runner for justified, separately authorized scheduled
@@ -67,6 +158,13 @@ heavy qualification from bounded PR checks; reuse the same runner and reference.
 exact Actions revision, run and attempt via 521; require operator action on missed/failed required runs. Hosted
 runner accessibility or trigger approval is a blocker, not a local proxy for success.
 
+522 extends `.github/workflows/performance-qualification.yml` and its policy tests
+`tests/test_performance_qualification_workflow.py` only; no new workflow file and no `pull_request` trigger.
+519 grants no schedule/release trigger authority: `R513-SCHEDULE-AUTHORITY` (exact UTC cron, permitted refs,
+release trigger form, scope/envelope, budget, notification/alert owner) and `R513-HOSTED-ACTIONS` (default-branch
+merge, dispatch, read-only evidence) are recorded blockers; only trigger-neutral preparation is permitted until
+the PO rules and the 520 manual dispatch contract stays intact.
+
 ## Operational monitoring
 
 517 reuses existing runtime instrument sources and adds only justified bounded gaps, with actionable stage/route
@@ -74,17 +172,25 @@ latency, errors/refusals, queues, throughput, CPU/memory, storage, resource head
 high-cardinality private data or parallel monitoring stack. Distinguish real production deployment from staged
 validation.
 
+517's scope and numeric alert thresholds are pending Product Owner decisions `R513-TELEMETRY-SCOPE` and
+`R513-TELEMETRY-THRESHOLDS`; nothing is authored against them. Required contracts: preserve pinned health,
+request-duration, queue-exporter and stage contracts; add a bounded deployed-revision identity; reconcile
+`oldest_job_read_unavailable` honestly; record unmeasured T2/CPU-memory/frontend axes with owner/re-entry;
+typed four-class classification (`capacity_refusal`, `correctness_failure`, `missing_data`, `slo_regression`)
+with absence-not-zero; staged/synthetic alert-recovery evidence (never production telemetry); low-overhead proof
+via the 515 report schema; serialize `docs/10-deployment/deployment.md` with 522.
+
 ## Delivery order and split rationale
 
 | Task | Lane | Prerequisite | Rationale |
 |---|---|---|---|
-| 512 | DeepSeek Tech Lead | 505 | Coordinated decision cycle and integrated acceptance; reference is an external prerequisite. |
-| 513 | DeepSeek research | - | Risk containment: ready-made tools versus reuse, approve thresholds and CI/env policy first. |
-| 514 | DeepSeek implementor | 513 | Deterministic guard oracle separate from noisy timing evidence. |
-| 515 | DeepSeek implementor | 513, 514 | Independent benchmark/comparison oracle; serialize shared fixture and testing documentation edits. |
-| 516 | DeepSeek implementor | 514, 515 | Bounded required PR checks after callable guards. |
-| 522 | DeepSeek implementor | 515, 516 | Separate heavy scheduled/release trigger and evidence, serialize shared CI/docs. |
-| 517 | DeepSeek implementor | 513 | Independent telemetry/alert oracle with no overlap in CI wiring. |
+| 512 | DeepSeek Tech Lead | 505 (accepted, satisfied) | Coordinated decision cycle and integrated acceptance; reference is an external prerequisite. |
+| 513 | DeepSeek research | - | Risk containment: ready-made tools versus reuse, approve thresholds and CI/env policy first. Closed done (go) at b83fad68. |
+| 514 | DeepSeek implementor | 513 | Deterministic guard oracle separate from noisy timing evidence; owns static quality implementation including approved knip/jscpd, hygiene module, manifest and tool configs. |
+| 515 | DeepSeek implementor | 513, 514 | Independent benchmark/comparison oracle; owns comparison module and event-neutral entry point, reuses 510 runner/scenario (not retired load_profile); serialize shared fixture and testing documentation edits. |
+| 516 | DeepSeek implementor | 514, 515 | Bounded required PR checks after callable guards; owns ci.yml/Makefile.ps1 wiring and workflow tests; no new workflow; hosted evidence PO-gated. |
+| 522 | DeepSeek implementor | 515, 516 | Separate heavy scheduled/release trigger and evidence; owns performance-qualification.yml and policy tests; blocked on PO schedule/hosted authority; serialize shared CI/docs. |
+| 517 | DeepSeek implementor | 513 | Independent telemetry/alert oracle with no overlap in CI wiring; blocked on PO threshold/scope decisions; serialize deployment.md with 522. |
 | 518 | Codex validator | 516, 517, 522 | Independent integrated verification of actual enforcement and operational alert. |
 
 ## Integrated acceptance
@@ -94,24 +200,34 @@ clean and deliberate negative controls, incremental slowdown vs fixed reference,
 noise rejection, separately PO-authorized scheduled/release cases and staged alert/recovery. Failures are assigned to the owning slice;
 not accepted if a mandatory gate can be bypassed. Hosted runner access and branch protection are not assumed.
 
+513 closed `go` at `b83fad68`; 518 independently verifies the 513 gate contract as well as the members:
+immutable reference identity/digest guard, separate regression vs target verdicts, unchanged 5% noise rule and
++10% regression boundary, at most one bounded confirmation rerun then no-pass, conservative routing including
+unknown/shared changes, `static-quality` knip/jscpd baselines and exception manifest, typed four-class telemetry
+classification with absence-not-zero, staged alert/recovery, 7-day retention and hosted evidence via 521 only.
+Pending decisions and PO actions recorded on the members are blockers, never passes; a local or branch-only
+proxy is never hosted evidence.
+
 Objective documentation obligations: backend testing, development process required gates and authority,
 new-dashboard authoring guidance, health and deployment operational runbook; document decisions constraining
-future work in the existing register before acceptance. No extra state store or duplicate workflow.
+future work in the existing register before acceptance (proposed rows `PERF-R12`..`PERF-R17` assigned to
+515/516/517). No extra state store or duplicate workflow.
 
 ## Graph
 
 ```mermaid
 flowchart LR
-    P["505 · DeepSeek · blocked"]
-    B["512 · DeepSeek · blocked"]
-    R["513 · DeepSeek · pending"]
+    B["512 · DeepSeek · in-progress"]
+    R["513 · DeepSeek · done"]
     A["514 · DeepSeek · pending"]
     C["515 · DeepSeek · pending"]
-    I["516 · DeepSeek · pending"]
-    M["517 · DeepSeek · pending"]
-    S["522 · DeepSeek · pending"]
+    I["516 · DeepSeek · pending blocked: PO hosted"]
+    M["517 · DeepSeek · pending blocked: PO telemetry"]
+    S["522 · DeepSeek · pending blocked: PO schedule+hosted"]
     V["518 · Codex · pending"]
-    P --> B
+    G517["R513-TELEMETRY-THRESHOLDS + R513-TELEMETRY-SCOPE · PO · pending decision"]
+    G522["R513-SCHEDULE-AUTHORITY · PO · pending decision"]
+    G516["R513-HOSTED-ACTIONS · PO · pending action"]
     R --> A
     R --> C
     A --> C
@@ -123,15 +239,73 @@ flowchart LR
     I --> S
     S --> V
     M --> V
+    G517 -.-> M
+    G522 -.-> S
+    G516 -.-> I
+    G516 -.-> S
+    G516 -.-> V
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class A,B,C,I,M,R,S,V task
+    class G516,G517,G522 gate
 ```
 
-The Tech Lead releases 512 after 505 integrated acceptance. Membership comes from batch_parent, not scheduling edges. Graph labels describe the authoring snapshot only.
+The Tech Lead released 512 after 505 integrated acceptance (505 closed accepted at `2c31f189`; `depends_on`
+505 stays recorded and satisfied). Membership comes from batch_parent, not scheduling edges. Graph labels
+describe the authoring snapshot only. Dashed arrows are external decisions/actions, not task dependencies.
 
 ## Finding dispositions and handoff
 
-- No consolidated permanent cross-revision gate found: 513 tool comparison, 515 matched comparison, 516 required CI.
+- No consolidated permanent cross-revision gate found: 513 tool comparison (go, `b83fad68`), 515 matched
+  comparison, 516 required CI.
 - 365 structural guard pending: 514 maps and protects it; reuse current checks and avoid duplicating 378/493/504.
 - Ongoing load and real-world degradation: 515 shared profile, 522 scheduled/release workflow, 517 telemetry and alerting.
 - PO-CI-20261219: 516 required PR checks and 522 recurring/release qualification use read-only evidence protocol 521. No additional independent framework.
 - Baseline reseed, new tool/service and CI runner cost or threshold changes requiring a product decision: owner PO,
   decision before implementation. Missing or declined authorization stays visible, not a green check.
+
+### 513 residual dispositions (report §9.7; record on 513 `DONE`)
+
+- `A-365-STRUCTURAL-GUARD`, `R513-NEW-DEPS`, `R513-DUPLICATE-IMPORT-GUARD`, `R513-DEAD-SIGNALS`,
+  `R513-API-LAYERING-HOST` → `reopen 514` (amended 2026-12-21).
+- `R513-LOAD-PROFILE-RETIRED`, `R513-REFERENCE-INITIAL` → `reopen 515` (amended 2026-12-21).
+- `R513-WORKFLOW-REUSE` → `reopen 516` (amended 2026-12-21).
+- `R513-TELEMETRY-SEAMS` → `reopen 517` (amended 2026-12-21).
+- `R513-GATE-RULE`, `R513-PR-ENVELOPE`, `R513-RETENTION` → `mapped_to_objective` OBJ-033/C3 (PO decisions
+  of 2026-12-21 encoded in 515/516/522 requirements).
+- `R513-REJECTED-TOOLS` → `rejected` (measured comparison; no task authored).
+- `R513-ROOT-NODE-TOOLCHAIN` → `pending_decision` owner tech-lead: retain with owned exception, retire in
+  bounded cleanup, or adopt; unblocks root toolchain disposition and 514 dead-dependency scope. 514 excludes
+  root `package.json` while pending; nothing authored against it.
+- `R513-TELEMETRY-THRESHOLDS`, `R513-TELEMETRY-SCOPE` → `pending_decision` owner Product Owner; recorded on
+  517 `blocked_by`/`unblocked`; unblocks 517 alert rules/seams/tests/runbook/staged exercise and 518 telemetry
+  verification.
+- `R513-SCHEDULE-AUTHORITY` → `pending_decision` owner Product Owner; recorded on 522 `blocked_by`/`unblocked`;
+  unblocks 522 trigger/scope/contract-test changes, schedule activation and hosted evidence.
+- `R513-HOSTED-ACTIONS` → `pending_decision` owner Product Owner; recorded on 516/522 `blocked_by`/`unblocked`;
+  unblocks 516/522 acceptance evidence and 518 independent hosted verification.
+- `R513-FRONTEND-BOUNDARY`, `R513-TEST-SHADOW` → `verified_no_change` at `4cec23eb` (documented boundary;
+  test-shadow stays advisory).
+
+### Live planning handoff — REPLAN 2026-12-21 (observed HEAD b83fad68)
+
+- Pending operation: none open. REPLAN amended unstarted 514/515/516/517/522 and appended 512 batch context;
+  no status, milestone, closed record, new task or dependency edge changed.
+- Pending decisions: `R513-ROOT-NODE-TOOLCHAIN` — owner tech-lead, decision request above, unblocks root
+  toolchain disposition and 514 dead-dependency scope (514 excludes it meanwhile). `R513-TELEMETRY-THRESHOLDS`
+  and `R513-TELEMETRY-SCOPE` — owner Product Owner, unblocks 517 and 518 telemetry verification.
+  `R513-SCHEDULE-AUTHORITY` — owner Product Owner, unblocks 522 trigger/contract changes and hosted evidence.
+- Blockers: 516 acceptance is blocked on PO hosted actions (`R513-HOSTED-ACTIONS`); 517 is blocked on the two
+  PO telemetry decisions; 522 is blocked on `R513-SCHEDULE-AUTHORITY` and `R513-HOSTED-ACTIONS`. 514 is ready
+  after closed 513; 515 after 514; 518 after 516/517/522. A pushed branch without a recorded matching run, or
+  an unavailable runner, is a blocker and never a pass.
+- Next actions: Tech Lead dispatches 514 (DeepSeek implementor) with the amended ownership/files; then 515;
+  then 516 local wiring (acceptance pending PO hosted action); 517 after the PO telemetry decisions; 522 after
+  the PO schedule/hosted decisions; 518 independent validation after all members are terminal. No runtime
+  scheduler exists; the trigger is the next dispatch after 513's closure and, for 517/522/516 acceptance, the
+  recorded Product Owner decisions/actions. Do not release on individual member completion.
+- Render note: `roadmap render` regenerated `docs/ROADMAP.md` (external blocker gates now rendered on
+  516/517/522) and `roadmap check` exits 0 with 0 fail and the pre-existing 53 warnings. The planner cannot
+  edit `tests/test_roadmap_render.py`; the Implementor must re-pin `LIVE_REGION_SHA256` from
+  `2d55c81d69ce4186053229d9d3d5a987fe8f6ef38c16ba6eb1603fdd0964fb07` to
+  `eb69f4da190f2946539397eb8e79216d7b64d4eb11a70f7d4978366767b1a64e` in the same commit.
