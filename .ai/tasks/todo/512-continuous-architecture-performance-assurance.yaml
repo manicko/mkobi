@@ -218,6 +218,38 @@ batch_context:
       cannot silently grow) and the 513 toolchain selection stand and are not reopened. Closed
       513/514/515/517 records, 516 and 522 are not edited; no status or milestone state changed; plan 112
       records the same EXTEND.
+  - revision: b9c9e5eee257696dd596406aa1721baeb5ab4be3
+    note: >-
+      EXTEND 2026-12-21 (observed HEAD b9c9e5ee; 525 closed done at 1563453a; 516 local implementation at
+      b9c9e5ee and still pending hosted acceptance R513-HOSTED-ACTIONS): new finding
+      R516-ASSURANCE-PARITY-01 from the first hosted execution of the 516 PR gate (run 50841492612, attempt
+      1, event pull_request, head b9c9e5ee, merge a366bc73; job ci-assurance-performance id 156914568769,
+      artifact assurance-performance-50841492612-1 id 17455452582): exit 2 with regression_verdict
+      unavailable/runner_unavailable ("base arm: qualification runner reported an unavailable
+      prerequisite"; runner_invocation_failure arm=base classification=runner_unavailable returncode=2;
+      routing runtime_required with scenarios baseline_1x and read_3x). Root cause: closed 515's
+      qualification_runner._production_parity byte-compares the origin checkout's docker/docker-compose.yml
+      SHA-256 with the workflow checkout's compose SHA-256; on the matched PR lane the base arm origin is
+      the PR base revision 4cec23eb while the workflow checkout is the PR merge commit a366bc73, differing
+      only by closed 517's benign APP__REVISION: "${IMAGE_TAG:-local}" env additions on app/rq-worker/
+      queue-metrics (approved postgres/redis image pins and db/app/rq-worker/redis limits unchanged).
+      Secondary gap: performance_regression discards the runner's captured stdout/stderr, so typed
+      failures/error_code never reach the comparison report or gate output. Disposition: closed 515 cannot
+      be reopened, so it is cited by new member 526 (implementation, DeepSeek, priority high, risk medium,
+      depends_on 515, batch_parent 512, objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R516-ASSURANCE-PARITY-01). 526 makes production parity verify each arm origin's production
+      pins/limits independently against the approved constants on declared cross-revision pull_request
+      lanes (and checks the origin qualification override preserves pins), while keeping the existing
+      byte-equality contract and every existing test/behaviour for manual_dispatch/same-revision runs and
+      failing closed on any changed image pin or resource limit; it also surfaces bounded sanitized
+      runner failure attribution (failures/error_code and optional bounded stderr excerpt) under
+      runner_invocation_failure in the comparison report and gate output, never secrets/raw data/absolute
+      paths. Edges: 515 -> 526 added; 518 amended to add 526 to verifies and depends_on (original lists
+      kept verbatim in superseded; executor, criteria, steps and evidence unchanged). The Product Owner
+      decisions of 2026-12-21 (5% noise rule, +10% regression boundary, protected immutable reference, no
+      threshold/pin/limit relaxation), the 513 toolchain selection and batch constraints stand and are not
+      reopened. Closed 513/514/515/517/525 records, 516/522 fields, statuses and milestone state are not
+      edited; plan 112 records the same EXTEND.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

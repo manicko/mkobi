@@ -199,6 +199,65 @@ both failure detection and economical selection. Preserve the existing dependenc
   the two 517 modules and the one shared helper. 516's local implementation and hosted acceptance remain
   as recorded (`R513-HOSTED-ACTIONS` still the only open Product Owner item).
 
+## EXTEND — 2026-12-21 (R516-ASSURANCE-PARITY-01 cross-revision parity and failure attribution; observed HEAD b9c9e5ee)
+
+- **Finding.** The first hosted execution of the 516 PR gate failed at `b9c9e5ee` (run 50841492612, attempt 1,
+  event `pull_request`, head `b9c9e5eee257696dd596406aa1721baeb5ab4be3`, merge
+  `a366bc738076f1931246023c127081d3c63cbe10`, job `ci-assurance-performance` id 156914568769, artifact
+  `assurance-performance-50841492612-1` id 17455452582): exit 2 with report
+  `regression_verdict.status: unavailable`, `reason_code: runner_unavailable`, `reason: "base arm:
+  qualification runner reported an unavailable prerequisite"`, `runner_invocation_failure: {"arm": "base",
+  "classification": "runner_unavailable", "returncode": 2}` and routing `runtime_required` with scenarios
+  `baseline_1x`, `read_3x`. Root cause (confirmed read-only): `qualification_runner._production_parity`
+  byte-compares the origin's `docker/docker-compose.yml` SHA-256 with the workflow-checkout (`repo_root`)
+  compose SHA-256 and fails when they differ. On the matched PR lane the base arm origin is the PR base
+  revision `4cec23eb` while the workflow checkout is the PR merge commit `a366bc73`; `git diff 4cec23eb
+  b9c9e5ee -- docker/docker-compose.yml` shows they differ only by closed 517's benign `APP__REVISION:
+  "${IMAGE_TAG:-local}"` environment additions on `app`, `rq-worker` and `queue-metrics` (approved
+  postgres/redis image pins and db/app/rq-worker/redis resource limits unchanged). The single-revision
+  byte-equality contract is invalid for declared cross-revision matched lanes. Secondary gap:
+  `performance_regression.execute_comparison` discards the runner's captured stdout/stderr, so typed
+  `failures`/`error_code` never reach the comparison report or gate output (no failure attribution).
+  Finding id: `R516-ASSURANCE-PARITY-01` (observed at `b9c9e5ee`; evidence as cited above).
+- **Disposition and new member.** `reopen 515` by citation: the 515 record is closed (`done`, closure
+  revision `84534dc0`; implementation/fix revisions `9668a98b`/`6b0d9b85`) and is not reopened or edited,
+  so new member **526** (`.ai/tasks/todo/526-repair-cross-revision-production-parity-and-runner-failure-attribution.yaml`,
+  implementation, DeepSeek, priority high, risk medium, `depends_on: ['515']`, `batch_parent: '512'`,
+  objective `OBJ-033`, `roadmap_milestone: PERF-04`, `source_findings: [R516-ASSURANCE-PARITY-01]`) cites
+  515 and states why its result is insufficient. 526 performs one bounded remediation: (1)
+  `qualification_runner._production_parity` verifies each arm origin's production pins/limits independently
+  against the approved constants (`PRODUCTION_DB_IMAGE`, `PRODUCTION_REDIS_IMAGE`, `PRODUCTION_LIMITS`) and
+  verifies the origin's `docker/docker-compose.qualification.yml` override (when present) preserves
+  production pins, no longer requiring byte equality between origin and workflow-checkout compose when the
+  arm revision differs from the workflow revision on the declared `pull_request` lane, while keeping the
+  existing byte-equality contract and every existing test/behaviour for `manual_dispatch`/same-revision
+  runs unchanged and failing closed on any changed approved pin or resource limit on either side; (2)
+  `performance_regression` surfaces bounded, sanitized runner failure attribution (stdout JSON
+  `failures`/`error_code`, readable result-document fields and an optional bounded stderr excerpt) under
+  `runner_invocation_failure` in the comparison report and in gate output for unavailable/blocked/failed
+  arm exits, never emitting secrets, raw data or absolute host paths. Tests add positive and negative
+  controls in `tests/test_qualification_runner.py` and `tests/test_performance_regression.py`; the revised
+  parity and report contract is documented in `docs/06-backend/testing.md` under the objective's existing
+  documentation obligation. No pin, limit, threshold, protected reference, manifest, dependency or gate is
+  relaxed or changed.
+- **Edges and unchanged records.** `515 -> 526` is added (the only prerequisite: 526 touches 515's runner and
+  comparison modules; 515 is closed and its modules are already delivered). 518 is amended to add `526` to
+  `verifies` and `depends_on` (current lists kept verbatim in its `amendments`; executor, criteria, steps
+  and evidence unchanged). Closed 513/514/515/517/525 records, 516, 522, all statuses, milestone state, the
+  Product Owner decisions of 2026-12-21 (5% noise rule, +10% regression boundary, protected immutable
+  reference, no threshold/pin/limit relaxation), the 513 toolchain selection and the batch constraints are
+  untouched; nothing is reopened. 526 is a member of batch 512 and is verified by 518 under the batch's
+  existing independent-validator rule. `R513-HOSTED-ACTIONS` remains the only open Product Owner item.
+- **Evidence for closure.** Hosted run/job/artifact evidence cited above plus the `git diff 4cec23eb
+  b9c9e5ee -- docker/docker-compose.yml` proof that only benign non-pin env additions differ; local
+  cross-revision parity positive control (benign env difference passes with pins intact) and negative
+  controls (changed image pin or resource limit fails; `manual_dispatch`/same-revision compose mismatch
+  still fails; origin override pin alteration fails; missing/unparseable origin compose fails); report
+  excerpt showing bounded failure codes for an unavailable arm with sanitization intact;
+  `uv run --no-sync pytest -q --no-cov tests/test_qualification_runner.py tests/test_performance_regression.py`,
+  `.\Makefile.ps1 static-quality`, `.\Makefile.ps1 test-fast` and scoped ruff check/format passing; diff
+  limited to the two tools modules, the two test modules and `docs/06-backend/testing.md`.
+
 ## Tools and gate design
 
 513 inventories and pilots current checks before comparing off-the-shelf tools. Evaluate actual coverage, runtime,
@@ -330,7 +389,8 @@ via the 515 report schema; serialize `docs/10-deployment/deployment.md` with 522
 | 522 | DeepSeek implementor | 515, 516 | Separate scheduled/release qualification under the PO final authority of 2026-12-21 (weekly Monday 06:17 UTC, manual workflow_dispatch on an approved revision, five approved first-stage scenarios, ubuntu-24.04, 120-min workflow / at-most-90-min measurement, 30-day/7-day retention, Maintainer owner); owns performance-qualification.yml and policy tests; `R513-HOSTED-ACTIONS` is an outstanding acceptance prerequisite; serialize shared CI/docs. |
 | 517 | DeepSeek implementor | 513 | Independent telemetry/alert oracle with no overlap in CI wiring; PO threshold/scope decisions answered 2026-12-21 (approved thresholds, named owners, stdlib metrics mechanism, revision + CPU/memory additions, T2 typed unmeasured, isolated staging exercise, client-errors-only frontend boundary); serialize deployment.md with 522. |
 | 525 | DeepSeek implementor | 517 | Rework of closed 517 (R516-STATIC-CLONE-01): eliminate the unlisted jscpd clone pair between core/operational_metrics.py and queue_exporter.py with one shared helper; no manifest growth; verified by 518. |
-| 518 | Codex validator | 516, 517, 522, 525 | Independent integrated verification of actual enforcement and operational alert; also verifies the 525 clone-pair rework (EXTEND 2026-12-21). |
+| 526 | DeepSeek implementor | 515 | Rework of closed 515 (R516-ASSURANCE-PARITY-01): verify each arm origin's production pins/limits independently on declared cross-revision pull_request lanes (keeping manual_dispatch/same-revision byte equality and fail-closed pins/limits) and surface bounded sanitized runner failure attribution in the comparison report and gate output; verified by 518. |
+| 518 | Codex validator | 516, 517, 522, 525, 526 | Independent integrated verification of actual enforcement and operational alert; also verifies the 525 clone-pair rework and the 526 cross-revision parity/failure-attribution rework (EXTEND 2026-12-21). |
 
 ## Integrated acceptance
 
@@ -363,7 +423,8 @@ flowchart LR
     I["516 · DeepSeek · pending"]
     M["517 · DeepSeek · done"]
     S["522 · DeepSeek · pending"]
-    P["525 · DeepSeek · pending"]
+    P["525 · DeepSeek · done"]
+    Q["526 · DeepSeek · pending"]
     V["518 · Codex · pending"]
     G516["R513-HOSTED-ACTIONS · PO · open acceptance prerequisite"]
     R --> A
@@ -379,12 +440,14 @@ flowchart LR
     M --> V
     M --> P
     P --> V
+    C --> Q
+    Q --> V
     G516 -.-> I
     G516 -.-> S
     G516 -.-> V
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
-    class A,B,C,I,M,P,R,S,V task
+    class A,B,C,I,M,P,Q,R,S,V task
     class G516 gate
 ```
 
@@ -394,7 +457,9 @@ describe the authoring snapshot only. Dashed arrows are external decisions/actio
 `R513-SCHEDULE-AUTHORITY` is answered (2026-12-21) and `R513-ROOT-NODE-TOOLCHAIN` is resolved by the
 tech-lead decision; the dashed `R513-HOSTED-ACTIONS` gate is an outstanding acceptance prerequisite for
 516/522/518, not a dispatch block, and 516 is dispatchable for local implementation. `P` is 525, the
-2026-12-21 EXTEND rework of closed 517 (`R516-STATIC-CLONE-01`): `517 -> 525 -> 518`, verified by 518.
+2026-12-21 EXTEND rework of closed 517 (`R516-STATIC-CLONE-01`): `517 -> 525 -> 518`, verified by 518. `Q` is
+526, the 2026-12-21 EXTEND rework of closed 515 (`R516-ASSURANCE-PARITY-01`): `515 -> 526 -> 518`, verified
+by 518.
 
 ## Finding dispositions and handoff
 
@@ -585,3 +650,65 @@ tech-lead decision; the dashed `R513-HOSTED-ACTIONS` gate is an outstanding acce
   must re-pin `LIVE_REGION_SHA256` from
   `862a455f79d3e8dd39c131bc088376d7fe84439f18a80cbd0f9a2c0dfed5ab64` to
   `9c897218eb27858f7660013d1156e187e5bc94f2926970518201ce526687cd59` in the same commit.
+
+### R516-ASSURANCE-PARITY-01 disposition (EXTEND 2026-12-21, observed HEAD b9c9e5ee)
+
+- `R516-ASSURANCE-PARITY-01` → `reopen 515` by citation: the 515 record is closed (`done`, closure
+  revision `84534dc0`; implementation/fix revisions `9668a98b`/`6b0d9b85`) and is not reopened or edited,
+  so the new member **526** cites 515 and states why its result is insufficient — the first hosted
+  execution of the 516 PR gate (run 50841492612, attempt 1, head `b9c9e5ee`, merge `a366bc73`, job
+  `ci-assurance-performance` id 156914568769, artifact id 17455452582) failed at exit 2 with
+  `runner_unavailable` because `_production_parity` byte-compares the origin's `docker/docker-compose.yml`
+  SHA-256 with the workflow-checkout compose on a declared matched cross-revision `pull_request` lane
+  where the base arm origin is `4cec23eb` and only closed 517's benign `APP__REVISION` env additions
+  differ, and `performance_regression` discards the runner's captured stdout/stderr so failure codes never
+  reach the report. Owner: DeepSeek implementor (526); evidence: the hosted run/report identity plus
+  `git diff 4cec23eb b9c9e5ee -- docker/docker-compose.yml`; target: task 526. The cross-revision
+  remediation verifies every arm origin's production pins/limits independently against the approved
+  constants on the declared lane while preserving the existing byte-equality contract for
+  `manual_dispatch`/same-revision runs and failing closed on any changed pin or limit; the attribution
+  remediation surfaces bounded sanitized runner failure codes in the comparison report and gate output.
+  Verified by 518 (`verifies` and `depends_on` amended).
+
+### Live planning handoff — EXTEND 2026-12-21 (observed HEAD b9c9e5ee, R516-ASSURANCE-PARITY-01)
+
+- Pending operation: none open. EXTEND created member **526**
+  (`.ai/tasks/todo/526-repair-cross-revision-production-parity-and-runner-failure-attribution.yaml`),
+  appended 512 `batch_context.updates`, amended 518 (`verifies` and `depends_on` gain `526`; prior lists
+  verbatim in its `amendments`), updated this plan and rendered `docs/ROADMAP.md`. Closed
+  513/514/515/517/525 records, 516, 522, all statuses, milestone state and the registry are untouched; no
+  original statement, criterion or list entry was rewritten (the 518 lists keep their originals verbatim
+  in `superseded`).
+- Finding disposition: `R516-ASSURANCE-PARITY-01` → `reopen 515` by citation (closed 515 is cited by 526,
+  which states why the 515 result is insufficient on the declared matched cross-revision `pull_request`
+  lane: origin/workflow compose byte-inequality on benign non-pin env differences, plus discarded runner
+  failure codes; remediation is independent per-origin pin/limit verification on that lane with
+  fail-closed pins/limits and bounded sanitized failure attribution in the report and gate output).
+- Pending decisions: `R513-HOSTED-ACTIONS` — owner Product Owner, still the only open item (candidate
+  push/open PR, branch-protection/ruleset required handle(s), default-branch merge of the reviewed
+  qualification workflow, authorized dispatches and read-only `GH_READ_TOKEN`); unblocks 516/522
+  acceptance evidence and 518 hosted verification. None of the Product Owner decisions of 2026-12-21
+  (5% noise rule, +10% regression boundary, protected immutable reference, no threshold/pin/limit
+  relaxation), the 513 toolchain selection or the batch constraints is reopened.
+- Blockers: 526 has no dispatch blocker: `depends_on` 515 is closed `done` and the runner/comparison
+  modules already exist at `b9c9e5ee` (516's hosted acceptance `R513-HOSTED-ACTIONS` is a separate
+  acceptance prerequisite and not a prerequisite of 526). 516 remains dispatchable/pending hosted
+  acceptance at its local implementation `b9c9e5ee`; 522 stays `depends_on` 516 and 515; 518 waits on
+  516, 517 (closed), 522, 525 (closed) and 526. A pushed branch without a recorded matching run, or an
+  unavailable runner, is an acceptance blocker and never a pass.
+- Next actions: (1) Tech Lead dispatches 526 (DeepSeek implementor) — it is ready now — or continues the
+  recorded 516 local/hosted lane; (2) Product Owner performs `R513-HOSTED-ACTIONS` (push/open PR,
+  branch protection required handle(s), default-branch workflow merge, authorized runs, read-only
+  `GH_READ_TOKEN`) so 516/522 acceptance and 518 hosted verification can be evidenced read-only via 521;
+  (3) after 516 closes, dispatch 522; (4) after 516/522/526 are terminal, dispatch 518 (Codex validator),
+  which now also verifies 526. No runtime scheduler exists; the trigger is the next dispatch and, for
+  acceptance, the recorded Product Owner action. Do not release on individual member completion.
+- Render note: `roadmap render` regenerated `docs/ROADMAP.md` (526 added to the PERF-04 hierarchy, the
+  batch 512 internal-order graph and the global task graph; batch 512 now has 5 open entries including
+  the parent). The Now block reads "512 in progress; next member 516 - Require bounded assurance gates
+  in PR CI" because 516 and 526 share priority and dependency depth and the lower id is rendered first;
+  both are ready and the dispatch order stays the Tech Lead's. `roadmap check` exits 0 with 0 fail and
+  the pre-existing 53 warnings. The planner cannot edit `tests/test_roadmap_render.py`; the Implementor
+  must re-pin `LIVE_REGION_SHA256` from
+  `862a455f79d3e8dd39c131bc088376d7fe84439f18a80cbd0f9a2c0dfed5ab64` to
+  `74d3769d4d1dc5cd619bf3da5caa800042c4c51af0b288fd3498cfa51d4bb519` in the same commit.

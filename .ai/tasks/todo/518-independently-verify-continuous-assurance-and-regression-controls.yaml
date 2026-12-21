@@ -12,6 +12,7 @@ depends_on:
 - '517'
 - '522'
 - '525'
+- '526'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings: []
@@ -60,6 +61,7 @@ verifies:
 - '517'
 - '522'
 - '525'
+- '526'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -94,5 +96,34 @@ amendments:
   rationale: >-
     EXTEND 2026-12-21 (finding R516-STATIC-CLONE-01; observed HEAD 7e56f9ba): add '525' so 518 cannot run
     before the 517 rework is terminal (525 itself depends only on closed 517). The original list stays
+    verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
+    unchanged.
+- actor: planner
+  date: '2026-12-21'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R516-ASSURANCE-PARITY-01; observed HEAD b9c9e5ee): append '526', the rework
+    of closed 515 that repairs cross-revision production parity and surfaces bounded runner failure
+    attribution, so the integrated verification covers the remediation as well. The original list stays
+    verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R516-ASSURANCE-PARITY-01; observed HEAD b9c9e5ee): add '526' so 518 cannot run
+    before the 515 rework is terminal (526 itself depends only on closed 515). The original list stays
     verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
     unchanged.

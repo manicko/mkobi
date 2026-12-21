@@ -1,0 +1,183 @@
+id: '526'
+title: Repair cross-revision production parity and surface runner failure attribution
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on:
+- '515'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: Performance regression gate
+source_findings:
+- R516-ASSURANCE-PARITY-01
+description: >-
+  Rework of closed task 515 (done at 84534dc05ca36733fecee915572075e0d5b48c30 per its DONE record;
+  implementation and fix revisions 9668a98b and 6b0d9b85; that closed record is cited here and is never
+  reopened or edited). The 515 result is insufficient for the declared matched cross-revision pull_request
+  lane: in the first hosted execution of the 516 PR gate (run 50841492612, attempt 1, event pull_request,
+  head b9c9e5eee257696dd596406aa1721baeb5ab4be3, merge a366bc738076f1931246023c127081d3c63cbe10, job
+  ci-assurance-performance id 156914568769, artifact assurance-performance-50841492612-1 id 17455452582)
+  the job failed honestly with exit 2 and report regression_verdict.status unavailable, reason_code
+  runner_unavailable, reason "base arm: qualification runner reported an unavailable prerequisite",
+  runner_invocation_failure {"arm": "base", "classification": "runner_unavailable", "returncode": 2},
+  routing runtime_required with scenarios baseline_1x and read_3x. Root cause:
+  qualification_runner._production_parity byte-compares the origin checkout's docker/docker-compose.yml
+  SHA-256 with the workflow checkout (repo_root) compose SHA-256 and fails when the two differ. For a
+  matched PR comparison the base arm origin is the PR base revision 4cec23eb while the workflow checkout
+  is the PR merge commit a366bc73; the two docker/docker-compose.yml files differ only by closed 517's
+  benign APP__REVISION: "${IMAGE_TAG:-local}" environment additions on the app, rq-worker and
+  queue-metrics services (verified by git diff 4cec23eb b9c9e5ee -- docker/docker-compose.yml; the
+  approved postgres/redis image pins and db/app/rq-worker/redis resource limits are unchanged). The
+  single-revision byte-equality contract is invalid for declared cross-revision matched lanes. Secondary
+  gap: performance_regression.execute_comparison discards the runner's captured stdout/stderr (and any
+  parseable failures/error_code in the arm result document), so the typed failure codes never reach the
+  comparison report or gate output and the failure has no attribution. Remediate both in one bounded
+  change: (1) qualification_runner._production_parity must verify each arm origin's production
+  pins/limits independently against the approved constants (PRODUCTION_DB_IMAGE, PRODUCTION_REDIS_IMAGE,
+  PRODUCTION_LIMITS) and verify the origin's docker/docker-compose.qualification.yml override, when
+  present, preserves production pins, without requiring byte equality between the origin compose and
+  the workflow-checkout compose when the arm revision differs from the workflow revision on the declared
+  pull_request lane. Keep the existing byte-equality contract and every existing test/behaviour for
+  manual_dispatch and same-revision runs unchanged; a changed approved pin or resource limit on either
+  side must still fail closed; no pin, limit, threshold or protected reference is relaxed. (2)
+  performance_regression must capture the runner's bounded, sanitized failure attribution (stdout JSON
+  failures/error_code, readable result-document fields and a bounded stderr excerpt) and surface it in
+  the comparison report (under runner_invocation_failure) and in the gate output when an arm exits
+  unavailable/blocked/failed, never emitting secrets, raw data or absolute host paths. The closed 515
+  record and every other closed record stay unedited; 516's hosted acceptance (R513-HOSTED-ACTIONS) is a
+  separate acceptance prerequisite and is not part of this task.
+batch_parent: '512'
+files:
+- path: .ai/tools/qualification_runner.py
+  targets:
+  - type: function
+    name: _production_parity
+  - type: function
+    name: _extract_production_parity
+  - type: function
+    name: _check_override_preserves_production_pins
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: _call_invoker
+  - type: function
+    name: execute_comparison
+  - type: function
+    name: _classify_runner_failure
+  - type: function
+    name: _runner_failure_report
+  - type: function
+    name: _print
+- path: tests/test_qualification_runner.py
+  targets:
+  - type: contract
+    name: Cross-revision production parity positive and negative controls (same-revision/manual byte equality preserved; changed image pin or resource limit fails; missing or unparseable origin compose fails; override pin preservation verified)
+- path: tests/test_performance_regression.py
+  targets:
+  - type: contract
+    name: Bounded sanitized runner failure attribution in the comparison report and gate output for unavailable/blocked/failed arm exits
+- path: docs/06-backend/testing.md
+  targets:
+  - type: contract
+    name: Production parity contract for declared matched cross-revision lanes and runner failure attribution in the comparison report and exit contract
+acceptance_criteria:
+- >-
+  Cross-revision parity per arm: on the declared pull_request lane when an arm's revision
+  (request.revision_sha) differs from the workflow-checkout revision (request.workflow_sha / merge),
+  _production_parity verifies the origin checkout's docker/docker-compose.yml independently against the
+  approved constants - db image equals PRODUCTION_DB_IMAGE, redis image equals PRODUCTION_REDIS_IMAGE,
+  and the declared db/app/rq-worker/redis limits parsed by _extract_production_parity equal
+  PRODUCTION_LIMITS (CPU and memory) - and checks the origin's
+  docker/docker-compose.qualification.yml, when present, with
+  _check_override_preserves_production_pins. A byte difference between origin and workflow-checkout
+  compose that contains only non-pin environment entries (for example closed 517's
+  APP__REVISION: "${IMAGE_TAG:-local}" additions) passes on that lane. A missing or unparseable origin
+  compose or override still fails closed with a typed static reason.
+- >-
+  Existing contract preserved for manual_dispatch and same-revision runs: for manual_dispatch and for
+  any run whose arm revision equals the workflow/repo-root revision, the existing byte-equality failure
+  when the origin docker/docker-compose.yml differs from the workflow checkout remains exactly as today;
+  all existing production-parity checks (workflow-checkout pins/limits, workflow-checkout override pin
+  preservation, missing-file and parseability failures) are unchanged, and every existing test and
+  behaviour passes without deletion or loosening.
+- >-
+  Pins and limits stay fail-closed on every lane: a changed approved image pin (db or redis) or a
+  changed resource limit (cpus or memory) in either the workflow-checkout compose or an arm's origin
+  compose fails production parity closed with a typed static reason, including on the cross-revision
+  pull_request lane; an origin docker-compose.qualification.yml that alters image, build, deploy,
+  mem_limit or memswap_limit keys fails closed. The cross-revision allowance never bypasses a pin or
+  limit check and relaxes no threshold, pin, limit or protected reference.
+- >-
+  Runner failure attribution is bounded, sanitized and visible: when an arm exits unavailable (2),
+  blocked (4), usage (3), failed or timed out, execute_comparison retains the arm's captured
+  stdout/stderr and readable result document, and _runner_failure_report records under
+  runner_invocation_failure a bounded sanitized attribution containing at minimum the arm, returncode,
+  classification and any parseable failures/error_code values (from runner stdout JSON and/or the
+  readable result document, plus an optional bounded stderr excerpt). The gate output printed by _print
+  surfaces those failure codes/reasons concisely. The attribution never contains secrets, raw
+  measurement data or absolute host paths (sanitization and find_sanitization_problems/artifact byte cap
+  still hold), and the existing verdict status, reason_code and exit-code mapping for existing failure
+  classes are unchanged.
+- >-
+  Tests and closure evidence: tests/test_qualification_runner.py adds positive and negative controls for
+  cross-revision parity (benign non-pin env difference passes with pins intact; changed image pin or
+  resource limit fails; manual_dispatch/same-revision compose mismatch still fails; origin override pin
+  alteration fails; missing/unparseable origin compose fails) and tests/test_performance_regression.py
+  proves the report exposes bounded runner failure codes for an unavailable/blocked/failed arm exit
+  (and that an unchanged classification/exit path still behaves as before). All listed tests_to_run
+  pass, the diff is limited to the listed files, and docs/06-backend/testing.md is updated for the
+  revised contract. No dependency, manifest growth, gate change, threshold/pin/limit/reference change
+  or closed-record edit.
+acceptance_evidence:
+- >-
+  Observed hosted failure evidence from run 50841492612 (attempt 1, head b9c9e5ee, merge a366bc73, job
+  ci-assurance-performance id 156914568769, artifact id 17455452582) with the exit-2 report
+  (regression_verdict unavailable/runner_unavailable; runner_invocation_failure arm base
+  classification runner_unavailable returncode 2; routing runtime_required with baseline_1x and read_3x)
+  and git diff 4cec23eb b9c9e5ee -- docker/docker-compose.yml showing only the benign APP__REVISION
+  additions with the approved pins/limits unchanged, plus local unit-test evidence for the new
+  cross-revision positive and negative controls.
+- >-
+  Local comparison/test evidence: `uv run --no-sync pytest -q --no-cov tests/test_qualification_runner.py
+  tests/test_performance_regression.py` passing with the new test names and counts recorded;
+  `.\Makefile.ps1 test-fast` passing; `.\Makefile.ps1 static-quality` passing with the reviewed exception
+  manifest byte-identical; a report excerpt from an unavailable arm showing bounded failure attribution
+  with no secrets, raw data or absolute host paths, and a simulated cross-revision comparison showing
+  the benign APP__REVISION difference passes while a changed pin or limit still fails closed.
+- >-
+  Diff and lint evidence: git diff limited to .ai/tools/qualification_runner.py,
+  .ai/tools/performance_regression.py, tests/test_qualification_runner.py,
+  tests/test_performance_regression.py and docs/06-backend/testing.md (no pin, limit, threshold,
+  protected reference, manifest, gate or workflow change); scoped `uv run --no-sync ruff check` and
+  `ruff format --check` on the changed Python files clean.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_qualification_runner.py tests/test_performance_regression.py
+- .\Makefile.ps1 static-quality
+- .\Makefile.ps1 test-fast
+- uv run --no-sync ruff check .ai/tools/qualification_runner.py .ai/tools/performance_regression.py tests/test_qualification_runner.py tests/test_performance_regression.py
+- uv run --no-sync ruff format --check .ai/tools/qualification_runner.py .ai/tools/performance_regression.py tests/test_qualification_runner.py tests/test_performance_regression.py
+out_of_scope:
+- >-
+  Changing any approved image pin, resource limit, threshold, noise rule (+10% regression boundary or
+  5% noise-rejection rule), protected reference/manifest or exception manifest; relaxing, bypassing or
+  editing the static-quality gate, jscpd/knip configuration or baseline clone pairs; adding a
+  dependency, workflow file or new test framework; editing closed 513/514/515/517/525 records, 516 or
+  522 requirement fields, any task status or milestone state; implementing 516's hosted acceptance
+  (R513-HOSTED-ACTIONS, Product Owner), 522's scheduled/release workflow or 517's telemetry/alert rules;
+  rewriting the runner's single-revision executor contract beyond production parity and failure
+  attribution; editing docs other than docs/06-backend/testing.md (decision-register entries belong to
+  the owning tasks).
+documentation_impact:
+  affected:
+  - path: docs/06-backend/testing.md
+    action: >-
+      Update the production-parity contract (currently "the origin's production compose must match the
+      workflow checkout") so it states that on declared matched cross-revision lanes such as
+      pull_request each arm origin's production pins and limits are verified independently against the
+      approved constants and its qualification override preserves pins, while byte equality remains
+      required for manual_dispatch and same-revision runs and any changed pin or limit fails closed;
+      also update the comparison runner/report exit contract to name the bounded sanitized runner
+      failure attribution surfaced under runner_invocation_failure and in gate output.
