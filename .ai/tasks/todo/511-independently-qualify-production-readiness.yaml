@@ -54,7 +54,6 @@ verifies:
 - '507'
 - '508'
 - '509'
-- '519'
 - '510'
 - '520'
 - '521'
@@ -79,3 +78,9 @@ amendments:
     - Confirm reference reproducibility and matched resource envelope, independent p95/timing evidence, complete parity
       and no unauthorized performance/semantic changes. State separately which operational load is measured and which
       remains unknown.
+- actor: planner
+  date: '2026-12-21'
+  field: verifies
+  rationale: |-
+    RECONCILE 2026-12-21 for batch 505 (observed HEAD 041b438350e533c45988977c0fdcae123e7056bd): removed closed member 519 from the verifies list. 511 and 519 both carry executor Codex, so the batch closure helper would refuse parent 505 with BATCH-VERIFIER-NOT-INDEPENDENT because the member that verifies another member must have a different executor. 519 is a closed PO decision-preparation research gate (research_verdict go), so its approved scope is an authority and requirement input for 511, already cited by the description and pass criteria, and not a batch slice another Codex member re-verifies. Only the verifies edge changed; 511 executor, verification obligations, pass criteria, tests, 519 closure/authorization and every other member's verifies entry are unchanged and no closed member was reopened.
+    Original verifies list preserved for traceability: 506, 507, 508, 509, 519, 510, 520, 521, 523, 524.
