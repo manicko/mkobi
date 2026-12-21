@@ -81,7 +81,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
-| [PERF-03](roadmap/r-05-dashboard-performance.md#perf-03) | planned | tech-lead | 2 | 505 in progress; next member 511 - Independently qualify production readiness |
+| [PERF-03](roadmap/r-05-dashboard-performance.md#perf-03) | planned | tech-lead | 1 | Acceptance gate: all 11 member(s) of 505 are delivered; the integrated acceptance is pending |
 | [PERF-04](roadmap/r-05-dashboard-performance.md#perf-04) | planned | tech-lead | 8 | 512 blocked - Independent integrated acceptance of batch 505 (task 511 validation and Tech Lead closure). 512 and its members are not dispatched until then; completing an individual member does not release it. Owner: DeepSeek Tech Lead. |
 <!-- END:now -->
 <!-- BEGIN:roadmap-tree -->
@@ -107,7 +107,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 1 / 0 / 1 | 414 blocked - prerequisite 413 is cancelled and never satisfies a dependent |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 1 | 1 / 0 / 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
-| [PERF-03](roadmap/r-05-dashboard-performance.md#perf-03) | planned | tech-lead | active 1 | 2 / 0 / 0 | 505 in progress; next member 511 - Independently qualify production readiness |
+| [PERF-03](roadmap/r-05-dashboard-performance.md#perf-03) | planned | tech-lead | active 1 | 1 / 0 / 0 | Acceptance gate: all 11 member(s) of 505 are delivered; the integrated acceptance is pending |
 | [PERF-04](roadmap/r-05-dashboard-performance.md#perf-04) | planned | tech-lead | active 1 | 8 / 0 / 1 | 512 blocked - Independent integrated acceptance of batch 505 (task 511 validation and Tech Lead closure). 512 and its members are not dispatched until then; completing an individual member does not release it. Owner: DeepSeek Tech Lead. |
 
 Non-milestone and deferred work: OBJ-001 (achieved), OBJ-015 (achieved), OBJ-016 (achieved), OBJ-017 (achieved), OBJ-018 (achieved), OBJ-021 (achieved), OBJ-022 (achieved), OBJ-028 (active), OBJ-029 (active), OBJ-031 (achieved).
@@ -496,8 +496,6 @@ flowchart TD
     g_stage_OBJ_032["planned · Integrated acceptance of released readiness batch 505 (member 511 validation) and the OBJ-032 outcome after dispatch (trigger: 505)"]
     m_PERF_03["PERF-03 · Architecture & Production Readiness · planned"]
     o_OBJ_032["OBJ-032 · active"]
-    t_511["511 · pending · verification"]
-    b_505 ==> t_511
     g_stage_OBJ_032 -.-> o_OBJ_032
     m_PERF_03 --> o_OBJ_032
     o_OBJ_032 --> b_505
@@ -505,21 +503,10 @@ flowchart TD
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
-    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class b_505 batch
     class g_stage_OBJ_032 gate
     class m_PERF_03 milestone
     class o_OBJ_032 objective
-    class t_511 task
-```
-
-#### Batch 505 internal order
-
-```mermaid
-flowchart LR
-    t_511["511 · pending · verification"]
-    classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
-    class t_511 task
 ```
 
 ### PERF-04 · Continuous Architecture & Performance Assurance

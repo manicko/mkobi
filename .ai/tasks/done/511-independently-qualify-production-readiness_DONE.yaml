@@ -1,7 +1,7 @@
 id: '511'
 title: Independently qualify production readiness
 type: verification
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PERF-03
@@ -84,3 +84,63 @@ amendments:
   rationale: |-
     RECONCILE 2026-12-21 for batch 505 (observed HEAD 041b438350e533c45988977c0fdcae123e7056bd): removed closed member 519 from the verifies list. 511 and 519 both carry executor Codex, so the batch closure helper would refuse parent 505 with BATCH-VERIFIER-NOT-INDEPENDENT because the member that verifies another member must have a different executor. 519 is a closed PO decision-preparation research gate (research_verdict go), so its approved scope is an authority and requirement input for 511, already cited by the description and pass criteria, and not a batch slice another Codex member re-verifies. Only the verifies edge changed; 511 executor, verification obligations, pass criteria, tests, 519 closure/authorization and every other member's verifies entry are unchanged and no closed member was reopened.
     Original verifies list preserved for traceability: 506, 507, 508, 509, 519, 510, 520, 521, 523, 524.
+closure:
+  state: done
+  closed_by: validator
+  closed_at: 2026-12-21
+  revision: 785a3ae2757f3856ceaeb59aa6fd8b162bafd069
+  evidence:
+    - >-
+      Independent validation accepted at HEAD 785a3ae2757f3856ceaeb59aa6fd8b162bafd069:
+      .ai/tasks/validation/505-production-readiness.md (Validator lane) records final
+      verdict ACCEPTED WITH ADVISORIES, no blocking defect, the AC1-AC4 evidence map
+      and gate ledger, and authorizes 511 close and parent 505 acceptance with
+      closed_by validator. Preserved Codex initial review is
+      .ai/tasks/validation/511-codex-independent-verification.md (verbatim 43,042
+      bytes, SHA-256
+      04fb246ae3230fed733d60a762c08adf27c4ecab56fe113329a0e1f480c6aea2); its
+      blocked findings 511-G1/511-G2/511-E1 were sandbox-only (Docker named-pipe and
+      NTFS hard-link access) and were re-executed on the real host by the Validator.
+      Hosted measured identity is attempt-2 run 50674529338 attempt 2 at revision
+      20d87c24c1514b983c980ddde2b84096f77176e6, artifact 17411017977; attempt-1
+      failure remains only a residual hosted-harness transient caveat with no values
+      used.
+    - >-
+      Hosted attempt-2 evidence: workflow performance-qualification run 50674529338
+      attempt 2 (run_number 2, workflow_dispatch, actor manicko, success, job
+      156565272189), revision 20d87c24c1514b983c980ddde2b84096f77176e6, artifact
+      performance-qualification-first-stage-50674529338-2 id 17411017977 size 36629
+      digest
+      sha256:8a82df1989231e35715d07dd993efc1047f00a4d3e12862c379e60b49dcaebf7;
+      hashes dispatch
+      0ab40d9e9da2e4ff8d1746c09a6b6e291f3d82747c4121ce77d59ecd3be9d4f9, result
+      e38b9a628848233294c26eb340743fd7ca455fe8e3bbe3718d968cf5ba25bf84,
+      suitability caa815afffd8148ba109129ae35727aaa934621dacc2d1421bb0a40dbbe5d5e4,
+      manifest 780cab456193016d1084627ff6e116cf24db6fb099616da36d18fc99eaaac91b,
+      recipe 6152abea9430d3004ab086fd8bc02cab5024addc23074ceb038a863465767af6.
+      result status passed exit 0 with no failures/blockers; all five cells
+      baseline_1x/read_3x/fresh/append/concurrent_load passed exact-oracle and cleanup
+      (options p95 32.967/46.356 ms, DIA 200 ms met on the bounded fixture only;
+      concurrency 34 requests/0 errors/7.503 s/no mixed generation); noise
+      comparison_permitted false (four cells rejected, concurrent_load stable, both
+      recorded as uncertainty); capacity_claim none; OBJ-011 C1 10x/30 s and C2
+      exact cardinality refusal unmeasured; task 362 blocked.
+    - >-
+      Independent real-host gate results: template-compliance 157 passed; fe-test
+      2256 passed; fe-build exit 0; config-check --contracts clean; container
+      test-select 459 passed; 510 reference/scenario 42 passed; extra query slices
+      187 passed; roadmap render/check 90 passed; independent recomputation 301
+      checks; recorded behavior-equivalent full test-all 5815 passed, 211 skipped, 1
+      deselected at 9cedd0d6 (full test-all bound retained).
+    - >-
+      Finding 511-D1 (deployment sampled CPU wording overstatement) was corrected by
+      commit 785a3ae2757f3856ceaeb59aa6fd8b162bafd069 and verified by the Validator:
+      Docker CPU percentages are relative to one host core and the rq-worker 54.27%
+      sample exceeds its nominal 0.5 CPU (50%) point, so one-shot samples prove no
+      CPU headroom or absence of throttling while configured/inspected quotas and
+      all other observations remain unchanged. Residual advisories and bounds
+      retained: DIA 200 ms met on the bounded fixture only; OBJ-011/C1 and C2
+      unmeasured; task 362 blocked; noise comparison not permitted; attempt-1
+      transient caveat retained; raw samples in the expiring artifact and SQL/queue
+      values unavailable as recorded; full test-all bound; no capacity claim. No task
+      criteria rewritten and no invented values or secrets.
