@@ -247,6 +247,11 @@ amendments:
   rationale: >-
     REPLAN after 513 go verdict: record the stale load_profile.py premise, protected reference immutability and
     the 516/522/517 boundaries so the task cannot silently absorb them. Original out_of_scope was absent.
+- actor: implementor
+  date: '2026-12-21'
+  field: closure
+  rationale: >-
+    Rework after independent validation report .ai/tmp/validate-515.md (verdict REQUIRES REWORK, findings V515-01..V515-12; V515-13 was the concurrent planner roadmap pin, handled by the planning commit): repaired real scenario cell schema normalization (queue.max_depth derived from depth_samples, flat/nested publication shapes), noise-stable publication/stage timing and single-observation median comparison under the approved >+10% rule, fail-closed missing-evidence precedence, per-lane identity validation with the runner validator, runner-policy/return-code/timeout/budget typed reporting, conservative routing class union and routing-document validation, and shared matched/reference comparison core. No protected reference, threshold or dependency change; documentation updated in docs/06-backend/testing.md.
 closure:
   state: done
   closed_by: implementor
@@ -363,3 +368,33 @@ closure:
       Product Owner actions/decisions (R513-HOSTED-ACTIONS, R513-SCHEDULE-AUTHORITY, reseed
       authority); an initial noise-rejected reference returns inconclusive/no-pass rather than
       inventing calibrated thresholds.
+    - >-
+      Validation rework (2026-12-21, report .ai/tmp/validate-515.md; V515-01..V515-12 repaired,
+      V515-13 roadmap pin committed with the planner REPLAN): live mkobi.qualification-cell/v1
+      schema normalization derives queue.max_depth from resource.queue.depth_samples (explicit
+      max_depth accepted when present; typed unavailable when neither exists) and normalizes both
+      flat fresh_1x publication (baseline_1x/read_3x/fresh) and nested fresh_1x/append publication
+      (append/concurrent_load); single-observation publication/concurrency cells (fresh, append,
+      concurrent_load, n=1) no longer report missing_required_measurement/insufficient_samples for
+      p95 and compare recorded median/stage values under the approved strict >+10% rule when noise
+      is stable; noise-stable publication/stage deltas are included in the cell verdict under the
+      same approved >+10% boundary while rejected/unavailable/noise-unstable stage evidence stays
+      reported_only (regression_boundary_exceeded false); missing required evidence is evaluated
+      before noise rejection so it is fail-closed and never rerun-eligible; the full five-cell
+      first_stage_approved envelope reaches a verdict with a permitted noise-stable reference and
+      the initial noise-rejected 510 reference still returns inconclusive/no-pass; lane identity
+      is built per lane (only pull_request carries base/head/merge; schedule/release carry ref/
+      event only; manual_dispatch carries none), validated with the runner's own validator before
+      any runner arm (invalid input exits 3), forwarded with the declared --runner-policy, and
+      runner return codes map to typed reports/exits (usage 3 -> usage exit 3, unavailable 2 and
+      blocked 4 -> typed unavailable exit 2, other non-zero -> fail runner_failed, timeout ->
+      runner_timeout, wall budget -> wall_budget_exhausted); routing takes the union of all
+      matching performance classes (ingestion changes select all five cells in the full envelope)
+      and validate_routing_document fails closed on empty/partial scenarios; matched and
+      fixed-reference comparisons share one measurement/correctness/cleanup core; dead constants
+      and duplicated branches removed. Checks: 315 passed (tests/test_performance_regression.py 92
+      + tests/test_qualification_runner.py 223), test_qualification_first_stage_reference.py 21
+      passed, test-select reference+scenario 43 passed, test-fast 143 passed, managed options
+      latency benchmark 2 passed, ruff check/format clean, mypy performance_regression.py Success,
+      roadmap check 0 fail / 53 pre-existing warnings, tests/test_roadmap_render.py 41 passed. Any
+      local timing remains non-capacity and no reference/threshold/dependency changed.

@@ -1795,11 +1795,26 @@ revision and then evaluates. The typed report is
 `mkobi.performance-regression-report/v1`; a routing decision is
 `mkobi.impact-routing/v1`. Exit codes reuse the qualification-runner vocabulary
 shape: `0` pass, `1` fail (regression, bad correctness, missing required
-evidence, invalid reference, invalid routing, resource/cleanup failure), `2`
-inconclusive/unavailable after the bounded confirmation rerun (never a pass),
-`3` usage/validation error. A serialized report is bounded (<= 16 MiB),
-sanitized (no credentials, no raw samples, no absolute host paths), written
-atomically and never written over the protected reference or manifest.
+evidence, invalid reference, invalid routing, resource/cleanup failure,
+timeout/budget overrun), `2` inconclusive/unavailable after the bounded
+confirmation rerun (never a pass), `3` usage/validation error. A serialized
+report is bounded (<= 16 MiB), sanitized (no credentials, no raw samples, no
+absolute host paths), written atomically and never written over the protected
+reference or manifest.
+
+`run` validates the declared lane identity with the qualification runner's own
+validator before any runner arm starts; invalid lane input is a usage error
+(exit `3`) with no process launched. `--runner-policy` is forwarded to every
+runner invocation. Runner invocation failures become typed reports instead of
+exceptions: runner usage exit `3` maps to usage exit `3`
+(`runner_usage_error`), runner unavailable (`2`) and blocked (`4`) map to
+typed `unavailable` (`2`) (`runner_unavailable`/`runner_blocked`), other
+non-zero exits map to typed `fail` (`runner_failed`, never
+`missing_required_measurement`), a runner timeout maps to `fail` /
+`runner_timeout` (`1`), and wall-budget overrun maps to `fail` /
+`wall_budget_exhausted` (`1`), preserving whatever cleanup evidence was read.
+The report records the normalized lane identity (`manual_dispatch` included)
+matching the runner's `revisions.lane_identity`.
 
 **Two independent verdict objects.** Every report emits:
 
@@ -1839,7 +1854,11 @@ call the same runner without a second harness:
 | `release` | `--lane-ref refs/tags/<name>` or `refs/heads/<name>` | Event `release` (or manual `workflow_dispatch` on an approved release ref), `GITHUB_REF` equals the declared release ref. |
 
 Invalid lane identities or identity fields supplied to the wrong lane are
-refused with exit `3` before any process runs. The lane identity is recorded in
+refused with exit `3` before any process runs. The comparison CLI builds and
+validates this identity per lane: only `pull_request` carries
+`--base-sha`/`--head-sha`/`--merge-sha`; `schedule` and `release` carry only
+the declared ref/event; `manual_dispatch` carries no identity fields. The lane
+identity is recorded in
 `suitability.json`/`result.json` (`revisions.lane_identity`) and a reused
 suitability report is bound to the same lane (`report_lane_identity`).
 `--scenario-group read_options` selects the bounded read/options cells
@@ -1854,8 +1873,13 @@ before any process.
 - p95 is reported only where valid: at least `15` measured samples with the
   510 nearest-rank convention `nearest_rank_ceil_0.95n`; any other method
   (such as `load_profile.py`'s linear interpolation) is refused as missing
-  required evidence. Below 15 samples no percentile is invented and the
-  comparison is `inconclusive` (`insufficient_samples`), never a pass.
+  required evidence. Below 15 samples on a distribution cell no percentile is
+  invented and the comparison is `inconclusive` (`insufficient_samples`),
+  never a pass. The single-observation publication/concurrency cells
+  (`fresh`, `append`, `concurrent_load`) record `n == 1` with p95 not
+  computed; that is not missing evidence. Their recorded median and stage
+  values are compared under the same approved +10 % rule when the comparison
+  is noise-stable and stay inconclusive per the noise rule when not.
 - Reported confidence/spread: sample count, warm-ups vs measured samples,
   median, spread and spread fraction, temporal A/A median drift. Improvements
   are reported as observed deltas; they never fail the regression gate and are
@@ -1870,7 +1894,25 @@ before any process.
   passes) against the matched base or the fixed reference is a regression.
   The same approved +10 % relative boundary applies to required work/resource
   counters (SQL `pg_delta`, storage scratch peak, resource peaks, queue depth,
-  database bytes); no separate numeric threshold is invented.
+  database bytes), to noise-stable single-observation medians and to
+  noise-stable publication/stage timing deltas; no separate numeric threshold
+  is invented. Publication timings normalize both producer shapes to the same
+  stage names: the flat `fresh_1x` publication of `baseline_1x`/`read_3x`/
+  `fresh` and the nested `fresh_1x`/`append` publication of `append`/
+  `concurrent_load`. When the comparison is rejected, unavailable or
+  noise-unstable, stage deltas are `reported_only`
+  (`regression_boundary_exceeded: false`) and never drive a pass or
+  regression.
+- Live queue counters normalize `resource.queue.depth_samples` to
+  `queue.max_depth` (an explicit `max_depth` is accepted when present; with
+  neither shape the counter is typed unavailable,
+  `queue_depth_unavailable`/`queue_depth_samples_empty`). `queue.oldest_wait_ms`
+  stays typed unavailable `oldest_job_read_unavailable` when the producer
+  cannot read it.
+- Required missing evidence (`missing_required_measurement`, including a
+  missing `queue.max_depth`) is evaluated before noise rejection, so missing
+  required evidence is fail-closed and never rerun-eligible even when the
+  comparison is also noise-rejected.
 - Environment drift between the compared arms (runner image, database version,
   limits, parity deviations, fixture/batch counts) makes the comparison
   inconclusive.
@@ -1899,7 +1941,10 @@ line endings; the recorded reference and manifest values are never changed.
 The runtime verifies the tuple at run start for both arms and fails closed with
 a typed `invalid_reference` (exit `1`) before any runner process when the
 reference or manifest is missing, malformed or mismatched; reading/verifying
-never writes the reference. The 510 reference is **initial and
+never writes the reference. Both matched and fixed-reference cell comparisons
+share the same measurement core and apply the same correctness/cleanup checks
+to their baseline side; a reference-side failure is a typed `invalid_reference`.
+The 510 reference is **initial and
 noise-rejected** (`comparison_permitted: false` everywhere, 4 of 5 cells
 rejected, raw samples absent): noise is re-evaluated per comparison and the
 fixed-reference comparison returns `inconclusive`/no-pass while comparison is
@@ -1921,19 +1966,30 @@ advisory and unchanged (`test_shadow: "advisory_unchanged"`).
 - `runtime_required`: a performance-relevant change (`src/mkobi/**`,
   `alembic/**`, dependencies/configuration/limits, frontend runtime, generated
   API contracts, assurance tooling/reference/selector itself) or any
-  shared/cross-cutting/unknown/empty/missing/unresolvable scope. Empty,
-  missing, unknown or unresolvable scope escalates to **all bounded relevant
-  scenarios** rather than skipping.
+  shared/cross-cutting/unknown/empty/missing/unresolvable scope. A path may
+  match more than one class and the selector takes the **union** of all
+  matching classes, so a specific class such as `ingestion-publication-path`
+  is never shadowed by a broader prefix (`query-read-path`, `backend-runtime`).
+  In the full first-stage envelope ingestion service/repository/worker changes
+  therefore select all five cells including `fresh`, `append` and
+  `concurrent_load`. Empty, missing, unknown or unresolvable scope escalates
+  to **all bounded relevant scenarios** rather than skipping.
 - `runtime_skip_non_impact`: only when every changed path matches the reviewed
   non-impact allowlist (documentation `docs/**` and root `*.md`, planning
   metadata under `.ai/`), with the rule id, owner, rationale and re-entry
   recorded. A mixed path set containing any performance-relevant or unknown
-  path is never skipped. A skip never skips deterministic guards: a failed
-  deterministic check turns it into `fail`.
+  path is never skipped. The allowlist is disjoint from the performance
+  classes (guarded by tests). A skip never skips deterministic guards: a
+  failed deterministic check turns it into `fail`.
 - `invalid_routing`: invalid or missing revision identities (`--base-sha`/
-  `--head-sha` must be validated 40-hex SHAs) or an invalid selector output
-  shape; the gate fails closed. An unauthorised envelope selection fails
-  closed (`envelope_not_authorized`, exit `2`).
+  `--head-sha` must be validated 40-hex SHAs), a `changed_paths` value that is
+  not a list/tuple (`invalid_changed_paths_shape`) or an invalid selector
+  output shape; the gate fails closed. `validate_routing_document` fails
+  closed: a `runtime_required` document must carry a non-empty scenario set,
+  and the escalation reason codes (`missing_scope_escalated`,
+  `empty_scope_escalated`, `unmapped_or_cross_cutting`, `unresolvable_path`)
+  must carry every bounded envelope scenario. An unauthorised envelope
+  selection fails closed (`envelope_not_authorized`, exit `2`).
 
 No GitHub `paths:` filter and no job-level `if` may replace the selector for a
 required gate (task 516 wiring).

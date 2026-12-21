@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -33,6 +34,15 @@ _FIXTURE_MODULE_REL = "tests/dashboard_packages/qualification_first_stage_fixtur
 BASE = "1" * 40
 CANDIDATE = "2" * 40
 MERGE = "3" * 40
+ALL_CELLS = ("baseline_1x", "read_3x", "fresh", "append", "concurrent_load")
+SINGLE_OBSERVATION_CELLS = ("fresh", "append", "concurrent_load")
+_PUBLICATION_BASE = {
+    "create_ms": 40.0,
+    "upload_ms": 80.0,
+    "finalize_ms": 45.0,
+    "queue_wait_ms": 9000.0,
+    "publish_ms": 9000.0,
+}
 DUTY = {
     "available": True,
     "drift_fraction": 0.01,
@@ -86,18 +96,22 @@ def _shape(
     p95: float,
     median: float,
     n: int = 30,
-    drift: float = 0.01,
+    drift: float | None = 0.01,
     method: str | None = None,
     spread: float = 4.0,
+    warmups: int | None = None,
 ) -> dict[str, Any]:
-    p95_method = method or "nearest_rank_ceil_0.95n"
+    p95_method = method or (
+        "nearest_rank_ceil_0.95n" if n >= 15 else "not_computed_below_15_samples"
+    )
+    reported_p95 = (
+        p95 if n >= 15 and p95_method != "not_computed_below_15_samples" else None
+    )
     return {
         "n": n,
         "count": n,
-        "warmups": 3,
-        "p95_ms": p95
-        if n >= 15 and method != "not_computed_below_15_samples"
-        else None,
+        "warmups": (0 if n == 1 else 3) if warmups is None else warmups,
+        "p95_ms": reported_p95,
         "p95_method": p95_method,
         "median_ms": median,
         "min_ms": median - spread / 2,
@@ -107,12 +121,16 @@ def _shape(
     }
 
 
+def _publication_timing(scale: float = 1.0) -> dict[str, float]:
+    return {key: round(value * scale, 3) for key, value in _PUBLICATION_BASE.items()}
+
+
 def _make_cell(
     cell: str,
     *,
     p95_full: float = 100.0,
     p95_options: float = 40.0,
-    n: int = 30,
+    n: int | None = None,
     aa_drift: float = 0.01,
     duty_drift: float = 0.01,
     duty_busy: tuple[float, float] = (0.10, 0.11),
@@ -127,32 +145,102 @@ def _make_cell(
     mem_mib: float = 120.0,
     scratch: int = 1_000_000,
     queue_depth: int = 0,
+    queue_mode: str = "depth_samples",
     database_bytes: int = 50_000_000,
     pg_version: int = 180002,
     p95_method: str | None = None,
+    publication_scale: float = 1.0,
 ) -> dict[str, Any]:
+    """Build a cell shaped like the live 510 ``mkobi.qualification-cell/v1``.
+
+    The live producer emits flat publication timings for
+    ``baseline_1x``/``read_3x``/``fresh`` and nested ``fresh_1x``/``append``
+    timings for ``append``/``concurrent_load``; it emits ``resource.queue``
+    with ``depth_samples``/``oldest_wait_ms`` (no ``max_depth``); and the
+    publication/concurrency cells are single observations (``n == 1``, no
+    percentile).
+    """
+    effective_n = (
+        n if n is not None else (1 if cell in SINGLE_OBSERVATION_CELLS else 30)
+    )
+    single = effective_n == 1
     sql = {
         key: int(round(value * sql_scale))
         for key, value in BASE_SQL.items()
         if key not in omit_sql
     }
+    batch_counts = {
+        "baseline_1x": {
+            "source_rows": 2880,
+            "eligible_rows": 2880,
+            "excluded_rows": 0,
+            "aggregate_rows": 23040,
+        },
+        "fresh": {
+            "source_rows": 2880,
+            "eligible_rows": 2880,
+            "excluded_rows": 0,
+            "aggregate_rows": 23040,
+        },
+        "read_3x": {
+            "source_rows": 8640,
+            "eligible_rows": 8640,
+            "excluded_rows": 0,
+            "aggregate_rows": 69120,
+        },
+        "append": {
+            "source_rows": 1440,
+            "eligible_rows": 1440,
+            "excluded_rows": 0,
+            "aggregate_rows": 11520,
+        },
+        "concurrent_load": {
+            "source_rows": 1440,
+            "eligible_rows": 1440,
+            "excluded_rows": 0,
+            "aggregate_rows": 11520,
+        },
+    }.get(
+        cell,
+        {
+            "source_rows": 2880,
+            "eligible_rows": 2880,
+            "excluded_rows": 0,
+            "aggregate_rows": 23040,
+        },
+    )
     method = p95_method
+    shape_drift = None if single else aa_drift
+    spread = 0.0 if single else 4.0
     shapes = {
         "full_dashboard": _shape(
             p95=p95_full,
-            median=p95_full * 0.8,
-            n=n,
-            drift=aa_drift,
+            median=p95_full if single else p95_full * 0.8,
+            n=effective_n,
+            drift=shape_drift,
             method=method,
+            spread=spread,
         ),
         "options_only": _shape(
             p95=p95_options,
-            median=p95_options * 0.9,
-            n=n,
-            drift=aa_drift,
+            median=p95_options if single else p95_options * 0.9,
+            n=effective_n,
+            drift=shape_drift,
             method=method,
+            spread=spread,
         ),
     }
+    if cell in ("baseline_1x", "read_3x", "fresh"):
+        publication: dict[str, Any] = _publication_timing(publication_scale)
+    else:
+        append_publication = _publication_timing(publication_scale)
+        if cell == "concurrent_load":
+            # The live concurrent_load append timing has no create claim.
+            append_publication.pop("create_ms", None)
+        publication = {
+            "fresh_1x": _publication_timing(publication_scale),
+            "append": append_publication,
+        }
     services = {
         service: {
             "peak_cpu_percent": cpu,
@@ -163,55 +251,89 @@ def _make_cell(
         }
         for service in ("app", "db", "redis", "rq-worker")
     }
+    oldest = {"unavailable": "oldest_job_read_unavailable"}
+    if queue_mode == "depth_samples":
+        queue: dict[str, Any] = {
+            "depth_samples": [
+                {"stage": "publication:fresh_1x:worker_poll", "depth": queue_depth},
+                {"stage": "publication:fresh_1x:after_completed", "depth": queue_depth},
+            ],
+            "oldest_wait_ms": oldest,
+        }
+    elif queue_mode == "max_depth":
+        queue = {
+            "max_depth": queue_depth,
+            "depth_sample_count": 20,
+            "oldest_wait_ms": oldest,
+        }
+    elif queue_mode == "empty_samples":
+        queue = {"depth_samples": [], "oldest_wait_ms": oldest}
+    elif queue_mode == "missing":
+        queue = {"oldest_wait_ms": oldest}
+    else:
+        raise ValueError(f"unsupported queue_mode: {queue_mode}")
+    kind = {
+        "baseline_1x": "read",
+        "read_3x": "read",
+        "fresh": "publication",
+        "append": "publication",
+        "concurrent_load": "concurrency",
+    }.get(cell, "read")
+    metrics: dict[str, Any] = {
+        "environment": {
+            "postgres_version_num": pg_version,
+            "max_connections": 100,
+            "superuser_reserved_connections": 3,
+            "started_services": ["db", "redis", "migrate", "app", "rq-worker"],
+            "deviations": [],
+        },
+        "batch": {"counts": batch_counts},
+        "sql": {
+            "pg_delta": sql,
+            "statement_counts": {
+                "unavailable": "live HTTP path exposes no per-statement counter"
+            },
+            "stored_rows_per_graph_expected": 2880,
+        },
+        "storage": {"peak_owned_scratch_bytes": scratch, "sample_count": 24},
+        "targets": {},
+        "capacity_claim": "none",
+    }
+    timings: dict[str, Any] = {
+        "shapes": shapes,
+        "publication": publication,
+        "uncertainty": {
+            "noise_status": noise_status,
+            "noise_rejected": noise_rejected,
+        },
+    }
+    if cell == "concurrent_load":
+        metrics["concurrency"] = {
+            "aggregate_stats": {
+                "count": 30,
+                "median_ms": 210.0,
+                "min_ms": 60.0,
+                "max_ms": 740.0,
+                "spread_ms": 680.0,
+                "p95_ms": 300.0,
+                "p95_method": "nearest_rank_ceil_0.95n",
+                "aa_median_drift_fraction": aa_drift,
+            },
+            "timing": {"n": 30, "raw_ms": []},
+        }
+        timings["concurrency"] = {"n": 30, "raw_ms": []}
     return {
         "cell": cell,
-        "cell_kind": "read",
+        "cell_kind": kind,
         "status": status,
-        "metrics": {
-            "environment": {
-                "postgres_version_num": pg_version,
-                "max_connections": 100,
-                "superuser_reserved_connections": 3,
-                "started_services": ["db", "redis", "migrate", "app", "rq-worker"],
-                "deviations": [],
-            },
-            "batch": {
-                "counts": {
-                    "source_rows": 2880,
-                    "eligible_rows": 2880,
-                    "excluded_rows": 0,
-                    "aggregate_rows": 23040,
-                }
-            },
-            "sql": {
-                "pg_delta": sql,
-                "statement_counts": {
-                    "unavailable": "live HTTP path exposes no per-statement counter"
-                },
-                "stored_rows_per_graph_expected": 2880,
-            },
-            "storage": {"peak_owned_scratch_bytes": scratch, "sample_count": 24},
-            "targets": {},
-            "capacity_claim": "none",
-        },
+        "metrics": metrics,
         "oracles": {
             "correctness": {"passed": correctness, "checks": []},
             "cleanup": {"passed": cleanup},
         },
-        "timings": {
-            "shapes": shapes,
-            "publication": {},
-            "uncertainty": {
-                "noise_status": noise_status,
-                "noise_rejected": noise_rejected,
-            },
-        },
+        "timings": timings,
         "resource": {
-            "queue": {
-                "max_depth": queue_depth,
-                "depth_sample_count": 20,
-                "oldest_wait_ms": {"unavailable": "oldest_job_read_unavailable"},
-            },
+            "queue": queue,
             "services": services,
             "database_bytes": database_bytes,
             "cleanup": {"passed": cleanup},
@@ -328,13 +450,14 @@ def _permitted_reference(
     comparison_permitted: bool = True,
     target_provenance: dict[str, Any] | None = None,
     recorded_noise_status: str | None = None,
+    cell_names: tuple[str, ...] = ("baseline_1x", "read_3x"),
 ) -> Any:
     real = pr.load_protected_reference(_REPO_ROOT)
     assert real.identity is not None
     document = copy.deepcopy(dict(real.document))
     measured = document["measured_reference"]
     cells: dict[str, Any] = {}
-    for name in ("baseline_1x", "read_3x"):
+    for name in cell_names:
         overrides = dict(cell_overrides or {})
         cell = _make_cell(name, **overrides)
         if recorded_noise_status is not None:
@@ -366,6 +489,17 @@ def _permitted_reference(
     )
 
 
+def _pull_request_lane() -> dict[str, Any]:
+    return {
+        "lane": "pull_request",
+        "event_name": "pull_request",
+        "ref": "refs/pull/7/merge",
+        "base_sha": BASE,
+        "head_sha": CANDIDATE,
+        "merge_sha": MERGE,
+    }
+
+
 def _evaluate_pair(
     pr: types.ModuleType,
     *,
@@ -384,6 +518,7 @@ def _evaluate_pair(
         pr,
         cell_overrides=reference_cell_overrides,
         comparison_permitted=reference_permitted,
+        cell_names=cell_names,
     )
     measured = active_reference.document["measured_reference"]
     base_cells = {name: _make_cell(name, **(base_kwargs or {})) for name in cell_names}
@@ -1048,7 +1183,7 @@ def test_invalid_reference_fails_before_runner_invocation(
         candidate_sha=CANDIDATE,
         base_sha=BASE,
         workflow_sha=MERGE,
-        lane_identity={"lane": "pull_request"},
+        lane_identity=_pull_request_lane(),
         scratch_root=tmp_path / "scratch",
         origin_base=tmp_path / "origin-base",
         origin_candidate=tmp_path / "origin-candidate",
@@ -1376,7 +1511,7 @@ def test_bounded_confirmation_rerun_recovers_once_within_budget(
         candidate_sha=CANDIDATE,
         base_sha=BASE,
         workflow_sha=MERGE,
-        lane_identity={"lane": "pull_request", "event_name": "pull_request"},
+        lane_identity=_pull_request_lane(),
         scratch_root=tmp_path / "scratch",
         origin_base=tmp_path / "origin-base",
         origin_candidate=tmp_path / "origin-candidate",
@@ -1419,7 +1554,7 @@ def test_still_inconclusive_after_one_rerun_is_no_pass_and_never_three_attempts(
         candidate_sha=CANDIDATE,
         base_sha=BASE,
         workflow_sha=MERGE,
-        lane_identity={"lane": "pull_request", "event_name": "pull_request"},
+        lane_identity=_pull_request_lane(),
         scratch_root=tmp_path / "scratch",
         origin_base=tmp_path / "origin-base",
         origin_candidate=tmp_path / "origin-candidate",
@@ -1453,7 +1588,7 @@ def test_confirmation_rerun_is_not_attempted_after_regression_or_past_budget(
         candidate_sha=CANDIDATE,
         base_sha=BASE,
         workflow_sha=MERGE,
-        lane_identity={"lane": "pull_request", "event_name": "pull_request"},
+        lane_identity=_pull_request_lane(),
         scratch_root=tmp_path / "scratch",
         origin_base=tmp_path / "origin-base",
         origin_candidate=tmp_path / "origin-candidate",
@@ -1487,7 +1622,7 @@ def test_confirmation_rerun_is_not_attempted_after_regression_or_past_budget(
         candidate_sha=CANDIDATE,
         base_sha=BASE,
         workflow_sha=MERGE,
-        lane_identity={"lane": "pull_request", "event_name": "pull_request"},
+        lane_identity=_pull_request_lane(),
         scratch_root=tmp_path / "scratch-budget",
         origin_base=tmp_path / "origin-base",
         origin_candidate=tmp_path / "origin-candidate",
@@ -1517,7 +1652,7 @@ def test_execute_comparison_passes_single_revision_calls_without_rerun_on_pass(
         candidate_sha=CANDIDATE,
         base_sha=BASE,
         workflow_sha=MERGE,
-        lane_identity={"lane": "pull_request", "event_name": "pull_request"},
+        lane_identity=_pull_request_lane(),
         scratch_root=tmp_path / "scratch",
         origin_base=tmp_path / "origin-base",
         origin_candidate=tmp_path / "origin-candidate",
@@ -1691,3 +1826,1072 @@ def test_pinned_workload_and_envelope_validation(pr: types.ModuleType) -> None:
             base_sha=BASE,
             workload_id="some-other-workload",
         )
+
+
+# --- Real scenario cell schema, publication shapes and lane/routing rework --
+
+
+def _write_run_for_argv(
+    argv: Any, cells: tuple[str, ...] = ("baseline_1x", "read_3x")
+) -> None:
+    cli = list(argv)
+    output = Path(cli[cli.index("--output") + 1])
+    revision = cli[cli.index("--revision-sha") + 1]
+    documents = {name: _make_cell(name, p95_full=100.0) for name in cells}
+    document = _make_run(documents, revision_sha=revision)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(document), encoding="utf-8")
+
+
+def _write_result_invoker(calls: list[list[str]]) -> Any:
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        _write_run_for_argv(cli)
+        return 0, "", ""
+
+    return invoker
+
+
+def test_live_scenario_cell_schema_and_queue_depth_normalization(
+    pr: types.ModuleType,
+) -> None:
+    baseline = _make_cell("baseline_1x", queue_depth=3)
+    queue = baseline["resource"]["queue"]
+    assert "max_depth" not in queue
+    assert queue["depth_samples"]
+    assert queue["oldest_wait_ms"] == {"unavailable": "oldest_job_read_unavailable"}
+    assert "create_ms" in baseline["timings"]["publication"]
+    assert "fresh_1x" not in baseline["timings"]["publication"]
+    append = _make_cell("append")
+    assert set(append["timings"]["publication"]) == {"fresh_1x", "append"}
+    concurrent = _make_cell("concurrent_load")
+    assert "create_ms" not in concurrent["timings"]["publication"]["append"]
+    for name in SINGLE_OBSERVATION_CELLS:
+        cell = _make_cell(name)
+        timing = cell["timings"]["shapes"]["full_dashboard"]
+        assert timing["n"] == 1
+        assert timing["p95_ms"] is None
+        assert timing["p95_method"] == "not_computed_below_15_samples"
+    derived = pr._counter_values(baseline)["queue.max_depth"]
+    assert derived.value == 3.0
+    assert derived.required is True
+    assert derived.unavailable_reason is None
+    legacy = pr._counter_values(
+        _make_cell("baseline_1x", queue_depth=5, queue_mode="max_depth")
+    )["queue.max_depth"]
+    assert legacy.value == 5.0
+    missing = pr._counter_values(_make_cell("baseline_1x", queue_mode="missing"))[
+        "queue.max_depth"
+    ]
+    assert missing.value is None
+    assert missing.unavailable_reason == "queue_depth_unavailable"
+    empty = pr._counter_values(_make_cell("baseline_1x", queue_mode="empty_samples"))[
+        "queue.max_depth"
+    ]
+    assert empty.value is None
+    assert empty.unavailable_reason == "queue_depth_samples_empty"
+
+
+def test_real_scenario_standalone_cell_document_evaluates_in_both_sections(
+    pr: types.ModuleType,
+) -> None:
+    def cell_document(name: str, p95: float, options: float) -> dict[str, Any]:
+        document = _make_cell(name, p95_full=p95, p95_options=options)
+        return {
+            "schema_version": "mkobi.qualification-cell/v1",
+            **document,
+            "notes": [],
+            "blockers": [],
+        }
+
+    base_run_doc = _make_run(
+        {name: cell_document(name, 100.0, 40.0) for name in ("baseline_1x", "read_3x")},
+        revision_sha=BASE,
+    )
+    candidate_run_doc = _make_run(
+        {name: cell_document(name, 100.0, 40.0) for name in ("baseline_1x", "read_3x")},
+        revision_sha=CANDIDATE,
+    )
+    snapshot = pr.normalize_run(cell_document("baseline_1x", 100.0, 40.0))
+    assert snapshot is not None
+    assert set(snapshot.cells) == {"baseline_1x"}
+    reference = _permitted_reference(
+        pr, cell_overrides={"p95_full": 100.0, "p95_options": 40.0}
+    )
+    report = pr.evaluate_comparison(
+        candidate_run=candidate_run_doc,
+        base_run=base_run_doc,
+        reference=reference,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "pass"
+    assert report["comparisons"]["matched_base"]["verdict"] == "pass"
+    assert report["comparisons"]["fixed_reference"]["verdict"] == "pass"
+    for section in ("matched_base", "fixed_reference"):
+        cell = report["comparisons"][section]["cells"]["baseline_1x"]
+        assert cell["verdict"] == "pass"
+        assert cell["publication"]
+        assert all(item["required"] is False for item in cell["missing_measurements"])
+        assert "queue.max_depth" in {entry["metric"] for entry in cell["counters"]}
+
+
+def test_missing_queue_depth_fails_closed(pr: types.ModuleType) -> None:
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 100.0, "queue_mode": "missing"},
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "missing_required_measurement"
+    assert report["exit_code"] == 1
+
+
+def test_first_stage_envelope_passes_with_permitted_noise_stable_reference(
+    pr: types.ModuleType,
+) -> None:
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "p95_options": 40.0},
+        candidate_kwargs={"p95_full": 105.0, "p95_options": 42.0},
+        reference_cell_overrides={"p95_full": 100.0, "p95_options": 40.0},
+        cell_names=ALL_CELLS,
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "pass"
+    assert verdict["gate_passed"] is True
+    assert report["exit_code"] == 0
+    assert report["comparisons"]["matched_base"]["verdict"] == "pass"
+    assert report["comparisons"]["fixed_reference"]["verdict"] == "pass"
+    for section in ("matched_base", "fixed_reference"):
+        cells = report["comparisons"][section]["cells"]
+        assert set(cells) == set(ALL_CELLS)
+        for name in ALL_CELLS:
+            cell = cells[name]
+            assert cell["verdict"] == "pass"
+            assert cell["publication"]
+            assert all(
+                item["required"] is False for item in cell["missing_measurements"]
+            )
+            metrics = {entry["metric"]: entry for entry in cell["counters"]}
+            assert "queue.max_depth" in metrics
+            full = next(
+                entry for entry in cell["shapes"] if entry["shape"] == "full_dashboard"
+            )
+            if name in SINGLE_OBSERVATION_CELLS:
+                assert full["comparison_basis"] == "single_observation_median"
+                assert full["p95_valid"] is False
+                assert (
+                    full["p95_unavailable_reason"]
+                    == "single_observation_not_applicable"
+                )
+                assert full["p95_regression"] is False
+                assert full["median_delta"]["relative_delta_fraction"] == 0.05
+                assert full["median_regression"] is False
+            else:
+                assert full["p95_valid"] is True
+                assert full["p95_delta"]["relative_delta_fraction"] == 0.05
+    publication_stages = {
+        name: {
+            entry["stage"]
+            for entry in report["comparisons"]["matched_base"]["cells"][name][
+                "publication"
+            ]
+        }
+        for name in ALL_CELLS
+    }
+    for name in ("baseline_1x", "read_3x", "fresh"):
+        assert "fresh_1x.publish_ms" in publication_stages[name]
+        assert "fresh_1x.create_ms" in publication_stages[name]
+    for name in ("append", "concurrent_load"):
+        assert {"fresh_1x.publish_ms", "append.publish_ms"} <= publication_stages[name]
+    assert "append.create_ms" not in publication_stages["concurrent_load"]
+
+
+def test_single_observation_cell_median_regression_is_detected(
+    pr: types.ModuleType,
+) -> None:
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "p95_options": 40.0},
+        candidate_kwargs={"p95_full": 130.0, "p95_options": 40.0},
+        reference_cell_overrides={"p95_full": 100.0, "p95_options": 40.0},
+        cell_names=ALL_CELLS,
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+    )
+    assert _verdict(report)["status"] == "regression"
+    assert report["exit_code"] == 1
+    for name in SINGLE_OBSERVATION_CELLS:
+        cell = report["comparisons"]["matched_base"]["cells"][name]
+        full = next(
+            entry for entry in cell["shapes"] if entry["shape"] == "full_dashboard"
+        )
+        assert full["comparison_basis"] == "single_observation_median"
+        assert full["median_regression"] is True
+        assert full["p95_valid"] is False
+        assert cell["verdict"] == "regression"
+
+
+def test_real_initial_510_reference_full_envelope_is_inconclusive_never_pass(
+    pr: types.ModuleType,
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    assert reference.comparison_permitted is False
+    base_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=40.0) for name in ALL_CELLS
+    }
+    candidate_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=40.0) for name in ALL_CELLS
+    }
+    base_run = _make_run(
+        base_cells,
+        revision_sha=BASE,
+        reference_measured=reference.measured,
+        scenario_group="all",
+    )
+    candidate_run = _make_run(
+        candidate_cells,
+        revision_sha=CANDIDATE,
+        reference_measured=reference.measured,
+        scenario_group="all",
+    )
+    report = pr.evaluate_comparison(
+        candidate_run=candidate_run,
+        base_run=base_run,
+        reference=reference,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "inconclusive"
+    assert verdict["gate_passed"] is False
+    assert verdict["reason_code"] == "reference_comparison_not_permitted"
+    assert report["exit_code"] == 2
+    assert report["comparisons"]["matched_base"]["verdict"] == "pass"
+    fixed = report["comparisons"]["fixed_reference"]
+    assert fixed["verdict"] == "inconclusive"
+    assert fixed["reference_comparison_permitted"] is False
+    for name in ALL_CELLS:
+        cell = fixed["cells"][name]
+        assert cell["verdict"] == "inconclusive"
+        assert "reference_comparison_not_permitted" in cell["reason_codes"]
+        assert all(item["required"] is False for item in cell["missing_measurements"])
+        assert all(
+            item["metric"] != "queue.max_depth" for item in cell["missing_measurements"]
+        )
+        assert all(
+            not (item["required"] and item["metric"].endswith(".p95_ms"))
+            for item in cell["missing_measurements"]
+        )
+        assert cell["publication"]
+        if name in SINGLE_OBSERVATION_CELLS:
+            for entry in cell["shapes"]:
+                if entry["shape"] in ("full_dashboard", "options_only"):
+                    assert entry["comparison_basis"] == "single_observation_median"
+    for name in ("baseline_1x", "read_3x", "fresh"):
+        stages = {entry["stage"] for entry in fixed["cells"][name]["publication"]}
+        assert "fresh_1x.publish_ms" in stages
+    for name in ("append", "concurrent_load"):
+        stages = {entry["stage"] for entry in fixed["cells"][name]["publication"]}
+        assert {"fresh_1x.publish_ms", "append.publish_ms"} <= stages
+
+
+def test_single_observation_cell_with_rejected_noise_is_inconclusive_not_missing(
+    pr: types.ModuleType,
+) -> None:
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "p95_options": 40.0},
+        candidate_kwargs={
+            "p95_full": 130.0,
+            "p95_options": 40.0,
+            "noise_status": "rejected",
+            "noise_rejected": True,
+            "duty_drift": 0.08,
+            "duty_busy": (0.10, 0.20),
+        },
+        reference_cell_overrides={"p95_full": 100.0, "p95_options": 40.0},
+        cell_names=ALL_CELLS,
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "inconclusive"
+    assert verdict["reason_code"] == "noise_rejected"
+    assert verdict["rerun_eligible"] is True
+    assert report["exit_code"] == 2
+    for name in SINGLE_OBSERVATION_CELLS:
+        cell = report["comparisons"]["matched_base"]["cells"][name]
+        assert cell["verdict"] == "inconclusive"
+        assert "missing_required_measurement" not in cell["reason_codes"]
+        assert "insufficient_samples" not in cell["reason_codes"]
+        assert "noise_rejected" in cell["reason_codes"]
+        assert all(item["required"] is False for item in cell["missing_measurements"])
+
+
+def test_publication_stage_regression_drives_verdict_only_when_noise_stable(
+    pr: types.ModuleType,
+) -> None:
+    base_kwargs = {"p95_full": 100.0, "p95_options": 40.0}
+    reference_kwargs = {"p95_full": 100.0, "p95_options": 40.0}
+    at_boundary = _evaluate_pair(
+        pr,
+        base_kwargs=base_kwargs,
+        candidate_kwargs={
+            "p95_full": 100.0,
+            "p95_options": 40.0,
+            "publication_scale": 1.10,
+        },
+        reference_cell_overrides=reference_kwargs,
+    )
+    assert _verdict(at_boundary)["status"] == "pass"
+    over_boundary = _evaluate_pair(
+        pr,
+        base_kwargs=base_kwargs,
+        candidate_kwargs={
+            "p95_full": 100.0,
+            "p95_options": 40.0,
+            "publication_scale": 1.1001,
+        },
+        reference_cell_overrides=reference_kwargs,
+    )
+    verdict = _verdict(over_boundary)
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert over_boundary["exit_code"] == 1
+    cell = over_boundary["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert cell["verdict"] == "regression"
+    stage = next(
+        entry
+        for entry in cell["publication"]
+        if entry["stage"] == "fresh_1x.publish_ms"
+    )
+    assert stage["regression_boundary_exceeded"] is True
+    assert stage["reported_only"] is False
+    assert stage["observed_boundary_exceeded"] is True
+    failure = next(
+        item
+        for item in cell["failures"]
+        if item["code"] == "regression_boundary_exceeded"
+    )
+    assert "fresh_1x.publish_ms" in failure["publication_stages"]
+    noisy = _evaluate_pair(
+        pr,
+        base_kwargs=base_kwargs,
+        candidate_kwargs={
+            "p95_full": 100.0,
+            "p95_options": 40.0,
+            "publication_scale": 1.50,
+            "noise_status": "rejected",
+            "noise_rejected": True,
+            "duty_drift": 0.08,
+            "duty_busy": (0.10, 0.20),
+        },
+        reference_cell_overrides=reference_kwargs,
+    )
+    noisy_verdict = _verdict(noisy)
+    assert noisy_verdict["status"] == "inconclusive"
+    assert noisy_verdict["reason_code"] == "noise_rejected"
+    noisy_cell = noisy["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert noisy_cell["verdict"] == "inconclusive"
+    noisy_stage = next(
+        entry
+        for entry in noisy_cell["publication"]
+        if entry["stage"] == "fresh_1x.publish_ms"
+    )
+    assert noisy_stage["reported_only"] is True
+    assert noisy_stage["regression_boundary_exceeded"] is False
+    assert noisy_stage["observed_boundary_exceeded"] is True
+
+
+def test_missing_required_metric_with_rejected_noise_fails_closed_without_rerun(
+    pr: types.ModuleType,
+) -> None:
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={
+            "p95_full": 100.0,
+            "omit_sql": ("tup_fetched",),
+            "noise_status": "rejected",
+            "noise_rejected": True,
+            "duty_drift": 0.08,
+            "duty_busy": (0.10, 0.20),
+        },
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "missing_required_measurement"
+    assert verdict["rerun_eligible"] is False
+    assert report["exit_code"] == 1
+    cell = report["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert cell["verdict"] == "fail"
+    assert "missing_required_measurement" in cell["reason_codes"]
+    assert "noise_rejected" in cell["reason_codes"]
+
+
+# --- Runner invocation, lane identity, policy and timeouts ------------------
+
+
+@pytest.mark.parametrize(
+    ("returncode", "expected_status", "expected_reason", "expected_exit"),
+    [
+        (1, "fail", "runner_failed", 1),
+        (2, "unavailable", "runner_unavailable", 2),
+        (3, "fail", "runner_usage_error", 3),
+        (4, "unavailable", "runner_blocked", 2),
+    ],
+)
+def test_execute_comparison_maps_runner_failures_to_typed_reports(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    returncode: int,
+    expected_status: str,
+    expected_reason: str,
+    expected_exit: int,
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        calls.append(list(argv))
+        return returncode, "", "runner output"
+
+    report = pr.execute_comparison(
+        repo_root=_REPO_ROOT,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        workflow_sha=MERGE,
+        lane_identity=_pull_request_lane(),
+        scratch_root=tmp_path / "scratch",
+        origin_base=tmp_path / "origin-base",
+        origin_candidate=tmp_path / "origin-candidate",
+        run_key="ci-exit",
+        invocation_token="a" * 64,
+        invoker=invoker,
+        reference=reference,
+    )
+    assert len(calls) == 1
+    verdict = _verdict(report)
+    assert verdict["status"] == expected_status
+    assert verdict["reason_code"] == expected_reason
+    assert verdict["reason_code"] != "missing_required_measurement"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == expected_exit
+    assert report["runner_invocation_failure"] == {
+        "arm": "base",
+        "returncode": returncode,
+        "classification": expected_reason,
+    }
+
+
+def test_execute_comparison_timeout_is_typed_report_with_cleanup_evidence(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        if len(calls) == 1:
+            _write_run_for_argv(cli)
+            return 0, "", ""
+        raise subprocess.TimeoutExpired(cmd="qualification_runner", timeout=timeout)
+
+    report = pr.execute_comparison(
+        repo_root=_REPO_ROOT,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        workflow_sha=MERGE,
+        lane_identity=_pull_request_lane(),
+        scratch_root=tmp_path / "scratch",
+        origin_base=tmp_path / "origin-base",
+        origin_candidate=tmp_path / "origin-candidate",
+        run_key="ci-timeout",
+        invocation_token="a" * 64,
+        invoker=invoker,
+        reference=reference,
+    )
+    verdict = _verdict(report)
+    assert len(calls) == 2
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "runner_timeout"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert report["runner_invocation_failure"] == {
+        "arm": "candidate",
+        "returncode": pr.RUNNER_TIMEOUT_RETURNCODE,
+        "classification": "runner_timeout",
+    }
+    assert report["cleanup"]["base_passed"] is True
+
+
+def test_default_invoke_runner_timeout_returns_sentinel(
+    pr: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_run(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.TimeoutExpired(cmd="qualification_runner", timeout=1.0)
+
+    monkeypatch.setattr(pr.subprocess, "run", fake_run)
+    assert pr._default_invoke_runner(["python", "runner"], Path("."), 1.0) == (
+        pr.RUNNER_TIMEOUT_RETURNCODE,
+        "",
+        "runner_timeout",
+    )
+
+
+def test_wall_budget_exhausted_is_typed_no_pass(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        calls.append(list(argv))
+        return 0, "", ""
+
+    clock = iter([0.0, 901.0])
+    report = pr.execute_comparison(
+        repo_root=_REPO_ROOT,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        workflow_sha=MERGE,
+        lane_identity=_pull_request_lane(),
+        scratch_root=tmp_path / "scratch",
+        origin_base=tmp_path / "origin-base",
+        origin_candidate=tmp_path / "origin-candidate",
+        run_key="ci-budget",
+        invocation_token="a" * 64,
+        invoker=invoker,
+        monotonic=lambda: next(clock),
+        reference=reference,
+    )
+    assert calls == []
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "wall_budget_exhausted"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert report["confirmation_rerun"]["reason"] == "wall_budget_exhausted"
+
+
+def test_wall_budget_exhausted_after_base_preserves_cleanup_evidence(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        _write_run_for_argv(cli)
+        return 0, "", ""
+
+    clock = iter([0.0, 0.0, 0.0, 950.0])
+    report = pr.execute_comparison(
+        repo_root=_REPO_ROOT,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        workflow_sha=MERGE,
+        lane_identity=_pull_request_lane(),
+        scratch_root=tmp_path / "scratch",
+        origin_base=tmp_path / "origin-base",
+        origin_candidate=tmp_path / "origin-candidate",
+        run_key="ci-budget-mid",
+        invocation_token="a" * 64,
+        invoker=invoker,
+        monotonic=lambda: next(clock),
+        reference=reference,
+    )
+    assert len(calls) == 1
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "wall_budget_exhausted"
+    assert report["exit_code"] == 1
+    assert report["runner_invocation_failure"]["arm"] == "candidate"
+    assert (
+        report["runner_invocation_failure"]["classification"] == "wall_budget_exhausted"
+    )
+    assert report["cleanup"]["base_passed"] is True
+
+
+def test_execute_comparison_validates_lane_identity_before_invocation(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        calls.append(list(argv))
+        return 0, "", ""
+
+    with pytest.raises(pr.UsageError):
+        pr.execute_comparison(
+            repo_root=_REPO_ROOT,
+            candidate_sha=CANDIDATE,
+            base_sha=BASE,
+            workflow_sha=MERGE,
+            lane_identity={"lane": "schedule", "base_sha": BASE},
+            scratch_root=tmp_path / "scratch",
+            origin_base=tmp_path / "origin-base",
+            origin_candidate=tmp_path / "origin-candidate",
+            run_key="ci-invalid",
+            invocation_token="a" * 64,
+            invoker=invoker,
+            reference=reference,
+        )
+    assert calls == []
+
+
+def test_report_records_normalized_lane_identity_for_manual_dispatch(
+    pr: types.ModuleType,
+) -> None:
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 100.0},
+        reference_cell_overrides={"p95_full": 100.0},
+        lane_identity={"lane": "manual_dispatch"},
+    )
+    assert report["revisions"]["lane_identity"] == {
+        "lane": "manual_dispatch",
+        "event_name": "workflow_dispatch",
+    }
+    default_report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 100.0},
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    assert default_report["revisions"]["lane_identity"] == {
+        "lane": "manual_dispatch",
+        "event_name": "workflow_dispatch",
+    }
+
+
+@pytest.mark.parametrize(
+    (
+        "lane_identity",
+        "expected_lane",
+        "expected_ref",
+        "expected_present",
+        "expected_absent",
+    ),
+    [
+        (
+            {"lane": "manual_dispatch"},
+            "manual_dispatch",
+            None,
+            ("--lane", "--event-name", "--runner-policy"),
+            ("--lane-ref", "--base-sha", "--head-sha", "--merge-sha"),
+        ),
+        (
+            {
+                "lane": "pull_request",
+                "ref": "refs/pull/7/merge",
+                "base_sha": BASE,
+                "head_sha": CANDIDATE,
+            },
+            "pull_request",
+            "refs/pull/7/merge",
+            (
+                "--lane",
+                "--event-name",
+                "--lane-ref",
+                "--base-sha",
+                "--head-sha",
+                "--runner-policy",
+            ),
+            ("--merge-sha",),
+        ),
+        (
+            {"lane": "schedule", "ref": "refs/heads/main"},
+            "schedule",
+            "refs/heads/main",
+            ("--lane", "--event-name", "--lane-ref", "--runner-policy"),
+            ("--base-sha", "--head-sha", "--merge-sha"),
+        ),
+        (
+            {"lane": "release", "ref": "refs/tags/v1.0.0"},
+            "release",
+            "refs/tags/v1.0.0",
+            ("--lane", "--event-name", "--lane-ref", "--runner-policy"),
+            ("--base-sha", "--head-sha", "--merge-sha"),
+        ),
+    ],
+)
+def test_build_runner_argv_is_lane_specific_and_runner_valid(
+    pr: types.ModuleType,
+    runner: types.ModuleType,
+    tmp_path: Path,
+    lane_identity: dict[str, Any],
+    expected_lane: str,
+    expected_ref: str | None,
+    expected_present: tuple[str, ...],
+    expected_absent: tuple[str, ...],
+) -> None:
+    argv = pr.build_runner_argv(
+        repo_root=tmp_path / "repo",
+        revision_sha=CANDIDATE,
+        output_path=tmp_path / "out.json",
+        scratch_root=tmp_path / "scratch",
+        origin=tmp_path / "origin",
+        run_key="ci-lane",
+        invocation_token="a" * 64,
+        lane_identity=lane_identity,
+        envelope=pr.BOUNDED_PR_ENVELOPE,
+        workflow_sha=MERGE,
+        runner_policy="local",
+    )
+    assert argv[argv.index("--runner-policy") + 1] == "local"
+    assert argv[argv.index("--lane") + 1] == expected_lane
+    for flag in expected_present:
+        assert flag in argv
+    for flag in expected_absent:
+        assert flag not in argv
+    if expected_ref is not None:
+        assert argv[argv.index("--lane-ref") + 1] == expected_ref
+    parsed = runner._build_parser().parse_args(argv[2:])
+    identity = runner._validate_lane_identity(parsed)
+    assert identity.lane == expected_lane
+    assert identity.to_dict() == pr.normalize_lane_identity(lane_identity)
+    with pytest.raises(pr.UsageError):
+        pr.build_runner_argv(
+            repo_root=tmp_path / "repo",
+            revision_sha=CANDIDATE,
+            output_path=tmp_path / "out.json",
+            scratch_root=tmp_path / "scratch",
+            origin=tmp_path / "origin",
+            run_key="ci-lane",
+            invocation_token="a" * 64,
+            lane_identity=lane_identity,
+            runner_policy="unknown-policy",
+        )
+
+
+def test_cli_run_forwards_lane_identity_policy_and_records_runner_identity(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cases = [
+        (
+            ["--lane", "manual_dispatch"],
+            {"lane": "manual_dispatch", "event_name": "workflow_dispatch"},
+            ("--base-sha", "--head-sha", "--merge-sha", "--lane-ref"),
+        ),
+        (
+            ["--lane", "schedule", "--lane-ref", "refs/heads/main"],
+            {"lane": "schedule", "event_name": "schedule", "ref": "refs/heads/main"},
+            ("--base-sha", "--head-sha", "--merge-sha"),
+        ),
+        (
+            [
+                "--lane",
+                "release",
+                "--lane-ref",
+                "refs/tags/v1.0.0",
+            ],
+            {"lane": "release", "event_name": "release", "ref": "refs/tags/v1.0.0"},
+            ("--base-sha", "--head-sha", "--merge-sha"),
+        ),
+        (
+            [
+                "--lane",
+                "pull_request",
+                "--lane-ref",
+                "refs/pull/7/merge",
+                "--merge-sha",
+                MERGE,
+            ],
+            _pull_request_lane(),
+            (),
+        ),
+    ]
+    for index, (lane_args, expected_identity, forbidden) in enumerate(cases):
+        calls: list[list[str]] = []
+        monkeypatch.setattr(pr, "_default_invoke_runner", _write_result_invoker(calls))
+        output = tmp_path / f"cli-run-{index}.json"
+        code = pr.main([
+            "run",
+            "--candidate-sha",
+            CANDIDATE,
+            "--base-sha",
+            BASE,
+            "--origin-base",
+            str(tmp_path / "origin-base"),
+            "--origin-candidate",
+            str(tmp_path / "origin-candidate"),
+            "--scratch-root",
+            str(tmp_path / f"scratch-{index}"),
+            "--run-key",
+            f"ci-cli-{index}",
+            "--invocation-token",
+            "a" * 64,
+            "--runner-policy",
+            "local",
+            "--output",
+            str(output),
+            *lane_args,
+        ])
+        capsys.readouterr()
+        assert code == 2
+        assert len(calls) == 2
+        for call in calls:
+            assert call[call.index("--runner-policy") + 1] == "local"
+            for flag in forbidden:
+                assert flag not in call
+        report = json.loads(output.read_text(encoding="utf-8"))
+        assert report["revisions"]["lane_identity"] == expected_identity
+        assert (
+            report["regression_verdict"]["reason_code"]
+            == "reference_comparison_not_permitted"
+        )
+    # Unknown runner policy is a usage error before any invocation.
+    calls = []
+    monkeypatch.setattr(pr, "_default_invoke_runner", _write_result_invoker(calls))
+    code = pr.main([
+        "run",
+        "--candidate-sha",
+        CANDIDATE,
+        "--base-sha",
+        BASE,
+        "--origin-base",
+        str(tmp_path / "origin-base"),
+        "--origin-candidate",
+        str(tmp_path / "origin-candidate"),
+        "--scratch-root",
+        str(tmp_path / "scratch-policy"),
+        "--run-key",
+        "ci-policy",
+        "--invocation-token",
+        "a" * 64,
+        "--lane",
+        "schedule",
+        "--lane-ref",
+        "refs/heads/main",
+        "--runner-policy",
+        "unknown",
+    ])
+    capsys.readouterr()
+    assert code == 3
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "lane_args",
+    [
+        ["--lane", "schedule"],
+        ["--lane", "release"],
+        ["--lane", "schedule", "--lane-ref", "refs/heads/main", "--merge-sha", MERGE],
+        ["--lane", "pull_request"],
+        ["--lane", "unknown"],
+    ],
+)
+def test_cli_run_rejects_invalid_lane_identity_before_invocation(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    lane_args: list[str],
+) -> None:
+    called: list[Any] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        called.append(list(argv))
+        return 0, "", ""
+
+    monkeypatch.setattr(pr, "_default_invoke_runner", invoker)
+    code = pr.main([
+        "run",
+        "--candidate-sha",
+        CANDIDATE,
+        "--base-sha",
+        BASE,
+        "--origin-base",
+        str(tmp_path / "origin-base"),
+        "--origin-candidate",
+        str(tmp_path / "origin-candidate"),
+        "--scratch-root",
+        str(tmp_path / "scratch"),
+        "--run-key",
+        "ci-invalid-lane",
+        "--invocation-token",
+        "a" * 64,
+        *lane_args,
+    ])
+    capsys.readouterr()
+    assert code == 3
+    assert called == []
+
+
+# --- Routing union, document validation and reference parity ----------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/mkobi/services/ingestion_batch_service.py",
+        "src/mkobi/services/file_processing.py",
+        "src/mkobi/db/repositories/ingestion_batch_repo.py",
+        "src/mkobi/workers/tasks.py",
+    ],
+)
+def test_full_envelope_ingestion_paths_select_all_cells(
+    pr: types.ModuleType, path: str
+) -> None:
+    result = pr.route_impact(
+        base_sha=BASE,
+        candidate_sha=CANDIDATE,
+        changed_paths=[path],
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+    )
+    assert result.decision is pr.RouteDecision.RUNTIME_REQUIRED
+    assert result.reason_code == "performance_relevant_change"
+    assert result.scenarios == ALL_CELLS
+    assert any(
+        reason.path_class == "ingestion-publication-path" for reason in result.reasons
+    )
+
+
+def test_full_envelope_service_union_includes_broad_backend_class(
+    pr: types.ModuleType,
+) -> None:
+    result = pr.route_impact(
+        base_sha=BASE,
+        candidate_sha=CANDIDATE,
+        changed_paths=["src/mkobi/services/dashboard_query_service.py"],
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+    )
+    assert result.decision is pr.RouteDecision.RUNTIME_REQUIRED
+    assert result.scenarios == ALL_CELLS
+    classes = {reason.path_class for reason in result.reasons}
+    assert classes == {"query-read-path", "backend-runtime"}
+
+
+def test_routing_document_validation_fails_closed_on_empty_or_partial_scenarios(
+    pr: types.ModuleType,
+) -> None:
+    envelope = pr.BOUNDED_PR_ENVELOPE
+    valid = pr.route_impact(
+        base_sha=BASE,
+        candidate_sha=CANDIDATE,
+        changed_paths=["src/mkobi/app.py"],
+        envelope=envelope,
+    ).to_dict()
+    assert valid["scenarios"] == ["baseline_1x", "read_3x"]
+    empty = pr.validate_routing_document({**valid, "scenarios": []}, envelope=envelope)
+    assert empty.decision is pr.RouteDecision.INVALID_ROUTING
+    assert empty.gate_passed is False
+    for code in (
+        "missing_scope_escalated",
+        "empty_scope_escalated",
+        "unmapped_or_cross_cutting",
+        "unresolvable_path",
+    ):
+        partial = {**valid, "reason_code": code, "scenarios": ["baseline_1x"]}
+        result = pr.validate_routing_document(partial, envelope=envelope)
+        assert result.decision is pr.RouteDecision.INVALID_ROUTING
+        assert result.gate_passed is False
+    escalated = {
+        **valid,
+        "reason_code": "unmapped_or_cross_cutting",
+        "scenarios": ["baseline_1x", "read_3x"],
+    }
+    accepted = pr.validate_routing_document(escalated, envelope=envelope)
+    assert accepted.decision is pr.RouteDecision.RUNTIME_REQUIRED
+    subset = pr.validate_routing_document(
+        {**valid, "scenarios": ["baseline_1x"]}, envelope=envelope
+    )
+    assert subset.decision is pr.RouteDecision.RUNTIME_REQUIRED
+    full_envelope = pr.APPROVED_FIRST_STAGE_ENVELOPE
+    full_valid = pr.route_impact(
+        base_sha=BASE,
+        candidate_sha=CANDIDATE,
+        changed_paths=["unknown/path.txt"],
+        envelope=full_envelope,
+    ).to_dict()
+    assert full_valid["scenarios"] == list(ALL_CELLS)
+    accepted_full = pr.validate_routing_document(full_valid, envelope=full_envelope)
+    assert accepted_full.decision is pr.RouteDecision.RUNTIME_REQUIRED
+    partial_full = {
+        **full_valid,
+        "reason_code": "empty_scope_escalated",
+        "scenarios": ["fresh"],
+    }
+    assert (
+        pr.validate_routing_document(partial_full, envelope=full_envelope).decision
+        is pr.RouteDecision.INVALID_ROUTING
+    )
+    assert (
+        pr.validate_routing_document(
+            {**full_valid, "scenarios": []}, envelope=full_envelope
+        ).decision
+        is pr.RouteDecision.INVALID_ROUTING
+    )
+
+
+def test_routing_invalid_changed_paths_shape_fails_closed(
+    pr: types.ModuleType,
+) -> None:
+    for bad in ("src/mkobi/app.py", 123, {"path": "src/mkobi/app.py"}):
+        result = pr.route_impact(
+            base_sha=BASE, candidate_sha=CANDIDATE, changed_paths=bad
+        )
+        assert result.decision is pr.RouteDecision.INVALID_ROUTING
+        assert result.reason_code == "invalid_changed_paths_shape"
+        assert result.gate_passed is False
+        assert result.scenarios == ()
+
+
+def test_routing_allowlist_is_disjoint_from_performance_classes(
+    pr: types.ModuleType,
+) -> None:
+    for entry in pr.NON_IMPACT_ALLOWLIST:
+        for value in entry.values:
+            for class_name, prefixes, _scenarios in pr._PERFORMANCE_CLASSES:
+                if entry.match == "prefix":
+                    for prefix in prefixes:
+                        assert not value.startswith(prefix), (entry, value, class_name)
+                        assert not prefix.startswith(value), (entry, value, class_name)
+                else:
+                    sample = f"sample{value}"
+                    for prefix in prefixes:
+                        assert not (sample == prefix or sample.startswith(prefix)), (
+                            entry,
+                            value,
+                            class_name,
+                        )
+
+
+def test_reference_comparison_applies_same_correctness_and_cleanup_checks(
+    pr: types.ModuleType,
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    document = reference.document
+    assert isinstance(document, dict)
+    document["measured_reference"]["cells"]["baseline_1x"]["oracles"]["cleanup"][
+        "passed"
+    ] = False
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 100.0},
+        reference=reference,
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "invalid_reference"
+    assert report["exit_code"] == 1
+    fixed_cell = report["comparisons"]["fixed_reference"]["cells"]["baseline_1x"]
+    assert fixed_cell["verdict"] == "fail"
+    failure_codes = {item["code"] for item in fixed_cell["failures"]}
+    assert "reference_correctness_or_cleanup_failed" in failure_codes
+    assert "reference_cleanup_failed" in failure_codes

@@ -176,9 +176,36 @@ APPROVED_SCENARIOS: tuple[str, ...] = tuple(_runner.APPROVED_FIRST_STAGE_CELLS)
 BOUNDED_PR_SCENARIOS: tuple[str, ...] = tuple(
     _runner.SCENARIO_GROUPS[_runner.SCENARIO_GROUP_READ_OPTIONS]
 )
-READ_CELLS: frozenset[str] = frozenset({"baseline_1x", "read_3x"})
-PUBLICATION_CELLS: frozenset[str] = frozenset({"fresh", "append"})
+# Publication/concurrency cells are recorded as a single observation by the
+# 510 scenario producer (``n == 1``, no percentile invented). Their contract is
+# the recorded median/stage value compared under the approved +10% rule when
+# the comparison is noise-stable, not a p95 distribution.
+SINGLE_OBSERVATION_CELLS: frozenset[str] = frozenset(
+    name for name, kind in _runner.FIRST_STAGE_CELL_KINDS.items() if kind != "read"
+)
 REQUIRED_SHAPES: tuple[str, ...] = ("full_dashboard", "options_only")
+PUBLICATION_STAGE_KEYS: tuple[str, ...] = (
+    "create_ms",
+    "finalize_ms",
+    "publish_ms",
+    "queue_wait_ms",
+    "upload_ms",
+)
+PUBLICATION_BATCHES: tuple[str, ...] = ("fresh_1x", "append")
+_LANE_IDENTITY_FIELDS: frozenset[str] = frozenset({
+    "lane",
+    "event_name",
+    "ref",
+    "base_sha",
+    "head_sha",
+    "merge_sha",
+})
+_ESCALATION_REASON_CODES: frozenset[str] = frozenset({
+    "missing_scope_escalated",
+    "empty_scope_escalated",
+    "unmapped_or_cross_cutting",
+    "unresolvable_path",
+})
 REQUIRED_SERVICES: tuple[str, ...] = ("app", "db", "redis", "rq-worker")
 REQUIRED_SQL_COUNTERS: tuple[str, ...] = (
     "blks_hit",
@@ -1251,6 +1278,38 @@ def re_evaluate_noise(cell_doc: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _queue_max_depth(queue: Mapping[str, Any]) -> tuple[float | None, str | None]:
+    """Return queue depth from the explicit value or the live sample list.
+
+    The live 510 scenario emits ``resource.queue = {"depth_samples": [...],
+    "oldest_wait_ms": ...}`` and never emits ``max_depth``; the protected
+    reference summary records the derived ``max_depth``. Both shapes are
+    normalized here. With neither shape the counter is typed unavailable.
+    """
+    explicit = queue.get("max_depth")
+    if _is_number(explicit):
+        return float(explicit), None
+    samples = queue.get("depth_samples")
+    if isinstance(samples, (list, tuple)):
+        depths: list[float] = []
+        for sample in samples:
+            if not isinstance(sample, Mapping):
+                continue
+            depth = sample.get("depth")
+            if _is_number(depth):
+                depths.append(float(depth))
+        if depths:
+            return max(depths), None
+        return None, (
+            "queue_depth_samples_empty"
+            if not samples
+            else "queue_depth_samples_without_depth"
+        )
+    if "max_depth" in queue:
+        return None, "queue_max_depth_invalid"
+    return None, "queue_depth_unavailable"
+
+
 def _counter_values(cell_doc: Mapping[str, Any]) -> dict[str, CounterValue]:
     metrics = _mapping(cell_doc.get("metrics"))
     resource = _mapping(cell_doc.get("resource"))
@@ -1345,12 +1404,14 @@ def _counter_values(cell_doc: Mapping[str, Any]) -> dict[str, CounterValue]:
     if not isinstance(queue, Mapping):
         queue = cell_doc.get("queue")
     queue = _mapping(queue)
+    queue_depth, queue_depth_reason = _queue_max_depth(queue)
     put(
         "queue.max_depth",
         "count",
-        queue.get("max_depth"),
+        queue_depth,
         required=True,
         source="queue",
+        unavailable_reason=queue_depth_reason,
     )
     if "oldest_wait_ms" in queue:
         oldest = queue.get("oldest_wait_ms")
@@ -1406,23 +1467,27 @@ def _counter_values(cell_doc: Mapping[str, Any]) -> dict[str, CounterValue]:
 
 
 def _publication_timings(cell_doc: Mapping[str, Any]) -> dict[str, float]:
+    """Normalize flat and nested publication stage timings from the producer.
+
+    ``baseline_1x``/``read_3x``/``fresh`` store one flat publication dict under
+    ``timings.publication`` (the ``fresh_1x`` batch); ``append`` and
+    ``concurrent_load`` store the nested ``fresh_1x``/``append`` dicts. Both
+    shapes map to ``<batch>.<stage>`` keys so stage deltas stay non-empty for
+    every cell where the producer records them.
+    """
     timings = _mapping(cell_doc.get("timings"))
     publication = timings.get("publication")
     if not isinstance(publication, Mapping):
         publication = cell_doc.get("publication")
     publication = _mapping(publication)
     result: dict[str, float] = {}
-    for batch_name in ("fresh_1x", "append"):
+    for batch_name in PUBLICATION_BATCHES:
         batch = publication.get(batch_name)
         if not isinstance(batch, Mapping):
-            continue
-        for key in (
-            "create_ms",
-            "finalize_ms",
-            "publish_ms",
-            "queue_wait_ms",
-            "upload_ms",
-        ):
+            if batch_name != "fresh_1x":
+                continue
+            batch = publication
+        for key in PUBLICATION_STAGE_KEYS:
             value = batch.get(key)
             if _is_number(value):
                 result[f"{batch_name}.{key}"] = float(value)
@@ -1626,7 +1691,12 @@ def _compare_counters(
     return deltas, missing
 
 
+def _shape_regression(entry: Mapping[str, Any]) -> bool:
+    return entry.get("p95_regression") is True or entry.get("median_regression") is True
+
+
 def _compare_shapes(
+    cell: str,
     base_cell: Mapping[str, Any],
     candidate_cell: Mapping[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1652,12 +1722,53 @@ def _compare_shapes(
             continue
         base_timing = _shape_timing(name, base_shapes[name])
         candidate_timing = _shape_timing(name, candidate_shapes[name])
+        single_observation = (
+            cell in SINGLE_OBSERVATION_CELLS
+            and base_timing.n == 1
+            and candidate_timing.n == 1
+        )
         entry: dict[str, Any] = {
             "shape": name,
             "base": base_timing.confidence(),
             "candidate": candidate_timing.confidence(),
-            "p95_valid": base_timing.p95_valid and candidate_timing.p95_valid,
         }
+        if single_observation:
+            entry.update({
+                "p95_valid": False,
+                "p95_unavailable_reason": "single_observation_not_applicable",
+                "p95_regression": False,
+                "comparison_basis": "single_observation_median",
+            })
+            if base_timing.median_ms is None or candidate_timing.median_ms is None:
+                entry["median_unavailable"] = "median_missing"
+                missing.append({
+                    "metric": f"shape.{name}.median_ms",
+                    "required": True,
+                    "base_reason": (
+                        None if base_timing.median_ms is not None else "median_missing"
+                    ),
+                    "candidate_reason": (
+                        None
+                        if candidate_timing.median_ms is not None
+                        else "median_missing"
+                    ),
+                })
+            else:
+                delta = _delta_record(
+                    base_timing.median_ms, candidate_timing.median_ms, "ms"
+                )
+                entry["median_delta"] = delta
+                entry["median_regression"] = bool(delta["regression_boundary_exceeded"])
+                if (
+                    base_timing.p95_ms is not None
+                    and candidate_timing.p95_ms is not None
+                ):
+                    entry["p95_delta"] = _delta_record(
+                        base_timing.p95_ms, candidate_timing.p95_ms, "ms"
+                    )
+            deltas.append(entry)
+            continue
+        entry["p95_valid"] = base_timing.p95_valid and candidate_timing.p95_valid
         if not entry["p95_valid"]:
             reasons = [
                 reason
@@ -1674,20 +1785,12 @@ def _compare_shapes(
             )
             entry["p95_regression"] = False
             deltas.append(entry)
-            if entry["p95_unavailable_reason"] == "insufficient_samples":
-                missing.append({
-                    "metric": f"shape.{name}.p95_ms",
-                    "required": True,
-                    "base_reason": base_timing.p95_unavailable_reason,
-                    "candidate_reason": candidate_timing.p95_unavailable_reason,
-                })
-            else:
-                missing.append({
-                    "metric": f"shape.{name}.p95_ms",
-                    "required": True,
-                    "base_reason": base_timing.p95_unavailable_reason,
-                    "candidate_reason": candidate_timing.p95_unavailable_reason,
-                })
+            missing.append({
+                "metric": f"shape.{name}.p95_ms",
+                "required": True,
+                "base_reason": base_timing.p95_unavailable_reason,
+                "candidate_reason": candidate_timing.p95_unavailable_reason,
+            })
             continue
         assert base_timing.p95_ms is not None and candidate_timing.p95_ms is not None
         delta = _delta_record(base_timing.p95_ms, candidate_timing.p95_ms, "ms")
@@ -1704,17 +1807,32 @@ def _compare_shapes(
 def _compare_publication(
     base_cell: Mapping[str, Any],
     candidate_cell: Mapping[str, Any],
+    *,
+    comparison_permitted: bool,
 ) -> list[dict[str, Any]]:
+    """Compare normalized publication stages and tie the boundary flag to noise.
+
+    On a noise-stable comparison a stage slowdown greater than +10 % counts in
+    the cell verdict; when the comparison is rejected or otherwise not
+    permitted the same delta is ``reported_only`` and never drives a verdict.
+    """
     base_pub = _publication_timings(base_cell)
     candidate_pub = _publication_timings(candidate_cell)
     deltas: list[dict[str, Any]] = []
     for key in sorted(set(base_pub) | set(candidate_pub)):
         if key in base_pub and key in candidate_pub:
+            delta = _delta_record(base_pub[key], candidate_pub[key], "ms")
+            observed_exceeded = bool(delta["regression_boundary_exceeded"])
+            if not comparison_permitted:
+                delta["regression_boundary_exceeded"] = False
             deltas.append({
                 "stage": key,
                 "samples": 1,
                 "confidence": "single_observation",
-                **_delta_record(base_pub[key], candidate_pub[key], "ms"),
+                **delta,
+                "comparison_permitted": comparison_permitted,
+                "reported_only": not comparison_permitted,
+                "observed_boundary_exceeded": observed_exceeded,
             })
         else:
             deltas.append({
@@ -1724,6 +1842,9 @@ def _compare_publication(
                 "base": base_pub.get(key),
                 "candidate": candidate_pub.get(key),
                 "unavailable": "stage_missing_on_one_arm",
+                "regression_boundary_exceeded": False,
+                "comparison_permitted": comparison_permitted,
+                "reported_only": True,
             })
     return deltas
 
@@ -2062,12 +2183,14 @@ def route_impact(
             )
             continue
         all_non_impact = False
-        matched_class: str | None = None
+        matches: list[tuple[str, tuple[str, ...]]] = []
         for class_name, prefixes, scenarios in _PERFORMANCE_CLASSES:
             if any(
                 raw_path == prefix or raw_path.startswith(prefix) for prefix in prefixes
             ):
-                matched_class = class_name
+                matches.append((class_name, scenarios))
+        if matches:
+            for class_name, scenarios in matches:
                 for scenario in scenarios:
                     if scenario in bounded:
                         selected_groups.add(scenario)
@@ -2079,8 +2202,7 @@ def route_impact(
                         "performance-relevant path requires the bounded runtime comparison",
                     )
                 )
-                break
-        if matched_class is None:
+        else:
             escalations.append("unmapped_or_cross_cutting")
             reasons.append(
                 RoutingReason(
@@ -2175,13 +2297,42 @@ def validate_routing_document(
             reason="routing scenarios must be approved first-stage cell names",
             envelope=envelope.name,
         )
-    allowed = set(_allowed_scenarios(envelope))
-    if decision is RouteDecision.RUNTIME_REQUIRED and not set(scenarios_raw) <= allowed:
+    reason_code = document.get("reason_code")
+    reason = document.get("reason")
+    if not isinstance(reason_code, str) or not reason_code:
         return _invalid_routing(
             reason_code="invalid_routing_document",
-            reason="routing scenarios exceed the selected envelope",
+            reason="routing reason_code is required",
             envelope=envelope.name,
         )
+    if not isinstance(reason, str) or not reason:
+        return _invalid_routing(
+            reason_code="invalid_routing_document",
+            reason="routing reason is required",
+            envelope=envelope.name,
+        )
+    allowed = set(_allowed_scenarios(envelope))
+    if decision is RouteDecision.RUNTIME_REQUIRED:
+        if not scenarios_raw:
+            return _invalid_routing(
+                reason_code="invalid_routing_document",
+                reason="runtime_required must select a non-empty bounded scenario set",
+                envelope=envelope.name,
+            )
+        if not set(scenarios_raw) <= allowed:
+            return _invalid_routing(
+                reason_code="invalid_routing_document",
+                reason="routing scenarios exceed the selected envelope",
+                envelope=envelope.name,
+            )
+        if reason_code in _ESCALATION_REASON_CODES and set(scenarios_raw) != allowed:
+            return _invalid_routing(
+                reason_code="invalid_routing_document",
+                reason=(
+                    "escalated routing must select every bounded envelope scenario"
+                ),
+                envelope=envelope.name,
+            )
     if decision is RouteDecision.RUNTIME_SKIP_NON_IMPACT and scenarios_raw:
         return _invalid_routing(
             reason_code="invalid_routing_document",
@@ -2206,20 +2357,6 @@ def validate_routing_document(
         return _invalid_routing(
             reason_code="invalid_routing_document",
             reason="routing changed_paths must be a list of strings",
-            envelope=envelope.name,
-        )
-    reason_code = document.get("reason_code")
-    reason = document.get("reason")
-    if not isinstance(reason_code, str) or not reason_code:
-        return _invalid_routing(
-            reason_code="invalid_routing_document",
-            reason="routing reason_code is required",
-            envelope=envelope.name,
-        )
-    if not isinstance(reason, str) or not reason:
-        return _invalid_routing(
-            reason_code="invalid_routing_document",
-            reason="routing reason is required",
             envelope=envelope.name,
         )
     rule_id = document.get("rule_id")
@@ -2252,15 +2389,13 @@ def validate_routing_document(
                 str(entry.get("detail") or ""),
             )
         )
-    base_sha = document.get("base_sha")
-    candidate_sha = document.get("candidate_sha")
     return RoutingResult(
         decision=decision,
         rule_id=rule_id,
         reason_code=reason_code,
         reason=reason,
-        base_sha=str(base_sha),
-        candidate_sha=str(candidate_sha),
+        base_sha=base_sha,
+        candidate_sha=candidate_sha,
         envelope=envelope.name,
         changed_paths=tuple(changed_raw),
         scenarios=tuple(scenarios_raw),
@@ -2468,30 +2603,101 @@ def _cell_verdict_from_evidence(
     reasons: Sequence[str],
     shapes: Sequence[Mapping[str, Any]],
     counters: Sequence[Mapping[str, Any]],
+    publication: Sequence[Mapping[str, Any]],
     noise_status: str,
     comparison_permitted: bool,
 ) -> CellVerdict:
     if any(code in _HARD_FAILURE_CODES for code in reasons):
         return CellVerdict.FAIL
+    if "missing_required_measurement" in reasons:
+        return CellVerdict.FAIL
     if noise_status != "stable" or not comparison_permitted:
         return CellVerdict.INCONCLUSIVE
     if "environment_drift" in reasons:
         return CellVerdict.INCONCLUSIVE
-    if "missing_required_measurement" in reasons:
-        return CellVerdict.FAIL
     if "insufficient_samples" in reasons:
         return CellVerdict.INCONCLUSIVE
-    p95_regressions = [
-        entry["shape"] for entry in shapes if entry.get("p95_regression") is True
-    ]
+    shape_regressions = [entry for entry in shapes if _shape_regression(entry)]
     counter_regressions = [
-        entry["metric"]
+        entry
         for entry in counters
         if entry.get("required") and entry.get("regression_boundary_exceeded") is True
     ]
-    if p95_regressions or counter_regressions:
+    publication_regressions = [
+        entry
+        for entry in publication
+        if entry.get("regression_boundary_exceeded") is True
+    ]
+    if shape_regressions or counter_regressions or publication_regressions:
         return CellVerdict.REGRESSION
     return CellVerdict.PASS
+
+
+def _regression_failure(
+    shapes: Sequence[Mapping[str, Any]],
+    counters: Sequence[Mapping[str, Any]],
+    publication: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "code": "regression_boundary_exceeded",
+        "shapes": [entry["shape"] for entry in shapes if _shape_regression(entry)],
+        "counters": [
+            entry["metric"]
+            for entry in counters
+            if entry.get("required")
+            and entry.get("regression_boundary_exceeded") is True
+        ],
+        "publication_stages": [
+            entry["stage"]
+            for entry in publication
+            if entry.get("regression_boundary_exceeded") is True
+        ],
+    }
+
+
+def _compare_cell_core(
+    cell: str,
+    baseline_doc: Mapping[str, Any],
+    candidate_doc: Mapping[str, Any],
+    noise: dict[str, Any],
+    *,
+    comparison_permitted: bool,
+    reasons: list[str],
+    failures: list[dict[str, Any]],
+) -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    CellVerdict,
+]:
+    """Shared measurement comparison used by both matched and reference cells."""
+    environment = compare_environments(
+        _cell_environment(baseline_doc), _cell_environment(candidate_doc)
+    )
+    noise["environment"] = environment
+    if environment["drift_detected"]:
+        reasons.append("environment_drift")
+    shapes, shape_missing = _compare_shapes(cell, baseline_doc, candidate_doc)
+    counters, counter_missing = _compare_counters(baseline_doc, candidate_doc)
+    stage_permitted = comparison_permitted and not environment["drift_detected"]
+    publication = _compare_publication(
+        baseline_doc, candidate_doc, comparison_permitted=stage_permitted
+    )
+    missing = [*shape_missing, *counter_missing]
+    reasons.extend(_missing_reasons(missing))
+    verdict = _cell_verdict_from_evidence(
+        reasons=reasons,
+        shapes=shapes,
+        counters=counters,
+        publication=publication,
+        noise_status=noise["status"],
+        comparison_permitted=comparison_permitted,
+    )
+    if verdict is CellVerdict.REGRESSION:
+        reasons.append("regression_boundary_exceeded")
+        failures.append(_regression_failure(shapes, counters, publication))
+    return shapes, counters, publication, missing, verdict
 
 
 def _compare_matched_cell(
@@ -2586,40 +2792,15 @@ def _compare_matched_cell(
     else:
         noise["status"] = "unavailable"
         reasons.append("noise_unavailable")
-    environment = compare_environments(
-        _cell_environment(base_doc), _cell_environment(candidate_doc)
-    )
-    noise["environment"] = environment
-    if environment["drift_detected"]:
-        reasons.append("environment_drift")
-    shapes, shape_missing = _compare_shapes(base_doc, candidate_doc)
-    counters, counter_missing = _compare_counters(base_doc, candidate_doc)
-    publication = _compare_publication(base_doc, candidate_doc)
-    missing = [*shape_missing, *counter_missing]
-    reasons.extend(_missing_reasons(missing))
-    verdict = _cell_verdict_from_evidence(
+    shapes, counters, publication, missing, verdict = _compare_cell_core(
+        cell,
+        base_doc,
+        candidate_doc,
+        noise,
+        comparison_permitted=bool(noise["comparison_permitted"]),
         reasons=reasons,
-        shapes=shapes,
-        counters=counters,
-        noise_status=noise["status"],
-        comparison_permitted=noise["comparison_permitted"],
+        failures=failures,
     )
-    if verdict is CellVerdict.REGRESSION:
-        reasons.append("regression_boundary_exceeded")
-        failures.append({
-            "code": "regression_boundary_exceeded",
-            "shapes": [
-                entry["shape"]
-                for entry in shapes
-                if entry.get("p95_regression") is True
-            ],
-            "counters": [
-                entry["metric"]
-                for entry in counters
-                if entry.get("required")
-                and entry.get("regression_boundary_exceeded") is True
-            ],
-        })
     return _CellOutcome(
         cell=cell,
         verdict=verdict,
@@ -2708,10 +2889,13 @@ def _compare_reference_cell(
     failures.extend(_check_resource_bound(candidate_doc, envelope))
     if any(item["code"] == "resource_bound_exceeded" for item in failures):
         reasons.append("resource_bound_exceeded")
-    reference_correct = _cell_correctness(reference_doc)
-    reference_cleanup = _cell_cleanup_passed(reference_doc)
-    if reference_correct is not True or reference_cleanup is not True:
+    reference_ok, reference_failures, reference_reasons = _evaluate_side_correctness(
+        "reference", reference_doc
+    )
+    if not reference_ok:
+        failures.extend(reference_failures)
         failures.append({"code": "reference_correctness_or_cleanup_failed"})
+        reasons.extend(reference_reasons)
         reasons.append("invalid_reference")
     permitted_by_reference, permit_reason = _reference_noise_permitted_by_reference(
         reference, cell
@@ -2764,44 +2948,22 @@ def _compare_reference_cell(
     else:
         noise["status"] = "unavailable"
         reasons.append("noise_unavailable")
-    environment = compare_environments(
-        _cell_environment(reference_doc), _cell_environment(candidate_doc)
-    )
-    noise["environment"] = environment
-    if environment["drift_detected"]:
-        reasons.append("environment_drift")
-    shapes, shape_missing = _compare_shapes(reference_doc, candidate_doc)
-    counters, counter_missing = _compare_counters(reference_doc, candidate_doc)
-    publication = _compare_publication(reference_doc, candidate_doc)
-    missing = [*shape_missing, *counter_missing]
-    reasons.extend(_missing_reasons(missing))
-    verdict = _cell_verdict_from_evidence(
-        reasons=reasons,
-        shapes=shapes,
-        counters=counters,
-        noise_status=noise["status"],
-        comparison_permitted=noise["comparison_permitted"]
+    comparison_permitted = (
+        noise["comparison_permitted"]
         and permitted_by_reference
-        and noise["status"] == "stable",
+        and noise["status"] == "stable"
     )
-    if verdict is CellVerdict.REGRESSION:
-        reasons.append("regression_boundary_exceeded")
-        failures.append({
-            "code": "regression_boundary_exceeded",
-            "shapes": [
-                entry["shape"]
-                for entry in shapes
-                if entry.get("p95_regression") is True
-            ],
-            "counters": [
-                entry["metric"]
-                for entry in counters
-                if entry.get("required")
-                and entry.get("regression_boundary_exceeded") is True
-            ],
-        })
+    shapes, counters, publication, missing, verdict = _compare_cell_core(
+        cell,
+        reference_doc,
+        candidate_doc,
+        noise,
+        comparison_permitted=comparison_permitted,
+        reasons=reasons,
+        failures=failures,
+    )
     correctness = {
-        "reference_ok": reference_correct is True and reference_cleanup is True,
+        "reference_ok": reference_ok,
         "candidate_ok": candidate_ok,
         "candidate": _cell_correctness(candidate_doc),
     }
@@ -2938,6 +3100,8 @@ def find_sanitization_problems(report: Mapping[str, Any]) -> list[str]:
 def report_exit_code(verdict: RegressionVerdict | str, reason_code: str = "") -> int:
     """Map the regression verdict to the shared exit vocabulary shape."""
     value = RegressionVerdict(str(verdict))
+    if reason_code == "runner_usage_error":
+        return EXIT_USAGE
     if value in (RegressionVerdict.PASS, RegressionVerdict.SKIP_NON_IMPACT):
         if reason_code == "envelope_not_authorized":
             return EXIT_UNAVAILABLE
@@ -2973,9 +3137,14 @@ def _empty_report(
             "regression_max_slowdown_fraction": REGRESSION_MAX_SLOWDOWN_FRACTION,
             "min_p95_samples": MIN_P95_SAMPLES,
             "p95_method": P95_METHOD,
+            "single_observation_cells": sorted(SINGLE_OBSERVATION_CELLS),
             "max_confirmation_reruns": envelope.max_confirmation_reruns,
             "resource_counter_boundary": (
                 "same approved +10% relative boundary; no separate threshold invented"
+            ),
+            "publication_stage_boundary": (
+                "same approved +10% relative boundary on noise-stable comparisons; "
+                "rejected/unavailable stage timings are reported_only"
             ),
             "capacity_claim": "none",
             "initial_reference_semantics": True,
@@ -2993,7 +3162,7 @@ def _empty_report(
             "candidate_sha": candidate_sha,
             "base_sha": base_sha,
             "reference_revision": RECORDED_REFERENCE_REVISION,
-            "lane_identity": dict(lane_identity or {}),
+            "lane_identity": normalize_lane_identity(lane_identity),
         },
         "envelope": envelope.to_dict(),
         "artifact_policy": {
@@ -3552,19 +3721,199 @@ def evaluate_comparison(
 RunnerInvoker = Callable[[Sequence[str], Path, float], tuple[int, str, str]]
 ResultReader = Callable[[Path], Mapping[str, Any] | None]
 
+# Sentinel return codes for invocation failures that are not runner exit codes.
+RUNNER_TIMEOUT_RETURNCODE = 124
+RUNNER_INVOCATION_ERROR_RETURNCODE = 127
+
+
+def _normalize_runner_policy(value: Any) -> str:
+    if not isinstance(value, str):
+        raise UsageError("--runner-policy must be hosted or local")
+    policy = value.strip().lower()
+    if policy not in ("hosted", "local"):
+        raise UsageError("--runner-policy must be hosted or local")
+    return policy
+
+
+def normalize_lane_identity(lane_identity: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Validate and normalize the lane identity with the runner's own validator.
+
+    Only ``pull_request`` carries base/head/merge revision identity; schedule
+    and release carry the declared ref/event only; manual_dispatch carries no
+    identity fields. The returned mapping is the same normalized shape the
+    runner records in ``revisions.lane_identity``.
+    """
+    payload: Mapping[str, Any] = {} if lane_identity is None else lane_identity
+    if not isinstance(payload, Mapping):
+        raise UsageError("lane identity must be a mapping")
+    unknown = sorted(set(payload) - _LANE_IDENTITY_FIELDS)
+    if unknown:
+        raise UsageError(
+            "lane identity carries unsupported fields: "
+            + ", ".join(str(item) for item in unknown)
+        )
+    namespace = argparse.Namespace(
+        lane=payload.get("lane"),
+        event_name=payload.get("event_name"),
+        lane_ref=payload.get("ref"),
+        base_sha=payload.get("base_sha"),
+        head_sha=payload.get("head_sha"),
+        merge_sha=payload.get("merge_sha"),
+    )
+    try:
+        normalized = _runner._validate_lane_identity(namespace)
+    except _runner.UsageError as error:
+        raise UsageError(str(error)) from error
+    document = normalized.to_dict()
+    return document if isinstance(document, dict) else {}
+
 
 def _default_invoke_runner(
     argv: Sequence[str], cwd: Path, timeout: float
 ) -> tuple[int, str, str]:
-    completed = subprocess.run(
-        list(argv),
-        cwd=str(cwd),
-        capture_output=True,
-        text=True,
-        timeout=max(1.0, timeout),
-        check=False,
+    try:
+        completed = subprocess.run(
+            list(argv),
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            timeout=max(1.0, timeout),
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return RUNNER_TIMEOUT_RETURNCODE, "", "runner_timeout"
+    except OSError as error:
+        return RUNNER_INVOCATION_ERROR_RETURNCODE, "", type(error).__name__
+    return completed.returncode, completed.stdout or "", completed.stderr or ""
+
+
+def _call_invoker(
+    invoke: RunnerInvoker,
+    argv: Sequence[str],
+    cwd: Path,
+    timeout: float,
+) -> tuple[int, str, str]:
+    try:
+        outcome = invoke(argv, cwd, timeout)
+    except subprocess.TimeoutExpired:
+        return RUNNER_TIMEOUT_RETURNCODE, "", "runner_timeout"
+    except Exception as error:  # noqa: BLE001 - typed invocation boundary
+        return RUNNER_INVOCATION_ERROR_RETURNCODE, "", type(error).__name__
+    if not isinstance(outcome, tuple) or len(outcome) != 3:
+        return (
+            RUNNER_INVOCATION_ERROR_RETURNCODE,
+            "",
+            "runner_invocation_result_invalid",
+        )
+    code, stdout, stderr = outcome
+    if isinstance(code, bool) or not isinstance(code, int):
+        return RUNNER_INVOCATION_ERROR_RETURNCODE, "", "runner_returncode_invalid"
+    return (
+        code,
+        stdout if isinstance(stdout, str) else "",
+        stderr if isinstance(stderr, str) else "",
     )
-    return completed.returncode, completed.stdout, completed.stderr
+
+
+def _classify_runner_failure(
+    returncode: int,
+) -> tuple[RegressionVerdict, str, str]:
+    if returncode == RUNNER_TIMEOUT_RETURNCODE:
+        return (
+            RegressionVerdict.FAIL,
+            "runner_timeout",
+            "qualification runner timed out within the bounded wall budget",
+        )
+    if returncode == RUNNER_INVOCATION_ERROR_RETURNCODE:
+        return (
+            RegressionVerdict.FAIL,
+            "runner_invocation_failed",
+            "qualification runner invocation could not be completed",
+        )
+    if returncode == EXIT_USAGE:
+        return (
+            RegressionVerdict.FAIL,
+            "runner_usage_error",
+            "qualification runner rejected the invocation as invalid usage",
+        )
+    if returncode == EXIT_UNAVAILABLE:
+        return (
+            RegressionVerdict.UNAVAILABLE,
+            "runner_unavailable",
+            "qualification runner reported an unavailable prerequisite",
+        )
+    if returncode == EXIT_BLOCKED:
+        return (
+            RegressionVerdict.UNAVAILABLE,
+            "runner_blocked",
+            "qualification runner reported an owned blocking condition",
+        )
+    return (
+        RegressionVerdict.FAIL,
+        "runner_failed",
+        f"qualification runner exited with code {returncode}",
+    )
+
+
+def _cleanup_passed_evidence(document: Mapping[str, Any] | None) -> bool | None:
+    if not isinstance(document, Mapping):
+        return None
+    cleanup = document.get("cleanup")
+    if isinstance(cleanup, Mapping):
+        passed = cleanup.get("passed")
+        return passed if isinstance(passed, bool) else None
+    return cleanup if isinstance(cleanup, bool) else None
+
+
+def _runner_failure_report(
+    *,
+    reference: ProtectedReference,
+    candidate_sha: str,
+    base_sha: str,
+    lane_identity: Mapping[str, Any],
+    envelope: Envelope,
+    selected_cells: Sequence[str],
+    verdict: RegressionVerdict,
+    reason_code: str,
+    reason: str,
+    arm: str,
+    returncode: int | None,
+    base_doc: Mapping[str, Any] | None = None,
+    candidate_doc: Mapping[str, Any] | None = None,
+    confirmation_rerun: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    report = _empty_report(
+        workload_id=FIXTURE_ID,
+        candidate_sha=candidate_sha,
+        base_sha=base_sha,
+        lane_identity=lane_identity,
+        envelope=envelope,
+        reference=reference,
+    )
+    if confirmation_rerun is not None:
+        report["confirmation_rerun"] = dict(confirmation_rerun)
+    cells = tuple(cell for cell in selected_cells if cell in envelope.cells)
+    report["coverage"] = _coverage_report(cells)
+    report["target_verdict"] = _target_verdict(
+        reference, None, cells, reference_valid=reference.verified
+    )
+    report["cleanup"] = {
+        "base_passed": _cleanup_passed_evidence(base_doc),
+        "candidate_passed": _cleanup_passed_evidence(candidate_doc),
+        "cell_cleanup_proved": False,
+    }
+    report["runner_invocation_failure"] = {
+        "arm": arm,
+        "returncode": returncode,
+        "classification": reason_code,
+    }
+    return _finalize_report(
+        report,
+        verdict=verdict,
+        reason_code=reason_code,
+        reason=reason,
+        noise_status="unavailable",
+    )
 
 
 def _default_read_result(path: Path) -> Mapping[str, Any] | None:
@@ -3599,7 +3948,8 @@ def build_runner_argv(
     """Build the single-revision runner invocation for one revision (one call)."""
     if not _REVISION_RE.fullmatch(revision_sha):
         raise UsageError("revision_sha must be an exact 40-hex revision SHA")
-    lane = dict(lane_identity or {})
+    policy = _normalize_runner_policy(runner_policy)
+    lane = normalize_lane_identity(lane_identity)
     lane_name = str(lane.get("lane") or _runner.LANE_MANUAL_DISPATCH)
     argv = [
         sys.executable,
@@ -3622,7 +3972,7 @@ def build_runner_argv(
         "--manifest",
         manifest_path,
         "--runner-policy",
-        runner_policy,
+        policy,
         "--output",
         str(output_path),
         "--lane",
@@ -3632,14 +3982,12 @@ def build_runner_argv(
     ]
     if workflow_sha is not None:
         argv.extend(["--workflow-sha", workflow_sha])
-    if lane_name != _runner.LANE_MANUAL_DISPATCH:
-        event_name = lane.get("event_name")
-        if isinstance(event_name, str) and event_name:
-            argv.extend(["--event-name", event_name])
-        lane_ref = lane.get("ref")
-        if isinstance(lane_ref, str) and lane_ref:
-            argv.extend(["--lane-ref", lane_ref])
+    event_name = lane.get("event_name")
+    if isinstance(event_name, str) and event_name:
+        argv.extend(["--event-name", event_name])
+    if lane_name == _runner.LANE_PULL_REQUEST:
         for key, flag in (
+            ("ref", "--lane-ref"),
             ("base_sha", "--base-sha"),
             ("head_sha", "--head-sha"),
             ("merge_sha", "--merge-sha"),
@@ -3647,6 +3995,10 @@ def build_runner_argv(
             value = lane.get(key)
             if isinstance(value, str) and value:
                 argv.extend([flag, value])
+    elif lane_name in (_runner.LANE_SCHEDULE, _runner.LANE_RELEASE):
+        lane_ref = lane.get("ref")
+        if isinstance(lane_ref, str) and lane_ref:
+            argv.extend(["--lane-ref", lane_ref])
     return argv
 
 
@@ -3656,7 +4008,7 @@ def execute_comparison(
     candidate_sha: str,
     base_sha: str,
     workflow_sha: str | None,
-    lane_identity: Mapping[str, Any],
+    lane_identity: Mapping[str, Any] | None,
     scratch_root: Path,
     origin_base: Path,
     origin_candidate: Path,
@@ -3669,14 +4021,20 @@ def execute_comparison(
     result_reader: ResultReader | None = None,
     monotonic: Callable[[], float] = time.monotonic,
     reference: ProtectedReference | None = None,
+    runner_policy: str = "hosted",
 ) -> dict[str, Any]:
     """Run matched base/candidate arms once each and return the typed report.
 
     The runner is called once per revision per attempt; a confirmation rerun
     is allowed only for a rerun-eligible inconclusive result, at most
     ``envelope.max_confirmation_reruns`` times and only within the remaining
-    wall budget. Arms run sequentially, never in parallel.
+    wall budget. Arms run sequentially, never in parallel. Lane identity is
+    validated with the runner's own validator before any runner arm is
+    invoked; runner timeouts, usage errors and unavailable exits become typed
+    reports with explicit reasons rather than uncaught exceptions.
     """
+    normalized_lane = normalize_lane_identity(lane_identity)
+    policy = _normalize_runner_policy(runner_policy)
     active_reference = reference or load_protected_reference(repo_root)
     invoke = invoker or _default_invoke_runner
     read_result = result_reader or _default_read_result
@@ -3689,7 +4047,7 @@ def execute_comparison(
             candidate_sha=candidate_sha,
             base_sha=base_sha,
             envelope=envelope,
-            lane_identity=lane_identity,
+            lane_identity=normalized_lane,
             routing=routing,
             selected_cells=selected_cells,
         )
@@ -3701,7 +4059,7 @@ def execute_comparison(
             candidate_sha=candidate_sha,
             base_sha=base_sha,
             envelope=envelope,
-            lane_identity=lane_identity,
+            lane_identity=normalized_lane,
             routing=routing,
             selected_cells=selected_cells,
         )
@@ -3753,9 +4111,10 @@ def execute_comparison(
             origin=origin_base,
             run_key=base_key,
             invocation_token=invocation_token,
-            lane_identity=lane_identity,
+            lane_identity=normalized_lane,
             envelope=envelope,
             workflow_sha=workflow_sha,
+            runner_policy=policy,
         )
         candidate_argv = build_runner_argv(
             repo_root=repo_root,
@@ -3765,20 +4124,81 @@ def execute_comparison(
             origin=origin_candidate,
             run_key=candidate_key,
             invocation_token=invocation_token,
-            lane_identity=lane_identity,
+            lane_identity=normalized_lane,
             envelope=envelope,
             workflow_sha=workflow_sha,
+            runner_policy=policy,
         )
-        base_arm_remaining = max(
-            1.0, float(envelope.max_wall_seconds) - (monotonic() - started)
+        base_arm_remaining = float(envelope.max_wall_seconds) - (monotonic() - started)
+        if base_arm_remaining <= 0:
+            confirmation["reason"] = "wall_budget_exhausted"
+            break
+        base_code, _, _ = _call_invoker(
+            invoke, base_argv, repo_root, max(1.0, base_arm_remaining)
         )
-        invoke(base_argv, repo_root, base_arm_remaining)
-        candidate_arm_remaining = max(
-            1.0, float(envelope.max_wall_seconds) - (monotonic() - started)
-        )
-        invoke(candidate_argv, repo_root, candidate_arm_remaining)
         base_doc = read_result(base_output)
+        if base_code != 0:
+            verdict, reason_code, reason = _classify_runner_failure(base_code)
+            return _runner_failure_report(
+                reference=active_reference,
+                candidate_sha=candidate_sha,
+                base_sha=base_sha,
+                lane_identity=normalized_lane,
+                envelope=envelope,
+                selected_cells=selected,
+                verdict=verdict,
+                reason_code=reason_code,
+                reason=f"base arm: {reason}",
+                arm="base",
+                returncode=base_code,
+                base_doc=base_doc,
+                confirmation_rerun=confirmation,
+            )
+        candidate_arm_remaining = float(envelope.max_wall_seconds) - (
+            monotonic() - started
+        )
+        if candidate_arm_remaining <= 0:
+            confirmation["reason"] = "wall_budget_exhausted"
+            return _runner_failure_report(
+                reference=active_reference,
+                candidate_sha=candidate_sha,
+                base_sha=base_sha,
+                lane_identity=normalized_lane,
+                envelope=envelope,
+                selected_cells=selected,
+                verdict=RegressionVerdict.FAIL,
+                reason_code="wall_budget_exhausted",
+                reason=(
+                    "the approved wall budget was exhausted before the candidate "
+                    "arm could start; missing required evidence is never a pass"
+                ),
+                arm="candidate",
+                returncode=None,
+                base_doc=base_doc,
+                confirmation_rerun=confirmation,
+            )
+        candidate_code, _, _ = _call_invoker(
+            invoke, candidate_argv, repo_root, max(1.0, candidate_arm_remaining)
+        )
         candidate_doc = read_result(candidate_output)
+        if candidate_code != 0:
+            verdict, reason_code, reason = _classify_runner_failure(candidate_code)
+            return _runner_failure_report(
+                reference=active_reference,
+                candidate_sha=candidate_sha,
+                base_sha=base_sha,
+                lane_identity=normalized_lane,
+                envelope=envelope,
+                selected_cells=selected,
+                verdict=verdict,
+                reason_code=reason_code,
+                reason=f"candidate arm: {reason}",
+                arm="candidate",
+                returncode=candidate_code,
+                base_doc=base_doc,
+                candidate_doc=candidate_doc,
+                confirmation_rerun=confirmation,
+            )
         confirmation["attempts"] = attempt
         if attempt > 1:
             confirmation["attempted"] = True
@@ -3789,7 +4209,7 @@ def execute_comparison(
             candidate_sha=candidate_sha,
             base_sha=base_sha,
             envelope=envelope,
-            lane_identity=lane_identity,
+            lane_identity=normalized_lane,
             routing=routing,
             selected_cells=selected,
             confirmation_rerun=confirmation,
@@ -3809,24 +4229,23 @@ def execute_comparison(
         confirmation["reason"] = "inconclusive_confirmation_rerun"
     if last_report is None:
         # No attempt could start within the wall budget: never a pass.
-        result = evaluate_comparison(
-            candidate_run=None,
-            base_run=None,
+        return _runner_failure_report(
             reference=active_reference,
             candidate_sha=candidate_sha,
             base_sha=base_sha,
+            lane_identity=normalized_lane,
             envelope=envelope,
-            lane_identity=lane_identity,
-            routing=routing,
-            selected_cells=selected_cells,
+            selected_cells=selected,
+            verdict=RegressionVerdict.FAIL,
+            reason_code="wall_budget_exhausted",
+            reason=(
+                "no comparison attempt started within the approved wall budget; "
+                "missing required evidence is never a pass"
+            ),
+            arm="none",
+            returncode=None,
             confirmation_rerun=confirmation,
         )
-        result["regression_verdict"]["reason_code"] = "wall_budget_exhausted"
-        result["regression_verdict"]["reason"] = (
-            "no comparison attempt started within the approved wall budget; "
-            "missing required evidence is never a pass"
-        )
-        return result
     if confirmation["attempts"] == 0:
         confirmation["reason"] = "wall_budget_exhausted"
         last_report["confirmation_rerun"] = dict(confirmation)
@@ -3942,16 +4361,19 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _lane_from_args(args: argparse.Namespace) -> dict[str, Any]:
-    lane: dict[str, Any] = {"lane": args.lane}
+    raw_lane = args.lane if isinstance(args.lane, str) else ""
+    lane_name = raw_lane.strip().lower()
+    lane: dict[str, Any] = {"lane": raw_lane}
     if args.event_name:
         lane["event_name"] = args.event_name
     if args.lane_ref:
         lane["ref"] = args.lane_ref
-    lane["base_sha"] = args.base_sha
-    lane["head_sha"] = args.candidate_sha
     if args.merge_sha:
         lane["merge_sha"] = args.merge_sha
-    return lane
+    if lane_name == _runner.LANE_PULL_REQUEST:
+        lane["base_sha"] = args.base_sha
+        lane["head_sha"] = args.candidate_sha
+    return normalize_lane_identity(lane)
 
 
 def _load_result_file(path_text: str) -> Mapping[str, Any] | None:
@@ -4033,18 +4455,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             envelope = ENVELOPES.get(args.envelope)
             if envelope is None:
                 raise UsageError("unsupported envelope")
+            lane = _lane_from_args(args)
             if (
                 envelope.requires_po_authorization
-                and args.lane == _runner.LANE_PULL_REQUEST
+                and lane.get("lane") == _runner.LANE_PULL_REQUEST
             ):
                 raise UsageError(
                     "the first_stage_approved envelope is not authorized for the "
                     "bounded PR lane without a separate PO envelope decision"
                 )
-            lane = _lane_from_args(args)
             routing: RoutingResult | None = None
             selected_cells = envelope.cells
-            if args.lane == _runner.LANE_PULL_REQUEST:
+            if lane.get("lane") == _runner.LANE_PULL_REQUEST:
                 changed_paths = _parse_paths_argument(
                     args.changed_paths, args.changed_paths_file
                 )
@@ -4088,6 +4510,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     envelope=envelope,
                     routing=routing,
                     selected_cells=selected_cells,
+                    runner_policy=args.runner_policy,
                 )
             if args.output:
                 write_report(Path(args.output), report)
