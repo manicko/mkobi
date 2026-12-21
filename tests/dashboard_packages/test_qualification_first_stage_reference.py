@@ -178,13 +178,119 @@ def test_manifest_mutations_are_refused_by_the_runner(
 # --- Reference contract and digest coupling ---------------------------------
 
 
-def test_reference_schema_binds_manifest_recipe_and_pins_pending_measurement() -> None:
+def test_reference_schema_binds_manifest_recipe_and_measured_hosted_reference() -> None:
     reference = _reference()
     assert reference["schema_version"] == "mkobi.qualification-reference/v1"
     assert reference["fixture_id"] == qf.RECIPE_NAME
     assert reference["capacity_claim"] == "none"
-    assert reference["measured_reference"] is None
-    assert reference["reference_status"] == "pending_hosted_first_stage_run"
+    assert reference["reference_status"] == "completed"
+    measured = reference["measured_reference"]
+    assert isinstance(measured, dict)
+    assert measured["capacity_claim"] == "none"
+    assert measured["comparison_permitted"] is False
+    assert measured["candidate_revision"] == (
+        "20d87c24c1514b983c980ddde2b84096f77176e6"
+    )
+    assert measured["workflow_revision"] == measured["candidate_revision"]
+    assert measured["manifest"]["path"] == _MANIFEST_REL
+    assert (
+        measured["manifest"]["sha256"]
+        == hashlib.sha256(_MANIFEST_PATH.read_bytes()).hexdigest()
+    )
+    assert measured["manifest"]["recipe_sha256"] == qf.recipe_sha256()
+    assert measured["manifest"]["budget_seconds"] == 5400
+    hosted = measured["hosted_run"]
+    assert hosted["repository"] == "manicko/mkobi"
+    assert hosted["workflow"] == "performance-qualification"
+    assert hosted["run_id"] == "50674529338"
+    assert hosted["run_attempt"] == 2
+    assert hosted["event_name"] == "workflow_dispatch"
+    assert hosted["status"] == "passed"
+    assert hosted["exit_code"] == 0
+    assert hosted["failures"] == []
+    assert hosted["blockers"] == []
+    assert hosted["artifact"]["name"] == (
+        "performance-qualification-first-stage-50674529338-2"
+    )
+    assert hosted["artifact"]["id"] == "17411017977"
+    assert hosted["artifact"]["files_sha256"] == {
+        "dispatch.json": (
+            "0ab40d9e9da2e4ff8d1746c09a6b6e291f3d82747c4121ce77d59ecd3be9d4f9"
+        ),
+        "result.json": (
+            "e38b9a628848233294c26eb340743fd7ca455fe8e3bbe3718d968cf5ba25bf84"
+        ),
+        "suitability.json": (
+            "caa815afffd8148ba109129ae35727aaa934621dacc2d1421bb0a40dbbe5d5e4"
+        ),
+    }
+    assert measured["runner"]["class"] == "github-hosted"
+    assert measured["runner"]["environment"] == "github-hosted"
+    assert measured["runner"]["image_os"] == "ubuntu24"
+    assert measured["runner"]["image_version"] == "20261129.29.1"
+    assert measured["production_parity"]["started_services"] == [
+        "db",
+        "redis",
+        "migrate",
+        "app",
+        "rq-worker",
+    ]
+    assert measured["production_parity"]["not_started_services"] == [
+        "nginx",
+        "queue-metrics",
+    ]
+    caveat = measured["attempt_1_caveat"]
+    assert caveat["run_attempt"] == 1
+    assert caveat["status"] == "failed"
+    assert caveat["failed_cell"] == "read_3x"
+    assert "stack:up_app" in caveat["failure"]
+    assert caveat["result_sha256"] == (
+        "3400f63c51f7932b7f09468ecc62608c90a515c1447d0f5cba3625c1348fb857"
+    )
+    assert set(measured["cells"]) == {
+        "baseline_1x",
+        "read_3x",
+        "fresh",
+        "append",
+        "concurrent_load",
+    }
+    for cell in measured["cells"].values():
+        assert cell["status"] == "passed"
+        assert cell["oracle_passed"] is True
+        assert cell["cleanup"]["passed"] is True
+        assert cell["noise"]["comparison_permitted"] is False
+        assert cell["noise"]["cell_status_affected"] is False
+    cells = measured["cells"]
+    assert cells["baseline_1x"]["shapes"]["full_dashboard"]["median_ms"] == 151.091
+    assert cells["baseline_1x"]["shapes"]["full_dashboard"]["p95_ms"] == 253.972
+    assert cells["baseline_1x"]["shapes"]["options_only"]["p95_ms"] == 32.967
+    assert cells["read_3x"]["shapes"]["full_dashboard"]["p95_ms"] == 369.07
+    assert cells["read_3x"]["shapes"]["options_only"]["p95_ms"] == 46.356
+    assert cells["fresh"]["shapes"]["full_dashboard"]["p95_ms"] is None
+    assert cells["fresh"]["shapes"]["options_only"]["p95_ms"] is None
+    assert cells["append"]["shapes"]["full_dashboard"]["p95_ms"] is None
+    assert cells["append"]["shapes"]["options_only"]["p95_ms"] is None
+    concurrency = cells["concurrent_load"]["concurrency"]
+    assert concurrency["total_requests"] == 34
+    assert concurrency["window_seconds"] == 7.503
+    assert concurrency["aggregate"]["p95_ms"] == 766.93
+    assert concurrency["aggregate"]["median_ms"] == 258.843
+    assert concurrency["revision_counts"] == {"revision_1": 3, "revision_2": 31}
+    assert concurrency["mixed_generation_detected"] is False
+    assert cells["baseline_1x"]["noise"]["status"] == "rejected"
+    assert cells["read_3x"]["noise"]["status"] == "rejected"
+    assert cells["fresh"]["noise"]["status"] == "rejected"
+    assert cells["append"]["noise"]["status"] == "rejected"
+    assert cells["concurrent_load"]["noise"]["status"] == "stable"
+    assert measured["cleanup"]["passed"] is True
+    assert measured["cleanup"]["all_cells_cleanup_passed"] is True
+    assert measured["cleanup"]["absent"] == {
+        "containers": True,
+        "networks": True,
+        "volumes": True,
+    }
+    assert "dashboard_id" not in json.dumps(measured)
+    assert _REFERENCE_PATH.stat().st_size <= 512 * 1024
     recipe = reference["recipe"]
     assert recipe["name"] == qf.RECIPE_NAME
     assert recipe["version"] == qf.RECIPE_VERSION
@@ -213,10 +319,7 @@ def test_reference_schema_binds_manifest_recipe_and_pins_pending_measurement() -
         "C:\\\\",
         "/Users/",
         "/home/",
-        'measured_reference": {',
     ):
-        if forbidden == 'measured_reference": {':
-            continue
         assert forbidden not in text
 
 
@@ -265,12 +368,25 @@ def test_reference_targets_unmeasured_axes_and_protocol_are_honest() -> None:
     reference = _reference()
     targets = reference["target_provenance"]
     assert targets["dia_200ms_p95"]["target_ms"] == 200.0
-    assert targets["dia_200ms_p95"]["status"] == "pending_hosted_run"
+    assert targets["dia_200ms_p95"]["status"] == "met"
+    assert targets["dia_200ms_p95"]["bounded_fixture_only"] is True
+    assert targets["dia_200ms_p95"]["observed_p95_ms"] == {
+        "baseline_1x": 32.967,
+        "read_3x": 46.356,
+    }
+    assert "269,892-row" in targets["dia_200ms_p95"]["note"]
     assert targets["obj_011_c1_10x_30s"]["status"] == "unmeasured"
     assert targets["obj_011_c2_refusal"]["status"] == "unmeasured"
     assert reference["oracles"]["refusal"]["refusal_status"] == "unmeasured"
     assert "caps not relaxed" in reference["oracles"]["refusal"]["reason"]
     assert targets["task_362"] == "blocked"
+    measured = reference["measured_reference"]
+    assert measured["targets"]["dia_200ms_p95"]["status"] == "met"
+    assert measured["targets"]["dia_200ms_p95"]["target_ms"] == 200.0
+    assert measured["targets"]["obj_011_c1_10x_30s"]["status"] == "unmeasured"
+    assert measured["targets"]["obj_011_c2_refusal"]["status"] == "unmeasured"
+    assert measured["targets"]["task_362"] == "blocked"
+    assert measured["noise_summary"]["comparison_permitted"] is False
     protocol = reference["protocol"]
     assert protocol["budget_seconds"] == 5400
     assert protocol["cell_timeouts_seconds"] == {

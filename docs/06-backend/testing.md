@@ -1312,10 +1312,11 @@ harness. They are test fixtures, not production code:
   It pins the canonical recipe document/digest, deterministic member digests
   and counts, exact oracle hashes, batch/stored-row/overlap expectations,
   concurrency snapshots, refusal policy, protocol, parity pins and unmeasured
-  axes. `measured_reference` is **`null`** and
-  `reference_status: pending_hosted_first_stage_run`: no hosted number is
-  published until the PO dispatches the workflow and task 521 retrieves the
-  sanitized artifacts.
+  axes. `reference_status` is `completed` and `measured_reference` is populated
+  from the hosted attempt-2 result (identity, artifact/file hashes, runner,
+  environment, disk and budgets, per-cell summaries/resources/storage/queue/SQL
+  deltas/noise/targets, attempt-1 caveat and limitations; every value carries
+  `capacity_claim: none`).
 - **Pure fixture/oracle module:**
   `tests/dashboard_packages/qualification_first_stage_fixture.py` generates the
   deterministic CSV bytes and independently computes the exact expected batch,
@@ -1328,6 +1329,44 @@ harness. They are test fixtures, not production code:
   and `tests/dashboard_packages/test_qualification_first_stage_scenario.py` are
   host-native pure tests (fake process/HTTP/disk/time seams; no Docker stack and
   no hosted Actions).
+
+#### Hosted first-stage reference evidence (task 510)
+
+The only source of `measured_reference` is the Product Owner's manual hosted
+run: workflow `performance-qualification`, run `50674529338` attempt `2` at
+revision `20d87c24c1514b983c980ddde2b84096f77176e6` (`workflow_dispatch`,
+`conclusion: success`). The sanitized artifact
+`performance-qualification-first-stage-50674529338-2` (id `17411017977`, API
+digest `sha256:8a82...`) binds `dispatch.json`, `result.json` (`status: passed`,
+exit `0`, empty failures/blockers) and `suitability.json` by SHA-256 in the
+reference. All five cells passed exact-oracle correctness and cleanup, and the
+runner cleanup proof passed. The runner was a standard GitHub-hosted
+`ubuntu-24.04` image (`20261129.29.1`, 4 CPUs, ~15.6 GiB RAM, ~84.2 GiB free
+disk; Python 3.12.3, Docker 28.0.4, Compose v2.38.2); production-parity
+services were `db redis migrate app rq-worker` only (`nginx` and
+`queue-metrics` not started), with stock `bidb`/`default` names inside the
+isolated Compose project.
+
+Key measured reference points are 1x/3x full-dashboard median/p95
+`151.091/253.972` ms and `272.832/369.070` ms, options-only
+`30.855/32.967` ms and `41.324/46.356` ms; single-observation fresh/append
+cells report no percentile; the bounded 4-client concurrent window served 34
+requests in 7.503 s (4.531 req/s, aggregate p95 `766.930` ms, revisions 3/31,
+zero errors, no mixed generation). Under the 519 five-percent noise rule
+`baseline_1x`, `read_3x`, `fresh` and `append` are `rejected` and
+`concurrent_load` is `stable`; `comparison_permitted` is `false` everywhere.
+DIA 200 ms p95 is `met` on this bounded fixture only (not the 269,892-row
+shape); OBJ-011/C1 10x/30 s and OBJ-011/C2 exact cardinality refusal remain
+`unmeasured` with unchanged caps; task 362 remains `blocked`; no capacity
+extrapolation is permitted. Same-run attempt 1 (artifact `17387216440`, result
+SHA-256
+`3400f63c51f7932b7f09468ecc62608c90a515c1447d0f5cba3625c1348fb857`) failed at
+`read_3x` `stack:up_app` (`app/rq-worker failed to become healthy`) while its
+other four cells passed; it is recorded only as a residual hosted-harness
+transient caveat, no attempt-1 value is used and no root cause is claimed. The
+full operating envelope and limitations are in
+[Deployment · Measured operating envelope](../10-deployment/deployment.md#measured-operating-envelope-first-stage-reference);
+local reproduction output stays local only and never enters this evidence.
 
 #### Deterministic fixture recipe and axes
 
@@ -1491,9 +1530,12 @@ For each cell the scenario:
    `blocked` result exits `0`; nonzero exit happens only when the result cannot
    be written. It never touches pre-existing projects/resources; the runner's
    final cleanup remains the authoritative backup. Cold production image
-   build/startup is unmeasured until the hosted run; it is bounded by the first
-   cell timeout and the scenario's 1,200 s build timeout and remains a residual
-   hosted-run risk (not invented as a result).
+   build/startup is bounded by the first cell timeout and the scenario's 1,200 s
+   build timeout. The hosted first-stage run measured the cold build at
+   101,900.646 ms in `baseline_1x` (`migrate_ms` 7,705.373,
+   `stack_ready_ms` 27,077.807); later cells reused the built image
+   (`image_build_ms` 363.831–391.962 ms). See
+   [Hosted first-stage reference evidence](#hosted-first-stage-reference-evidence-task-510).
 
 #### First-stage local, non-hosted reproduction
 
@@ -1538,9 +1580,11 @@ Local output is labelled with the host runner class and must never be copied
 into the hosted `measured_reference`. Do not run the full matrix, 10x or a
 multi-hour campaign locally. Hosted evidence comes only from the PO's manual
 `workflow_dispatch` (`mode=first-stage`, exact `revision_sha`, `manifest_path`
-above) followed by task 521 read-only evidence retrieval; after that run the
-reference `measured_reference` and the deployment operating envelope are
-populated (they are intentionally pending/invented-free today).
+above) followed by task 521 read-only evidence retrieval; the reference
+`measured_reference` and the deployment operating envelope are now populated
+from attempt 2 of run `50674529338` (see
+[Hosted first-stage reference evidence](#hosted-first-stage-reference-evidence-task-510)).
+Local reproduction remains local only.
 
 ### Local reproduction
 

@@ -1529,23 +1529,120 @@ Architecture rather than restated, so the register cannot drift from them.
 `db` service's 1 GiB / 1.0 CPU limit is stated here because it is the service
 holding the largest index and is named by no other document.
 
-#### Measured operating envelope (first-stage reference) — pending hosted run
+#### Measured operating envelope (first-stage reference)
 
-The qualified first-stage operating envelope is **not published yet**. The
-durable reference fixture
+The initial hosted first-stage reference is published in
 [`qualification-first-stage.reference.json`](../../tests/dashboard_packages/fixtures/qualification-first-stage.reference.json)
-carries `measured_reference: null` and
-`reference_status: pending_hosted_first_stage_run`; no measured number, target
-verdict or capacity headroom has been invented locally. The approved manifest,
-recipe, exact oracles, sampling/noise protocol and unmeasured axes are recorded
-in the [first-stage implementation](../06-backend/testing.md#first-stage-implementation-task-510).
-After the Product Owner's manual `workflow_dispatch` (`mode=first-stage`, exact
-`revision_sha`, `manifest_path`) and task 521 read-only evidence retrieval, this
-subsection is populated with the pinned revision/runner identity, observed cell
-latency/throughput/stage/resource/storage/queue bounds and uncertainty, target
-status (DIA 200 ms on the bounded fixture; OBJ-011 10x/30 s and exact
-cardinality refusal unmeasured; task 362 blocked), explicit limits and
-no-extrapolation statement.
+(`reference_status: completed`, `measured_reference.capacity_claim: none`). It is a
+single-run initial reference on a bounded synthetic fixture — never a capacity
+claim, SLA, speedup or comparison baseline.
+
+**Hosted evidence.** GitHub Actions workflow `performance-qualification`, run
+[`50674529338` attempt 2](https://github.com/manicko/mkobi/actions/runs/50674529338),
+at revision `20d87c24c1514b983c980ddde2b84096f77176e6`, is the only source of
+measured values. The run concluded `success`; `result.json` reports
+`status: passed`, exit `0`, empty failures/blockers and cleanup passed, with all
+five cells passing exact-oracle and cleanup checks. The sanitized artifact
+`performance-qualification-first-stage-50674529338-2` (id `17411017977`, API
+digest `sha256:8a82df1989231e35715d07dd993efc1047f00a4d3e12862c379e60b49dcaebf7`,
+36,629 bytes, 7-day expiry) carries `dispatch.json` SHA-256
+`0ab40d9e9da2e4ff8d1746c09a6b6e291f3d82747c4121ce77d59ecd3be9d4f9`,
+`result.json` SHA-256
+`e38b9a628848233294c26eb340743fd7ca455fe8e3bbe3718d968cf5ba25bf84` and
+`suitability.json` SHA-256
+`caa815afffd8148ba109129ae35727aaa934621dacc2d1421bb0a40dbbe5d5e4`. The manifest
+`tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml` has
+SHA-256 `780cab456193016d1084627ff6e116cf24db6fb099616da36d18fc99eaaac91b` and the
+recipe `theiss-first-stage-synthetic-v1` has SHA-256
+`6152abea9430d3004ab086fd8bc02cab5024addc23074ceb038a863465767af6`.
+Same-run attempt 1 (artifact `17387216440`, result SHA-256
+`3400f63c51f7932b7f09468ecc62608c90a515c1447d0f5cba3625c1348fb857`) failed at
+`read_3x` `stack:up_app` (`app/rq-worker failed to become healthy`); its other four
+cells passed. It is recorded only as a residual hosted-harness transient caveat:
+no attempt-1 value is used and no root cause is asserted.
+
+**Runner and environment.** Standard GitHub-hosted `ubuntu-24.04`
+(`environment: github-hosted`, `arch: X64`, image `20261129.29.1`), 4 CPUs,
+16,759,283,712 B total / 15,493,382,144 B available memory, 154,894,188,544 B total
+and 90,401,644,544 B free scratch/Docker filesystem at suitability, Python 3.12.3,
+Docker 28.0.4, Compose v2.38.2, uv 0.11.16 and git 2.56.1. The runner is shared
+and is not assumed quiet.
+
+**Production parity.** The scenario started `db redis migrate app rq-worker` only —
+never `nginx` or `queue-metrics`. It used the production-pinned PostgreSQL 18.6
+(`version_num 180006`) and Redis 7.4 images, production-target `app`/`rq-worker`
+images, the production CPU/memory limits (`app` 1.0 CPU / 1 GiB, `db` 1.0 / 1 GiB,
+`redis` 0.5 / 256 MiB, `rq-worker` 0.5 / 512 MiB), `max_connections=100` and
+`superuser_reserved_connections=3`. Stock `DATABASE__DBNAME=bidb` and RQ queue
+`default` are used inside the isolated Compose project; runner context names are not
+wired into production compose. Edge/TLS and queue-exporter telemetry are therefore
+not measured.
+
+**Observed bounded workload.** Fixtures are 2,880 facts / 23,040 stored rows at 1x,
+8,640 facts / 69,120 stored rows at 3x (row/fact volume at fixed distinct
+cardinality — not 10x) and 34,560 stored rows after append (4,320/graph). Latency is
+client-side request wall time; p95 is nearest-rank `ceil(0.95n)` and is reported
+only when `n >= 15`.
+
+| Cell | State / shape | n | Median ms | p95 ms | Publication / window |
+| --- | --- | --- | --- | --- | --- |
+| `baseline_1x` | `fresh_1x` full dashboard | 30 | 151.091 | 253.972 | fresh publish 8,858.079 ms |
+| `baseline_1x` | `fresh_1x` options-only | 30 | 30.855 | 32.967 | — |
+| `read_3x` | `read_3x` full dashboard | 30 | 272.832 | 369.070 | 3x publish 27,051.603 ms |
+| `read_3x` | `read_3x` options-only | 30 | 41.324 | 46.356 | — |
+| `fresh` | `fresh_1x` full dashboard | 1 | 320.956 | not computed | fresh publish 9,465.018 ms |
+| `fresh` | `fresh_1x` options-only | 1 | 38.907 | not computed | — |
+| `append` | `post_append` full dashboard | 1 | 183.251 | not computed | fresh 9,454.582 ms + append 5,074.549 ms |
+| `append` | `post_append` options-only | 1 | 49.273 | not computed | — |
+| `concurrent_load` | `post_append` aggregate (4 clients, mixed shapes) | 34 | 258.843 | 766.930 | 7.503 s, 4.531 req/s, 452.059 rows/s |
+
+Setup was measured separately: `baseline_1x` paid the cold production image build
+(101,900.646 ms) and migration (7,705.373 ms); later cells reused the image
+(`image_build_ms` 363.831–391.962 ms), with `migrate_ms` 7,557.497–7,751.198 ms and
+`stack_ready_ms` 25,987.5–27,077.807 ms. Publication stage bounds are create
+33.176–44.805 ms, upload 72.357–122.682 ms and finalize 38.450–705.328 ms (the
+higher bounds are the concurrent append upload/finalize); queue wait is a
+client-observed poll approximation (1,023.040–27,051.602 ms). The concurrent
+window served revisions `1` (3 responses) and `2` (31 responses), with zero errors
+and no mixed generation; per-client `n` was 8–9, so no per-client p95 was reported.
+
+**Resources, storage, queue and SQL counters.** Across all five cells, sampled peaks
+stayed below the declared limits: `app` 36.99% CPU / 133.8 MiB, `db` 65.44% /
+223.5 MiB, `rq-worker` 54.27% / 279.2 MiB, `redis` 6.29% / 4.5 MiB (5 s
+`docker stats --no-stream` background sampling; zero unavailable samples). Database
+size after publication was 43,136,703–43,235,007 B (fresh 1x), 100,497,087 B
+(3x, 69,120 rows) and 57,816,767–57,882,303 B (post-append, 34,560 rows). Peak
+owned scratch was 807,034 B against
+the 3 GiB scratch budget, and minimum free disk was 87,799,021,568 B against the
+6 GiB reserve. Every sampled queue depth was `0`; oldest-job wait is typed
+`unavailable` (`oldest_job_read_unavailable`) in all cells. Live SQL statement counts
+are typed `unavailable`; the reference records each cell's PostgreSQL
+`pg_stat_database` delta (for example `tup_fetched` 104,934–2,401,905) and response
+structural counts instead. Full per-cell resources, storage samples, queue and SQL
+deltas are in the reference.
+
+**Noise.** Under the 519 five-percent rule, `baseline_1x`, `read_3x`, `fresh` and
+`append` are recorded `noise.status: rejected` (A/A or host duty-cycle drift above
+0.05), while `concurrent_load` is `stable`; `comparison_permitted` is `false` in
+every cell. Rejection is recorded as uncertainty only and does not affect
+exact-oracle cell correctness.
+
+**Targets and limits.** DIA 200 ms p95 is `met` **on this bounded fixture only**
+(options-only 30-sample p95 32.967 ms in `baseline_1x`, 46.356 ms in `read_3x`); it
+is not comparable to the documented 269,892-row shape and is never a capacity claim.
+OBJ-011/C1 (10x full-dashboard read within 30 s) and OBJ-011/C2 exact cardinality
+refusal remain `unmeasured`: the fixture stays below unchanged production caps
+(`max_rows_per_graph=2000`, `max_rows_total=20000`, `max_graphs_per_dashboard=50`,
+30 s query timeout, 3.0 s teardown grace; no cap relaxed). Task 362 remains
+`blocked`. Distinct-cardinality/period growth, overlap confirmation, repeated APPEND,
+soak/sustained load, export/render/Apply and the full Cartesian matrix are
+unmeasured; **no capacity extrapolation is permitted**, queue depth is not a queue
+capacity proof, and future revision comparison belongs to task 515 under the
+declared noise rule. The safe operator lifecycle is the existing deployment and
+readiness procedure above; the reproduction pointer is the
+[first-stage implementation](../06-backend/testing.md#first-stage-implementation-task-510)
+(local reproduction output is never hosted evidence). Historical evidence stays
+labeled.
 
 #### Queue telemetry (collected internally; alerting operator-gated)
 

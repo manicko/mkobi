@@ -263,7 +263,1717 @@
     }
   },
   "fixture_id": "theiss-first-stage-synthetic-v1",
-  "measured_reference": null,
+  "measured_reference": {
+    "attempt_1_caveat": {
+      "artifact_id": "17387216440",
+      "artifact_name": "performance-qualification-first-stage-50674529338-1",
+      "disposition": "recorded only as a residual hosted-harness transient caveat; root cause is not established and no attempt-1 measurement is used",
+      "exit_code": 1,
+      "failed_cell": "read_3x",
+      "failure": "stack:up_app (app/rq-worker failed to become healthy)",
+      "other_cells": [
+        "baseline_1x",
+        "fresh",
+        "append",
+        "concurrent_load"
+      ],
+      "result_sha256": "3400f63c51f7932b7f09468ecc62608c90a515c1447d0f5cba3625c1348fb857",
+      "run_attempt": 1,
+      "status": "failed"
+    },
+    "budgets": {
+      "disk_free_bytes": 90401644544,
+      "docker_free_bytes": 90401644544,
+      "free_floor_bytes": 90401644544,
+      "max_scratch_bytes": 3221225472,
+      "min_cpu_count": 2,
+      "min_free_disk_bytes": 6442450944,
+      "min_memory_available_bytes": 4294967296,
+      "min_memory_total_bytes": 6442450944,
+      "min_scratch_bytes": 1073741824,
+      "scratch_budget_bytes": 3221225472,
+      "scratch_free_bytes": 90401644544,
+      "wall_budget_seconds": 5400
+    },
+    "candidate_revision": "20d87c24c1514b983c980ddde2b84096f77176e6",
+    "capacity_claim": "none",
+    "cells": {
+      "append": {
+        "batch": {
+          "confirmation_required": false,
+          "counts": {
+            "aggregate_rows": 11520,
+            "eligible_rows": 1440,
+            "excluded_rows": 0,
+            "source_rows": 1440
+          },
+          "overlap_level": "none",
+          "prepared_members": 2,
+          "progress": 100,
+          "published_revision": 2,
+          "status": "completed",
+          "uploaded_members": 2
+        },
+        "blockers": [],
+        "cleanup": {
+          "containers_absent": true,
+          "down_ok": true,
+          "networks_absent": true,
+          "note": "compose teardown proved by project labels",
+          "passed": true,
+          "scratch_removed": true,
+          "volumes_absent": true
+        },
+        "correctness_check_count": 54,
+        "database_bytes": 57816767,
+        "failures": [],
+        "fresh_batch": {
+          "confirmation_required": false,
+          "counts": {
+            "aggregate_rows": 23040,
+            "eligible_rows": 2880,
+            "excluded_rows": 0,
+            "source_rows": 2880
+          },
+          "overlap_level": "none",
+          "prepared_members": 2,
+          "progress": 100,
+          "published_revision": 1,
+          "status": "completed",
+          "uploaded_members": 2
+        },
+        "kind": "publication",
+        "noise": {
+          "aa_probe": {
+            "available": false,
+            "chronological_half_median_drift_by_shape": {
+              "full_dashboard": null,
+              "options_only": null
+            },
+            "method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "pair_interleaved_aa_drift_by_shape": {
+              "full_dashboard": null,
+              "options_only": null
+            },
+            "reason": "no measured chronological/duplicate-pair A/A sample pair",
+            "shapes": {
+              "full_dashboard": null,
+              "options_only": null
+            }
+          },
+          "cell_status_affected": false,
+          "comparison_permitted": false,
+          "host_duty_cycle": {
+            "after_available": true,
+            "available": true,
+            "before_available": true,
+            "busy_fractions": [
+              0.0,
+              0.085101
+            ],
+            "drift_fraction": 0.085101,
+            "max_busy_fraction": 0.085101,
+            "max_steal_fraction": 0.0,
+            "steal_fractions": [
+              0.0,
+              0.0
+            ]
+          },
+          "rejected": true,
+          "rule": {
+            "max_drift_fraction": 0.05,
+            "source": "519"
+          },
+          "stable": false,
+          "status": "rejected"
+        },
+        "oracle_passed": true,
+        "publication": {
+          "append": {
+            "create_ms": 33.176,
+            "finalize_ms": 38.45,
+            "publish_ms": 5074.549,
+            "queue_wait_method": "client_observed_poll_approximation",
+            "queue_wait_ms": 5074.548,
+            "statuses": [
+              "preparing",
+              "completed"
+            ],
+            "upload_ms": 72.357,
+            "uploads_ms": [
+              36.869,
+              35.488
+            ]
+          },
+          "fresh_1x": {
+            "create_ms": 44.805,
+            "finalize_ms": 45.016,
+            "publish_ms": 9454.582,
+            "queue_wait_method": "client_observed_poll_approximation",
+            "queue_wait_ms": 9454.581,
+            "statuses": [
+              "preparing",
+              "completed"
+            ],
+            "upload_ms": 87.46,
+            "uploads_ms": [
+              51.218,
+              36.243
+            ]
+          }
+        },
+        "query": {
+          "full_dashboard": {
+            "bytes_last_response": 70070,
+            "charts": 11,
+            "charts_complete": 11,
+            "options_pages": 0,
+            "output_limit_reached": false,
+            "published_revision": 2,
+            "total_returned_rows": 218
+          },
+          "options_only": {
+            "bytes_last_response": 4408,
+            "charts": 0,
+            "charts_complete": 0,
+            "options_pages": 7,
+            "output_limit_reached": false,
+            "published_revision": 2,
+            "total_returned_rows": 0
+          }
+        },
+        "queue": {
+          "all_depths_zero": true,
+          "depth_sample_count": 27,
+          "max_depth": 0,
+          "oldest_wait_ms": {
+            "unavailable": "oldest_job_read_unavailable"
+          }
+        },
+        "refusal": {
+          "reason": "fixture below unchanged production output limits; caps not relaxed",
+          "status": "unmeasured"
+        },
+        "resource_peaks": {
+          "app": {
+            "peak_cpu_percent": 2.52,
+            "peak_cpu_stage": "publication:fresh_1x:worker_poll",
+            "peak_memory_mib": 126.0,
+            "peak_memory_stage": "read:full_dashboard",
+            "samples": 18,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "db": {
+            "peak_cpu_percent": 15.16,
+            "peak_cpu_stage": "publication:fresh_1x:worker_poll",
+            "peak_memory_mib": 115.9,
+            "peak_memory_stage": "publication:fresh_1x:worker_poll",
+            "samples": 18,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "redis": {
+            "peak_cpu_percent": 5.98,
+            "peak_cpu_stage": "publication:fresh_1x:worker_poll",
+            "peak_memory_mib": 4.4,
+            "peak_memory_stage": "publication:append:worker_poll",
+            "samples": 18,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "rq-worker": {
+            "peak_cpu_percent": 51.02,
+            "peak_cpu_stage": "publication:fresh_1x:worker_poll",
+            "peak_memory_mib": 252.4,
+            "peak_memory_stage": "publication:fresh_1x:worker_poll",
+            "samples": 18,
+            "unavailable": null,
+            "unavailable_samples": 0
+          }
+        },
+        "resource_sampling_calls": 18,
+        "setup_ms": {
+          "image_build_ms": 363.831,
+          "migrate_ms": 7557.497,
+          "stack_ready_ms": 26231.43
+        },
+        "shapes": {
+          "full_dashboard": {
+            "aa_median_drift_fraction": null,
+            "aa_method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "aa_pair_count": 0,
+            "chronological_half_median_drift_fraction": null,
+            "count": 1,
+            "max_ms": 183.251,
+            "median_ms": 183.251,
+            "min_ms": 183.251,
+            "n": 1,
+            "note": "single observation; no percentile reported",
+            "p95_method": "not_computed_below_15_samples",
+            "p95_ms": null,
+            "pair_interleaved_aa_drift_fraction": null,
+            "spread_ms": 0.0,
+            "warmups": 0
+          },
+          "options_only": {
+            "aa_median_drift_fraction": null,
+            "aa_method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "aa_pair_count": 0,
+            "chronological_half_median_drift_fraction": null,
+            "count": 1,
+            "max_ms": 49.273,
+            "median_ms": 49.273,
+            "min_ms": 49.273,
+            "n": 1,
+            "note": "single observation; no percentile reported",
+            "p95_method": "not_computed_below_15_samples",
+            "p95_ms": null,
+            "pair_interleaved_aa_drift_fraction": null,
+            "spread_ms": 0.0,
+            "warmups": 0
+          }
+        },
+        "sql": {
+          "pg_delta": {
+            "blks_hit": 1213819,
+            "blks_read": 60,
+            "tup_deleted": 194,
+            "tup_fetched": 263240,
+            "tup_inserted": 35069,
+            "tup_returned": 268368,
+            "tup_updated": 145,
+            "xact_commit": 84
+          },
+          "statement_counts": {
+            "unavailable": "live HTTP path exposes no per-statement counter"
+          },
+          "statement_counts_note": "no production instrumentation added; PostgreSQL counter deltas and response structural counts are recorded instead",
+          "stored_rows_per_graph_expected": 4320
+        },
+        "status": "passed",
+        "storage": {
+          "minimum_free_bytes": {
+            "docker_data": 87925448704,
+            "scratch": 87925448704
+          },
+          "peak_owned_scratch_bytes": 405840,
+          "reserve_bytes": 6442450944,
+          "sample_count": 30,
+          "scratch_budget_bytes": 3221225472
+        },
+        "targets": {
+          "dia_200ms_p95": {
+            "note": "not measured as a 30-sample options-only read in this cell",
+            "observed_p95_ms": null,
+            "provenance": "519/507/504",
+            "status": "not_applicable",
+            "target_ms": 200.0
+          },
+          "obj_011_10x_30s": {
+            "note": "10x is not authorized or measured in the first stage",
+            "requirement": "10x full-dashboard read within 30 s",
+            "status": "unmeasured"
+          },
+          "obj_011_c2_refusal": {
+            "reason": "fixture below unchanged production output limits; caps not relaxed",
+            "status": "unmeasured"
+          },
+          "task_362": "blocked"
+        },
+        "throughput": {
+          "bytes_per_s": null,
+          "requests_per_s": null,
+          "rows_per_s": null
+        }
+      },
+      "baseline_1x": {
+        "batch": {
+          "confirmation_required": false,
+          "counts": {
+            "aggregate_rows": 23040,
+            "eligible_rows": 2880,
+            "excluded_rows": 0,
+            "source_rows": 2880
+          },
+          "overlap_level": "none",
+          "prepared_members": 2,
+          "progress": 100,
+          "published_revision": 1,
+          "status": "completed",
+          "uploaded_members": 2
+        },
+        "blockers": [],
+        "cleanup": {
+          "containers_absent": true,
+          "down_ok": true,
+          "networks_absent": true,
+          "note": "compose teardown proved by project labels",
+          "passed": true,
+          "scratch_removed": true,
+          "volumes_absent": true
+        },
+        "correctness_check_count": 46,
+        "database_bytes": 43235007,
+        "failures": [],
+        "kind": "read",
+        "noise": {
+          "aa_probe": {
+            "available": true,
+            "chronological_half_median_drift_by_shape": {
+              "full_dashboard": 0.059832,
+              "options_only": 0.01969
+            },
+            "max_drift_fraction": 0.031993,
+            "method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "pair_interleaved_aa_drift_by_shape": {
+              "full_dashboard": 0.02731,
+              "options_only": 0.031993
+            },
+            "passed": true,
+            "shapes": {
+              "full_dashboard": 0.02731,
+              "options_only": 0.031993
+            },
+            "threshold": 0.05
+          },
+          "cell_status_affected": false,
+          "comparison_permitted": false,
+          "host_duty_cycle": {
+            "after_available": true,
+            "available": true,
+            "before_available": true,
+            "busy_fractions": [
+              0.055,
+              0.00495
+            ],
+            "drift_fraction": 0.05005,
+            "max_busy_fraction": 0.055,
+            "max_steal_fraction": 0.0,
+            "steal_fractions": [
+              0.0,
+              0.0
+            ]
+          },
+          "rejected": true,
+          "rule": {
+            "max_drift_fraction": 0.05,
+            "source": "519"
+          },
+          "stable": false,
+          "status": "rejected"
+        },
+        "oracle_passed": true,
+        "publication": {
+          "create_ms": 43.713,
+          "finalize_ms": 46.173,
+          "publish_ms": 8858.079,
+          "queue_wait_method": "client_observed_poll_approximation",
+          "queue_wait_ms": 8858.078,
+          "statuses": [
+            "preparing",
+            "completed"
+          ],
+          "upload_ms": 85.157,
+          "uploads_ms": [
+            49.196,
+            35.961
+          ]
+        },
+        "query": {
+          "full_dashboard": {
+            "bytes_last_response": 55725,
+            "charts": 11,
+            "charts_complete": 11,
+            "options_pages": 0,
+            "output_limit_reached": false,
+            "published_revision": 1,
+            "total_returned_rows": 170
+          },
+          "options_only": {
+            "bytes_last_response": 4376,
+            "charts": 0,
+            "charts_complete": 0,
+            "options_pages": 7,
+            "output_limit_reached": false,
+            "published_revision": 1,
+            "total_returned_rows": 0
+          }
+        },
+        "queue": {
+          "all_depths_zero": true,
+          "depth_sample_count": 16,
+          "max_depth": 0,
+          "oldest_wait_ms": {
+            "unavailable": "oldest_job_read_unavailable"
+          }
+        },
+        "refusal": {
+          "reason": "fixture below unchanged production output limits; caps not relaxed",
+          "status": "unmeasured"
+        },
+        "resource_peaks": {
+          "app": {
+            "peak_cpu_percent": 2.52,
+            "peak_cpu_stage": "publication:fresh_1x:worker_poll",
+            "peak_memory_mib": 127.0,
+            "peak_memory_stage": "read:options_only",
+            "samples": 12,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "db": {
+            "peak_cpu_percent": 12.05,
+            "peak_cpu_stage": "publication:fresh_1x:worker_poll",
+            "peak_memory_mib": 116.1,
+            "peak_memory_stage": "publication:fresh_1x:worker_poll",
+            "samples": 12,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "redis": {
+            "peak_cpu_percent": 3.13,
+            "peak_cpu_stage": "publication:fresh_1x:worker_poll",
+            "peak_memory_mib": 4.3,
+            "peak_memory_stage": "publication:fresh_1x:upload_finalize",
+            "samples": 12,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "rq-worker": {
+            "peak_cpu_percent": 50.51,
+            "peak_cpu_stage": "read:full_dashboard",
+            "peak_memory_mib": 259.5,
+            "peak_memory_stage": "publication:fresh_1x:worker_poll",
+            "samples": 12,
+            "unavailable": null,
+            "unavailable_samples": 0
+          }
+        },
+        "resource_sampling_calls": 12,
+        "setup_ms": {
+          "image_build_ms": 101900.646,
+          "migrate_ms": 7705.373,
+          "stack_ready_ms": 27077.807
+        },
+        "shapes": {
+          "full_dashboard": {
+            "aa_median_drift_fraction": 0.02731,
+            "aa_method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "aa_pair_count": 15,
+            "chronological_half_median_drift_fraction": 0.059832,
+            "count": 30,
+            "max_ms": 311.58,
+            "median_ms": 151.091,
+            "min_ms": 145.498,
+            "n": 30,
+            "p95_method": "nearest_rank_ceil_0.95n",
+            "p95_ms": 253.972,
+            "pair_interleaved_aa_drift_fraction": 0.02731,
+            "spread_ms": 166.082,
+            "total_bytes": 1671750,
+            "warmups": 3
+          },
+          "options_only": {
+            "aa_median_drift_fraction": 0.031993,
+            "aa_method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "aa_pair_count": 15,
+            "chronological_half_median_drift_fraction": 0.01969,
+            "count": 30,
+            "max_ms": 33.088,
+            "median_ms": 30.855,
+            "min_ms": 28.53,
+            "n": 30,
+            "p95_method": "nearest_rank_ceil_0.95n",
+            "p95_ms": 32.967,
+            "pair_interleaved_aa_drift_fraction": 0.031993,
+            "spread_ms": 4.558,
+            "total_bytes": 131280,
+            "warmups": 3
+          }
+        },
+        "sql": {
+          "pg_delta": {
+            "blks_hit": 1131916,
+            "blks_read": 59,
+            "tup_deleted": 3,
+            "tup_fetched": 889529,
+            "tup_inserted": 23261,
+            "tup_returned": 893050,
+            "tup_updated": 81,
+            "xact_commit": 49
+          },
+          "statement_counts": {
+            "unavailable": "live HTTP path exposes no per-statement counter"
+          },
+          "statement_counts_note": "no production instrumentation added; PostgreSQL counter deltas and response structural counts are recorded instead",
+          "stored_rows_per_graph_expected": 2880
+        },
+        "status": "passed",
+        "storage": {
+          "minimum_free_bytes": {
+            "docker_data": 87959822336,
+            "scratch": 87959822336
+          },
+          "peak_owned_scratch_bytes": 271358,
+          "reserve_bytes": 6442450944,
+          "sample_count": 24,
+          "scratch_budget_bytes": 3221225472
+        },
+        "targets": {
+          "dia_200ms_p95": {
+            "note": "bounded first-stage fixture only; not comparable to the 269,892-row documented shape and never a capacity claim",
+            "observed_p95_ms": 32.967,
+            "provenance": "519/507/504",
+            "status": "met",
+            "target_ms": 200.0
+          },
+          "obj_011_10x_30s": {
+            "note": "10x is not authorized or measured in the first stage",
+            "requirement": "10x full-dashboard read within 30 s",
+            "status": "unmeasured"
+          },
+          "obj_011_c2_refusal": {
+            "reason": "fixture below unchanged production output limits; caps not relaxed",
+            "status": "unmeasured"
+          },
+          "task_362": "blocked"
+        },
+        "throughput": {
+          "bytes_per_s": null,
+          "requests_per_s": 10.303,
+          "rows_per_s": null,
+          "scope": "measured client-side request wall time only"
+        }
+      },
+      "concurrent_load": {
+        "batch": {
+          "confirmation_required": false,
+          "counts": {
+            "aggregate_rows": 11520,
+            "eligible_rows": 1440,
+            "excluded_rows": 0,
+            "source_rows": 1440
+          },
+          "overlap_level": "none",
+          "prepared_members": 2,
+          "progress": 100,
+          "published_revision": 2,
+          "status": "completed",
+          "uploaded_members": 2
+        },
+        "blockers": [],
+        "cleanup": {
+          "containers_absent": true,
+          "down_ok": true,
+          "networks_absent": true,
+          "note": "compose teardown proved by project labels",
+          "passed": true,
+          "scratch_removed": true,
+          "volumes_absent": true
+        },
+        "concurrency": {
+          "aggregate": {
+            "aa_median_drift_fraction": 0.059155,
+            "aa_method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "aa_pair_count": 17,
+            "chronological_half_median_drift_fraction": 0.270566,
+            "count": 34,
+            "max_ms": 768.101,
+            "median_ms": 258.843,
+            "min_ms": 64.821,
+            "p95_method": "nearest_rank_ceil_0.95n",
+            "p95_ms": 766.93,
+            "pair_interleaved_aa_drift_fraction": 0.059155,
+            "spread_ms": 703.28
+          },
+          "clients": [
+            {
+              "aa_median_drift_fraction": 0.011296,
+              "client": "client-1",
+              "errors": [],
+              "max_ms": 746.746,
+              "median_ms": 339.016,
+              "min_ms": 107.275,
+              "p95_method": "not_computed_below_15_samples",
+              "p95_ms": null,
+              "requests": 8,
+              "revision_counts": {
+                "revision_1": 1,
+                "revision_2": 7
+              },
+              "spread_ms": 639.471
+            },
+            {
+              "aa_median_drift_fraction": 0.000693,
+              "client": "client-3",
+              "errors": [],
+              "max_ms": 766.04,
+              "median_ms": 349.703,
+              "min_ms": 86.027,
+              "p95_method": "not_computed_below_15_samples",
+              "p95_ms": null,
+              "requests": 8,
+              "revision_counts": {
+                "revision_1": 1,
+                "revision_2": 7
+              },
+              "spread_ms": 680.013
+            },
+            {
+              "aa_median_drift_fraction": 0.013862,
+              "client": "client-2",
+              "errors": [],
+              "max_ms": 766.93,
+              "median_ms": 249.363,
+              "min_ms": 70.527,
+              "p95_method": "not_computed_below_15_samples",
+              "p95_ms": null,
+              "requests": 9,
+              "revision_counts": {
+                "revision_1": 0,
+                "revision_2": 9
+              },
+              "spread_ms": 696.403
+            },
+            {
+              "aa_median_drift_fraction": 0.052636,
+              "client": "client-4",
+              "errors": [],
+              "max_ms": 768.101,
+              "median_ms": 268.323,
+              "min_ms": 64.821,
+              "p95_method": "not_computed_below_15_samples",
+              "p95_ms": null,
+              "requests": 9,
+              "revision_counts": {
+                "revision_1": 1,
+                "revision_2": 8
+              },
+              "spread_ms": 703.28
+            }
+          ],
+          "error_count": 0,
+          "mixed_generation_detected": false,
+          "revision_counts": {
+            "revision_1": 3,
+            "revision_2": 31
+          },
+          "throughput": {
+            "bytes_per_s": 156160.649,
+            "requests_per_s": 4.531,
+            "rows_per_s": 452.059,
+            "scope": "bounded 4-client window; no sustained/soak claim"
+          },
+          "total_requests": 34,
+          "window_seconds": 7.503
+        },
+        "correctness_check_count": 57,
+        "database_bytes": 57882303,
+        "failures": [],
+        "fresh_batch": {
+          "confirmation_required": false,
+          "counts": {
+            "aggregate_rows": 23040,
+            "eligible_rows": 2880,
+            "excluded_rows": 0,
+            "source_rows": 2880
+          },
+          "overlap_level": "none",
+          "prepared_members": 2,
+          "progress": 100,
+          "published_revision": 1,
+          "status": "completed",
+          "uploaded_members": 2
+        },
+        "kind": "concurrency",
+        "noise": {
+          "aa_probe": {
+            "available": false,
+            "chronological_half_median_drift_by_shape": {
+              "full_dashboard": null,
+              "options_only": null
+            },
+            "method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "pair_interleaved_aa_drift_by_shape": {
+              "full_dashboard": null,
+              "options_only": null
+            },
+            "reason": "no measured chronological/duplicate-pair A/A sample pair",
+            "shapes": {
+              "full_dashboard": null,
+              "options_only": null
+            }
+          },
+          "cell_status_affected": false,
+          "comparison_permitted": false,
+          "host_duty_cycle": {
+            "after_available": true,
+            "available": true,
+            "before_available": true,
+            "busy_fractions": [
+              0.005,
+              0.0
+            ],
+            "drift_fraction": 0.005,
+            "max_busy_fraction": 0.005,
+            "max_steal_fraction": 0.0,
+            "steal_fractions": [
+              0.0,
+              0.0
+            ]
+          },
+          "rejected": false,
+          "rule": {
+            "max_drift_fraction": 0.05,
+            "source": "519"
+          },
+          "stable": true,
+          "status": "stable"
+        },
+        "oracle_passed": true,
+        "publication": {
+          "append": {
+            "finalize_ms": 705.328,
+            "publish_ms": 1023.041,
+            "queue_wait_method": "client_observed_poll_approximation",
+            "queue_wait_ms": 1023.04,
+            "statuses": [
+              "preparing",
+              "completed"
+            ],
+            "upload_ms": 122.682
+          },
+          "fresh_1x": {
+            "create_ms": 43.242,
+            "finalize_ms": 51.386,
+            "publish_ms": 8844.206,
+            "queue_wait_method": "client_observed_poll_approximation",
+            "queue_wait_ms": 8844.205,
+            "statuses": [
+              "preparing",
+              "completed"
+            ],
+            "upload_ms": 84.203,
+            "uploads_ms": [
+              48.811,
+              35.392
+            ]
+          }
+        },
+        "query": {
+          "full_dashboard": {
+            "bytes_last_response": 70070,
+            "charts": 11,
+            "charts_complete": 11,
+            "options_pages": 0,
+            "output_limit_reached": false,
+            "published_revision": 2,
+            "total_returned_rows": 218
+          },
+          "options_only": {
+            "bytes_last_response": 4408,
+            "charts": 0,
+            "charts_complete": 0,
+            "options_pages": 7,
+            "output_limit_reached": false,
+            "published_revision": 2,
+            "total_returned_rows": 0
+          }
+        },
+        "queue": {
+          "all_depths_zero": true,
+          "depth_sample_count": 20,
+          "max_depth": 0,
+          "oldest_wait_ms": {
+            "unavailable": "oldest_job_read_unavailable"
+          }
+        },
+        "refusal": {
+          "reason": "fixture below unchanged production output limits; caps not relaxed",
+          "status": "unmeasured"
+        },
+        "resource_peaks": {
+          "app": {
+            "peak_cpu_percent": 3.47,
+            "peak_cpu_stage": "after_workload",
+            "peak_memory_mib": 133.8,
+            "peak_memory_stage": "concurrent_load",
+            "samples": 19,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "db": {
+            "peak_cpu_percent": 24.99,
+            "peak_cpu_stage": "concurrent_load",
+            "peak_memory_mib": 133.6,
+            "peak_memory_stage": "read:snapshot_after_full_dashboard",
+            "samples": 19,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "redis": {
+            "peak_cpu_percent": 3.28,
+            "peak_cpu_stage": "publication:fresh_1x:worker_poll",
+            "peak_memory_mib": 4.3,
+            "peak_memory_stage": "concurrent_load",
+            "samples": 19,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "rq-worker": {
+            "peak_cpu_percent": 50.34,
+            "peak_cpu_stage": "concurrent_load:append_upload_finalize",
+            "peak_memory_mib": 261.6,
+            "peak_memory_stage": "publication:fresh_1x:worker_poll",
+            "samples": 19,
+            "unavailable": null,
+            "unavailable_samples": 0
+          }
+        },
+        "resource_sampling_calls": 19,
+        "setup_ms": {
+          "image_build_ms": 364.956,
+          "migrate_ms": 7580.822,
+          "stack_ready_ms": 26236.369
+        },
+        "shapes": {
+          "full_dashboard": {
+            "aa_median_drift_fraction": null,
+            "aa_method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "aa_pair_count": 0,
+            "chronological_half_median_drift_fraction": null,
+            "count": 1,
+            "max_ms": 194.835,
+            "median_ms": 194.835,
+            "min_ms": 194.835,
+            "n": 1,
+            "note": "single observation; no percentile reported",
+            "p95_method": "not_computed_below_15_samples",
+            "p95_ms": null,
+            "pair_interleaved_aa_drift_fraction": null,
+            "spread_ms": 0.0,
+            "warmups": 0
+          },
+          "options_only": {
+            "aa_median_drift_fraction": null,
+            "aa_method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "aa_pair_count": 0,
+            "chronological_half_median_drift_fraction": null,
+            "count": 1,
+            "max_ms": 34.895,
+            "median_ms": 34.895,
+            "min_ms": 34.895,
+            "n": 1,
+            "note": "single observation; no percentile reported",
+            "p95_method": "not_computed_below_15_samples",
+            "p95_ms": null,
+            "pair_interleaved_aa_drift_fraction": null,
+            "spread_ms": 0.0,
+            "warmups": 0
+          }
+        },
+        "sql": {
+          "pg_delta": {
+            "blks_hit": 1447469,
+            "blks_read": 60,
+            "tup_deleted": 194,
+            "tup_fetched": 780146,
+            "tup_inserted": 35069,
+            "tup_returned": 801355,
+            "tup_updated": 145,
+            "xact_commit": 80
+          },
+          "statement_counts": {
+            "unavailable": "live HTTP path exposes no per-statement counter"
+          },
+          "statement_counts_note": "no production instrumentation added; PostgreSQL counter deltas and response structural counts are recorded instead",
+          "stored_rows_per_graph_expected": 4320
+        },
+        "status": "passed",
+        "storage": {
+          "minimum_free_bytes": {
+            "docker_data": 87924559872,
+            "scratch": 87924559872
+          },
+          "peak_owned_scratch_bytes": 405849,
+          "reserve_bytes": 6442450944,
+          "sample_count": 30,
+          "scratch_budget_bytes": 3221225472
+        },
+        "targets": {
+          "dia_200ms_p95": {
+            "note": "not measured as a 30-sample options-only read in this cell",
+            "observed_p95_ms": null,
+            "provenance": "519/507/504",
+            "status": "not_applicable",
+            "target_ms": 200.0
+          },
+          "obj_011_10x_30s": {
+            "note": "10x is not authorized or measured in the first stage",
+            "requirement": "10x full-dashboard read within 30 s",
+            "status": "unmeasured"
+          },
+          "obj_011_c2_refusal": {
+            "reason": "fixture below unchanged production output limits; caps not relaxed",
+            "status": "unmeasured"
+          },
+          "task_362": "blocked"
+        },
+        "throughput": {
+          "bytes_per_s": 156160.649,
+          "requests_per_s": 4.531,
+          "rows_per_s": 452.059,
+          "scope": "bounded 4-client window; no sustained/soak claim"
+        }
+      },
+      "fresh": {
+        "batch": {
+          "confirmation_required": false,
+          "counts": {
+            "aggregate_rows": 23040,
+            "eligible_rows": 2880,
+            "excluded_rows": 0,
+            "source_rows": 2880
+          },
+          "overlap_level": "none",
+          "prepared_members": 2,
+          "progress": 100,
+          "published_revision": 1,
+          "status": "completed",
+          "uploaded_members": 2
+        },
+        "blockers": [],
+        "cleanup": {
+          "containers_absent": true,
+          "down_ok": true,
+          "networks_absent": true,
+          "note": "compose teardown proved by project labels",
+          "passed": true,
+          "scratch_removed": true,
+          "volumes_absent": true
+        },
+        "correctness_check_count": 46,
+        "database_bytes": 43136703,
+        "failures": [],
+        "kind": "publication",
+        "noise": {
+          "aa_probe": {
+            "available": false,
+            "chronological_half_median_drift_by_shape": {
+              "full_dashboard": null,
+              "options_only": null
+            },
+            "method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "pair_interleaved_aa_drift_by_shape": {
+              "full_dashboard": null,
+              "options_only": null
+            },
+            "reason": "no measured chronological/duplicate-pair A/A sample pair",
+            "shapes": {
+              "full_dashboard": null,
+              "options_only": null
+            }
+          },
+          "cell_status_affected": false,
+          "comparison_permitted": false,
+          "host_duty_cycle": {
+            "after_available": true,
+            "available": true,
+            "before_available": true,
+            "busy_fractions": [
+              0.005,
+              0.13
+            ],
+            "drift_fraction": 0.125,
+            "max_busy_fraction": 0.13,
+            "max_steal_fraction": 0.0,
+            "steal_fractions": [
+              0.0,
+              0.0
+            ]
+          },
+          "rejected": true,
+          "rule": {
+            "max_drift_fraction": 0.05,
+            "source": "519"
+          },
+          "stable": false,
+          "status": "rejected"
+        },
+        "oracle_passed": true,
+        "publication": {
+          "create_ms": 42.915,
+          "finalize_ms": 45.714,
+          "publish_ms": 9465.018,
+          "queue_wait_method": "client_observed_poll_approximation",
+          "queue_wait_ms": 9465.016,
+          "statuses": [
+            "preparing",
+            "completed"
+          ],
+          "upload_ms": 81.387,
+          "uploads_ms": [
+            47.086,
+            34.301
+          ]
+        },
+        "query": {
+          "full_dashboard": {
+            "bytes_last_response": 55725,
+            "charts": 11,
+            "charts_complete": 11,
+            "options_pages": 0,
+            "output_limit_reached": false,
+            "published_revision": 1,
+            "total_returned_rows": 170
+          },
+          "options_only": {
+            "bytes_last_response": 4376,
+            "charts": 0,
+            "charts_complete": 0,
+            "options_pages": 7,
+            "output_limit_reached": false,
+            "published_revision": 1,
+            "total_returned_rows": 0
+          }
+        },
+        "queue": {
+          "all_depths_zero": true,
+          "depth_sample_count": 17,
+          "max_depth": 0,
+          "oldest_wait_ms": {
+            "unavailable": "oldest_job_read_unavailable"
+          }
+        },
+        "refusal": {
+          "reason": "fixture below unchanged production output limits; caps not relaxed",
+          "status": "unmeasured"
+        },
+        "resource_peaks": {
+          "app": {
+            "peak_cpu_percent": 2.61,
+            "peak_cpu_stage": "publication:fresh_1x:worker_poll",
+            "peak_memory_mib": 123.4,
+            "peak_memory_stage": "read:full_dashboard",
+            "samples": 11,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "db": {
+            "peak_cpu_percent": 15.03,
+            "peak_cpu_stage": "publication:fresh_1x:worker_poll",
+            "peak_memory_mib": 116.2,
+            "peak_memory_stage": "publication:fresh_1x:worker_poll",
+            "samples": 11,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "redis": {
+            "peak_cpu_percent": 5.64,
+            "peak_cpu_stage": "publication:fresh_1x:worker_poll",
+            "peak_memory_mib": 4.5,
+            "peak_memory_stage": "publication:fresh_1x:upload_finalize",
+            "samples": 11,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "rq-worker": {
+            "peak_cpu_percent": 54.27,
+            "peak_cpu_stage": "read:options_only",
+            "peak_memory_mib": 252.3,
+            "peak_memory_stage": "publication:fresh_1x:worker_poll",
+            "samples": 11,
+            "unavailable": null,
+            "unavailable_samples": 0
+          }
+        },
+        "resource_sampling_calls": 11,
+        "setup_ms": {
+          "image_build_ms": 391.962,
+          "migrate_ms": 7569.51,
+          "stack_ready_ms": 26258.975
+        },
+        "shapes": {
+          "full_dashboard": {
+            "aa_median_drift_fraction": null,
+            "aa_method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "aa_pair_count": 0,
+            "chronological_half_median_drift_fraction": null,
+            "count": 1,
+            "max_ms": 320.956,
+            "median_ms": 320.956,
+            "min_ms": 320.956,
+            "n": 1,
+            "note": "single observation; no percentile reported",
+            "p95_method": "not_computed_below_15_samples",
+            "p95_ms": null,
+            "pair_interleaved_aa_drift_fraction": null,
+            "spread_ms": 0.0,
+            "warmups": 0
+          },
+          "options_only": {
+            "aa_median_drift_fraction": null,
+            "aa_method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "aa_pair_count": 0,
+            "chronological_half_median_drift_fraction": null,
+            "count": 1,
+            "max_ms": 38.907,
+            "median_ms": 38.907,
+            "min_ms": 38.907,
+            "n": 1,
+            "note": "single observation; no percentile reported",
+            "p95_method": "not_computed_below_15_samples",
+            "p95_ms": null,
+            "pair_interleaved_aa_drift_fraction": null,
+            "spread_ms": 0.0,
+            "warmups": 0
+          }
+        },
+        "sql": {
+          "pg_delta": {
+            "blks_hit": 789237,
+            "blks_read": 55,
+            "tup_deleted": 3,
+            "tup_fetched": 104934,
+            "tup_inserted": 23261,
+            "tup_returned": 108516,
+            "tup_updated": 81,
+            "xact_commit": 48
+          },
+          "statement_counts": {
+            "unavailable": "live HTTP path exposes no per-statement counter"
+          },
+          "statement_counts_note": "no production instrumentation added; PostgreSQL counter deltas and response structural counts are recorded instead",
+          "stored_rows_per_graph_expected": 2880
+        },
+        "status": "passed",
+        "storage": {
+          "minimum_free_bytes": {
+            "docker_data": 87958315008,
+            "scratch": 87958315008
+          },
+          "peak_owned_scratch_bytes": 271359,
+          "reserve_bytes": 6442450944,
+          "sample_count": 24,
+          "scratch_budget_bytes": 3221225472
+        },
+        "targets": {
+          "dia_200ms_p95": {
+            "note": "not measured as a 30-sample options-only read in this cell",
+            "observed_p95_ms": null,
+            "provenance": "519/507/504",
+            "status": "not_applicable",
+            "target_ms": 200.0
+          },
+          "obj_011_10x_30s": {
+            "note": "10x is not authorized or measured in the first stage",
+            "requirement": "10x full-dashboard read within 30 s",
+            "status": "unmeasured"
+          },
+          "obj_011_c2_refusal": {
+            "reason": "fixture below unchanged production output limits; caps not relaxed",
+            "status": "unmeasured"
+          },
+          "task_362": "blocked"
+        },
+        "throughput": {
+          "bytes_per_s": null,
+          "requests_per_s": null,
+          "rows_per_s": null
+        }
+      },
+      "read_3x": {
+        "batch": {
+          "confirmation_required": false,
+          "counts": {
+            "aggregate_rows": 69120,
+            "eligible_rows": 8640,
+            "excluded_rows": 0,
+            "source_rows": 8640
+          },
+          "overlap_level": "none",
+          "prepared_members": 2,
+          "progress": 100,
+          "published_revision": 1,
+          "status": "completed",
+          "uploaded_members": 2
+        },
+        "blockers": [],
+        "cleanup": {
+          "containers_absent": true,
+          "down_ok": true,
+          "networks_absent": true,
+          "note": "compose teardown proved by project labels",
+          "passed": true,
+          "scratch_removed": true,
+          "volumes_absent": true
+        },
+        "correctness_check_count": 46,
+        "database_bytes": 100497087,
+        "failures": [],
+        "kind": "read",
+        "noise": {
+          "aa_probe": {
+            "available": true,
+            "chronological_half_median_drift_by_shape": {
+              "full_dashboard": 0.027116,
+              "options_only": 0.04813
+            },
+            "max_drift_fraction": 0.058166,
+            "method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "pair_interleaved_aa_drift_by_shape": {
+              "full_dashboard": 0.044739,
+              "options_only": 0.058166
+            },
+            "passed": false,
+            "shapes": {
+              "full_dashboard": 0.044739,
+              "options_only": 0.058166
+            },
+            "threshold": 0.05
+          },
+          "cell_status_affected": false,
+          "comparison_permitted": false,
+          "host_duty_cycle": {
+            "after_available": true,
+            "available": true,
+            "before_available": true,
+            "busy_fractions": [
+              0.005,
+              0.085859
+            ],
+            "drift_fraction": 0.080859,
+            "max_busy_fraction": 0.085859,
+            "max_steal_fraction": 0.0,
+            "steal_fractions": [
+              0.0,
+              0.0
+            ]
+          },
+          "rejected": true,
+          "rule": {
+            "max_drift_fraction": 0.05,
+            "source": "519"
+          },
+          "stable": false,
+          "status": "rejected"
+        },
+        "oracle_passed": true,
+        "publication": {
+          "create_ms": 44.57,
+          "finalize_ms": 50.66,
+          "publish_ms": 27051.603,
+          "queue_wait_method": "client_observed_poll_approximation",
+          "queue_wait_ms": 27051.602,
+          "statuses": [
+            "preparing",
+            "completed"
+          ],
+          "upload_ms": 85.869,
+          "uploads_ms": [
+            49.663,
+            36.206
+          ]
+        },
+        "query": {
+          "full_dashboard": {
+            "bytes_last_response": 55923,
+            "charts": 11,
+            "charts_complete": 11,
+            "options_pages": 0,
+            "output_limit_reached": false,
+            "published_revision": 1,
+            "total_returned_rows": 170
+          },
+          "options_only": {
+            "bytes_last_response": 4376,
+            "charts": 0,
+            "charts_complete": 0,
+            "options_pages": 7,
+            "output_limit_reached": false,
+            "published_revision": 1,
+            "total_returned_rows": 0
+          }
+        },
+        "queue": {
+          "all_depths_zero": true,
+          "depth_sample_count": 45,
+          "max_depth": 0,
+          "oldest_wait_ms": {
+            "unavailable": "oldest_job_read_unavailable"
+          }
+        },
+        "refusal": {
+          "reason": "fixture below unchanged production output limits; caps not relaxed",
+          "status": "unmeasured"
+        },
+        "resource_peaks": {
+          "app": {
+            "peak_cpu_percent": 36.99,
+            "peak_cpu_stage": "read:full_dashboard",
+            "peak_memory_mib": 127.1,
+            "peak_memory_stage": "read:full_dashboard",
+            "samples": 14,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "db": {
+            "peak_cpu_percent": 65.44,
+            "peak_cpu_stage": "read:full_dashboard",
+            "peak_memory_mib": 223.5,
+            "peak_memory_stage": "publication:read_3x:worker_poll",
+            "samples": 14,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "redis": {
+            "peak_cpu_percent": 6.29,
+            "peak_cpu_stage": "publication:read_3x:worker_poll",
+            "peak_memory_mib": 4.2,
+            "peak_memory_stage": "publication:read_3x:upload_finalize",
+            "samples": 14,
+            "unavailable": null,
+            "unavailable_samples": 0
+          },
+          "rq-worker": {
+            "peak_cpu_percent": 51.54,
+            "peak_cpu_stage": "publication:read_3x:worker_poll",
+            "peak_memory_mib": 279.2,
+            "peak_memory_stage": "publication:read_3x:worker_poll",
+            "samples": 14,
+            "unavailable": null,
+            "unavailable_samples": 0
+          }
+        },
+        "resource_sampling_calls": 14,
+        "setup_ms": {
+          "image_build_ms": 379.863,
+          "migrate_ms": 7751.198,
+          "stack_ready_ms": 25987.5
+        },
+        "shapes": {
+          "full_dashboard": {
+            "aa_median_drift_fraction": 0.044739,
+            "aa_method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "aa_pair_count": 15,
+            "chronological_half_median_drift_fraction": 0.027116,
+            "count": 30,
+            "max_ms": 374.545,
+            "median_ms": 272.832,
+            "min_ms": 262.159,
+            "n": 30,
+            "p95_method": "nearest_rank_ceil_0.95n",
+            "p95_ms": 369.07,
+            "pair_interleaved_aa_drift_fraction": 0.044739,
+            "spread_ms": 112.386,
+            "total_bytes": 1677690,
+            "warmups": 3
+          },
+          "options_only": {
+            "aa_median_drift_fraction": 0.058166,
+            "aa_method": "chronological_half_and_duplicate_pair_interleaved_aa",
+            "aa_pair_count": 15,
+            "chronological_half_median_drift_fraction": 0.04813,
+            "count": 30,
+            "max_ms": 49.248,
+            "median_ms": 41.324,
+            "min_ms": 39.717,
+            "n": 30,
+            "p95_method": "nearest_rank_ceil_0.95n",
+            "p95_ms": 46.356,
+            "pair_interleaved_aa_drift_fraction": 0.058166,
+            "spread_ms": 9.532,
+            "total_bytes": 131280,
+            "warmups": 3
+          }
+        },
+        "sql": {
+          "pg_delta": {
+            "blks_hit": 2913274,
+            "blks_read": 59,
+            "tup_deleted": 3,
+            "tup_fetched": 2401905,
+            "tup_inserted": 69388,
+            "tup_returned": 2413501,
+            "tup_updated": 137,
+            "xact_commit": 92
+          },
+          "statement_counts": {
+            "unavailable": "live HTTP path exposes no per-statement counter"
+          },
+          "statement_counts_note": "no production instrumentation added; PostgreSQL counter deltas and response structural counts are recorded instead",
+          "stored_rows_per_graph_expected": 8640
+        },
+        "status": "passed",
+        "storage": {
+          "minimum_free_bytes": {
+            "docker_data": 87799021568,
+            "scratch": 87799021568
+          },
+          "peak_owned_scratch_bytes": 807034,
+          "reserve_bytes": 6442450944,
+          "sample_count": 24,
+          "scratch_budget_bytes": 3221225472
+        },
+        "targets": {
+          "dia_200ms_p95": {
+            "note": "bounded first-stage fixture only; not comparable to the 269,892-row documented shape and never a capacity claim",
+            "observed_p95_ms": 46.356,
+            "provenance": "519/507/504",
+            "status": "met",
+            "target_ms": 200.0
+          },
+          "obj_011_10x_30s": {
+            "note": "10x is not authorized or measured in the first stage",
+            "requirement": "10x full-dashboard read within 30 s",
+            "status": "unmeasured"
+          },
+          "obj_011_c2_refusal": {
+            "reason": "fixture below unchanged production output limits; caps not relaxed",
+            "status": "unmeasured"
+          },
+          "task_362": "blocked"
+        },
+        "throughput": {
+          "bytes_per_s": null,
+          "requests_per_s": 6.092,
+          "rows_per_s": null,
+          "scope": "measured client-side request wall time only"
+        }
+      }
+    },
+    "cleanup": {
+      "absent": {
+        "containers": true,
+        "networks": true,
+        "volumes": true
+      },
+      "all_cells_cleanup_passed": true,
+      "down": "removed",
+      "failures": [],
+      "passed": true,
+      "scratch_removed": true,
+      "secret_dir_removed": true
+    },
+    "comparison_permitted": false,
+    "evidence_kind": "hosted_first_stage_attempt_2",
+    "host_resources": {
+      "cpu_count": 4,
+      "docker_data_disk": {
+        "available": true,
+        "free_bytes": 90401644544,
+        "path_label": "<docker-data-filesystem>",
+        "total_bytes": 154894188544,
+        "used_bytes": 64475766784
+      },
+      "free_floor_bytes": 90401644544,
+      "memory_available_bytes": 15493382144,
+      "memory_total_bytes": 16759283712,
+      "scratch_disk": {
+        "available": true,
+        "free_bytes": 90401644544,
+        "path_label": "<scratch-filesystem>",
+        "total_bytes": 154894188544,
+        "used_bytes": 64475766784
+      }
+    },
+    "hosted_run": {
+      "artifact": {
+        "api_digest": "sha256:8a82df1989231e35715d07dd993efc1047f00a4d3e12862c379e60b49dcaebf7",
+        "created_at": "2026-12-21T05:53:54Z",
+        "expires_at": "2026-12-28T05:53:54Z",
+        "files_sha256": {
+          "dispatch.json": "0ab40d9e9da2e4ff8d1746c09a6b6e291f3d82747c4121ce77d59ecd3be9d4f9",
+          "result.json": "e38b9a628848233294c26eb340743fd7ca455fe8e3bbe3718d968cf5ba25bf84",
+          "suitability.json": "caa815afffd8148ba109129ae35727aaa934621dacc2d1421bb0a40dbbe5d5e4"
+        },
+        "id": "17411017977",
+        "name": "performance-qualification-first-stage-50674529338-2",
+        "size_bytes": 36629
+      },
+      "blockers": [],
+      "dispatch": {
+        "dispatch_sha": "20d87c24c1514b983c980ddde2b84096f77176e6",
+        "errors": [],
+        "manifest_binding": "manifest_path is resolved in the exact revision checkout; the manifest does not embed its own commit SHA",
+        "manifest_path": "tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml",
+        "mode": "first-stage",
+        "revision_sha": "20d87c24c1514b983c980ddde2b84096f77176e6",
+        "schema_version": "mkobi.qualification-dispatch/v1",
+        "status": "valid"
+      },
+      "event_name": "workflow_dispatch",
+      "exit_code": 0,
+      "failures": [],
+      "ref": "refs/heads/main",
+      "repository": "manicko/mkobi",
+      "result_generated_at": "2026-12-21T05:53:54Z",
+      "revision_sha": "20d87c24c1514b983c980ddde2b84096f77176e6",
+      "run_attempt": 2,
+      "run_id": "50674529338",
+      "status": "passed",
+      "suitability": {
+        "check_count": 22,
+        "file_sha256": "caa815afffd8148ba109129ae35727aaa934621dacc2d1421bb0a40dbbe5d5e4",
+        "generated_at": "2026-12-21T05:45:31Z",
+        "passed": true,
+        "schema_version": "mkobi.qualification-suitability/v1",
+        "verdict": "passed"
+      },
+      "url": "https://github.com/manicko/mkobi/actions/runs/50674529338",
+      "workflow": "performance-qualification"
+    },
+    "limitations": [
+      "DIA 200 ms p95 is measured only on the bounded fixture and is not comparable to the 269,892-row documented shape",
+      "OBJ-011 10x/30 s and exact cardinality refusal remain unmeasured; production caps are unchanged",
+      "cardinality/period growth, overlap confirmation, repeated APPEND, soak and export/render/Apply are unmeasured",
+      "live SQL statement counts are unavailable; PostgreSQL counter deltas and response structural counts are recorded",
+      "task 362 remains blocked; capacity_claim is none",
+      "noise status rejected: A/A or host duty-cycle drift exceeded the 5% comparison threshold; comparison_permitted remains false and exact initial-reference evidence is unchanged",
+      "noise comparison is rejected or stable per cell but comparison_permitted is false everywhere; this is an initial reference, not a speedup or comparison claim",
+      "attempt 1 of the same hosted run failed at read_3x stack:up_app; only attempt 2 supplies measured values and no root cause is claimed",
+      "nginx and queue-metrics were not started, so edge/TLS and queue-exporter telemetry are not measured",
+      "the runner is a shared GitHub-hosted runner and is not assumed quiet"
+    ],
+    "manifest": {
+      "budget_seconds": 5400,
+      "path": "tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml",
+      "recipe_name": "theiss-first-stage-synthetic-v1",
+      "recipe_sha256": "6152abea9430d3004ab086fd8bc02cab5024addc23074ceb038a863465767af6",
+      "schema_version": "mkobi.qualification-manifest/v1",
+      "sha256": "780cab456193016d1084627ff6e116cf24db6fb099616da36d18fc99eaaac91b"
+    },
+    "noise_summary": {
+      "comparison_permitted": false,
+      "max_drift_fraction": 0.05,
+      "rejected_cells": [
+        "baseline_1x",
+        "read_3x",
+        "fresh",
+        "append"
+      ],
+      "rule_source": "519",
+      "stable_cells": [
+        "concurrent_load"
+      ],
+      "statuses": {
+        "append": "rejected",
+        "baseline_1x": "rejected",
+        "concurrent_load": "stable",
+        "fresh": "rejected",
+        "read_3x": "rejected"
+      }
+    },
+    "production_parity": {
+      "capabilities": {
+        "accepted_extensions": [
+          "csv",
+          "csv.gz"
+        ],
+        "admission_timeout_seconds": 120,
+        "max_member_compressed_bytes": 104857600,
+        "max_members": 64,
+        "max_total_compressed_bytes": 536870912
+      },
+      "deviations": [
+        "production compose uses stock names DATABASE__DBNAME=bidb and RQ queue default inside the isolated project; runner context database/queue names are not wired into production compose",
+        "a shared GitHub-hosted runner is not assumed quiet"
+      ],
+      "images": {
+        "app": "mkobi/app:qualification-50674529338-2",
+        "db": "postgres:18-bookworm@sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650",
+        "redis": "redis:7.4-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499",
+        "rq-worker": "mkobi/rq-worker:qualification-50674529338-2"
+      },
+      "limits": {
+        "app": {
+          "cpus": 1.0,
+          "memory_bytes": 1073741824
+        },
+        "db": {
+          "cpus": 1.0,
+          "memory_bytes": 1073741824
+        },
+        "redis": {
+          "cpus": 0.5,
+          "memory_bytes": 268435456
+        },
+        "rq-worker": {
+          "cpus": 0.5,
+          "memory_bytes": 536870912
+        }
+      },
+      "max_connections": 100,
+      "not_started_services": [
+        "nginx",
+        "queue-metrics"
+      ],
+      "postgres_version_num": 180006,
+      "started_services": [
+        "db",
+        "redis",
+        "migrate",
+        "app",
+        "rq-worker"
+      ],
+      "stock_names": {
+        "database": "bidb",
+        "queue": "default",
+        "runner_database": "qual_50674529338_2",
+        "runner_queue": "qual_50674529338_2"
+      },
+      "superuser_reserved_connections": 3
+    },
+    "recorded_at": "2026-12-21",
+    "recorded_by": {
+      "agent": "implementor",
+      "model": "DeepSeek V4.1 Flash 1214",
+      "model_id": "opencode-go/deepseek-v4.1-flash"
+    },
+    "runner": {
+      "arch": "X64",
+      "class": "github-hosted",
+      "environment": "github-hosted",
+      "github_actions": true,
+      "image_os": "ubuntu24",
+      "image_version": "20261129.29.1",
+      "os": "Linux",
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+      "policy": "hosted",
+      "python": "3.12.3"
+    },
+    "targets": {
+      "dia_200ms_p95": {
+        "measured_shape": "bounded first-stage fixture only; options-only 30-sample nearest-rank p95",
+        "note": "met on the bounded fixture only; not comparable to the documented 269,892-row shape, noise comparison_permitted is false and it is never a capacity claim",
+        "observed_p95_ms": {
+          "baseline_1x": 32.967,
+          "read_3x": 46.356
+        },
+        "provenance": "519/507/504",
+        "status": "met",
+        "target_ms": 200.0
+      },
+      "obj_011_c1_10x_30s": {
+        "requirement": "10x full-dashboard read within 30 s",
+        "status": "unmeasured"
+      },
+      "obj_011_c2_refusal": {
+        "reason": "fixture below unchanged production output limits; caps not relaxed",
+        "status": "unmeasured"
+      },
+      "task_362": "blocked"
+    },
+    "tools": {
+      "docker_compose_version": "Docker Compose version v2.38.2",
+      "docker_version": "28.0.4",
+      "git_version": "git version 2.56.1",
+      "python_version": "3.12.3",
+      "uv_version": "uv 0.11.16 (x86_64-unknown-linux-gnu)"
+    },
+    "workflow_revision": "20d87c24c1514b983c980ddde2b84096f77176e6"
+  },
   "oracles": {
     "batch_publication": {
       "append": {
@@ -1243,13 +2953,18 @@
     "sha256": "6152abea9430d3004ab086fd8bc02cab5024addc23074ceb038a863465767af6",
     "version": "v1"
   },
-  "reference_status": "pending_hosted_first_stage_run",
+  "reference_status": "completed",
   "schema_version": "mkobi.qualification-reference/v1",
   "target_provenance": {
     "dia_200ms_p95": {
+      "bounded_fixture_only": true,
       "measured_shape": "bounded first-stage fixture only",
-      "note": "200 ms p95 options-only target provenance is 519/507/504; it is measured on the bounded fixture only, is not comparable to the documented 269,892-row shape and is never a capacity claim",
-      "status": "pending_hosted_run",
+      "note": "200 ms p95 options-only target is met on the bounded fixture only (30-sample nearest-rank p95: baseline_1x 32.967 ms, read_3x 46.356 ms); it is not comparable to the documented 269,892-row shape, comparison_permitted is false and it is never a capacity claim",
+      "observed_p95_ms": {
+        "baseline_1x": 32.967,
+        "read_3x": 46.356
+      },
+      "status": "met",
       "target_ms": 200.0
     },
     "obj_011_c1_10x_30s": {
