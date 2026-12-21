@@ -9,6 +9,7 @@ dependency overrides) and reach the root-mounted health paths with absolute URLs
 because that client's base path is ``/api/v1``.
 """
 
+import pytest
 from httpx import AsyncClient
 
 from mkobi.core.security import create_access_token, hash_password
@@ -200,6 +201,106 @@ class TestHealthDetailedEndpoint:
             "stale_processing_reconciler",
             "reconciler_heartbeat",
         }
+
+
+class TestDetailedHealthDeploymentRevision:
+    """Task 517: one bounded deployment identity on admin /health/detailed.
+
+    It is additive: the pinned component set and the exact two-key ``/health``
+    body stay untouched, and the field carries no secret, path or per-request
+    identifier.
+    """
+
+    async def test_detailed_reports_the_configured_revision(
+        self, async_client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        from mkobi.config import get_config
+
+        response = await async_client.get(_DETAILED_HEALTH_URL, headers=auth_headers)
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["revision"] == get_config().app.revision
+        # The top-level shape is additive only.
+        assert set(data) == {"status", "revision", "components"}
+
+    async def test_detailed_revision_tracks_a_changed_identity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A non-default configured revision reaches the admin body verbatim."""
+        import httpx
+
+        import mkobi.app as app_module
+        from mkobi.api.deps import require_admin_role
+        from mkobi.config import get_config
+
+        base = get_config()
+        configured = base.model_copy(
+            update={"app": base.app.model_copy(update={"revision": "sha-abc123"})}
+        )
+        monkeypatch.setattr(app_module, "get_config", lambda: configured)
+
+        class _HealthySession:
+            async def execute(self, *args, **kwargs):
+                return None
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+        monkeypatch.setattr(app_module, "get_session", lambda: _HealthySession())
+        monkeypatch.setattr(
+            app_module,
+            "get_async_redis_client",
+            lambda: _ReachableRedis(),
+        )
+        application = app_module.create_app()
+        application.dependency_overrides[require_admin_role] = lambda: None
+        transport = httpx.ASGITransport(app=application)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get(_DETAILED_HEALTH_URL)
+
+        assert response.status_code == 200
+        assert response.json()["revision"] == "sha-abc123"
+
+    async def test_health_body_stays_two_keys_with_revision_present(
+        self, async_client: AsyncClient
+    ) -> None:
+        response = await async_client.get(_HEALTH_URL)
+
+        assert response.status_code == 200
+        assert response.json() == {"status": "healthy", "database": "connected"}
+        assert "revision" not in response.json()
+
+
+class TestDeploymentRevisionSetting:
+    """The bounded deployment identity setting is validated at its owner."""
+
+    def test_revision_defaults_to_local_and_accepts_identifier_chars(
+        self,
+    ) -> None:
+        from mkobi.config import AppSettings
+
+        assert AppSettings().revision == "local"
+        assert AppSettings(revision="sha-abc_1.2:3+4").revision == "sha-abc_1.2:3+4"
+
+    @pytest.mark.parametrize(
+        "bad_value",
+        ["", "has space", "x" * 129, 'quote"x', "path/x", "line\nbreak"],
+    )
+    def test_revision_rejects_unbounded_or_label_unsafe_values(
+        self, bad_value: str
+    ) -> None:
+        from pydantic import ValidationError
+
+        from mkobi.config import AppSettings
+
+        with pytest.raises(ValidationError):
+            AppSettings(revision=bad_value)
 
 
 class TestDetailedHealthReconcilerComponent:

@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mkobi.config import Settings, get_config
+from mkobi.core.operational_metrics import observe_stage_duration
 from mkobi.core.task_queue import effective_deadline
 from mkobi.dashboard_packages.models import resolve_period_source_chart
 from mkobi.data.processing.package_batch import (
@@ -925,6 +926,12 @@ async def run_ingestion_batch(
                 if member is not None and index >= len(admission.members):
                     # Emitted after this member's commit, so the event names a
                     # preparation that is durably recorded for this attempt.
+                    duration_ms = round(
+                        (time.perf_counter() - preparation_started) * 1000.0, 3
+                    )
+                    observe_stage_duration(
+                        stage="preparation_completed", duration_ms=duration_ms
+                    )
                     logger.info(
                         "managed_batch_stage",
                         extra={
@@ -934,9 +941,7 @@ async def run_ingestion_batch(
                             "attempt": attempt,
                             "execution_token": str(claim.token),
                             "prepared_members": index,
-                            "duration_ms": round(
-                                (time.perf_counter() - preparation_started) * 1000.0, 3
-                            ),
+                            "duration_ms": duration_ms,
                             **prepared_totals,
                         },
                     )

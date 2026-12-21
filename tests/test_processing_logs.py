@@ -1,5 +1,7 @@
 """Tests for processing logs functionality."""
 
+import json
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -8,11 +10,21 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import delete
 
+from mkobi.core.operational_alerts import (
+    AlertClass,
+    OperationalSnapshot,
+    classify_health_status,
+    classify_http_response,
+    evaluate_alerts,
+    snapshot_from_mapping,
+)
+from mkobi.core.operational_metrics import get_process_metrics
 from mkobi.data.storage.manager import StorageManager
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.graphs import Graph
 from mkobi.db.models.processing_logs import ProcessingLog
+from mkobi.db.repositories.ingestion_batch_repo import _stage_event
 from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
 from mkobi.models.enums import GraphType, ProcessingStatus
 from mkobi.models.processing_logs import (
@@ -1102,3 +1114,451 @@ class TestProcessingLogListTotalOrder:
         latest = await repo.get_latest_by_dashboard(dashboard.id, db=async_db_session)
         assert latest is not None
         assert latest.id == expected[0]
+
+
+class TestManagedBatchStageMetricObservation:
+    """Stage durations observe the existing ``managed_batch_stage`` duration_ms."""
+
+    def setup_method(self) -> None:
+        self._registry = get_process_metrics()
+        self._registry.reset()
+
+    def teardown_method(self) -> None:
+        self._registry.reset()
+
+    def test_duration_bearing_stage_event_updates_the_bounded_histogram(
+        self,
+    ) -> None:
+        from types import SimpleNamespace
+
+        batch = SimpleNamespace(id=uuid4(), generation=1, attempts=1)
+        _stage_event(
+            "member_prepared",
+            batch,
+            duration_ms=12.5,
+            ordinal=0,
+            source_rows=1,
+        )
+
+        text = self._registry.render()
+        assert (
+            "mkobi_batch_stage_duration_seconds_count"
+            '{stage="member_prepared"} 1' in text
+        )
+        assert (
+            "mkobi_batch_stage_duration_seconds_sum"
+            '{stage="member_prepared"} 0.012500' in text
+        )
+        # The label is the bounded stage vocabulary only; the batch identity is
+        # never a label.
+        assert str(batch.id) not in text
+
+    def test_event_without_duration_observes_nothing(self) -> None:
+        from types import SimpleNamespace
+
+        batch = SimpleNamespace(id=uuid4(), generation=1, attempts=1)
+        _stage_event("queued", batch)
+
+        text = self._registry.render()
+        assert "mkobi_batch_stage_duration_seconds" not in text
+
+    def test_unknown_stage_and_invalid_durations_are_ignored(self) -> None:
+        from mkobi.core.operational_metrics import observe_stage_duration
+
+        observe_stage_duration(stage="unbounded-user-stage", duration_ms=10.0)
+        observe_stage_duration(stage="settled", duration_ms=float("nan"))
+        observe_stage_duration(stage="settled", duration_ms=-5.0)
+        observe_stage_duration(stage="settled", duration_ms=None)
+
+        text = self._registry.render()
+        assert "unbounded-user-stage" not in text
+        assert "mkobi_batch_stage_duration_seconds" not in text
+
+
+class TestFourClassClassification:
+    """Task 517: typed four-class contract with absence-not-zero."""
+
+    def test_typed_503_capacity_refusal_with_finite_retry_is_capacity(
+        self,
+    ) -> None:
+        assert (
+            classify_http_response(
+                status=503,
+                error_code="UPLOAD_STORAGE_UNAVAILABLE",
+                retry_after_seconds=30.0,
+            )
+            is AlertClass.CAPACITY_REFUSAL
+        )
+        assert (
+            classify_http_response(
+                status=503,
+                error_code="UPLOAD_QUEUE_UNAVAILABLE",
+                retry_after_seconds=1.0,
+            )
+            is AlertClass.CAPACITY_REFUSAL
+        )
+
+    def test_typed_503_without_finite_retry_is_a_correctness_failure(
+        self,
+    ) -> None:
+        for retry_after in (None, float("inf"), float("nan"), -1.0):
+            assert (
+                classify_http_response(
+                    status=503,
+                    error_code="UPLOAD_STORAGE_UNAVAILABLE",
+                    retry_after_seconds=retry_after,
+                )
+                is AlertClass.CORRECTNESS_FAILURE
+            )
+
+    def test_non_refusal_5xx_is_correctness_and_4xx_is_not_failure(
+        self,
+    ) -> None:
+        assert (
+            classify_http_response(
+                status=500,
+                error_code="INTERNAL_ERROR",
+                retry_after_seconds=None,
+            )
+            is AlertClass.CORRECTNESS_FAILURE
+        )
+        assert (
+            classify_http_response(
+                status=503,
+                error_code="SERVICE_UNAVAILABLE",
+                retry_after_seconds=None,
+            )
+            is AlertClass.CORRECTNESS_FAILURE
+        )
+        assert (
+            classify_http_response(
+                status=404,
+                error_code="NOT_FOUND",
+                retry_after_seconds=None,
+            )
+            is None
+        )
+        assert (
+            classify_http_response(
+                status=200,
+                error_code=None,
+                retry_after_seconds=None,
+            )
+            is None
+        )
+
+    def test_health_status_absence_and_unknown_are_missing_data(self) -> None:
+        for status in (None, "unavailable", "unknown", "disconnected", "stale"):
+            assert classify_health_status(status) is AlertClass.MISSING_DATA
+
+        assert classify_health_status("unhealthy") is AlertClass.CORRECTNESS_FAILURE
+        assert classify_health_status("healthy") is None
+        assert classify_health_status("ok") is None
+        assert classify_health_status("connected") is None
+
+    @staticmethod
+    def _healthy(**overrides: object) -> OperationalSnapshot:
+        base: dict[str, object] = {
+            "scrape_up": 1,
+            "health_status": "healthy",
+            "telemetry_healthy": True,
+            "options_filter_p95_ms": 40.0,
+            "queue_depth": 0,
+            "queue_admission_limit": 4,
+            "queue_at_limit_seconds": 0.0,
+            "oldest_job_age_seconds": 10.0,
+            "storage_free_bytes": 8 * 1024**3,
+            "memory_utilization_ratio": 0.3,
+            "memory_above_threshold_seconds": 0.0,
+            "cpu_throttling_ratio": 0.05,
+            "cpu_above_threshold_seconds": 0.0,
+            "capacity_refusals": 0,
+            "non_refusal_5xx": 0,
+            "failed_settled_batches": 0,
+            "admission_refusals_delta": 0,
+            "storage_budget_refusals": 0,
+        }
+        base.update(overrides)
+        return OperationalSnapshot(**base)
+
+    def test_missing_data_precedence_and_never_a_pass(self) -> None:
+        evaluation = evaluate_alerts(
+            self._healthy(
+                scrape_up=0,
+                health_status="unavailable",
+                non_refusal_5xx=2,
+                options_filter_p95_ms=400.0,
+            )
+        )
+
+        assert evaluation.primary_class is AlertClass.MISSING_DATA
+        assert evaluation.firing and not evaluation.passed
+        assert "mkobi_metrics_scrape_up" in evaluation.missing_signals
+        assert "health_status" in evaluation.missing_signals
+        # SLO regression is never inferred while telemetry is missing.
+        assert not any(
+            alert.alert_class is AlertClass.SLO_REGRESSION
+            for alert in evaluation.alerts
+        )
+
+    def test_absent_required_series_before_threshold_is_not_a_pass(self) -> None:
+        short = evaluate_alerts(
+            self._healthy(
+                required_series_absent=("mkobi_rq_queue_depth",),
+                required_series_absent_seconds=120.0,
+            )
+        )
+        long = evaluate_alerts(
+            self._healthy(
+                required_series_absent=("mkobi_rq_queue_depth",),
+                required_series_absent_seconds=301.0,
+            )
+        )
+
+        assert short.primary_class is AlertClass.MISSING_DATA
+        assert not short.passed
+        assert not short.firing  # threshold is "more than 5 minutes"
+        assert long.primary_class is AlertClass.MISSING_DATA
+        assert long.firing and not long.passed
+        assert any(
+            alert.rule == "missing_data.required_series_absent" for alert in long.alerts
+        )
+
+    def test_typed_unavailable_is_missing_not_zero(self) -> None:
+        evaluation = evaluate_alerts(
+            self._healthy(typed_unavailable=("mkobi_rq_queue_oldest_job_age_seconds",))
+        )
+
+        assert evaluation.primary_class is AlertClass.MISSING_DATA
+        assert evaluation.firing and not evaluation.passed
+        assert "mkobi_rq_queue_oldest_job_age_seconds" in evaluation.missing_signals
+
+    def test_capacity_refusal_is_not_critical_correctness(self) -> None:
+        evaluation = evaluate_alerts(
+            self._healthy(capacity_refusals=1, admission_refusals_delta=1)
+        )
+
+        assert evaluation.primary_class is AlertClass.CAPACITY_REFUSAL
+        assert evaluation.firing and not evaluation.passed
+        assert all(alert.severity == "warning" for alert in evaluation.alerts)
+        assert not any(
+            alert.alert_class is AlertClass.CORRECTNESS_FAILURE
+            for alert in evaluation.alerts
+        )
+
+    def test_correctness_failure_owns_attribution_before_slo(self) -> None:
+        for overrides in (
+            {"non_refusal_5xx": 1},
+            {"failed_settled_batches": 1},
+            {"health_status": "unhealthy"},
+        ):
+            evaluation = evaluate_alerts(
+                self._healthy(options_filter_p95_ms=500.0, **overrides)
+            )
+            assert evaluation.primary_class is AlertClass.CORRECTNESS_FAILURE
+            assert not any(
+                alert.alert_class is AlertClass.SLO_REGRESSION
+                for alert in evaluation.alerts
+            )
+            assert any(
+                alert.alert_class is AlertClass.CORRECTNESS_FAILURE
+                and alert.severity == "critical"
+                for alert in evaluation.alerts
+            )
+
+    def test_slo_threshold_is_strictly_greater_than_200ms(self) -> None:
+        at_boundary = evaluate_alerts(self._healthy(options_filter_p95_ms=200.0))
+        breached = evaluate_alerts(self._healthy(options_filter_p95_ms=200.001))
+
+        assert at_boundary.passed and not at_boundary.firing
+        assert breached.primary_class is AlertClass.SLO_REGRESSION
+        assert any(
+            alert.rule == "slo_regression.options_filter_p95"
+            for alert in breached.alerts
+        )
+
+    def test_approved_queue_storage_and_resource_thresholds(self) -> None:
+        queue_boundary = evaluate_alerts(
+            self._healthy(
+                queue_depth=4,
+                queue_at_limit_seconds=300.0,
+                oldest_job_age_seconds=4500.01,
+            )
+        )
+        assert queue_boundary.primary_class is AlertClass.SLO_REGRESSION
+        rules = {alert.rule for alert in queue_boundary.alerts}
+        assert "queue_admission_depth_at_limit" in rules
+        assert "queue_oldest_job_age" in rules
+
+        queue_not_sustained = evaluate_alerts(
+            self._healthy(queue_depth=4, queue_at_limit_seconds=299.9)
+        )
+        assert "queue_admission_depth_at_limit" not in {
+            alert.rule for alert in queue_not_sustained.alerts
+        }
+        oldest_boundary = evaluate_alerts(self._healthy(oldest_job_age_seconds=4500.0))
+        assert "queue_oldest_job_age" not in {
+            alert.rule for alert in oldest_boundary.alerts
+        }
+
+        storage_low = evaluate_alerts(self._healthy(storage_free_bytes=4 * 1024**3 - 1))
+        assert "storage_free_headroom" in {alert.rule for alert in storage_low.alerts}
+        storage_at_reserve = evaluate_alerts(
+            self._healthy(storage_free_bytes=4 * 1024**3)
+        )
+        assert not storage_at_reserve.firing
+        budget_refusal = evaluate_alerts(self._healthy(storage_budget_refusals=1))
+        assert budget_refusal.primary_class is AlertClass.CAPACITY_REFUSAL
+        assert any(
+            alert.rule == "storage_budget_refusal" for alert in budget_refusal.alerts
+        )
+
+        memory_sustained = evaluate_alerts(
+            self._healthy(
+                memory_utilization_ratio=0.8001,
+                memory_above_threshold_seconds=300.0,
+            )
+        )
+        assert "resource_memory_headroom" in {
+            alert.rule for alert in memory_sustained.alerts
+        }
+        memory_not_sustained = evaluate_alerts(
+            self._healthy(
+                memory_utilization_ratio=0.95,
+                memory_above_threshold_seconds=299.9,
+            )
+        )
+        assert "resource_memory_headroom" not in {
+            alert.rule for alert in memory_not_sustained.alerts
+        }
+        memory_at_threshold = evaluate_alerts(
+            self._healthy(
+                memory_utilization_ratio=0.80,
+                memory_above_threshold_seconds=300.0,
+            )
+        )
+        assert not memory_at_threshold.firing
+
+        cpu_sustained = evaluate_alerts(
+            self._healthy(
+                cpu_throttling_ratio=0.251,
+                cpu_above_threshold_seconds=300.0,
+            )
+        )
+        assert "resource_cpu_throttling" in {
+            alert.rule for alert in cpu_sustained.alerts
+        }
+        cpu_at_threshold = evaluate_alerts(
+            self._healthy(
+                cpu_throttling_ratio=0.25,
+                cpu_above_threshold_seconds=300.0,
+            )
+        )
+        assert not cpu_at_threshold.firing
+
+    def test_all_clear_after_every_condition_clears(self) -> None:
+        evaluation = evaluate_alerts(self._healthy())
+
+        assert evaluation.passed and not evaluation.firing
+        assert evaluation.primary_class is None
+        assert evaluation.missing_signals == ()
+        assert evaluation.to_dict()["passed"] is True
+
+    def test_snapshot_mapping_rejects_unknown_or_malformed_fields(self) -> None:
+        snapshot = snapshot_from_mapping({
+            "scrape_up": 1,
+            "required_series_absent": ["series-a"],
+        })
+        assert snapshot.scrape_up == 1
+        assert snapshot.required_series_absent == ("series-a",)
+
+        with pytest.raises(ValueError, match="unknown snapshot field"):
+            snapshot_from_mapping({"not_a_field": 1})
+        with pytest.raises(ValueError, match="list of strings"):
+            snapshot_from_mapping({"required_series_absent": [1]})
+
+
+class TestOperationalAlertDiagnosticCli:
+    """The provider-neutral diagnostic command evaluates a snapshot document."""
+
+    def test_cli_normal_and_firing_exit_codes(self, tmp_path: Path) -> None:
+        from mkobi.core.operational_alerts import main
+
+        healthy = tmp_path / "healthy.json"
+        healthy.write_text(
+            json.dumps({"scrape_up": 1, "health_status": "healthy"}),
+            encoding="utf-8",
+        )
+        missing = tmp_path / "missing.json"
+        missing.write_text(
+            json.dumps({"scrape_up": 0, "health_status": "unavailable"}),
+            encoding="utf-8",
+        )
+        invalid = tmp_path / "invalid.json"
+        invalid.write_text("{not json", encoding="utf-8")
+
+        assert main(["--snapshot", str(healthy)]) == 0
+        assert main(["--snapshot", str(missing)]) == 1
+        assert main(["--snapshot", str(invalid)]) == 3
+
+
+class TestStagedAlertRecoveryExercise:
+    """The staged/synthetic exercise fires and recovers all four classes."""
+
+    def test_staged_exercise_completes_and_is_labelled_staged_synthetic(
+        self,
+    ) -> None:
+        from tests.operational_alert_recovery_exercise import (
+            run_staged_alert_recovery_exercise,
+        )
+
+        report = run_staged_alert_recovery_exercise()
+
+        assert report["staged_synthetic"] is True
+        assert report["production_telemetry_claim"] is False
+        assert "STAGED/SYNTHETIC" in str(report["label"])
+        step_names = [step["step"] for step in report["steps"]]
+        assert step_names[0] == "baseline_normal"
+        assert step_names[-1] == "final_recovery_normal"
+        assert "capacity_refusal" in step_names
+        assert "correctness_failure" in step_names
+        assert "missing_telemetry" in step_names
+        assert "slo_regression" in step_names
+        assert "recovery_after_capacity_refusal" in step_names
+        assert "recovery_after_correctness_failure" in step_names
+        assert "recovery_after_missing_telemetry" in step_names
+
+
+class TestStructuredLogDeploymentRevision:
+    """The deployed revision is constant structured log context, not an id."""
+
+    def test_json_formatter_writes_deployed_revision_without_overwriting_stage_fields(
+        self,
+    ) -> None:
+        from mkobi.core.logging_config import JSONFormatter, build_logging_config
+
+        record = logging.LogRecord(
+            name="mkobi.db.repositories.ingestion_batch_repo",
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=0,
+            msg="managed_batch_stage",
+            args=(),
+            exc_info=None,
+        )
+        record.stage = "member_prepared"
+        record.duration_ms = 12.5  # type: ignore[attr-defined]
+        record.revision = 7  # type: ignore[attr-defined]
+
+        payload = json.loads(JSONFormatter(revision="sha-log-1").format(record))
+        assert payload["deployed_revision"] == "sha-log-1"
+        # The stage event's own publication ``revision`` field is untouched.
+        assert payload["revision"] == 7
+
+        plain = json.loads(JSONFormatter().format(record))
+        assert "deployed_revision" not in plain
+
+        logging_config = build_logging_config(
+            log_level="INFO", json_logging=True, revision="sha-log-1"
+        )
+        assert logging_config["formatters"]["json"]["revision"] == "sha-log-1"

@@ -90,6 +90,7 @@ Returns the overall application status along with per-component health informati
 ```json
 {
   "status": "healthy",
+  "revision": "local",
   "components": {
     "database": {
       "status": "connected",
@@ -212,6 +213,15 @@ Returned when one or more components are unavailable. The overall `status` field
 | `redis`        | Sends a `PING` on the process-wide shared client from `get_async_redis_client()` (cached, not closed by the probe) | Non-critical (reported only) |
 | `stale_processing_reconciler` | Reports **this replica's** lease state and last completed sweep | Observability only |
 | `reconciler_heartbeat` | Reads the deployment-wide aggregate heartbeat from Redis and binds it to the replica that currently owns the lease | Observability only |
+
+**Deployment identity (`revision`).** The top-level `revision` field is one
+bounded deployment identity (`APP__REVISION`, 1–128 characters from
+`[A-Za-z0-9._:+-]`; Compose defaults it to `IMAGE_TAG`). It is additive: the
+component set above and the exact two-key `/health` body are unchanged, and
+`/health` never carries a revision key. The same value is written on every
+structured JSON log record as `deployed_revision` and rendered as the
+`mkobi_build_info{revision="…"} 1` gauge on the internal process metrics
+surface.
 
 **Behavior:**
 - Database check: same connectivity test as the basic endpoint; the driver exception is logged server-side and is **not** echoed in the response
@@ -445,6 +455,139 @@ On `/health` a failure answers `503` with the RFC 9457 Problem Details body; on
 `/health/detailed` the `database` component reports `disconnected`. In both
 cases the exception is logged server-side at `ERROR` level and the raw driver
 text is **not** included in the response.
+
+---
+
+## Operational Metrics, Revision and Alert Classification
+
+Task 517 extends the existing internal exposition pattern with one bounded
+standard-library metrics module (`src/mkobi/core/operational_metrics.py`) and
+one provider-neutral alert contract (`src/mkobi/core/operational_alerts.py`).
+No second observability stack or dependency is added; production telemetry is
+not claimed before deployment, and an external scraper, dashboard and alert
+receiver remain operator-provisioned.
+
+### Internal metrics surface
+
+| Process | Surface | Reachability |
+| --- | --- | --- |
+| `app` | `GET http://<app>:9102/metrics` and `/healthz` on the internal process listener started from the lifespan (not bound in `ENV=test`) | Container network only; no host port; nginx has no route |
+| `rq-worker` | The same internal listener on port `9102` started from the worker wrapper (not bound in `ENV=test`) | Container network only; no host port; nginx has no route |
+| `queue-metrics` | The existing exporter listener on port `9101` (`/metrics`, `/healthz`) | Container network only, `expose: 9101`; no host port; nginx has no route |
+
+The app and worker share the same bounded registry, renderer and listener
+implementation. The queue exporter keeps its pinned queue metric names,
+`queue` label, `/healthz` and absent-not-zero semantics; it additionally renders
+the shared `mkobi_build_info` and container headroom families.
+
+**Metric vocabulary (bounded labels only):**
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `mkobi_build_info` | gauge | `revision` | Constant `1`; one bounded deployment identity per process |
+| `mkobi_http_requests_total` | counter | `route`, `method`, `status_class` | Requests by router template, allowlisted HTTP method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, else `OTHER`) and status class (`1xx`..`5xx`, else `other`) |
+| `mkobi_http_request_duration_seconds` | histogram | `route`, `method`, `status_class` | Request handling duration in seconds, fixed buckets `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30`, `+Inf` |
+| `mkobi_batch_stage_duration_seconds` | histogram | `stage` | Managed-batch stage durations observed from the existing `managed_batch_stage` events that carry `duration_ms` (`member_uploaded`, `member_prepared`, `preparation_completed`, `settled`); bounded stage vocabulary |
+| `mkobi_container_memory_usage_bytes` | gauge | — | Container cgroup memory usage in bytes |
+| `mkobi_container_memory_limit_bytes` | gauge | — | Container cgroup memory limit in bytes |
+| `mkobi_container_memory_utilization_ratio` | gauge | — | Usage divided by limit (present only when both readings exist and the limit is positive) |
+| `mkobi_container_cpu_total_periods_total` | counter | — | Container cgroup CPU scheduling periods |
+| `mkobi_container_cpu_throttled_periods_total` | counter | — | Container cgroup CPU throttled periods |
+| `mkobi_container_cpu_throttling_ratio` | gauge | — | Throttled periods divided by total periods (present only when both exist and total is positive) |
+
+`route` is the router template (for example `/api/v1/dashboards/{dashboard_id}`)
+or the stable placeholder `unmatched`; a concrete path, query string, header,
+body, credential, user identifier, batch identifier and per-request UUID never
+become labels. Non-template route values and query-bearing strings fold to
+`unmatched`; the request-series count is capped at 512 per process and new
+labels beyond the cap fold to `other` while the method/status classes stay
+bounded. The `request_duration` JSON log record keeps its exact four fields
+(`route`, `method`, `status`, `duration_ms`) and redaction contract; the
+histogram observation is an in-process side effect of the same middleware and
+is exception-safe.
+
+**Absent readings are never zero.** A metric family with no observed series is
+absent (it is not synthesized as zero). On a host without cgroup (for example
+Windows) or when a cgroup file is unreadable/`max`, the corresponding
+`mkobi_container_*` series is omitted; a ratio is omitted when either operand
+is absent or the denominator is not positive. `mkobi_metrics_scrape_up 0` and
+the absence of every queue series remain the unavailable-broker signal, while
+`mkobi_metrics_scrape_up 1` with depth `0` is a healthy empty queue. The
+internal exposition request itself is the only traffic that `/healthz` does not
+require Redis for.
+
+**CPU/memory headroom.** Memory usage/limit and CPU throttling are read from
+the container cgroup (v2 `memory.current`/`memory.max`/`cpu.stat` or the v1
+fallback `memory/memory.usage_in_bytes`, `memory/memory.limit_in_bytes`,
+`cpu*/cpu.stat`) at scrape time. The signal is absent-not-zero where cgroup is
+unavailable. Alert thresholds on these gauges are preliminary warning
+thresholds, calibratable from real operation (memory > 80 % of the declared
+container limit and CPU throttling > 25 %, sustained five minutes).
+
+**Stage and throughput.** Stage durations are published only for existing
+`managed_batch_stage` events that already carry `duration_ms`; events without a
+duration observe nothing (never a zero duration). Sub-step fields such as
+`overlap_ms`, `store_ms`, `options_ms` and `queued_wait_ms` stay in the
+existing structured log trend. Throughput and all stage trends have no
+threshold derived from the noise-rejected 510 reference.
+
+**Reconciling `mkobi_rq_queue_oldest_job_age_seconds`.** The 510 hosted cells
+recorded `oldest_job_read_unavailable` because the qualification scenario did
+not start `queue-metrics` and typed the field unavailable; it did not indicate
+an unreadable managed job shape. Probing the exporter path against RQ 3.0.1
+found and fixed a real ordering defect: RQ enqueues with `RPUSH` and dequeues
+with `LPOP`, so the oldest waiting job is the list head (index `0`), and the
+exporter previously read the tail (newest job). The exporter now reads the head
+and reads `enqueued_at` from that job's hash. When the queue is empty, the head
+hash is gone or its timestamp is unreadable, the series is absent - never zero
+and never a newer job's age.
+
+### Deployed revision correlation
+
+One bounded deployment identity (`app.revision`, `APP__REVISION`, defaulted by
+Compose to `IMAGE_TAG`) appears in three places:
+
+1. admin `GET /health/detailed` as top-level `revision`;
+2. every structured JSON log record as `deployed_revision` (both API/worker
+   and exporter processes, via the JSON formatter);
+3. the `mkobi_build_info{revision="…"} 1` gauge on the internal metrics
+   surfaces.
+
+To map a route or stage to the revision, read the `deployed_revision` on the
+same structured event (or the `mkobi_build_info` gauge scraped from the process
+that served it) and confirm it against `revision` on admin `/health/detailed`.
+An `IMAGE_TAG` change moves the image coordinate and `APP__REVISION` together
+in Compose, so a rollback changes the published revision as well. The identity
+is a constant per deployment, never a per-request label.
+
+### Typed four-class classification and alert precedence
+
+| Class | Triggers (approved Product Owner set, 2026-12-21) | Severity |
+| --- | --- | --- |
+| `missing_data` | `mkobi_metrics_scrape_up` 0 or absent, a required series absent for more than 5 minutes, health `unavailable`/`unknown`/`disconnected`/`stale`/absent, any typed unavailable reading. **Missing is never zero and never a pass.** | critical |
+| `capacity_refusal` | Any typed 503 storage/queue refusal (`UPLOAD_STORAGE_UNAVAILABLE`, `UPLOAD_QUEUE_UNAVAILABLE`) with a finite `Retry-After` in a 5-minute window, a rising admission/queue refusal counter, or a storage budget refusal. Normal refusals at configured limits are capacity, **not** critical correctness failures. | warning |
+| `correctness_failure` | Any non-refusal 5xx or failed settled batch in 5 minutes, an `unhealthy` health state, or a typed capacity 503 missing its finite `Retry-After` contract. Owns attribution before SLO regression. | critical |
+| `slo_regression` | A measured healthy signal breaches an owner-approved threshold while telemetry is healthy, no missing signal precedes it and no correctness failure owns attribution: options/filter p95 > 200 ms over 5 minutes; queue admission depth at the admission limit sustained 5 minutes; oldest job age > 4500 s; storage free headroom below the 4 GiB reserve; memory > 80 % of the declared container limit or CPU throttling > 25 % sustained 5 minutes. | warning |
+
+Precedence: **missing telemetry first**, then `capacity_refusal` as its own
+class, then `correctness_failure` before `slo_regression`. Missing telemetry is
+never inferred as zero or as an SLO regression, and an SLO alert is not
+attributed while a correctness failure is present. These thresholds never
+trigger automatic limits, stops or restarts. The alert/escalation owner is the
+maintainer (`manicko`); the [Deployment
+runbook](../10-deployment/deployment.md#operational-alerts-owner-thresholds-and-runbook)
+and the `python -m mkobi.core.operational_alerts --snapshot <json>` diagnostic
+command are owned by the Tech Lead. Alert receiver provisioning stays
+operator-gated until real deployment.
+
+### Honestly unmeasured and bounded axes
+
+| Axis | Status | Owner / re-entry |
+| --- | --- | --- |
+| T2 live query cost (per-statement SQL text/count/duration) | **Typed unmeasured**: no live per-statement counter exists and `pg_stat_statements` is not installed/enabled (no extension is added). Qualification evidence uses `pg_stat_database`/`pg_stat_user_tables` deltas only. | Maintainer (`manicko`); re-entry when a deployment decision enables `pg_stat_statements` or a bounded query-cost counter is approved. Never implied as covered. |
+| Frontend performance (Core Web Vitals, render/Apply latency) | **Unmeasured in 517**. The only supported frontend signal is the bounded `POST /api/v1/client-errors` reporting boundary (truncated, rate-limited, ERROR log, no persistence). Frontend performance regression checks belong to 515/516 with the existing browser testing tools; no frontend telemetry infrastructure or dependency is added. | Tech Lead; re-entry through the 515/516 browser-based checks. |
+| CPU/memory headroom | Measured from container cgroup where available; absent-not-zero elsewhere (for example Windows). | Recorded beside each gauge; no fabricated healthy reading. |
+| Stage/throughput | Trends only; no alert threshold derived from the noise-rejected 510 reference. | Threshold would require an owner-approved decision. |
 
 ---
 

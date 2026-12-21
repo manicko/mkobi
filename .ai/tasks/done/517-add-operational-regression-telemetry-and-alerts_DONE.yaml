@@ -1,7 +1,7 @@
 id: '517'
 title: Add operational regression telemetry and alerts
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PERF-04
@@ -378,3 +378,157 @@ amendments:
       staging_detail: Exercise capacity refusal, correctness failure, missing telemetry (visible failure), SLO breach and recovery on isolated compose/test/synthetic data; explicitly staged, never claimed as production telemetry.
       frontend_selected: Approve option 1 for task 517. Frontend performance regression checks should be covered by 515/516 using existing browser testing tools. No additional frontend telemetry infrastructure or dependencies at this stage.
       frontend_detail: Keep the bounded POST /api/v1/client-errors boundary; document frontend performance as unmeasured in 517; frontend performance regression coverage belongs to 515/516 using existing browser testing tools.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-21
+  revision: 61ddbf43de794088ba64dea99b5e976de7b16866
+  evidence:
+    - >-
+      Metric schema and bounded cardinality. New stdlib-only module
+      src/mkobi/core/operational_metrics.py (same bounded exposition pattern as
+      queue_exporter; no new stack/dependency) renders route-template
+      request-duration histograms (fixed buckets 0.005..30 s plus +Inf) and
+      status-class counters labelled only route, method (allowlisted HTTP method
+      or OTHER) and status_class (1xx..5xx or other); stage-duration histograms
+      labelled only by the bounded managed_batch_stage vocabulary; one constant
+      mkobi_build_info{revision=...} 1 gauge; and cgroup v2/v1 memory
+      usage/limit/utilization plus CPU throttling period/counter/ratio gauges.
+      Concrete paths and query strings fold to unmatched, non-allowlisted
+      methods to OTHER, unknown stages are ignored, and request series are
+      capped at 512 per process with overflow folded to route="other". The
+      RequestDurationMiddleware log record keeps its exact four fields and
+      redaction contract; only an exception-safe in-process observation is added.
+      The app (lifespan) and rq-worker (wrapper) expose the same internal
+      stdlib listener on container port 9102 (not bound in ENV=test); the
+      existing queue exporter keeps port 9101 and unchanged queue metric
+      names/queue label/healthz/absent-not-zero healthy-empty semantics,
+      additively rendering mkobi_build_info and the container gauges. Stage
+      observation happens at the existing emitters (ingestion_batch_repo
+      _stage_event, service member_uploaded, worker preparation_completed) only
+      for events carrying duration_ms; events without a duration observe
+      nothing. No host port and no nginx route is added for either metrics
+      surface.
+    - >-
+      Revision, CPU/memory signal and oldest-job reconciliation. AppSettings
+      gains app.revision (APP__REVISION, default local, 1..128 chars from
+      [A-Za-z0-9._:+-], restart service) propagated by Compose from IMAGE_TAG
+      to app, rq-worker and queue-metrics; the generated config catalog and
+      configuration reference/configuration.md deployment matrix were
+      regenerated. The revision is exposed additively on admin /health/detailed
+      as revision (component set and /health exact two-key body unchanged), on
+      every structured JSON log record as deployed_revision (constant context,
+      never overwriting the stage event's own publication revision), and on
+      mkobi_build_info. Documented route/stage-to-revision mapping. CPU/memory
+      headroom reads container cgroup v2 or v1 files at scrape time and renders
+      absent-not-zero on non-cgroup/host/Windows and for max/malformed/zero-
+      denominator readings. The 510 oldest_job_read_unavailable is reconciled:
+      the qualification scenario had not started queue-metrics and typed the
+      field unavailable, not an unreadable job shape; probing RQ 3.0.1 found
+      and fixed a real exporter defect (it read list tail -1 while RQ RPUSHes
+      and LPOPs, so the oldest waiting job is head index 0). Missing head hash
+      never falls back to a newer job and never renders zero; tests cover head
+      age, missing head, absent-non-cgroup and v1/v2/malformed cgroup layouts.
+    - >-
+      Typed four-class classification and absence-not-zero tests. New pure
+      provider-neutral module src/mkobi/core/operational_alerts.py defines
+      capacity_refusal / correctness_failure / missing_data / slo_regression
+      with precedence missing_data first, capacity_refusal as its own warning
+      class, correctness_failure owning attribution before slo_regression, and
+      passed=False whenever a signal is missing (missing is never zero/pass).
+      classify_http_response, classify_health_status, evaluate_alerts and
+      snapshot_from_mapping are tested in the four selected modules together
+      with negative controls (typed 503 without finite Retry-After is
+      correctness; scrape_up 0/absent and health unavailable/unknown are missing;
+      required series absent 120 s is not a pass yet not firing while 301 s
+      fires; typed unavailable is missing; missing telemetry suppresses SLO;
+      correctness suppresses SLO attribution; capacity refusals are warnings).
+      The approved threshold constants are exactly the 2026-12-21 Product Owner
+      set (5-minute windows, 200 ms options/filter p95 strict >, admission limit
+      4 sustained 5 min, oldest job > 4500 s, 4 GiB reserve, budget/queue
+      refusals, memory > 80% and CPU throttling > 25% sustained 5 min as
+      PRELIMINARY warning thresholds; stage/throughput trends only; no
+      automatic limit/stop/restart). A diagnostic CLI
+      (python -m mkobi.core.operational_alerts --snapshot <json>, exit 0/1/3) is
+      provided and tested.
+    - >-
+      Staged/synthetic alert and recovery exercise. New deterministic script
+      tests/operational_alert_recovery_exercise.py (synthetic in-memory
+      snapshots only, explicitly labelled STAGED/SYNTHETIC, production telemetry
+      claim false) fires and recovers: capacity refusal classified as capacity
+      warning (not correctness), correctness failure (non-refusal 5xx + failed
+      settled batch; SLO attribution suppressed), missing telemetry visible
+      failure (scrape_up 0 + health unavailable; not read as zero/pass; no SLO
+      inferred), SLO threshold breach with healthy telemetry (250 ms p95), and
+      recovery to normal after each condition clears. Command and result:
+      uv run --no-sync python tests/operational_alert_recovery_exercise.py ->
+      exit 0, final line 'STAGED/SYNTHETIC alert recovery exercise passed:
+      capacity refusal, correctness failure, missing telemetry, SLO breach and
+      recovery.' The same sequence is asserted by a pytest test in
+      tests/test_processing_logs.py. Receiver provisioning remains
+      operator-gated; maintainer (manicko) is alert/escalation owner, Tech Lead
+      owns runbook/diagnostic command.
+    - >-
+      Low-overhead measurement. Command: uv run --no-sync python
+      tests/operational_metrics_overhead.py -> exit 0, typed PERF-R8/515-style
+      report labelled local_synthetic_non_capacity, capacity_claim none,
+      production_telemetry_claim false. Observed on Windows 11, Python 3.13.14,
+      httpx ASGITransport in-process, bounded synthetic GET
+      /synthetic/items/{item_id} returning a 12-row JSON object, 1500 samples
+      per arm after 200 warm-ups, existing request_duration log in both arms:
+      arm A (new observation disabled) median 0.6032 ms, p95 0.9924 ms; arm B
+      (enabled) median 0.61675 ms, p95 0.8971 ms; delta median +13.55 us
+      (+2.246%), p95 -95.3 us within host run-to-run spread. Direct registry
+      observation microbenchmark (100000 calls): 421.567 ms total, 4.216 us
+      mean per request observation. These are local synthetic non-capacity
+      numbers, never a hosted/production capacity claim; cgroup headroom is read
+      only at scrape time, not per request.
+    - >-
+      Test and gate results. .\Makefile.ps1 test-select tests/test_health.py
+      tests/test_request_duration.py tests/test_queue_exporter.py
+      tests/test_processing_logs.py -> 148 passed in 20.45s. uv run --no-sync
+      pytest -q --no-cov tests/test_api_layering.py
+      tests/test_architecture_hygiene.py -> 19 passed in 3.07s. .\Makefile.ps1
+      test-fast -> 143 passed in 2.67s. Additional regression selection
+      (test_agent_entry_documentation, test_static_bundle, test_cors,
+      test_logging, dashboard_packages/test_batch_stage_events) -> 62 passed in
+      26.90s. Scoped uv run --no-sync ruff check and ruff format --check on all
+      changed Python files -> clean; full-repo ruff check still reports a
+      pre-existing I001 in untouched .ai/tools/load_profile.py. uv run --no-sync
+      mypy on the changed src modules (operational_metrics, operational_alerts,
+      request_duration, logging_config, app, config, rq_worker_wrapper) ->
+      Success; queue_exporter.py reports only its pre-existing
+      _admission_limit no-any-return error in an untouched function.
+      .\Makefile.ps1 config-check --offline -> exit 0, all offline lanes pass
+      (catalog regenerated). Roadmap render/check and
+      tests/test_roadmap_render.py re-pin are verified in the closure commit.
+    - >-
+      Documentation and decision record. docs/05-health/health-api.md documents
+      the available metric schema and bounded labels, revision correlation,
+      container CPU/memory absent-not-zero semantics, the four-class
+      classification and precedence, the oldest-job reconciliation, and the T2
+      typed-unmeasured and client-errors-only frontend boundaries.
+      docs/10-deployment/deployment.md documents the approved alert threshold
+      set with preliminary 80%/25% wording, ownership (maintainer manicko,
+      Tech Lead runbook), runbook/recovery steps, diagnostic and exercise
+      commands, staged/synthetic versus production, unmeasured T2/pool/frontend
+      axes and monitoring gaps; it was edited serialized before 522.
+      docs/06-backend/logging.md and architecture.md note deployed_revision and
+      the bounded observation; docs/06-backend/configuration.md carries the
+      APP__REVISION row; configuration-reference.md and
+      .ai/context/config-catalog.json were regenerated. Decision register
+      appended row PERF-R16 in its existing append-only row format without
+      touching other rows.
+    - >-
+      Honest caveats. All timings are local non-capacity host measurements;
+      capacity_claim remains none and no production telemetry is claimed before
+      real deployment. No new observability stack, dependency, pg_stat_statements
+      extension, frontend telemetry or receiver was added; scrape job,
+      dashboard and receiver provisioning stay operator-gated. T2 query cost is
+      typed unmeasured with owner maintainer (manicko) and re-entry when
+      pg_stat_statements or a bounded counter is approved; frontend performance
+      stays unmeasured with the bounded POST /api/v1/client-errors boundary
+      (515/516 browser checks own frontend regression coverage). Database pool
+      utilisation has no exported runtime series. Stage/throughput signals are
+      trends only; memory 80% and CPU throttling 25% are preliminary warning
+      thresholds; thresholds never trigger automatic limits, stops or restarts.

@@ -942,6 +942,33 @@ class AppSettings(BaseModel):
             "default_expression": "distribution_version()",
         }),
     )
+    # One bounded deployment identity, exposed on admin /health/detailed, in
+    # the structured JSON log context as ``deployed_revision`` and on the
+    # ``mkobi_build_info`` gauge. Compose projects it from ``IMAGE_TAG`` so the
+    # image coordinate and the telemetry revision cannot disagree. It is not a
+    # secret and never a per-request label.
+    revision: str = Field(
+        default="local",
+        description=(
+            "Deployed revision identifier (for example the image tag or git"
+            " commit). Compose defaults it to IMAGE_TAG."
+        ),
+        json_schema_extra=setting_field_metadata({
+            "unit": "identifier",
+            "visibility": SettingVisibility.OPERATOR,
+            "restart": SettingRestart.SERVICE,
+            "consumers": (
+                "app.py",
+                "queue_exporter.py",
+                "core/logging_config.py",
+                "core/operational_metrics.py",
+                "rq_worker_wrapper.py",
+            ),
+            "valid_range": (
+                "1..128 characters from [A-Za-z0-9._:+-] (bounded deployment identity)"
+            ),
+        }),
+    )
     # In production, always keep True. In development, set APP__COOKIE_SECURE=false
     # to allow HTTP cookies without TLS.
     cookie_secure: bool = Field(
@@ -961,6 +988,28 @@ class AppSettings(BaseModel):
             "consumers": ("app.py",),
         }),
     }
+
+    @field_validator("revision")
+    @classmethod
+    def validate_revision(cls, value: str) -> str:
+        """Bound the deployment identity to a label-safe identifier.
+
+        The value becomes a log field, a health field and a metric label, so it
+        must stay short and must not carry whitespace, control characters,
+        quotes or path separators. It is never a credential.
+        """
+        allowed = frozenset(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:+-"
+        )
+        if not value or len(value) > 128:
+            raise ValueError(
+                "app.revision must contain 1..128 characters from [A-Za-z0-9._:+-]"
+            )
+        if any(character not in allowed for character in value):
+            raise ValueError(
+                "app.revision must contain only [A-Za-z0-9._:+-] characters"
+            )
+        return value
 
 
 # Whole-MiB ceiling for the legacy upload size, derived from the single shared

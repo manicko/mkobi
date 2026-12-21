@@ -27,6 +27,10 @@ from mkobi.api.multipart_spool_slots import (
 )
 from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
+from mkobi.core.operational_metrics import (
+    configure_process_metrics,
+    start_process_metrics_server,
+)
 from mkobi.core.reconciler_lease import (
     DEFAULT_LEASE_TTL_SECONDS,
     ReconcilerHeartbeatRead,
@@ -67,9 +71,11 @@ setup_logging(
     log_level=config.log_level,
     log_file=config.log_file,
     json_logging=config.logging.json_logging,
+    revision=config.app.revision,
     file_max_bytes=config.logging.file_max_bytes,
     file_backup_count=config.logging.file_backup_count,
 )
+configure_process_metrics(config.app.revision)
 
 logger = logging.getLogger(__name__)
 
@@ -173,9 +179,23 @@ async def lifespan(app: FastAPI) -> Any:
     # skipped the rest.
     startup_failed = False
 
+    # Internal process-metrics listener (bounded stdlib exposition, container
+    # network only). The test tier never binds a port; no host port is
+    # published and nginx has no route to it.
+    metrics_server: asyncio.Server | None = None
+
     try:
         logger.info("Initializing application...")
         await starter.startup()
+
+        if config.environment != EnvironmentEnum.TEST:
+            try:
+                metrics_server = await start_process_metrics_server()
+            except OSError as exc:
+                logger.warning(
+                    "Process metrics listener unavailable: %s",
+                    type(exc).__name__,
+                )
 
         # Rewrite the shared artefact-byte counter from the filesystem before the
         # first admission can run. The walk runs in a worker thread, outside the
@@ -274,6 +294,13 @@ async def lifespan(app: FastAPI) -> Any:
         # Every teardown step below runs to completion even if an earlier one
         # fails: a single failure must not skip the remaining releases. Each
         # step is wrapped and logged, never swallowed silently.
+
+        if metrics_server is not None:
+            try:
+                metrics_server.close()
+                await metrics_server.wait_closed()
+            except Exception as e:
+                logger.warning("Failed to close process metrics listener: %s", e)
 
         # Cancel background cleanup task
         if cleanup_task is not None and not cleanup_task.done():
@@ -419,6 +446,7 @@ def create_app() -> FastAPI:
     """
     # Create application
     config = get_config()
+    configure_process_metrics(config.app.revision)
 
     # Validate JWT secret key is configured
     if not config.jwt.secret_key:
@@ -573,6 +601,9 @@ def create_app() -> FastAPI:
         """
         health_status: dict[str, Any] = {
             "status": HealthStatus.HEALTHY.value,
+            # One bounded deployment identity (admin-only visibility here);
+            # additive beside the pinned component set, never on /health.
+            "revision": config.app.revision,
             "components": {},
         }
 

@@ -90,6 +90,7 @@ admin at all. The message shape matches the one above, and again no credential a
 | `timestamp` | Formatted as `YYYY-MM-DD HH:MM:SS`               |
 | `level`     | Log level name (INFO, WARNING, ERROR)            |
 | `service`   | `"mkobi"` for the API and RQ worker, `"migrate"` for the deployed migration CLI |
+| `deployed_revision` | Bounded deployment revision identity (`APP__REVISION`, for example the image tag or commit SHA) written on every JSON event by the deployed processes; the migration CLI omits it. It is constant context, never a per-request identifier. |
 | `logger`    | Logger name, for example `mkobi.db.starter` or `alembic.runtime.migration` |
 | `message`   | The log message                                  |
 | `module`    | Python module name                               |
@@ -191,7 +192,11 @@ records reuse the ordinary `extra` mechanism documented above:
 The message is always the literal `managed_batch_stage`; the `stage` field is the
 event name, so filtering the stream is one predicate. `extra` values are
 JSON-native (instants become strings, identifiers become UUID text) and `None`
-fields are omitted, so a record stays bounded whatever the batch size.
+fields are omitted, so a record stays bounded whatever the batch size. The
+same seam also observes `duration_ms` into the bounded
+`mkobi_batch_stage_duration_seconds{stage}` histogram when the event carries
+it; events without a duration observe nothing and the emitted record fields are
+unchanged.
 
 | `stage` | Emitted by | Fields beside the correlation keys |
 | --- | --- | --- |

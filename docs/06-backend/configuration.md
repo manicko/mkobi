@@ -90,6 +90,7 @@ All environment variables use the double-underscore (`__`) delimiter for nesting
 | `ENV`                         | `environment`            | `development`  | Application environment         |
 | `APP__NAME`                   | `app.name`               | `mkobi`        | The application's displayed name, transferred to the FastAPI title. The code default is the only authority; `app.yaml` declares no value. |
 | `APP__VERSION`                | `app.version`            | the installed distribution's declared version | The advertised API version, transferred to the FastAPI version and published as the schema document's `info.version`. The default is **not** a literal: it is resolved from the installed distribution's metadata (`config.py::distribution_version()`), so the document and `pyproject.toml` cannot drift — the seven-patch-releases-stale `1.0.0` is exactly the staleness this removes. Setting the variable overrides the derived value, which the settings precedence guarantees and a test proves. `app.yaml` deliberately carries **no** `version` key: a YAML literal would outrank this default and leave the document stale again. If the distribution is not installed, resolution raises rather than falling back to a literal, because a fallback would re-create the hand-written value. |
+| `APP__REVISION`               | `app.revision`           | `local`        | One bounded deployment identity (image tag or git SHA, `1..128` characters from `[A-Za-z0-9._:+-]`) exposed on admin `GET /health/detailed` as `revision`, on every structured JSON log record as `deployed_revision` and on the internal `mkobi_build_info{revision="..."}` gauge. Compose projects it from `IMAGE_TAG` (`${IMAGE_TAG:-local}`) to app, rq-worker and queue-metrics, so the running image coordinate and the telemetry revision cannot disagree. It is not a secret and never a per-request label. |
 | `DATABASE__HOST`              | `database.host`          | `localhost`    | PostgreSQL host                 |
 | `DATABASE__PORT`              | `database.port`          | `5432`         | PostgreSQL port                 |
 | `DATABASE__DBNAME`            | `database.dbname`        | `bidb`         | Main database name              |
@@ -173,6 +174,7 @@ are in the [Configuration Reference](../99-reference/configuration-reference.md)
 | `ADMIN_PASSWORD` | `admin_password` | [redacted] | secret | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `ADMIN_USERNAME` | `admin_username` | [redacted] | identity | service | app, migrate, queue-metrics, rq-worker, test-app, test-migr… |
 | `APP__COOKIE_SECURE` | `app.cookie_secure` | `true` | boolean | service | app |
+| `APP__REVISION` | `app.revision` | `local` | identifier | service | app, queue-metrics, rq-worker |
 | `AUTO_MIGRATE` | `auto_migrate` | `false` | boolean | service | app, rq-worker |
 | `CORS_ORIGINS` | `cors_origins` | `[]` | origin | service | app, migrate, queue-metrics, rq-worker |
 | `DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` | `data.managed_query_teardown_grace_seconds` | `3.0` | seconds | service | app |

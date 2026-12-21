@@ -16,6 +16,7 @@ from sqlalchemy.orm import raiseload
 
 from mkobi.config import Settings, get_config
 from mkobi.core import redis_client
+from mkobi.core.operational_metrics import observe_stage_duration
 from mkobi.core.security import AsyncRateLimiter
 from mkobi.core.task_queue import (
     admit_intake,
@@ -982,6 +983,12 @@ class IngestionBatchService(IIngestionBatchService):
                         # carries only the identity the batch already holds, the
                         # ordinal, the compressed size and the write duration --
                         # never a filename, a path or any byte of content.
+                        duration_ms = round(
+                            (time.perf_counter() - write_started) * 1000.0, 3
+                        )
+                        observe_stage_duration(
+                            stage="member_uploaded", duration_ms=duration_ms
+                        )
                         logger.info(
                             "managed_batch_stage",
                             extra={
@@ -992,9 +999,7 @@ class IngestionBatchService(IIngestionBatchService):
                                 "member_id": str(member_id),
                                 "ordinal": member.ordinal,
                                 "compressed_bytes": size,
-                                "duration_ms": round(
-                                    (time.perf_counter() - write_started) * 1000.0, 3
-                                ),
+                                "duration_ms": duration_ms,
                             },
                         )
                     except BaseException:
