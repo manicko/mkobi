@@ -1,7 +1,7 @@
 id: '512'
 title: Continuous Architecture and Performance Assurance
 type: batch
-status: blocked
+status: pending
 priority: high
 risk: high
 roadmap_milestone: PERF-04
@@ -106,12 +106,16 @@ batch_context:
       absolute product target verdicts separate from regression verdicts. Heavy
       scheduled/release cases remain PO-approved and justified, not a compulsory four-hour
       campaign or routine PR test. No silent baseline drift.
-blocked_by:
-- '505'
-- >-
-  Independent integrated acceptance of batch 505 (task 511 validation and Tech Lead closure).
-  512 and its members are not dispatched until then; completing an individual member does not
-  release it. Owner: DeepSeek Tech Lead.
+  - revision: 2c31f189e5384965ece74e5603ca159c273d1a92
+    note: >-
+      Released pending after independent integrated acceptance of batch 505: task 511 closed
+      done at 0038292e15dedf0337674766319da8003b0389ec and parent 505 closed done by the
+      independent Validator at 2c31f189e5384965ece74e5603ca159c273d1a92 (closed_by
+      validator; report .ai/tasks/validation/505-production-readiness.md ACCEPTED WITH
+      ADVISORIES at pin 785a3ae2; all 505 members terminal). The satisfied blocked_by 505 gate
+      is removed; depends_on 505 stays recorded and satisfied. 512 is ready for its coordinated
+      Tech Lead to dispatch its first member; no member is dispatched and the parent is not
+      in-progress. 362 keeps its Product Owner gate; PERF-04 stays planned and unaccepted.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:
@@ -125,3 +129,15 @@ amendments:
     no-blocker message). 512 and its members stay blocked and undispatched until independent
     integrated acceptance of 505; plan 112 and approved criteria unchanged. Underlying
     planning_graph._readiness wording defect reported to the Tech Lead for tool repair.
+- actor: planner
+  date: '2026-12-21'
+  field: status_and_blocked_by
+  rationale: >-
+    RECONCILE 2026-12-21 (observed HEAD 2c31f189): state and evidence disagreed because
+    blocked_by still named the now-satisfied independent integrated acceptance of batch 505.
+    Task 511 closed done at 0038292e; parent 505 closed done by the independent Validator at
+    2c31f189 with report .ai/tasks/validation/505-production-readiness.md ACCEPTED WITH
+    ADVISORIES at pin 785a3ae2; every 505 member is terminal. Minimal repair: status
+    blocked -> pending and the satisfied blocked_by gate removed. depends_on 505, acceptance
+    criteria, batch_context facts, objectives, unblocked text, documentation_impact and all
+    other fields unchanged; 362 and every other blocked task untouched; PERF-04 unchanged.
