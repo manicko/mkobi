@@ -1606,11 +1606,16 @@ client-observed poll approximation (1,023.040–27,051.602 ms). The concurrent
 window served revisions `1` (3 responses) and `2` (31 responses), with zero errors
 and no mixed generation; per-client `n` was 8–9, so no per-client p95 was reported.
 
-**Resources, storage, queue and SQL counters.** Across all five cells, sampled peaks
-stayed below the declared limits: `app` 36.99% CPU / 133.8 MiB, `db` 65.44% /
-223.5 MiB, `rq-worker` 54.27% / 279.2 MiB, `redis` 6.29% / 4.5 MiB (5 s
-`docker stats --no-stream` background sampling; zero unavailable samples). Database
-size after publication was 43,136,703–43,235,007 B (fresh 1x), 100,497,087 B
+**Resources, storage, queue and SQL counters.** Across all five cells, 5 s
+`docker stats --no-stream` background sampling recorded memory peaks below
+declared limits (`app` 133.8 MiB / 1 GiB, `db` 223.5 MiB / 1 GiB, `rq-worker`
+279.2 MiB / 512 MiB, `redis` 4.5 MiB / 256 MiB; zero unavailable samples) and
+raw Docker CPU percentages of `app` 36.99%, `db` 65.44%, `rq-worker` 54.27%
+and `redis` 6.29%. Docker reports CPU relative to one host core; the worker's
+54.27% sample is above its nominal 0.5 CPU (50%) point, so these one-shot
+samples do not prove CPU headroom or absence of throttling and the
+configured/inspected quotas remain unchanged. Database size after publication
+was 43,136,703–43,235,007 B (fresh 1x), 100,497,087 B
 (3x, 69,120 rows) and 57,816,767–57,882,303 B (post-append, 34,560 rows). Peak
 owned scratch was 807,034 B against
 the 3 GiB scratch budget, and minimum free disk was 87,799,021,568 B against the
