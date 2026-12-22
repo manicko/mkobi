@@ -2128,9 +2128,13 @@ before any process.
   5 % on other envelopes and the reference rule) or insufficient samples is
   `inconclusive`: at most **one** bounded confirmation rerun within the
   approved wall budget, then no-pass (`exit 2`). A third attempt is never
-  made; a rerun is never attempted for a regression, invalid reference,
-  correctness/resource failure or a reference that does not permit
-  comparison.
+  made; a noise/inconclusive rerun is never attempted for a regression, invalid
+  reference, correctness/resource failure or a reference that does not permit
+  comparison. A matched-base boundary regression on `pr_bounded` may instead
+  use the single bounded **counterbalanced confirmation** attempt described in
+  [Counterbalanced bounded regression confirmation](#counterbalanced-bounded-regression-confirmation-perf-r22);
+  a run uses at most one of the two rerun kinds and never more than two
+  attempts total.
 
 #### PR-lane design calibrations (tasks 529/530; Tech Lead design decisions under the Product Owner regression-detection requirement, 2026-12-22; PERF-R19/PERF-R20)
 
@@ -2279,6 +2283,100 @@ skip/envelope, the fixed-reference bounded exception of task 528 (`PERF-R18`)
 and the no-pass rules. No other threshold, pin, limit, protected reference,
 manifest, dependency or CI wiring is changed; the effective thresholds are
 reported in `noise.rule` and the report `policy` block/printed summary.
+
+#### Counterbalanced bounded regression confirmation (PERF-R22)
+
+Hosted run `51108263066` (head `9529416e`, job `ci-assurance-performance` id
+`157821397396`, artifact `assurance-performance-51108263066-1`) returned a
+false `regression_boundary_exceeded` on runtime-identical code: `src/` and
+`.ai/tools/` were byte-identical to the passing run `51073570970` at
+`ff4f1b7c` (attempt 2 passed with medians -3.4 %/-3.5 % on `baseline_1x` and
+-2.5 %/+0.2 % on `read_3x`), while run `51108263066` measured every candidate
+shape 21-49 % slower with identical SQL work in `baseline_1x` (706,592 vs
+706,600 tuples) and lower candidate app CPU. The sequential base-then-candidate
+arms on a shared hosted runner can shift host speed between arms; within-arm
+A/A drift and the duty-cycle/utilization probes cannot see that cross-arm
+level shift. The Tech Lead design ruling (`PERF-R22`, tasks 539) adds **one
+bounded counterbalanced confirmation** on the `pr_bounded` matched-base
+comparison only:
+
+- **Trigger and bounds.** Attempt 1 is unchanged (base then candidate). Attempt
+  2 is triggered only when attempt 1's overall verdict is `regression` from a
+  matched-base boundary exceedance (shape median boundary and/or gated counter
+  boundary) with noise stable and every hard check passing (correctness/oracles,
+  cleanup, missing evidence, invalid reference/routing, unauthorized
+  skip/envelope, environment comparison), and only when the remaining
+  **900 s** envelope wall budget covers attempt 1's elapsed wall time plus a
+  30 s safety margin. Never more than **two** attempts total; a run uses at
+  most one rerun kind (the existing noise/inconclusive confirmation rerun stays
+  unchanged). A pass makes no second attempt. If the budget cannot cover
+  confirmation the gate fails closed with typed no-pass reason
+  `confirmation_wall_budget_insufficient` (`inconclusive`, exit `2`) — never a
+  pass, never a third attempt, and the budget is never reset or extended.
+- **Reversed arm order.** Attempt 2 runs `[candidate, base]` (candidate arm
+  first, base second) on fresh stacks with the same revisions, same
+  comparisons, policy and thresholds; attempt 2 uses distinct run keys and
+  records its arm order. The per-arm transient retry allowance resets per
+  attempt; the wall budget does not.
+- **Adjudication.** For each cell/shape combine the two within-attempt relative
+  median deltas `r1`, `r2` as
+  `combined_ratio = sqrt((1+r1)*(1+r2))` and compare exactly in `Decimal`
+  against the **unchanged strict `> +10 %` boundary** (exactly +10 % is within;
+  the boundary itself is unchanged). p95 stays reported/non-gating and the
+  absolute `dia_200ms_p95` target stays separate. For gated counters (CPU
+  percent with the unchanged 5.0 percentage-point floor, memory MiB with the
+  unchanged 32 MiB floor, relative-only counters) a regression is confirmed
+  only when the same counter exceeds its unchanged boundary in **both**
+  attempts; a single-attempt counter flag is not confirmed. Any confirmed shape
+  or counter yields `regression` (exit `1`); if every attempt-1 exceedance is
+  rescinded by attempt 2 with no confirmed exceedance and both attempts pass
+  all hard checks, the verdict is `pass` (exit `0`) with the rescission
+  recorded. An invalid, noise-rejected, unavailable, missing-evidence,
+  environment-drift, invalid-routing, budget-insufficient or otherwise
+  hard-check-failing attempt 2 is a typed no-pass (`inconclusive`, exit `2`)
+  and is never rescued; hard failures on attempt 1 never trigger confirmation.
+  `first_stage_approved` keeps its exact prior behaviour (no regression
+  confirmation; pure function of the declared envelope, no toggle).
+- **Typed bounded confirmation report.** The report carries
+  `regression_confirmation` beside the unchanged `confirmation_rerun` field:
+  `allowed`, `envelope`, `source`, `trigger`, `triggered`, `attempted`,
+  `outcome`, `reason`, `no_pass_reason`, `max_attempts`, `budget` (900 s maximum,
+  30 s margin, attempt-1 elapsed/remaining and sufficiency), `attempts` (at
+  most two: attempt number, `arm_order`, elapsed wall seconds, remaining wall
+  seconds, verdict/reason, noise status and per-cell noise statuses, and
+  report-only host probe summary), `shapes` (per cell/shape: each attempt's
+  relative delta and boundary flag, combined ratio, combined boundary flag,
+  disposition `confirmed_regression` / `rescinded` / `within_boundary`),
+  `counters` (per gated cell/counter: each attempt's relative/absolute delta
+  and boundary flag, `boundary_exceeded_in_both`, disposition) and
+  `adjudication` summary (confirmed/rescinded lists, attempt-2 validity and
+  invalid reason). No raw per-sample arrays (`raw_ms`), secrets or absolute
+  host paths are emitted; the artifact stays bounded and sanitized
+  (`find_sanitization_problems == []`).
+- **Report-only diagnostics.** The confirmation record carries a non-gating
+  `diagnostics` block (`gating: false`, `report_only: true`) with arm order and
+  attempt elapsed wall time, plus a small host-side throughput probe measured
+  symmetrically by the qualification runner around each cell scenario
+  (`host_probe.before`/`after`: `available`, `unavailable_reason`, `method`,
+  `iterations`, `elapsed_ms`, `ops_per_second`, `gating: false`,
+  `report_only: true`). The probe is cheap and bounded (50,000-iteration integer
+  loop plus a `/proc/stat` sanity read); a missing/malformed `/proc/stat` or any
+  probe failure becomes a typed unavailable record and never fails the cell,
+  gates a comparison, changes the runner's 5 % reference/qualification rule or
+  changes the scenario/fixture modules. The probe is stored on clean cell
+  results only, preserving failed-cell artifact size bounds.
+- **Unchanged invariants.** The +10 % boundary, 15 % `pr_bounded` noise rule,
+  5 % reference/qualification rule and qualification runner semantics, CPU 5.0
+  pp floor, memory 32 MiB floor, relative-only counters, publication-stage
+  advisory, `PERF-R18` fixed-reference bounded exception and gating state
+  (protected reference unchanged), `first_stage_approved` behaviour,
+  routing/envelope/no-pass rules, workflow handles/triggers/permissions/action
+  pins/retention and the 15-minute `ci-assurance-performance` timeout are
+  unchanged; no dependency or service is added and active regression checks
+  stay enabled. `regression_confirmation` is recorded on every report (default
+  `not_triggered` when the confirmation does not apply); the policy block
+  carries its source (`PERF-R22`) and unchanged threshold/arm-order contract,
+  and the printed policy line names `PERF-R22`.
 
 ### Reference identity and digest protection
 

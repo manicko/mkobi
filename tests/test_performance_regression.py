@@ -1638,6 +1638,95 @@ def _stable_run(
     )
 
 
+def _execute_cycling_case(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    factory: Any,
+    *,
+    reference: Any,
+    run_key: str,
+    monotonic: Any = None,
+    envelope: Any = None,
+    selected_cells: tuple[str, ...] | None = None,
+) -> tuple[dict[str, Any], list[list[str]]]:
+    invoker, calls = _fake_cycle_invoker(pr, factory)
+    kwargs: dict[str, Any] = {
+        "repo_root": _REPO_ROOT,
+        "candidate_sha": CANDIDATE,
+        "base_sha": BASE,
+        "workflow_sha": MERGE,
+        "lane_identity": _pull_request_lane(),
+        "scratch_root": tmp_path / f"scratch-{run_key}",
+        "origin_base": tmp_path / "origin-base",
+        "origin_candidate": tmp_path / "origin-candidate",
+        "run_key": run_key,
+        "invocation_token": "a" * 64,
+        "invoker": invoker,
+        "reference": reference,
+    }
+    if monotonic is not None:
+        kwargs["monotonic"] = monotonic
+    if envelope is not None:
+        kwargs["envelope"] = envelope
+    if selected_cells is not None:
+        kwargs["selected_cells"] = selected_cells
+    report = pr.execute_comparison(**kwargs)
+    return report, calls
+
+
+def _with_host_probe(
+    cells: dict[str, dict[str, Any]],
+    *,
+    before_ops: float,
+    after_ops: float,
+) -> dict[str, dict[str, Any]]:
+    for cell in cells.values():
+        cell["host_probe"] = {
+            "report_only": True,
+            "gating": False,
+            "before": {
+                "available": True,
+                "unavailable_reason": None,
+                "method": "integer_loop_ops_per_second",
+                "iterations": 50_000,
+                "elapsed_ms": 1.0,
+                "ops_per_second": before_ops,
+                "gating": False,
+                "report_only": True,
+            },
+            "after": {
+                "available": True,
+                "unavailable_reason": None,
+                "method": "integer_loop_ops_per_second",
+                "iterations": 50_000,
+                "elapsed_ms": 1.0,
+                "ops_per_second": after_ops,
+                "gating": False,
+                "report_only": True,
+            },
+        }
+    return cells
+
+
+def _cell_run(
+    pr: types.ModuleType,
+    reference: Any,
+    *,
+    revision: str,
+    cell_kwargs: dict[str, Any] | None = None,
+    p95_full: float = 100.0,
+) -> dict[str, Any]:
+    cells = {
+        name: _make_cell(name, p95_full=p95_full, **(cell_kwargs or {}))
+        for name in ("baseline_1x", "read_3x")
+    }
+    return _make_run(
+        cells,
+        revision_sha=revision,
+        reference_measured=reference.document["measured_reference"],
+    )
+
+
 def test_bounded_confirmation_rerun_recovers_once_within_budget(
     pr: types.ModuleType, tmp_path: Path
 ) -> None:
@@ -1757,8 +1846,17 @@ def test_confirmation_rerun_is_not_attempted_after_regression_or_past_budget(
         reference=reference,
     )
     assert _verdict(report)["status"] == "regression"
+    # ``confirmation_rerun`` remains the noise/inconclusive rerun record; the
+    # new counterbalanced confirmation is recorded separately.
     assert report["confirmation_rerun"]["attempted"] is False
-    assert len(calls) == 2
+    assert report["regression_confirmation"]["attempted"] is True
+    assert len(calls) == 4
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        BASE,
+        CANDIDATE,
+        CANDIDATE,
+        BASE,
+    ]
 
     def noisy_factory(*, role: str, attempt: int) -> dict[str, Any]:
         revision = BASE if role == "base" else CANDIDATE
@@ -1823,6 +1921,610 @@ def test_execute_comparison_passes_single_revision_calls_without_rerun_on_pass(
     assert _verdict(report)["status"] == "pass"
     assert len(calls) == 2
     assert report["confirmation_rerun"]["attempted"] is False
+    confirmation = report["regression_confirmation"]
+    assert confirmation["allowed"] is True
+    assert confirmation["triggered"] is False
+    assert confirmation["attempted"] is False
+    assert confirmation["outcome"] == "not_triggered"
+    assert len(confirmation["attempts"]) == 1
+    assert confirmation["attempts"][0]["arm_order"] == ["base", "candidate"]
+    assert confirmation["attempts"][0]["elapsed_wall_seconds"] is not None
+    assert (
+        confirmation["attempts"][0]["host_probe"]["base"]["cells"][0][
+            "unavailable_reason"
+        ]
+        == "host_probe_missing"
+    )
+    assert confirmation["diagnostics"]["gating"] is False
+    assert confirmation["diagnostics"]["report_only"] is True
+
+
+def test_false_regression_is_rescinded_by_reversed_counterbalanced_confirmation(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        if attempt == 1:
+            p95 = 100.0 if role == "base" else 125.0
+        else:
+            p95 = 100.0 if role == "base" else 90.0
+        cells = {
+            name: _make_cell(name, p95_full=p95) for name in ("baseline_1x", "read_3x")
+        }
+        _with_host_probe(
+            cells,
+            before_ops=100_000.0 + attempt * 1000.0,
+            after_ops=101_000.0 + attempt * 1000.0,
+        )
+        return _make_run(
+            cells,
+            revision_sha=revision,
+            reference_measured=reference.document["measured_reference"],
+        )
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-confirm-rescue",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "pass"
+    assert verdict["reason_code"] == "within_regression_boundary"
+    assert verdict["gate_passed"] is True
+    assert report["exit_code"] == 0
+    assert len(calls) == 4
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        BASE,
+        CANDIDATE,
+        CANDIDATE,
+        BASE,
+    ]
+    confirmation = report["regression_confirmation"]
+    assert confirmation["trigger"] == "matched_boundary_regression"
+    assert confirmation["triggered"] is True
+    assert confirmation["attempted"] is True
+    assert confirmation["outcome"] == "rescinded_pass"
+    assert len(confirmation["attempts"]) == 2
+    assert confirmation["attempts"][0]["arm_order"] == ["base", "candidate"]
+    assert confirmation["attempts"][1]["arm_order"] == ["candidate", "base"]
+    assert confirmation["attempts"][0]["noise_status"] == "stable"
+    assert confirmation["attempts"][1]["noise_status"] == "stable"
+    assert confirmation["budget"]["sufficient_for_attempt_2"] is True
+    assert confirmation["budget"]["attempt_1_elapsed_wall_seconds"] is not None
+    assert confirmation["budget"]["remaining_after_attempt_1_seconds"] is not None
+    shape = next(
+        entry
+        for entry in confirmation["shapes"]
+        if entry["cell"] == "baseline_1x" and entry["shape"] == "full_dashboard"
+    )
+    assert shape["attempts"][0]["relative_delta_fraction"] == 0.25
+    assert shape["attempts"][0]["boundary_exceeded"] is True
+    assert shape["attempts"][1]["relative_delta_fraction"] == -0.1
+    assert shape["attempts"][1]["boundary_exceeded"] is False
+    assert shape["combined_ratio"] == round((1.25 * 0.9) ** 0.5, 6)
+    assert shape["combined_boundary_exceeded"] is False
+    assert shape["disposition"] == "rescinded"
+    adjudication = confirmation["adjudication"]
+    assert adjudication["confirmed_shapes"] == []
+    assert adjudication["confirmed_counters"] == []
+    assert adjudication["attempt_1_exceedances_rescinded"] is True
+    diagnostics = confirmation["diagnostics"]
+    assert diagnostics["gating"] is False
+    assert diagnostics["report_only"] is True
+    assert diagnostics["attempts"][1]["arm_order"] == ["candidate", "base"]
+    host_probe = diagnostics["host_probe"][0]["base"]
+    assert host_probe["available"] is True
+    assert host_probe["gating"] is False
+    assert host_probe["cells"][0]["before_ops_per_second"] == 101_000.0
+    policy_confirmation = report["policy"]["regression_confirmation"]
+    assert "PERF-R22" in policy_confirmation["source"]
+    assert policy_confirmation["arm_order"]["attempt_2"] == ["candidate", "base"]
+    summary_line = pr._policy_summary_line(report)
+    assert summary_line is not None
+    assert "regression_confirmation=matched_boundary_regression" in summary_line
+    assert "PERF-R22" in summary_line
+    serialized = json.dumps(report, sort_keys=True, allow_nan=False)
+    assert "raw_ms" not in serialized
+    assert pr.find_sanitization_problems(report) == []
+    assert len(serialized) < 120_000
+
+
+def test_true_regression_persists_in_both_orders_through_confirmation(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 125.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        p95 = 100.0 if role == "base" else 125.0
+        return _stable_run(pr, revision=revision, p95=p95, reference=reference)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-confirm-true",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert len(calls) == 4
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        BASE,
+        CANDIDATE,
+        CANDIDATE,
+        BASE,
+    ]
+    confirmation = report["regression_confirmation"]
+    assert confirmation["outcome"] == "confirmed_regression"
+    assert confirmation["reason"] == "combined_boundary_exceeded"
+    assert confirmation["attempts"][1]["arm_order"] == ["candidate", "base"]
+    shape = next(
+        entry
+        for entry in confirmation["shapes"]
+        if entry["cell"] == "read_3x" and entry["shape"] == "full_dashboard"
+    )
+    assert shape["attempts"][0]["relative_delta_fraction"] == 0.25
+    assert shape["attempts"][1]["relative_delta_fraction"] == 0.25
+    assert shape["combined_ratio"] == 1.25
+    assert shape["combined_boundary_exceeded"] is True
+    assert shape["disposition"] == "confirmed_regression"
+    assert "read_3x:full_dashboard" in confirmation["adjudication"]["confirmed_shapes"]
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize(
+    ("candidate_p95", "expected_status", "expected_exceeded", "expected_disposition"),
+    [
+        (121.0, "pass", False, "rescinded"),
+        (121.001, "regression", True, "confirmed_regression"),
+    ],
+)
+def test_combined_shape_ratio_boundary_is_strictly_above_ten_percent(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    candidate_p95: float,
+    expected_status: str,
+    expected_exceeded: bool,
+    expected_disposition: str,
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 121.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        if role == "base":
+            p95 = 100.0
+        elif attempt == 1:
+            p95 = candidate_p95
+        else:
+            p95 = 100.0
+        return _stable_run(pr, revision=revision, p95=p95, reference=reference)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key=f"ci-boundary-{candidate_p95}",
+    )
+    assert _verdict(report)["status"] == expected_status
+    assert report["exit_code"] == (0 if expected_status == "pass" else 1)
+    assert len(calls) == 4
+    confirmation = report["regression_confirmation"]
+    shape = next(
+        entry
+        for entry in confirmation["shapes"]
+        if entry["cell"] == "baseline_1x" and entry["shape"] == "full_dashboard"
+    )
+    assert shape["combined_boundary_exceeded"] is expected_exceeded
+    assert shape["disposition"] == expected_disposition
+    if not expected_exceeded:
+        assert shape["combined_ratio"] == 1.1
+    else:
+        assert shape["combined_ratio"] is not None
+        assert shape["combined_ratio"] > 1.1
+
+
+@pytest.mark.parametrize(
+    ("r1", "r2", "expected_exceeded", "expected_ratio"),
+    [
+        (0.1, 0.1, False, 1.1),
+        (0.21, 0.0, False, 1.1),
+        (0.210001, 0.0, True, None),
+        (0.25, -0.1, False, 1.06066),
+        (0.25, 0.0, True, 1.118034),
+        (-0.2, 0.5, False, 1.095445),
+        (None, 0.0, True, None),
+    ],
+)
+def test_counterbalanced_combined_ratio_truth_table(
+    pr: types.ModuleType,
+    r1: float | None,
+    r2: float | None,
+    expected_exceeded: bool,
+    expected_ratio: float | None,
+) -> None:
+    ratio, exceeded = pr._combine_confirmation_ratios(r1, r2)
+    assert exceeded is expected_exceeded
+    if expected_ratio is None:
+        assert ratio is None or ratio > 1.1 or expected_exceeded
+    else:
+        assert ratio == expected_ratio
+
+
+def test_counterbalanced_counter_confirmation_requires_both_attempts(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(
+        pr, cell_overrides={"p95_full": 100.0, "sql_scale": 1.5}
+    )
+
+    def rescind_factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        kwargs: dict[str, Any] = {}
+        if role == "candidate" and attempt == 1:
+            kwargs["sql_scale"] = 1.5
+        return _cell_run(pr, reference, revision=revision, cell_kwargs=kwargs)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        rescind_factory,
+        reference=reference,
+        run_key="ci-counter-rescind",
+    )
+    assert _verdict(report)["status"] == "pass"
+    assert report["exit_code"] == 0
+    assert len(calls) == 4
+    confirmation = report["regression_confirmation"]
+    assert confirmation["outcome"] == "rescinded_pass"
+    counter = next(
+        entry
+        for entry in confirmation["counters"]
+        if entry["cell"] == "baseline_1x"
+        and entry["metric"] == "sql.pg_delta.tup_fetched"
+    )
+    assert counter["attempts"][0]["boundary_exceeded"] is True
+    assert counter["attempts"][1]["boundary_exceeded"] is False
+    assert counter["boundary_exceeded_in_both"] is False
+    assert counter["disposition"] == "rescinded"
+    assert confirmation["adjudication"]["confirmed_counters"] == []
+
+    def confirmed_factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        kwargs = {"sql_scale": 1.5} if role == "candidate" else {}
+        return _cell_run(pr, reference, revision=revision, cell_kwargs=kwargs)
+
+    confirmed_report, confirmed_calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        confirmed_factory,
+        reference=reference,
+        run_key="ci-counter-confirm",
+    )
+    assert _verdict(confirmed_report)["status"] == "regression"
+    assert confirmed_report["exit_code"] == 1
+    assert len(confirmed_calls) == 4
+    confirmed = confirmed_report["regression_confirmation"]
+    assert confirmed["outcome"] == "confirmed_regression"
+    confirmed_counter = next(
+        entry
+        for entry in confirmed["counters"]
+        if entry["cell"] == "read_3x" and entry["metric"] == "sql.pg_delta.tup_fetched"
+    )
+    assert confirmed_counter["attempts"][0]["boundary_exceeded"] is True
+    assert confirmed_counter["attempts"][1]["boundary_exceeded"] is True
+    assert confirmed_counter["boundary_exceeded_in_both"] is True
+    assert confirmed_counter["disposition"] == "confirmed_regression"
+    assert (
+        "read_3x:sql.pg_delta.tup_fetched"
+        in confirmed["adjudication"]["confirmed_counters"]
+    )
+
+
+def test_counterbalanced_counter_confirmation_preserves_cpu_and_memory_floors(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(
+        pr, cell_overrides={"p95_full": 100.0, "cpu": 17.0, "mem_mib": 140.0}
+    )
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        kwargs = {"cpu": 17.0, "mem_mib": 140.0} if role == "candidate" else {}
+        return _cell_run(pr, reference, revision=revision, cell_kwargs=kwargs)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-counter-floors",
+    )
+    assert _verdict(report)["status"] == "regression"
+    assert len(calls) == 4
+    confirmation = report["regression_confirmation"]
+    assert confirmation["outcome"] == "confirmed_regression"
+    cpu = next(
+        entry
+        for entry in confirmation["counters"]
+        if entry["cell"] == "baseline_1x"
+        and entry["metric"] == "resource_peaks.app.peak_cpu_percent"
+    )
+    assert cpu["disposition"] == "confirmed_regression"
+    assert cpu["attempts"][0]["boundary_exceeded"] is True
+    assert cpu["attempts"][1]["boundary_exceeded"] is True
+    memory = next(
+        entry
+        for entry in confirmation["counters"]
+        if entry["cell"] == "baseline_1x"
+        and entry["metric"] == "resource_peaks.app.peak_memory_mib"
+    )
+    # +20 MiB is below the unchanged 32 MiB floor even though relative > +10 %.
+    assert memory["attempts"][0]["boundary_exceeded"] is False
+    assert memory["attempts"][1]["boundary_exceeded"] is False
+    assert memory["disposition"] == "within_boundary"
+
+
+@pytest.mark.parametrize(
+    ("cell_kwargs", "expected_status", "expected_calls"),
+    [
+        ({"correctness": False}, "fail", 2),
+        ({"cleanup": False}, "fail", 2),
+        ({"scratch": 4 * 1024**3}, "fail", 2),
+    ],
+)
+def test_hard_failures_are_never_rescued_by_confirmation(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    cell_kwargs: dict[str, Any],
+    expected_status: str,
+    expected_calls: int,
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        kwargs = cell_kwargs if role == "candidate" else {}
+        return _cell_run(pr, reference, revision=revision, cell_kwargs=kwargs)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key=f"ci-hard-{next(iter(cell_kwargs))}",
+    )
+    assert _verdict(report)["status"] == expected_status
+    assert len(calls) == expected_calls
+    assert report["regression_confirmation"]["attempted"] is False
+    assert report["regression_confirmation"]["outcome"] == "not_triggered"
+
+
+@pytest.mark.parametrize(
+    ("attempt_two_kind", "expected_invalid_reason"),
+    [
+        ("noise_rejected", "noise_rejected"),
+        ("noise_unavailable", "noise_unavailable"),
+        ("correctness_failed", "correctness_failed"),
+        ("missing_required", "missing_required_measurement"),
+        ("environment_drift", "environment_drift"),
+    ],
+)
+def test_invalid_confirmation_attempt_is_no_pass_never_rescued(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    attempt_two_kind: str,
+    expected_invalid_reason: str,
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        if attempt == 1:
+            p95 = 100.0 if role == "base" else 125.0
+            return _stable_run(pr, revision=revision, p95=p95, reference=reference)
+        if role == "base":
+            return _stable_run(pr, revision=revision, p95=100.0, reference=reference)
+        if attempt_two_kind == "noise_rejected":
+            cells = {
+                name: _make_cell(
+                    name,
+                    p95_full=100.0,
+                    duty_drift=0.16,
+                    duty_busy=(0.10, 0.26),
+                    noise_status="rejected",
+                    noise_rejected=True,
+                )
+                for name in ("baseline_1x", "read_3x")
+            }
+            return _make_run(
+                cells,
+                revision_sha=revision,
+                reference_measured=reference.document["measured_reference"],
+            )
+        if attempt_two_kind == "noise_unavailable":
+            cells = {}
+            for name in ("baseline_1x", "read_3x"):
+                cell = _make_cell(name, p95_full=100.0)
+                cell["noise"] = {}
+                for shape in cell["timings"]["shapes"].values():
+                    shape["aa_median_drift_fraction"] = None
+                cells[name] = cell
+            return _make_run(
+                cells,
+                revision_sha=revision,
+                reference_measured=reference.document["measured_reference"],
+            )
+        if attempt_two_kind == "correctness_failed":
+            return _cell_run(
+                pr,
+                reference,
+                revision=revision,
+                cell_kwargs={"correctness": False},
+            )
+        if attempt_two_kind == "missing_required":
+            return _cell_run(
+                pr,
+                reference,
+                revision=revision,
+                cell_kwargs={"omit_sql": ("tup_fetched",)},
+            )
+        return _cell_run(
+            pr,
+            reference,
+            revision=revision,
+            cell_kwargs={"pg_version": 180003},
+        )
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key=f"ci-invalid-{attempt_two_kind}",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "inconclusive"
+    assert verdict["reason_code"] == "confirmation_attempt_invalid"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 2
+    assert len(calls) == 4
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        BASE,
+        CANDIDATE,
+        CANDIDATE,
+        BASE,
+    ]
+    confirmation = report["regression_confirmation"]
+    assert confirmation["triggered"] is True
+    assert confirmation["attempted"] is True
+    assert confirmation["outcome"] == "no_pass"
+    assert confirmation["reason"] == "confirmation_attempt_invalid"
+    assert confirmation["no_pass_reason"] == expected_invalid_reason
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_confirmation_attempt_2_runner_failure_is_no_pass(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        run_key = cli[cli.index("--run-key") + 1]
+        if "-r2-" in run_key:
+            return 1, "", "attempt two runner failed"
+        revision = cli[cli.index("--revision-sha") + 1]
+        p95 = 100.0 if revision == BASE else 125.0
+        _write_stable_run_for_argv(cli, reference, p95=p95)
+        return 0, "", ""
+
+    report = pr.execute_comparison(
+        repo_root=_REPO_ROOT,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        workflow_sha=MERGE,
+        lane_identity=_pull_request_lane(),
+        scratch_root=tmp_path / "scratch",
+        origin_base=tmp_path / "origin-base",
+        origin_candidate=tmp_path / "origin-candidate",
+        run_key="ci-confirm-armfail",
+        invocation_token="a" * 64,
+        invoker=invoker,
+        reference=reference,
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "inconclusive"
+    assert verdict["reason_code"] == "confirmation_attempt_invalid"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 2
+    assert len(calls) == 3
+    assert calls[-1][calls[-1].index("--revision-sha") + 1] == CANDIDATE
+    confirmation = report["regression_confirmation"]
+    assert confirmation["triggered"] is True
+    assert confirmation["attempted"] is True
+    assert confirmation["outcome"] == "no_pass"
+    assert confirmation["no_pass_reason"] == "runner_failed"
+    assert confirmation["attempts"][-1]["arm_order"] == ["candidate", "base"]
+    assert "runner_invocation_failure" in report
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_confirmation_budget_insufficient_fails_closed_no_pass(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        p95 = 100.0 if role == "base" else 125.0
+        return _stable_run(pr, revision=revision, p95=p95, reference=reference)
+
+    clock = iter([0.0, 0.0, 0.0, 0.0, 880.0])
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-confirm-budget",
+        monotonic=lambda: next(clock),
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "inconclusive"
+    assert verdict["reason_code"] == "confirmation_wall_budget_insufficient"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 2
+    assert len(calls) == 2
+    confirmation = report["regression_confirmation"]
+    assert confirmation["triggered"] is True
+    assert confirmation["attempted"] is False
+    assert confirmation["outcome"] == "no_pass"
+    assert confirmation["reason"] == "wall_budget_insufficient_for_confirmation"
+    assert confirmation["no_pass_reason"] == "confirmation_wall_budget_insufficient"
+    assert confirmation["budget"]["sufficient_for_attempt_2"] is False
+    assert confirmation["budget"]["attempt_1_elapsed_wall_seconds"] == 880.0
+    assert confirmation["budget"]["remaining_after_attempt_1_seconds"] == 20.0
+    assert len(confirmation["attempts"]) == 1
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_non_pr_envelope_keeps_no_regression_confirmation(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        p95 = 100.0 if role == "base" else 140.0
+        return _stable_run(pr, revision=revision, p95=p95, reference=reference)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-non-pr-confirm",
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+        selected_cells=("baseline_1x", "read_3x"),
+    )
+    assert _verdict(report)["status"] == "regression"
+    assert len(calls) == 2
+    confirmation = report["regression_confirmation"]
+    assert confirmation["allowed"] is False
+    assert confirmation["triggered"] is False
+    assert confirmation["attempted"] is False
+    assert confirmation["outcome"] == "not_triggered"
+    assert confirmation["reason"] == "envelope_not_eligible"
 
 
 # --- CLI contracts -----------------------------------------------------------
@@ -5535,8 +6237,10 @@ def test_no_retry_for_regression_boundary_failure(
     report = _execute_retry_case(
         pr, tmp_path, invoker, run_key="ci-no-retry-regression", reference=reference
     )
-    assert len(calls) == 2
+    assert len(calls) == 4
     assert _verdict(report)["status"] == "regression"
+    assert report["regression_confirmation"]["attempted"] is True
+    assert report["regression_confirmation"]["outcome"] == "confirmed_regression"
     assert report["exit_code"] == 1
     retry = report["harness_retry"]
     assert retry["attempted"] is False

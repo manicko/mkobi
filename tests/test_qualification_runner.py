@@ -2419,6 +2419,13 @@ def test_first_stage_runs_manifest_declared_scenario_and_proves_cleanup(
         assert cell["metrics"]["env_manifest_path"] == manifest_name
         assert cell["oracles"] == {"passed": True}
         assert cell["cleanup"]["passed"] is True
+        assert cell["host_probe"]["report_only"] is True
+        assert cell["host_probe"]["gating"] is False
+        for side in ("before", "after"):
+            sample = cell["host_probe"][side]
+            assert isinstance(sample["available"], bool)
+            assert sample["gating"] is False
+            assert sample["report_only"] is True
     assert document["cleanup"]["passed"] is True
     scenario_calls = [
         (call, cwd) for call, cwd in host.cwds if call[:1] == [sys.executable]
@@ -6449,6 +6456,80 @@ def test_smoke_finalizer_owned_staging_removal_failure_is_retryable(
 
 
 # --- Pure helpers -----------------------------------------------------------
+
+
+def test_host_throughput_probe_is_bounded_report_only_and_typed_unavailable(
+    runner: types.ModuleType, tmp_path: Path
+) -> None:
+    missing = runner.host_throughput_probe(proc_stat_path=tmp_path / "missing")
+    assert missing["available"] is False
+    assert missing["unavailable_reason"] == "proc_stat_unavailable"
+    assert missing["gating"] is False
+    assert missing["report_only"] is True
+    assert missing["ops_per_second"] is None
+
+    empty = tmp_path / "empty-stat"
+    empty.write_text("", encoding="utf-8")
+    malformed_empty = runner.host_throughput_probe(proc_stat_path=empty)
+    assert malformed_empty["available"] is False
+    assert malformed_empty["unavailable_reason"] == "proc_stat_malformed"
+
+    malformed = tmp_path / "bad-stat"
+    malformed.write_text("not-cpu 1 2 3\n", encoding="utf-8")
+    malformed_probe = runner.host_throughput_probe(proc_stat_path=malformed)
+    assert malformed_probe["available"] is False
+    assert malformed_probe["unavailable_reason"] == "proc_stat_malformed"
+
+    directory = tmp_path / "stat-dir"
+    directory.mkdir()
+    directory_probe = runner.host_throughput_probe(proc_stat_path=directory)
+    assert directory_probe["available"] is False
+    assert directory_probe["unavailable_reason"] == "proc_stat_unavailable"
+
+    valid = tmp_path / "stat"
+    valid.write_text("cpu 1 2 3 4\n", encoding="utf-8")
+    clock_values = iter([10.0, 10.5])
+    probe = runner.host_throughput_probe(
+        proc_stat_path=valid,
+        clock=lambda: next(clock_values),
+        iterations=100,
+    )
+    assert probe["available"] is True
+    assert probe["unavailable_reason"] is None
+    assert probe["method"] == runner.HOST_PROBE_METHOD
+    assert probe["iterations"] == 100
+    assert probe["elapsed_ms"] == 500.0
+    assert probe["ops_per_second"] == 200.0
+    assert probe["gating"] is False
+    assert probe["report_only"] is True
+
+    zero_clock = iter([1.0, 1.0])
+    zero_probe = runner.host_throughput_probe(
+        proc_stat_path=valid,
+        clock=lambda: next(zero_clock),
+        iterations=10,
+    )
+    assert zero_probe["available"] is False
+    assert zero_probe["unavailable_reason"] == "probe_elapsed_invalid"
+
+    def failing_clock() -> float:
+        raise RuntimeError("clock unavailable")
+
+    failed_probe = runner.host_throughput_probe(
+        proc_stat_path=valid,
+        clock=failing_clock,
+        iterations=10,
+    )
+    assert failed_probe["available"] is False
+    assert failed_probe["unavailable_reason"] == "probe_failed"
+    assert failed_probe["gating"] is False
+
+    invalid_probe = runner.host_throughput_probe(
+        proc_stat_path=valid,
+        iterations=0,
+    )
+    assert invalid_probe["available"] is False
+    assert invalid_probe["unavailable_reason"] == "invalid_iterations"
 
 
 def test_run_stats_reports_nearest_rank_p95_and_aa_drift() -> None:

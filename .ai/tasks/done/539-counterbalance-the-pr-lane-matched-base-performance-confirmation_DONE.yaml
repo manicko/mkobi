@@ -1,7 +1,7 @@
 id: '539'
 title: Counterbalance the PR-lane matched-base performance confirmation
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PERF-04
@@ -336,3 +336,96 @@ documentation_impact:
       requirement: counterbalanced bounded confirmation and adjudication, unchanged thresholds and
       gates, evidence (run 51073570970 pass vs run 51108263066 false regression on identical
       runtime code), rejected alternatives and residual risks/open re-entry.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-22
+  revision: 1f9951d81dba257718fe2b66ca3e628dd1de0955
+  evidence:
+  - >-
+    Hosted false-regression evidence (finding R536-TL-REVIEW-PR-GATE-CROSSARM-04, F4): run
+    51108263066 (head 9529416e, job ci-assurance-performance id 157821397396, artifact
+    assurance-performance-51108263066-1) failed regression_boundary_exceeded while runtime
+    code (src/, .ai/tools/) was byte-identical to passing run 51073570970 at ff4f1b7c (attempt
+    2 medians -3.4 %/-3.5 % baseline_1x and -2.5 %/+0.2 % read_3x); candidate shapes were
+    21-49 % slower with identical SQL work in baseline_1x (706,592 vs 706,600 tuples) and
+    lower app CPU. Research `.ai/tmp/batch-512/research-perf-gate-noise.md` verified the
+    sequential-arm cross-host shift mechanism and the existing probes' structural blindness.
+  - >-
+    `.ai/tools/performance_regression.py` implements the Tech Lead ruling (`PERF-R22`):
+    attempt 1 unchanged; attempt 2 only on `pr_bounded` for a noise-stable matched-base
+    boundary regression (shape median and/or gated counter) with all hard checks passing and
+    remaining 900 s envelope budget covering attempt-1 elapsed plus a 30 s safety margin
+    (typed no-pass `confirmation_wall_budget_insufficient`, exit 2, when insufficient); never
+    more than two attempts and one rerun kind per run (existing noise/inconclusive
+    confirmation rerun unchanged); attempt 2 reversed arm order `[candidate, base]` on fresh
+    stacks with distinct run keys; per cell/shape combined ratio
+    `sqrt((1+r1)*(1+r2))` compared exactly in Decimal against the unchanged strict > +10 %
+    boundary (exactly +10 % passes) with rescission recorded; gated counters confirmed only
+    when the same counter exceeds its unchanged CPU 5.0 pp / memory 32 MiB / relative-only
+    boundary in both attempts; any confirmed shape/counter -> regression exit 1; all
+    attempt-1 exceedances rescinded with both attempts valid -> pass exit 0 with rescission
+    recorded; any invalid/noise-rejected/unavailable/missing-evidence/environment-drift/
+    invalid-routing/budget-insufficient/hard-check-failing or runner-failing attempt 2 ->
+    typed no-pass inconclusive exit 2, never a pass; hard failures on attempt 1 never
+    trigger confirmation; `first_stage_approved` unchanged (pure envelope function, no
+    toggle). Report adds typed bounded sanitized `regression_confirmation` (policy source
+    PERF-R22; trigger/budget/attempts with arm order, elapsed/remaining, noise status;
+    per-shape per-attempt deltas + combined ratio + disposition; per-counter per-attempt
+    exceedance + disposition; adjudication; non-gating report-only diagnostics) while
+    preserving `confirmation_rerun`, `raw_ms` exclusion, sanitization and bounded artifact.
+  - >-
+    `.ai/tools/qualification_runner.py` adds the symmetric report-only host-side throughput
+    probe (`host_throughput_probe`, 50,000-iteration integer loop after a /proc/stat sanity
+    read) around clean cell scenario runs; missing/malformed /proc or probe failures return
+    typed unavailable records, never gate/fail the cell, never change evaluate_noise, the 5 %
+    reference/qualification rule, scenario/fixture modules, cleanup proofs or result
+    contracts; failed cell artifacts keep their previous bounded size (probe attached only
+    to passed cells). The report summarizes probe availability/ops per arm per attempt
+    without emitting absolute paths or raw samples.
+  - >-
+    Tests: `tests/test_performance_regression.py` adds positive/negative controls for
+    false-regression rescue (+25 % attempt 1, reversed attempt 2 -10 % -> combined 1.06066
+    pass exit 0 with rescission), true regression persisting in both orders -> regression
+    exit 1, exact strict +10 % boundary (attempt 1 +21 % / attempt 2 0 % -> combined 1.1
+    pass; +21.001 % -> fail), combined-ratio truth table including exact Decimal boundary,
+    counters both-attempt rule (single flag rescinded, both confirmed) and CPU/memory floors
+    preserved, hard failures never rescued (correctness/cleanup/resource-bound), invalid
+    attempt 2 (noise rejected/unavailable, correctness, missing required, environment drift,
+    runner failure) -> no-pass exit 2, budget insufficient -> no-pass exit 2 with no third
+    call, no second attempt on pass, reversed arm order and distinct calls asserted, report
+    schema/size/sanitizer (`raw_ms` absent, find_sanitization_problems == []) and policy
+    summary PERF-R22; existing old "no rerun on regression" assertions deliberately updated
+    in `test_confirmation_rerun_is_not_attempted_after_regression_or_past_budget` (now
+    expects 4 calls and separate regression_confirmation.attempted true while
+    confirmation_rerun.attempted stays false) and
+    `test_no_retry_for_regression_boundary_failure` (now expects 4 calls, regression +
+    confirmed_regression, no harness retry). `tests/test_qualification_runner.py` covers
+    probe missing/malformed/directory/invalid clock/probe failure typed unavailable, valid
+    deterministic ops measurement and clean-cell host_probe presence.
+  - >-
+    Docs: `docs/06-backend/testing.md` documents trigger/bounds, reversed order, combined
+    adjudication rules and dispositions, typed report record and diagnostics, budget guard/
+    fail-closed no-pass, unchanged thresholds/invariants and hosted evidence runs
+    51073570970 vs 51108263066; `docs/00-overview/decision-register.md` appends exactly one
+    new append-only row `PERF-R22` without rewriting existing rows.
+  - >-
+    Checks at this revision: `uv run --no-sync pytest -q --no-cov
+    tests/test_performance_regression.py tests/test_qualification_runner.py
+    tests/test_ci_assurance_workflow.py tests/test_architecture_hygiene.py
+    tests/test_api_layering.py` -> 448 passed (163 + 242 + 24 + 8 + 11);
+    `tests/test_performance_qualification_workflow.py` -> 41 passed;
+    `tests/dashboard_packages/test_qualification_first_stage_reference.py` -> 21 passed;
+    `tests/dashboard_packages/test_qualification_first_stage_scenario.py` -> 25 passed;
+    `.\Makefile.ps1 test-fast` -> 162 passed; `.\Makefile.ps1 static-quality` -> 19 passed,
+    verdict 0 fail (knip unused_files=1 unused_dependencies=0; jscpd clone_pairs=3
+    matched_manifest_entries=4); `.\Makefile.ps1 roadmap-check` -> verdict 0 fail, 53 warn
+    (exit 0); `.\Makefile.ps1 config-check --offline` -> verdict clean (exit 0); `uv run
+    --no-sync ruff check` -> All checks passed; `uv run --no-sync ruff format --check` -> 4
+    files already formatted. `git diff` is limited to
+    `.ai/tools/performance_regression.py`, `.ai/tools/qualification_runner.py`,
+    `tests/test_performance_regression.py`, `tests/test_qualification_runner.py`,
+    `docs/06-backend/testing.md`, `docs/00-overview/decision-register.md` plus the task
+    move and re-rendered roadmap. Hosted `ci-assurance-performance` evidence for the new
+    confirmation remains with the Product Owner push / 521 / 518 and is not assumed
+    locally.

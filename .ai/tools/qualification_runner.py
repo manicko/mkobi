@@ -157,6 +157,12 @@ SCENARIO_GROUPS: dict[str, tuple[str, ...]] = {
 
 NOISE_MAX_DRIFT_FRACTION = 0.05
 
+# Report-only host-side throughput probe measured around each cell scenario.
+# It is symmetric (the runner executes from the PR checkout), cheap, bounded,
+# non-gating and never changes the 5 % noise rule or any qualification verdict.
+HOST_PROBE_METHOD = "integer_loop_ops_per_second"
+HOST_PROBE_ITERATIONS = 50_000
+
 SMOKE_WARMUP_SAMPLES = 2
 SMOKE_MEASURED_SAMPLES = 7
 SMOKE_PROBE_ROWS = 2000
@@ -1300,6 +1306,79 @@ def _read_host_duty_cycle(
         max_busy_fraction=max(busy),
         max_steal_fraction=max(steal),
     )
+
+
+def _host_probe_unavailable(reason: str, iterations: int) -> dict[str, Any]:
+    return {
+        "available": False,
+        "unavailable_reason": reason,
+        "method": HOST_PROBE_METHOD,
+        "iterations": iterations,
+        "elapsed_ms": None,
+        "ops_per_second": None,
+        "gating": False,
+        "report_only": True,
+    }
+
+
+def _host_probe_spin(iterations: int) -> int:
+    value = 0
+    for index in range(iterations):
+        value = (value + index) ^ (index >> 1)
+    return value
+
+
+def host_throughput_probe(
+    *,
+    proc_stat_path: Path = Path("/proc/stat"),
+    clock: Callable[[], float] = time.perf_counter,
+    iterations: int = HOST_PROBE_ITERATIONS,
+) -> dict[str, Any]:
+    """Return a small bounded report-only host CPU throughput probe.
+
+    The probe is symmetric (the runner executes from the PR checkout), cheap
+    and non-gating. A missing or malformed ``/proc/stat`` or any probe failure
+    returns a typed unavailable record; it never fails the cell or changes the
+    qualification verdict.
+    """
+    if (
+        not isinstance(iterations, int)
+        or isinstance(iterations, bool)
+        or iterations < 1
+    ):
+        return _host_probe_unavailable("invalid_iterations", 0)
+    try:
+        first_line = proc_stat_path.read_text(
+            encoding="utf-8", errors="replace"
+        ).splitlines()[0]
+    except (OSError, UnicodeError):
+        return _host_probe_unavailable("proc_stat_unavailable", iterations)
+    except IndexError:
+        return _host_probe_unavailable("proc_stat_malformed", iterations)
+    except Exception:  # noqa: BLE001 - probe failure is report-only
+        return _host_probe_unavailable("probe_failed", iterations)
+    if not first_line.startswith("cpu "):
+        return _host_probe_unavailable("proc_stat_malformed", iterations)
+    try:
+        started = float(clock())
+        checksum = _host_probe_spin(iterations)
+        elapsed = float(clock()) - started
+    except Exception:  # noqa: BLE001 - probe failure is report-only
+        return _host_probe_unavailable("probe_failed", iterations)
+    if not math.isfinite(elapsed) or elapsed <= 0:
+        return _host_probe_unavailable("probe_elapsed_invalid", iterations)
+    if not math.isfinite(float(checksum)):
+        return _host_probe_unavailable("probe_checksum_invalid", iterations)
+    return {
+        "available": True,
+        "unavailable_reason": None,
+        "method": HOST_PROBE_METHOD,
+        "iterations": iterations,
+        "elapsed_ms": round(elapsed * 1000.0, 3),
+        "ops_per_second": round(iterations / elapsed, 3),
+        "gating": False,
+        "report_only": True,
+    }
 
 
 def _median(values: Sequence[float]) -> float:
@@ -4109,6 +4188,7 @@ def _run_cell_scenario(
             "MKOBI_QUALIFICATION_REPO_ROOT": str(request.repo_root),
         },
     )
+    probe_before = host_throughput_probe()
     started = deps.monotonic()
     try:
         outcome = _run(deps, command, cwd=plan.origin, env=env, timeout=timeout)
@@ -4121,6 +4201,7 @@ def _run_cell_scenario(
     if outcome.launch_started is not False and mark_process_started is not None:
         mark_process_started()
     elapsed_ms = round((deps.monotonic() - started) * 1000.0, 3)
+    probe_after = host_throughput_probe()
     result: dict[str, Any] = {
         "cell": cell.name,
         "cell_kind": cell.kind,
@@ -4222,6 +4303,15 @@ def _run_cell_scenario(
     if not cleanup_passed:
         result["status"] = "failed"
         result["failures"].append("cell_cleanup_unproved")
+    if result["status"] == "passed":
+        # Report-only host probe around the scenario run: only on a clean cell
+        # so failed-cell artifacts keep their bounded size contract.
+        result["host_probe"] = {
+            "report_only": True,
+            "gating": False,
+            "before": probe_before,
+            "after": probe_after,
+        }
     return result
 
 

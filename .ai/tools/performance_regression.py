@@ -95,7 +95,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -147,6 +147,19 @@ PUBLICATION_STAGE_ADVISORY_SOURCE = (
     "PERF-R20 / Tech Lead PR-lane calibration decision under the Product "
     "Owner regression-detection requirement"
 )
+# Counterbalanced bounded regression confirmation (task 539; Tech Lead design
+# ruling under the Product Owner regression-detection requirement, PERF-R22).
+# It applies only on the bounded PR envelope for the matched base/candidate
+# comparison and never changes a threshold, noise rule, floor or gate.
+REGRESSION_CONFIRMATION_TRIGGER_REASON = "matched_boundary_regression"
+REGRESSION_CONFIRMATION_SOURCE = (
+    "PERF-R22 / Tech Lead design ruling under the Product Owner "
+    "regression-detection requirement"
+)
+REGRESSION_CONFIRMATION_MAX_ATTEMPTS = 2
+REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS = 30.0
+CONFIRMATION_NO_PASS_BUDGET_REASON = "confirmation_wall_budget_insufficient"
+CONFIRMATION_NO_PASS_INVALID_REASON = "confirmation_attempt_invalid"
 MIN_P95_SAMPLES = 15
 P95_METHOD = "nearest_rank_ceil_0.95n"
 
@@ -2909,6 +2922,17 @@ def _publication_stage_advisory(envelope: Envelope) -> bool:
     return envelope.name == BOUNDED_PR_ENVELOPE.name
 
 
+def _regression_confirmation_allowed(envelope: Envelope) -> bool:
+    """True only on the bounded PR envelope for the matched-base confirmation.
+
+    Like the publication advisory, this is a pure function of the declared
+    envelope: no flag, argument, environment variable or toggle enables or
+    disables counterbalanced confirmation. ``first_stage_approved`` keeps its
+    exact prior behaviour.
+    """
+    return envelope.name == BOUNDED_PR_ENVELOPE.name
+
+
 def _cell_verdict_from_evidence(
     *,
     reasons: Sequence[str],
@@ -3505,6 +3529,518 @@ def _record_harness_retry_event(
         harness_retry[key] = record[key]
 
 
+def _empty_regression_confirmation(envelope: Envelope) -> dict[str, Any]:
+    """Return the typed bounded counterbalanced-confirmation record."""
+    return {
+        "allowed": _regression_confirmation_allowed(envelope),
+        "envelope": envelope.name,
+        "source": REGRESSION_CONFIRMATION_SOURCE,
+        "trigger": None,
+        "triggered": False,
+        "attempted": False,
+        "outcome": "not_evaluated",
+        "reason": "not_evaluated",
+        "no_pass_reason": None,
+        "max_attempts": min(
+            REGRESSION_CONFIRMATION_MAX_ATTEMPTS,
+            1 + max(0, envelope.max_confirmation_reruns),
+        ),
+        "budget": {
+            "max_wall_seconds": envelope.max_wall_seconds,
+            "safety_margin_seconds": (
+                REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS
+            ),
+            "attempt_1_elapsed_wall_seconds": None,
+            "remaining_after_attempt_1_seconds": None,
+            "sufficient_for_attempt_2": None,
+        },
+        "attempts": [],
+        "shapes": [],
+        "counters": [],
+        "diagnostics": {
+            "gating": False,
+            "report_only": True,
+            "attempts": [],
+            "host_probe": [],
+        },
+    }
+
+
+def _probe_ops_per_second(probe: Any) -> float | None:
+    """Return a finite positive ops/sec value from one probe record."""
+    if not isinstance(probe, Mapping) or probe.get("available") is not True:
+        return None
+    value = probe.get("ops_per_second")
+    if not _is_number(value) or not math.isfinite(float(value)) or value <= 0:
+        return None
+    return float(value)
+
+
+def _host_probe_summary_from_run(document: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return a bounded report-only summary of the runner's host probes."""
+    base: dict[str, Any] = {
+        "available": False,
+        "unavailable_reason": None,
+        "gating": False,
+        "report_only": True,
+        "cells": [],
+    }
+    if not isinstance(document, Mapping):
+        base["unavailable_reason"] = "run_document_unavailable"
+        return base
+    cells = document.get("cells")
+    if not isinstance(cells, list):
+        base["unavailable_reason"] = "cells_unavailable"
+        return base
+    entries: list[dict[str, Any]] = []
+    for cell in cells:
+        if not isinstance(cell, Mapping):
+            continue
+        name = cell.get("cell") if isinstance(cell.get("cell"), str) else None
+        probe = cell.get("host_probe")
+        if not isinstance(probe, Mapping):
+            entries.append({
+                "cell": name,
+                "available": False,
+                "unavailable_reason": "host_probe_missing",
+                "before_ops_per_second": None,
+                "after_ops_per_second": None,
+            })
+            continue
+        before = _mapping(probe.get("before"))
+        after = _mapping(probe.get("after"))
+        before_ops = _probe_ops_per_second(before)
+        after_ops = _probe_ops_per_second(after)
+        available = before_ops is not None and after_ops is not None
+        reason: str | None = None
+        if not available:
+            for source_probe in (before, after):
+                candidate = source_probe.get("unavailable_reason")
+                if isinstance(candidate, str) and candidate:
+                    reason = candidate
+                    break
+            reason = reason or "host_probe_unavailable"
+        entries.append({
+            "cell": name,
+            "available": available,
+            "unavailable_reason": reason,
+            "before_ops_per_second": (
+                round(before_ops, 3) if before_ops is not None else None
+            ),
+            "after_ops_per_second": (
+                round(after_ops, 3) if after_ops is not None else None
+            ),
+        })
+    base["cells"] = entries
+    if entries and all(entry["available"] for entry in entries):
+        base["available"] = True
+    else:
+        base["unavailable_reason"] = next(
+            (
+                str(entry["unavailable_reason"])
+                for entry in entries
+                if entry["unavailable_reason"]
+            ),
+            "host_probe_unavailable",
+        )
+    return base
+
+
+def _confirmation_attempt_summary(
+    report: Mapping[str, Any],
+    *,
+    attempt: int,
+    arm_order: Sequence[str],
+    elapsed_seconds: float,
+    remaining_seconds: float,
+    base_document: Mapping[str, Any] | None,
+    candidate_document: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Return the bounded per-attempt confirmation summary."""
+    verdict = _mapping(report.get("regression_verdict"))
+    comparisons = _mapping(report.get("comparisons"))
+    matched = _mapping(comparisons.get("matched_base"))
+    cells = _mapping(matched.get("cells"))
+    cell_noise: dict[str, str | None] = {}
+    for name, cell in cells.items():
+        if isinstance(cell, Mapping):
+            noise = _mapping(cell.get("noise"))
+            status = noise.get("status")
+            cell_noise[str(name)] = status if isinstance(status, str) else None
+    return {
+        "attempt": attempt,
+        "arm_order": list(arm_order),
+        "elapsed_wall_seconds": round(max(0.0, float(elapsed_seconds)), 3),
+        "remaining_wall_seconds": round(float(remaining_seconds), 3),
+        "verdict": verdict.get("status"),
+        "reason_code": verdict.get("reason_code"),
+        "noise_status": verdict.get("noise_status"),
+        "cell_noise_statuses": cell_noise,
+        "matched_verdict": matched.get("verdict"),
+        "matched_reason_code": matched.get("reason_code"),
+        "host_probe": {
+            "base": _host_probe_summary_from_run(base_document),
+            "candidate": _host_probe_summary_from_run(candidate_document),
+        },
+    }
+
+
+def _regression_confirmation_trigger_reason(
+    report: Mapping[str, Any], envelope: Envelope
+) -> tuple[str | None, str]:
+    """Return ``(trigger, reason)`` for counterbalanced confirmation eligibility.
+
+    Trigger only on the bounded PR envelope when the overall matched-base
+    verdict is a noise-stable boundary regression with all hard checks passing
+    and a shape median and/or gated counter exceedance; the fixed-reference
+    comparison remains governed by its existing rules.
+    """
+    if not _regression_confirmation_allowed(envelope):
+        return None, "envelope_not_eligible"
+    verdict = _mapping(report.get("regression_verdict"))
+    if verdict.get("status") != RegressionVerdict.REGRESSION.value:
+        return None, "not_regression"
+    if verdict.get("reason_code") != "regression_boundary_exceeded":
+        return None, "not_boundary_regression"
+    comparisons = _mapping(report.get("comparisons"))
+    matched = _mapping(comparisons.get("matched_base"))
+    if matched.get("verdict") != CellVerdict.REGRESSION.value:
+        return None, "matched_not_regression"
+    if matched.get("noise_comparison_permitted") is not True:
+        return None, "matched_noise_not_stable"
+    cells = _mapping(matched.get("cells"))
+    if not cells:
+        return None, "matched_cells_missing"
+    exceedance = False
+    for cell in cells.values():
+        if not isinstance(cell, Mapping):
+            return None, "matched_cell_invalid"
+        if cell.get("verdict") not in (
+            CellVerdict.PASS.value,
+            CellVerdict.REGRESSION.value,
+        ):
+            return None, "matched_hard_check_failed"
+        noise = _mapping(cell.get("noise"))
+        if noise.get("status") != "stable":
+            return None, "matched_noise_not_stable"
+        for entry in cell.get("shapes", []):
+            if isinstance(entry, Mapping) and _shape_regression(entry):
+                exceedance = True
+        for entry in cell.get("counters", []):
+            if (
+                isinstance(entry, Mapping)
+                and entry.get("required") is True
+                and entry.get("regression_boundary_exceeded") is True
+            ):
+                exceedance = True
+    if not exceedance:
+        return None, "no_matched_boundary_exceedance"
+    fixed = _mapping(comparisons.get("fixed_reference"))
+    fixed_verdict = fixed.get("verdict")
+    fixed_advisory = fixed.get("advisory_exception")
+    fixed_ok = fixed_verdict in (
+        CellVerdict.PASS.value,
+        CellVerdict.REGRESSION.value,
+    ) or (
+        fixed_verdict == CellVerdict.INCONCLUSIVE.value
+        and isinstance(fixed_advisory, Mapping)
+    )
+    if not fixed_ok:
+        return None, "fixed_reference_not_permitted"
+    return REGRESSION_CONFIRMATION_TRIGGER_REASON, ""
+
+
+def _confirmation_budget_decision(
+    *,
+    envelope: Envelope,
+    attempt_elapsed_seconds: float,
+    remaining_after_attempt_1_seconds: float,
+) -> dict[str, Any]:
+    """Return the fail-closed budget guard for a second matched attempt."""
+    estimate = (
+        max(0.0, float(attempt_elapsed_seconds))
+        + REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS
+    )
+    remaining = float(remaining_after_attempt_1_seconds)
+    sufficient = remaining > 0 and remaining >= estimate
+    return {
+        "required_seconds": round(estimate, 3),
+        "remaining_seconds": round(remaining, 3),
+        "sufficient": sufficient,
+    }
+
+
+def _confirmation_number(value: Any) -> float | None:
+    if _is_number(value) and math.isfinite(float(value)):
+        return float(value)
+    return None
+
+
+def _combine_confirmation_ratios(
+    r1: float | None, r2: float | None
+) -> tuple[float | None, bool]:
+    """Return ``sqrt((1+r1)*(1+r2))`` and its strict > +10 % verdict.
+
+    The boundary comparison is exact in :class:`Decimal` against the unchanged
+    ``REGRESSION_MAX_SLOWDOWN_FRACTION``: exactly +10 % is within the boundary.
+    A non-finite relative ratio (zero baseline with a positive candidate) cannot
+    be shown within the boundary and fails closed as exceeding.
+    """
+    if r1 is None or r2 is None:
+        return None, True
+    boundary = Decimal("1") + Decimal(str(REGRESSION_MAX_SLOWDOWN_FRACTION))
+    try:
+        product = (Decimal("1") + Decimal(str(r1))) * (Decimal("1") + Decimal(str(r2)))
+    except InvalidOperation:
+        return None, True
+    if product < 0:
+        return None, True
+    exceeded = bool(product > boundary * boundary)
+    return round(math.sqrt(float(product)), 6), exceeded
+
+
+def _confirmation_matched_cells(
+    report: Mapping[str, Any],
+) -> dict[str, Mapping[str, Any]]:
+    comparisons = _mapping(report.get("comparisons"))
+    matched = _mapping(comparisons.get("matched_base"))
+    cells = _mapping(matched.get("cells"))
+    return {
+        str(name): cell for name, cell in cells.items() if isinstance(cell, Mapping)
+    }
+
+
+def _build_shape_confirmation_entries(
+    attempt1_report: Mapping[str, Any],
+    attempt2_report: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Combine per-attempt shape median deltas into bounded adjudication rows."""
+    cells1 = _confirmation_matched_cells(attempt1_report)
+    cells2 = _confirmation_matched_cells(attempt2_report)
+    invalid_reason: str | None = None
+    entries: list[dict[str, Any]] = []
+    names = list(dict.fromkeys([*cells1.keys(), *cells2.keys()]))
+    for cell_name in names:
+        cell1 = cells1.get(cell_name)
+        cell2 = cells2.get(cell_name)
+        if cell1 is None or cell2 is None:
+            invalid_reason = invalid_reason or "attempt_cell_missing"
+            continue
+        shapes1 = {
+            str(entry.get("shape")): entry
+            for entry in cell1.get("shapes", [])
+            if isinstance(entry, Mapping) and isinstance(entry.get("shape"), str)
+        }
+        shapes2 = {
+            str(entry.get("shape")): entry
+            for entry in cell2.get("shapes", [])
+            if isinstance(entry, Mapping) and isinstance(entry.get("shape"), str)
+        }
+        shape_names = list(dict.fromkeys([*shapes1.keys(), *shapes2.keys()]))
+        if not shape_names:
+            invalid_reason = invalid_reason or "attempt_shapes_missing"
+        for shape_name in shape_names:
+            entry1 = shapes1.get(shape_name)
+            entry2 = shapes2.get(shape_name)
+            if entry1 is None or entry2 is None:
+                invalid_reason = invalid_reason or "attempt_shape_missing"
+                continue
+            delta1 = _mapping(entry1.get("median_delta"))
+            delta2 = _mapping(entry2.get("median_delta"))
+            r1 = _confirmation_number(delta1.get("relative_delta_fraction"))
+            r2 = _confirmation_number(delta2.get("relative_delta_fraction"))
+            combined_ratio, combined_exceeded = _combine_confirmation_ratios(r1, r2)
+            exceeded1 = _shape_regression(entry1)
+            exceeded2 = _shape_regression(entry2)
+            if combined_exceeded:
+                disposition = "confirmed_regression"
+            elif exceeded1 or exceeded2:
+                disposition = "rescinded"
+            else:
+                disposition = "within_boundary"
+            entries.append({
+                "cell": cell_name,
+                "shape": shape_name,
+                "attempts": [
+                    {
+                        "attempt": 1,
+                        "relative_delta_fraction": r1,
+                        "boundary_exceeded": exceeded1,
+                    },
+                    {
+                        "attempt": 2,
+                        "relative_delta_fraction": r2,
+                        "boundary_exceeded": exceeded2,
+                    },
+                ],
+                "combined_ratio": combined_ratio,
+                "combined_boundary_exceeded": combined_exceeded,
+                "disposition": disposition,
+            })
+    return entries, invalid_reason
+
+
+def _counter_attempt_record(
+    attempt: int, entry: Mapping[str, Any] | None, exceeded: bool
+) -> dict[str, Any]:
+    delta = _mapping(entry.get("delta")) if isinstance(entry, Mapping) else {}
+    return {
+        "attempt": attempt,
+        "relative_delta_fraction": _confirmation_number(
+            entry.get("relative_delta_fraction")
+        )
+        if isinstance(entry, Mapping)
+        else None,
+        "absolute_delta": _confirmation_number(delta.get("delta"))
+        if isinstance(entry, Mapping)
+        else None,
+        "boundary_exceeded": exceeded,
+    }
+
+
+def _build_counter_confirmation_entries(
+    attempt1_report: Mapping[str, Any],
+    attempt2_report: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Combine per-attempt gated counter exceedances (both-attempt rule)."""
+    cells1 = _confirmation_matched_cells(attempt1_report)
+    cells2 = _confirmation_matched_cells(attempt2_report)
+    invalid_reason: str | None = None
+    entries: list[dict[str, Any]] = []
+    names = list(dict.fromkeys([*cells1.keys(), *cells2.keys()]))
+    for cell_name in names:
+        cell1 = cells1.get(cell_name)
+        cell2 = cells2.get(cell_name)
+        if cell1 is None or cell2 is None:
+            invalid_reason = invalid_reason or "attempt_cell_missing"
+            continue
+        counters1 = {
+            str(entry.get("metric")): entry
+            for entry in cell1.get("counters", [])
+            if isinstance(entry, Mapping)
+            and isinstance(entry.get("metric"), str)
+            and entry.get("required") is True
+        }
+        counters2 = {
+            str(entry.get("metric")): entry
+            for entry in cell2.get("counters", [])
+            if isinstance(entry, Mapping)
+            and isinstance(entry.get("metric"), str)
+            and entry.get("required") is True
+        }
+        for metric in list(dict.fromkeys([*counters1.keys(), *counters2.keys()])):
+            entry1 = counters1.get(metric)
+            entry2 = counters2.get(metric)
+            if entry1 is None or entry2 is None:
+                invalid_reason = invalid_reason or "attempt_counter_missing"
+            exceeded1 = bool(
+                entry1 is not None
+                and entry1.get("regression_boundary_exceeded") is True
+            )
+            exceeded2 = bool(
+                entry2 is not None
+                and entry2.get("regression_boundary_exceeded") is True
+            )
+            confirmed = exceeded1 and exceeded2
+            if confirmed:
+                disposition = "confirmed_regression"
+            elif exceeded1 or exceeded2:
+                disposition = "rescinded"
+            else:
+                disposition = "within_boundary"
+            entries.append({
+                "cell": cell_name,
+                "metric": metric,
+                "unit": (
+                    entry1.get("unit")
+                    if entry1 is not None
+                    else entry2.get("unit")
+                    if entry2 is not None
+                    else None
+                ),
+                "attempts": [
+                    _counter_attempt_record(1, entry1, exceeded1),
+                    _counter_attempt_record(2, entry2, exceeded2),
+                ],
+                "boundary_exceeded_in_both": confirmed,
+                "disposition": disposition,
+            })
+    return entries, invalid_reason
+
+
+def _confirmation_report_validity(report: Mapping[str, Any]) -> tuple[bool, str | None]:
+    """Return whether one comparison report is valid for confirmation adjudication."""
+    verdict = _mapping(report.get("regression_verdict"))
+    status = verdict.get("status")
+    if status not in (
+        RegressionVerdict.PASS.value,
+        RegressionVerdict.REGRESSION.value,
+    ):
+        candidate = verdict.get("reason_code")
+        return False, candidate if isinstance(
+            candidate, str
+        ) and candidate else "invalid"
+    comparisons = _mapping(report.get("comparisons"))
+    matched = _mapping(comparisons.get("matched_base"))
+    if matched.get("verdict") not in (
+        CellVerdict.PASS.value,
+        CellVerdict.REGRESSION.value,
+    ):
+        return False, "matched_verdict_invalid"
+    if matched.get("noise_comparison_permitted") is not True:
+        return False, "noise_not_stable"
+    cells = _mapping(matched.get("cells"))
+    if not cells:
+        return False, "matched_cells_missing"
+    for cell in cells.values():
+        if not isinstance(cell, Mapping):
+            return False, "matched_cell_invalid"
+        if cell.get("verdict") not in (
+            CellVerdict.PASS.value,
+            CellVerdict.REGRESSION.value,
+        ):
+            return False, "matched_cell_verdict_invalid"
+        noise = _mapping(cell.get("noise"))
+        if noise.get("status") != "stable":
+            return False, "noise_not_stable"
+    fixed = _mapping(comparisons.get("fixed_reference"))
+    fixed_verdict = fixed.get("verdict")
+    if fixed_verdict == CellVerdict.REGRESSION.value:
+        return True, None
+    if fixed_verdict == CellVerdict.PASS.value:
+        return True, None
+    if fixed_verdict == CellVerdict.INCONCLUSIVE.value and isinstance(
+        fixed.get("advisory_exception"), Mapping
+    ):
+        return True, None
+    return False, "fixed_reference_not_permitted"
+
+
+def _confirmation_diagnostics(attempts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Return report-only non-gating arm/elapsed/host-probe diagnostics."""
+    return {
+        "gating": False,
+        "report_only": True,
+        "attempts": [
+            {
+                "attempt": attempt.get("attempt"),
+                "arm_order": list(attempt.get("arm_order", [])),
+                "elapsed_wall_seconds": attempt.get("elapsed_wall_seconds"),
+                "remaining_wall_seconds": attempt.get("remaining_wall_seconds"),
+            }
+            for attempt in attempts
+        ],
+        "host_probe": [
+            {
+                "attempt": attempt.get("attempt"),
+                "base": _mapping(attempt.get("host_probe")).get("base"),
+                "candidate": _mapping(attempt.get("host_probe")).get("candidate"),
+            }
+            for attempt in attempts
+        ],
+    }
+
+
 def _empty_report(
     *,
     workload_id: str,
@@ -3570,6 +4106,41 @@ def _empty_report(
             "publication_stage_advisory_source": (
                 PUBLICATION_STAGE_ADVISORY_SOURCE if publication_advisory else None
             ),
+            "regression_confirmation": {
+                "allowed": _regression_confirmation_allowed(envelope),
+                "envelope": envelope.name,
+                "max_attempts": min(
+                    REGRESSION_CONFIRMATION_MAX_ATTEMPTS,
+                    1 + max(0, envelope.max_confirmation_reruns),
+                ),
+                "trigger": REGRESSION_CONFIRMATION_TRIGGER_REASON,
+                "trigger_rule": (
+                    "pr_bounded matched-base comparison only: attempt 1 "
+                    "unchanged; attempt 2 only on a noise-stable matched "
+                    "boundary regression with all hard checks passing and "
+                    "remaining wall budget covering attempt-1 elapsed plus "
+                    f"{REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS:.0f}s "
+                    "safety margin; never more than two attempts total and "
+                    "only one rerun kind per run"
+                ),
+                "arm_order": {
+                    "attempt_1": ["base", "candidate"],
+                    "attempt_2": ["candidate", "base"],
+                },
+                "adjudication": (
+                    "shape pair combined_ratio = sqrt((1+r1)*(1+r2)) against "
+                    "the unchanged strict > +10% boundary with rescission "
+                    "recorded; gated counters confirmed only when the same "
+                    "counter exceeds its unchanged boundary (including the CPU "
+                    "5.0 pp and memory 32.0 MiB floors where applicable) in "
+                    "both attempts; any confirmed shape/counter -> regression, "
+                    "all rescinded with both attempts valid -> pass, any "
+                    "invalid/noise-rejected/unavailable/missing/environment/"
+                    "routing/budget/hard-check failure -> typed no-pass, never "
+                    "a pass"
+                ),
+                "source": REGRESSION_CONFIRMATION_SOURCE,
+            },
             "capacity_claim": "none",
             "initial_reference_semantics": True,
         },
@@ -3603,6 +4174,7 @@ def _empty_report(
         "comparisons": {},
         "environment": {},
         "cleanup": {},
+        "regression_confirmation": _empty_regression_confirmation(envelope),
         "confirmation_rerun": {
             "attempted": False,
             "allowed": envelope.max_confirmation_reruns > 0,
@@ -4899,6 +5471,36 @@ def build_runner_argv(
     return argv
 
 
+def _finalize_confirmation_report(
+    base_report: Mapping[str, Any],
+    *,
+    record: dict[str, Any],
+    verdict: RegressionVerdict,
+    reason_code: str,
+    reason: str,
+    noise_status: str,
+    matched_verdict: str | None = None,
+    matched_reason_code: str | None = None,
+) -> dict[str, Any]:
+    """Attach the confirmation record and finalize an adjudicated report."""
+    report: dict[str, Any] = dict(base_report)
+    comparisons = report.get("comparisons")
+    if matched_verdict is not None and isinstance(comparisons, dict):
+        matched = comparisons.get("matched_base")
+        if isinstance(matched, dict):
+            matched["verdict"] = matched_verdict
+            if matched_reason_code is not None:
+                matched["reason_code"] = matched_reason_code
+    report["regression_confirmation"] = record
+    return _finalize_report(
+        report,
+        verdict=verdict,
+        reason_code=reason_code,
+        reason=reason,
+        noise_status=noise_status,
+    )
+
+
 def execute_comparison(
     *,
     repo_root: Path,
@@ -4972,7 +5574,7 @@ def execute_comparison(
         max(0, envelope.max_confirmation_reruns),
         PR_ENVELOPE_MAX_CONFIRMATION_RERUNS,
     )
-    attempts = 1 + allowed_reruns
+    total_attempts = 1 + allowed_reruns
     started = monotonic()
     last_report: dict[str, Any] | None = None
     confirmation: dict[str, Any] = {
@@ -4983,9 +5585,76 @@ def execute_comparison(
         "reason": "not_needed",
     }
     harness_retry = _empty_harness_retry(envelope)
+    regression_confirmation = _empty_regression_confirmation(envelope)
+    regression_confirmation["reason"] = "not_triggered"
+    attempt_reports: list[dict[str, Any]] = []
+    attempt_metas: list[dict[str, Any]] = []
+    pending_kind = "initial"
+    confirmation_trigger: str | None = None
+    confirmation_budget: dict[str, Any] | None = None
+    regression_confirmation_denial = "not_evaluated"
+    budget_insufficient_for_confirmation = False
 
     def remaining_wall_seconds() -> float:
         return float(envelope.max_wall_seconds) - (monotonic() - started)
+
+    def confirmation_failure_report(
+        failure_report: Mapping[str, Any],
+        *,
+        reason_code: str,
+        outcome_reason: str,
+        no_pass_reason: str,
+        reason: str,
+        failure_meta: Mapping[str, Any] | None,
+        noise_status: str = "unavailable",
+    ) -> dict[str, Any]:
+        record = dict(regression_confirmation)
+        record["budget"] = dict(regression_confirmation["budget"])
+        record["attempts"] = [
+            *attempt_metas,
+            *([dict(failure_meta)] if failure_meta is not None else []),
+        ]
+        if confirmation_budget is not None and attempt_metas:
+            record["budget"].update({
+                "attempt_1_elapsed_wall_seconds": attempt_metas[0][
+                    "elapsed_wall_seconds"
+                ],
+                "remaining_after_attempt_1_seconds": attempt_metas[0][
+                    "remaining_wall_seconds"
+                ],
+                "sufficient_for_attempt_2": bool(confirmation_budget["sufficient"]),
+                "required_seconds": confirmation_budget["required_seconds"],
+            })
+        record["diagnostics"] = _confirmation_diagnostics(record["attempts"])
+        record["trigger"] = confirmation_trigger
+        record["triggered"] = True
+        record["attempted"] = True
+        record["outcome"] = "no_pass"
+        record["reason"] = outcome_reason
+        record["no_pass_reason"] = no_pass_reason
+        record["adjudication"] = {
+            "shape_rule": (
+                "combined_ratio = sqrt((1+r1)*(1+r2)); strict > +10% confirms"
+            ),
+            "counter_rule": (
+                "same gated counter exceeds its unchanged boundary in BOTH attempts"
+            ),
+            "confirmed_shapes": [],
+            "confirmed_counters": [],
+            "rescinded_shapes": [],
+            "rescinded_counters": [],
+            "attempt_1_exceedances_rescinded": False,
+            "attempt_2_valid": False,
+            "invalid_reason": no_pass_reason,
+        }
+        return _finalize_confirmation_report(
+            failure_report,
+            record=record,
+            verdict=RegressionVerdict.INCONCLUSIVE,
+            reason_code=reason_code,
+            reason=reason,
+            noise_status=noise_status,
+        )
 
     selected = tuple(
         selected_cells
@@ -4997,12 +5666,19 @@ def execute_comparison(
             else envelope.cells
         )
     )
-    for attempt in range(1, attempts + 1):
+    for attempt in range(1, total_attempts + 1):
         elapsed = monotonic() - started
         remaining = float(envelope.max_wall_seconds) - elapsed
         if remaining <= 0:
             confirmation["reason"] = "wall_budget_exhausted"
             break
+        attempt_kind = pending_kind
+        attempt_started_at = started + elapsed
+        arm_order = (
+            ("candidate", "base")
+            if attempt_kind == "regression_confirmation"
+            else ("base", "candidate")
+        )
         # The per-arm transient retry allowance is scoped to one comparison
         # attempt; the envelope wall budget itself is never reset or extended.
         retried_arms: set[str] = set()
@@ -5015,137 +5691,159 @@ def execute_comparison(
         )
         base_key = f"{run_key}{attempt_suffix}-base"
         candidate_key = f"{run_key}{attempt_suffix}-candidate"
-        # Two sequential single-revision invocations, never parallel.
-        base_arm_remaining = float(envelope.max_wall_seconds) - (monotonic() - started)
-        if base_arm_remaining <= 0:
-            confirmation["reason"] = "wall_budget_exhausted"
+        base_doc: Mapping[str, Any] | None = None
+        candidate_doc: Mapping[str, Any] | None = None
+        attempt_budget_stopped = False
+        for arm_index, arm in enumerate(arm_order):
+            if arm == "base":
+                revision_sha = base_sha
+                origin = origin_base
+                output_path = base_output
+                arm_key = base_key
+            else:
+                revision_sha = candidate_sha
+                origin = origin_candidate
+                output_path = candidate_output
+                arm_key = candidate_key
+            arm_remaining = float(envelope.max_wall_seconds) - (monotonic() - started)
+            if arm_remaining <= 0:
+                if arm_index == 0:
+                    confirmation["reason"] = "wall_budget_exhausted"
+                    if attempt_kind == "regression_confirmation":
+                        regression_confirmation_denial = (
+                            "wall_budget_insufficient_for_confirmation"
+                        )
+                        budget_insufficient_for_confirmation = True
+                    attempt_budget_stopped = True
+                    break
+                failure_report = _runner_failure_report(
+                    reference=active_reference,
+                    candidate_sha=candidate_sha,
+                    base_sha=base_sha,
+                    lane_identity=normalized_lane,
+                    envelope=envelope,
+                    selected_cells=selected,
+                    verdict=RegressionVerdict.FAIL,
+                    reason_code="wall_budget_exhausted",
+                    reason=(
+                        "the approved wall budget was exhausted before the "
+                        f"{arm} arm could start; missing required evidence is "
+                        "never a pass"
+                    ),
+                    arm=arm,
+                    returncode=None,
+                    base_doc=base_doc,
+                    candidate_doc=candidate_doc,
+                    confirmation_rerun=confirmation,
+                    harness_retry=harness_retry,
+                )
+                if attempt_kind == "regression_confirmation":
+                    now = monotonic()
+                    return confirmation_failure_report(
+                        failure_report,
+                        reason_code=CONFIRMATION_NO_PASS_BUDGET_REASON,
+                        outcome_reason="wall_budget_insufficient_for_confirmation",
+                        no_pass_reason="wall_budget_exhausted",
+                        reason=(
+                            f"counterbalanced confirmation attempt 2 could not "
+                            f"start the {arm} arm within the remaining wall "
+                            "budget; no-pass (inconclusive), never a pass"
+                        ),
+                        failure_meta=_confirmation_attempt_summary(
+                            failure_report,
+                            attempt=attempt,
+                            arm_order=arm_order,
+                            elapsed_seconds=max(0.0, now - attempt_started_at),
+                            remaining_seconds=float(envelope.max_wall_seconds)
+                            - (now - started),
+                            base_document=base_doc,
+                            candidate_document=candidate_doc,
+                        ),
+                    )
+                return failure_report
+            code, stdout, stderr, doc = _invoke_arm_with_transient_retry(
+                arm=arm,
+                attempt=attempt,
+                repo_root=repo_root,
+                revision_sha=revision_sha,
+                output_path=output_path,
+                run_key=arm_key,
+                origin=origin,
+                scratch_root=scratch_root,
+                invocation_token=invocation_token,
+                lane_identity=normalized_lane,
+                envelope=envelope,
+                workflow_sha=workflow_sha,
+                runner_policy=policy,
+                invoke=invoke,
+                read_result=read_result,
+                timeout=arm_remaining,
+                remaining_wall_seconds=remaining_wall_seconds,
+                harness_retry=harness_retry,
+                retry_permitted=arm not in retried_arms,
+            )
+            if (
+                harness_retry.get("attempt") == attempt
+                and harness_retry.get("arm") == arm
+                and harness_retry.get("attempted")
+            ):
+                retried_arms.add(arm)
+            if arm == "base":
+                base_doc = doc
+            else:
+                candidate_doc = doc
+            if code != 0:
+                verdict, reason_code, reason = _classify_runner_failure(code)
+                failure_report = _runner_failure_report(
+                    reference=active_reference,
+                    candidate_sha=candidate_sha,
+                    base_sha=base_sha,
+                    lane_identity=normalized_lane,
+                    envelope=envelope,
+                    selected_cells=selected,
+                    verdict=verdict,
+                    reason_code=reason_code,
+                    reason=f"{arm} arm: {reason}",
+                    arm=arm,
+                    returncode=code,
+                    base_doc=base_doc,
+                    candidate_doc=candidate_doc,
+                    runner_stdout=stdout,
+                    runner_stderr=stderr,
+                    confirmation_rerun=confirmation,
+                    harness_retry=harness_retry,
+                )
+                if attempt_kind == "regression_confirmation":
+                    now = monotonic()
+                    return confirmation_failure_report(
+                        failure_report,
+                        reason_code=CONFIRMATION_NO_PASS_INVALID_REASON,
+                        outcome_reason="confirmation_attempt_invalid",
+                        no_pass_reason=reason_code,
+                        reason=(
+                            f"counterbalanced confirmation attempt 2 arm {arm} "
+                            f"failed ({reason_code}); no-pass (inconclusive), "
+                            "never a pass"
+                        ),
+                        failure_meta=_confirmation_attempt_summary(
+                            failure_report,
+                            attempt=attempt,
+                            arm_order=arm_order,
+                            elapsed_seconds=max(0.0, now - attempt_started_at),
+                            remaining_seconds=float(envelope.max_wall_seconds)
+                            - (now - started),
+                            base_document=base_doc,
+                            candidate_document=candidate_doc,
+                        ),
+                    )
+                return failure_report
+        if attempt_budget_stopped:
             break
-        base_code, base_stdout, base_stderr, base_doc = (
-            _invoke_arm_with_transient_retry(
-                arm="base",
-                attempt=attempt,
-                repo_root=repo_root,
-                revision_sha=base_sha,
-                output_path=base_output,
-                run_key=base_key,
-                origin=origin_base,
-                scratch_root=scratch_root,
-                invocation_token=invocation_token,
-                lane_identity=normalized_lane,
-                envelope=envelope,
-                workflow_sha=workflow_sha,
-                runner_policy=policy,
-                invoke=invoke,
-                read_result=read_result,
-                timeout=base_arm_remaining,
-                remaining_wall_seconds=remaining_wall_seconds,
-                harness_retry=harness_retry,
-                retry_permitted="base" not in retried_arms,
-            )
-        )
-        if (
-            harness_retry.get("attempt") == attempt
-            and harness_retry.get("arm") == "base"
-            and harness_retry.get("attempted")
-        ):
-            retried_arms.add("base")
-        if base_code != 0:
-            verdict, reason_code, reason = _classify_runner_failure(base_code)
-            return _runner_failure_report(
-                reference=active_reference,
-                candidate_sha=candidate_sha,
-                base_sha=base_sha,
-                lane_identity=normalized_lane,
-                envelope=envelope,
-                selected_cells=selected,
-                verdict=verdict,
-                reason_code=reason_code,
-                reason=f"base arm: {reason}",
-                arm="base",
-                returncode=base_code,
-                base_doc=base_doc,
-                runner_stdout=base_stdout,
-                runner_stderr=base_stderr,
-                confirmation_rerun=confirmation,
-                harness_retry=harness_retry,
-            )
-        candidate_arm_remaining = float(envelope.max_wall_seconds) - (
-            monotonic() - started
-        )
-        if candidate_arm_remaining <= 0:
-            confirmation["reason"] = "wall_budget_exhausted"
-            return _runner_failure_report(
-                reference=active_reference,
-                candidate_sha=candidate_sha,
-                base_sha=base_sha,
-                lane_identity=normalized_lane,
-                envelope=envelope,
-                selected_cells=selected,
-                verdict=RegressionVerdict.FAIL,
-                reason_code="wall_budget_exhausted",
-                reason=(
-                    "the approved wall budget was exhausted before the candidate "
-                    "arm could start; missing required evidence is never a pass"
-                ),
-                arm="candidate",
-                returncode=None,
-                base_doc=base_doc,
-                confirmation_rerun=confirmation,
-                harness_retry=harness_retry,
-            )
-        candidate_code, candidate_stdout, candidate_stderr, candidate_doc = (
-            _invoke_arm_with_transient_retry(
-                arm="candidate",
-                attempt=attempt,
-                repo_root=repo_root,
-                revision_sha=candidate_sha,
-                output_path=candidate_output,
-                run_key=candidate_key,
-                origin=origin_candidate,
-                scratch_root=scratch_root,
-                invocation_token=invocation_token,
-                lane_identity=normalized_lane,
-                envelope=envelope,
-                workflow_sha=workflow_sha,
-                runner_policy=policy,
-                invoke=invoke,
-                read_result=read_result,
-                timeout=candidate_arm_remaining,
-                remaining_wall_seconds=remaining_wall_seconds,
-                harness_retry=harness_retry,
-                retry_permitted="candidate" not in retried_arms,
-            )
-        )
-        if (
-            harness_retry.get("attempt") == attempt
-            and harness_retry.get("arm") == "candidate"
-            and harness_retry.get("attempted")
-        ):
-            retried_arms.add("candidate")
-        if candidate_code != 0:
-            verdict, reason_code, reason = _classify_runner_failure(candidate_code)
-            return _runner_failure_report(
-                reference=active_reference,
-                candidate_sha=candidate_sha,
-                base_sha=base_sha,
-                lane_identity=normalized_lane,
-                envelope=envelope,
-                selected_cells=selected,
-                verdict=verdict,
-                reason_code=reason_code,
-                reason=f"candidate arm: {reason}",
-                arm="candidate",
-                returncode=candidate_code,
-                base_doc=base_doc,
-                candidate_doc=candidate_doc,
-                runner_stdout=candidate_stdout,
-                runner_stderr=candidate_stderr,
-                confirmation_rerun=confirmation,
-                harness_retry=harness_retry,
-            )
-        confirmation["attempts"] = attempt
-        if attempt > 1:
-            confirmation["attempted"] = True
+        assert base_doc is not None and candidate_doc is not None
+        if attempt_kind != "regression_confirmation":
+            confirmation["attempts"] = attempt
+            if attempt > 1:
+                confirmation["attempted"] = True
         last_report = evaluate_comparison(
             candidate_run=candidate_doc,
             base_run=base_doc,
@@ -5159,19 +5857,67 @@ def execute_comparison(
             confirmation_rerun=confirmation,
         )
         last_report["harness_retry"] = dict(harness_retry)
+        attempt_end_at = monotonic()
+        attempt_elapsed = max(0.0, attempt_end_at - attempt_started_at)
+        remaining_after = float(envelope.max_wall_seconds) - (attempt_end_at - started)
+        attempt_metas.append(
+            _confirmation_attempt_summary(
+                last_report,
+                attempt=attempt,
+                arm_order=arm_order,
+                elapsed_seconds=attempt_elapsed,
+                remaining_seconds=remaining_after,
+                base_document=base_doc,
+                candidate_document=candidate_doc,
+            )
+        )
+        attempt_reports.append(last_report)
         verdict = last_report["regression_verdict"]
-        if verdict["status"] != RegressionVerdict.INCONCLUSIVE.value:
+        verdict_status = verdict["status"]
+        verdict_reason = verdict["reason_code"]
+        if attempt_kind == "regression_confirmation":
+            break
+        if verdict_status != RegressionVerdict.INCONCLUSIVE.value:
+            if (
+                attempt == 1
+                and verdict_status == RegressionVerdict.REGRESSION.value
+                and verdict_reason == "regression_boundary_exceeded"
+            ):
+                trigger, deny_reason = _regression_confirmation_trigger_reason(
+                    last_report, envelope
+                )
+                if trigger is not None and allowed_reruns > 0:
+                    confirmation_trigger = trigger
+                    confirmation_budget = _confirmation_budget_decision(
+                        envelope=envelope,
+                        attempt_elapsed_seconds=attempt_elapsed,
+                        remaining_after_attempt_1_seconds=remaining_after,
+                    )
+                    regression_confirmation_denial = ""
+                    if confirmation_budget["sufficient"]:
+                        pending_kind = "regression_confirmation"
+                        continue
+                    budget_insufficient_for_confirmation = True
+                    regression_confirmation_denial = (
+                        "wall_budget_insufficient_for_confirmation"
+                    )
+                else:
+                    regression_confirmation_denial = deny_reason or "not_eligible"
+            else:
+                regression_confirmation_denial = "not_matched_boundary_regression"
             break
         if not verdict.get("rerun_eligible"):
             confirmation["reason"] = "not_rerun_eligible"
             break
-        if attempt >= attempts:
+        if attempt >= total_attempts:
             confirmation["reason"] = "rerun_limit_reached"
             break
-        if monotonic() - started >= float(envelope.max_wall_seconds):
+        if attempt_end_at - started >= float(envelope.max_wall_seconds):
             confirmation["reason"] = "wall_budget_exhausted"
             break
         confirmation["reason"] = "inconclusive_confirmation_rerun"
+        pending_kind = "inconclusive_rerun"
+        regression_confirmation_denial = "not_matched_boundary_regression"
     if last_report is None:
         # No attempt could start within the wall budget: never a pass.
         return _runner_failure_report(
@@ -5192,13 +5938,193 @@ def execute_comparison(
             confirmation_rerun=confirmation,
             harness_retry=harness_retry,
         )
+    regression_confirmation["attempts"] = [dict(meta) for meta in attempt_metas]
+    regression_confirmation["diagnostics"] = _confirmation_diagnostics(attempt_metas)
+    if confirmation_budget is not None and attempt_metas:
+        regression_confirmation["budget"].update({
+            "attempt_1_elapsed_wall_seconds": attempt_metas[0]["elapsed_wall_seconds"],
+            "remaining_after_attempt_1_seconds": attempt_metas[0][
+                "remaining_wall_seconds"
+            ],
+            "sufficient_for_attempt_2": bool(confirmation_budget["sufficient"]),
+            "required_seconds": confirmation_budget["required_seconds"],
+        })
+    if budget_insufficient_for_confirmation:
+        regression_confirmation["trigger"] = confirmation_trigger
+        regression_confirmation["triggered"] = True
+        regression_confirmation["attempted"] = False
+        regression_confirmation["outcome"] = "no_pass"
+        regression_confirmation["reason"] = "wall_budget_insufficient_for_confirmation"
+        regression_confirmation["no_pass_reason"] = CONFIRMATION_NO_PASS_BUDGET_REASON
+        return _finalize_confirmation_report(
+            last_report,
+            record=regression_confirmation,
+            verdict=RegressionVerdict.INCONCLUSIVE,
+            reason_code=CONFIRMATION_NO_PASS_BUDGET_REASON,
+            reason=(
+                "counterbalanced confirmation could not fit a second attempt in "
+                "the remaining approved 900 s wall budget (attempt-1 elapsed "
+                "plus safety margin); no-pass (inconclusive), never a pass"
+            ),
+            noise_status=str(
+                last_report["regression_verdict"].get("noise_status") or "stable"
+            ),
+        )
+    if pending_kind == "regression_confirmation" and len(attempt_reports) == 2:
+        attempt1_report, attempt2_report = attempt_reports
+        shapes, shape_invalid = _build_shape_confirmation_entries(
+            attempt1_report, attempt2_report
+        )
+        counters, counter_invalid = _build_counter_confirmation_entries(
+            attempt1_report, attempt2_report
+        )
+        regression_confirmation["shapes"] = shapes
+        regression_confirmation["counters"] = counters
+        regression_confirmation["trigger"] = confirmation_trigger
+        regression_confirmation["triggered"] = True
+        regression_confirmation["attempted"] = True
+        regression_confirmation["reason"] = "adjudicated"
+        attempt2_valid, invalid_code = _confirmation_report_validity(attempt2_report)
+        invalid_reason = invalid_code or shape_invalid or counter_invalid
+        if not attempt2_valid or invalid_reason is not None:
+            no_pass_reason = str(invalid_reason or "invalid_attempt")
+            regression_confirmation["outcome"] = "no_pass"
+            regression_confirmation["reason"] = "confirmation_attempt_invalid"
+            regression_confirmation["no_pass_reason"] = no_pass_reason
+            regression_confirmation["adjudication"] = {
+                "shape_rule": (
+                    "combined_ratio = sqrt((1+r1)*(1+r2)); strict > +10% confirms"
+                ),
+                "counter_rule": (
+                    "same gated counter exceeds its unchanged boundary in BOTH attempts"
+                ),
+                "confirmed_shapes": [],
+                "confirmed_counters": [],
+                "rescinded_shapes": [],
+                "rescinded_counters": [],
+                "attempt_1_exceedances_rescinded": False,
+                "attempt_2_valid": False,
+                "invalid_reason": no_pass_reason,
+            }
+            return _finalize_confirmation_report(
+                attempt2_report,
+                record=regression_confirmation,
+                verdict=RegressionVerdict.INCONCLUSIVE,
+                reason_code=CONFIRMATION_NO_PASS_INVALID_REASON,
+                reason=(
+                    "counterbalanced confirmation attempt 2 was invalid or "
+                    f"failed a hard check ({no_pass_reason}); no-pass "
+                    "(inconclusive), never a pass"
+                ),
+                noise_status=str(
+                    attempt2_report["regression_verdict"].get("noise_status")
+                    or "unavailable"
+                ),
+            )
+        confirmed_shapes = [
+            f"{entry['cell']}:{entry['shape']}"
+            for entry in shapes
+            if entry["disposition"] == "confirmed_regression"
+        ]
+        confirmed_counters = [
+            f"{entry['cell']}:{entry['metric']}"
+            for entry in counters
+            if entry["disposition"] == "confirmed_regression"
+        ]
+        rescinded_shapes = [
+            f"{entry['cell']}:{entry['shape']}"
+            for entry in shapes
+            if entry["disposition"] == "rescinded"
+        ]
+        rescinded_counters = [
+            f"{entry['cell']}:{entry['metric']}"
+            for entry in counters
+            if entry["disposition"] == "rescinded"
+        ]
+        rescued = not confirmed_shapes and not confirmed_counters
+        regression_confirmation["adjudication"] = {
+            "shape_rule": (
+                "combined_ratio = sqrt((1+r1)*(1+r2)); strict > +10% confirms"
+            ),
+            "counter_rule": (
+                "same gated counter exceeds its unchanged boundary in BOTH attempts"
+            ),
+            "confirmed_shapes": confirmed_shapes,
+            "confirmed_counters": confirmed_counters,
+            "rescinded_shapes": rescinded_shapes,
+            "rescinded_counters": rescinded_counters,
+            "attempt_1_exceedances_rescinded": rescued,
+            "attempt_2_valid": True,
+            "invalid_reason": None,
+        }
+        fixed2 = _mapping(
+            _mapping(attempt2_report.get("comparisons")).get("fixed_reference")
+        )
+        fixed2_regression = fixed2.get("verdict") == CellVerdict.REGRESSION.value
+        if rescued and not fixed2_regression:
+            regression_confirmation["outcome"] = "rescinded_pass"
+            regression_confirmation["reason"] = "attempt_1_exceedances_rescinded"
+            return _finalize_confirmation_report(
+                attempt2_report,
+                record=regression_confirmation,
+                verdict=RegressionVerdict.PASS,
+                reason_code="within_regression_boundary",
+                reason=(
+                    "counterbalanced confirmation rescinded the attempt-1 "
+                    "matched-base exceedance(s): combined shape ratios are "
+                    "within the unchanged strict +10% boundary and no gated "
+                    "counter exceeded in both attempts, with all hard checks "
+                    "passing in both attempts"
+                ),
+                noise_status="stable",
+                matched_verdict=CellVerdict.PASS.value,
+                matched_reason_code="within_regression_boundary",
+            )
+        regression_confirmation["outcome"] = "confirmed_regression"
+        regression_confirmation["reason"] = (
+            "combined_boundary_exceeded"
+            if not rescued
+            else "fixed_reference_regression"
+        )
+        reason = (
+            "counterbalanced confirmation confirmed a matched-base regression: "
+            "a shape combined ratio exceeded the unchanged strict +10% "
+            "boundary or the same gated counter exceeded its unchanged "
+            "boundary in both attempts"
+            if not rescued
+            else (
+                "attempt 2's fixed-reference comparison confirmed a regression "
+                "under the unchanged active gating rule"
+            )
+        )
+        return _finalize_confirmation_report(
+            attempt2_report,
+            record=regression_confirmation,
+            verdict=RegressionVerdict.REGRESSION,
+            reason_code="regression_boundary_exceeded",
+            reason=reason,
+            noise_status="stable",
+            matched_verdict=(
+                CellVerdict.REGRESSION.value if not rescued else CellVerdict.PASS.value
+            ),
+            matched_reason_code=(
+                "regression_boundary_exceeded"
+                if not rescued
+                else "within_regression_boundary"
+            ),
+        )
+    regression_confirmation["outcome"] = "not_triggered"
+    regression_confirmation["reason"] = (
+        regression_confirmation_denial
+        if regression_confirmation_denial
+        and regression_confirmation_denial != "not_evaluated"
+        else "not_triggered"
+    )
     if confirmation["attempts"] == 0:
         confirmation["reason"] = "wall_budget_exhausted"
-        last_report["confirmation_rerun"] = dict(confirmation)
-        last_report["harness_retry"] = dict(harness_retry)
-        return last_report
     last_report["confirmation_rerun"] = dict(confirmation)
     last_report["harness_retry"] = dict(harness_retry)
+    last_report["regression_confirmation"] = regression_confirmation
     sanitized = _sanitize_value(last_report)
     return sanitized if isinstance(sanitized, dict) else last_report
 
@@ -5247,7 +6173,7 @@ def _policy_summary_line(document: Mapping[str, Any]) -> str | None:
         "noise_max_drift_fraction="
         f"{thresholds.get('envelope_noise_max_drift_fraction')}",
         f"reference_noise_max_drift_fraction={thresholds.get('reference_rule')}",
-        f"noise_rule_source={thresholds.get('source')}",
+        f"noise_rule_source={str(thresholds.get('source') or '').split(' / ')[0]}",
         "shape_timing_basis=median",
         "regression_max_slowdown_fraction="
         f"{policy.get('regression_max_slowdown_fraction')}",
@@ -5256,6 +6182,13 @@ def _policy_summary_line(document: Mapping[str, Any]) -> str | None:
         f"memory_mib_absolute_floor_mib={policy.get('memory_mib_absolute_floor_mib')}",
         f"publication_stage_advisory={policy.get('publication_stage_advisory')}",
     ]
+    confirmation_policy = policy.get("regression_confirmation")
+    if isinstance(confirmation_policy, Mapping):
+        parts.append(
+            "regression_confirmation="
+            f"{confirmation_policy.get('trigger')}:"
+            "attempt_2_arm_order=candidate_first:PERF-R22"
+        )
     line = " ".join(parts)
     if len(line) > 512:
         line = line[:509].rstrip() + "..."
