@@ -32,6 +32,8 @@ from typing import Any
 import pytest
 import yaml
 
+from mkobi.config import is_valid_email_address
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _WORKFLOW_PATH = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
 _MAKEFILE = _REPO_ROOT / "Makefile.ps1"
@@ -582,6 +584,99 @@ def test_workflow_states_that_the_new_handles_need_a_po_protection_action() -> N
     assert "branch protection" in text
     assert "ci-assurance-static" in text
     assert "ci-assurance-performance" in text
+
+
+def test_smoke_environment_uses_a_valid_admin_email(
+    workflow: dict[str, Any],
+) -> None:
+    job = _jobs(workflow)["ci-deployable-images"]
+    prepare = next(
+        step
+        for step in job["steps"]
+        if step.get("name") == "Prepare the synthetic smoke environment"
+    )
+    run = str(prepare["run"])
+    match = re.search(r'^ *echo "ADMIN_USERNAME=([^"]+)"', run, re.MULTILINE)
+    assert match is not None, "the synthetic smoke env must set ADMIN_USERNAME"
+    admin_username = match.group(1)
+    assert admin_username == "ci-smoke-operator@ci-smoke.example"
+    assert is_valid_email_address(admin_username)
+    assert not admin_username.endswith((".invalid", ".test"))
+    assert 'ADMIN_USERNAME=ci-smoke-operator"' not in run
+    # Existing synthetic TLS/public host env stays unchanged.
+    assert 'echo "NGINX_PUBLIC_HOST=ci-smoke.invalid"' in run
+    assert "echo 'CORS_ORIGINS=[\"https://ci-smoke.invalid\"]'" in run
+    assert "ports: !reset []" in run
+
+
+def test_smoke_environment_generates_throwaway_redis_auth_material(
+    workflow: dict[str, Any],
+) -> None:
+    job = _jobs(workflow)["ci-deployable-images"]
+    prepare = next(
+        step
+        for step in job["steps"]
+        if step.get("name") == "Prepare the synthetic smoke environment"
+    )
+    run = str(prepare["run"])
+    assert "secret() { python3 -c" in run
+    assert 'secrets_dir="docker/secrets"' in run
+    assert 'mkdir -p "${secrets_dir}"' in run
+    assert 'redis_password="$(secret)"' in run
+    assert 'printf \'%s\' "${redis_password}" > "${secrets_dir}/redis_password"' in run
+    assert (
+        "printf 'dir /data\\nrequirepass %s\\n' \"${redis_password}\" "
+        '> "${secrets_dir}/redis.conf"' in run
+    )
+    assert (
+        'chmod 0644 "${secrets_dir}/redis_password" "${secrets_dir}/redis.conf"' in run
+    )
+    assert "unset redis_password" in run
+    # Generated secret material is never echoed into env files or logs.
+    assert "REDIS__PASSWORD=" not in run
+    assert 'echo "${redis_password}"' not in run
+    assert "cat ${secrets_dir}/redis_password" not in run
+    # The disposable job never uploads generated secret material as an artifact.
+    assert "upload-artifact" not in "\n".join(
+        str(step.get("uses", "")) for step in job["steps"]
+    )
+
+
+def test_smoke_failure_prints_bounded_sanitized_diagnostics_and_cleans_up(
+    workflow: dict[str, Any],
+) -> None:
+    job = _jobs(workflow)["ci-deployable-images"]
+    smoke = next(
+        step
+        for step in job["steps"]
+        if step.get("name") == "Smoke the disposable production stack"
+    )
+    run = str(smoke["run"])
+    assert "set -euo pipefail" in run
+    assert "cleanup() { compose down -v --remove-orphans" in run
+    assert "trap on_exit EXIT" in run
+    on_exit = run[run.index("on_exit() {") : run.index("trap on_exit EXIT")]
+    assert 'if [ "${status}" -ne 0 ]; then' in on_exit
+    assert "diagnostics || true" in on_exit
+    assert on_exit.index("diagnostics || true") < on_exit.index("cleanup")
+    assert "compose logs --no-color --tail=100 db redis migrate app nginx" in run
+    assert "| tail -n 200" in run
+    assert "| cut -c1-400" in run
+    assert "| head -c 24000" in run
+    assert "[REDACTED]" in run
+    assert "/home/|/Users/|/root/" in run
+    # Existing probes and teardown behavior remain.
+    assert '":01BB" /proc/net/tcp' in run
+    assert "Location: https://ci-smoke.invalid/" in run
+    assert "wget -qO- http://127.0.0.1/health" in run
+    assert "compose down -v --remove-orphans" in run
+    tear_down = next(
+        step
+        for step in job["steps"]
+        if step.get("name") == "Tear down the disposable image smoke stack"
+    )
+    assert tear_down["if"] == "always()"
+    assert "down -v --remove-orphans || true" in str(tear_down["run"])
 
 
 # --- Makefile canonical entries and fast path --------------------------------

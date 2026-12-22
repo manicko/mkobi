@@ -788,13 +788,28 @@ jobs:
           env_file="${RUNNER_TEMP}/image-smoke.env"
           override="${RUNNER_TEMP}/image-smoke.override.yml"
           secret() { python3 -c 'import secrets; print(secrets.token_hex(32))'; }
+          # Throwaway per-run Redis auth material for the disposable production
+          # stack. Compose bind-mounts these two files; on a clean checkout they
+          # are absent and Docker creates directories at the mount points, so
+          # Redis starts without requirepass and the app's *_FILE loader cannot
+          # read the password. The values are never printed, logged, uploaded or
+          # committed (the paths are git-ignored and the runner is disposable).
+          # The files are read by the container users through read-only bind
+          # mounts, so they must stay readable there (0644).
+          secrets_dir="docker/secrets"
+          mkdir -p "${secrets_dir}"
+          redis_password="$(secret)"
+          printf '%s' "${redis_password}" > "${secrets_dir}/redis_password"
+          printf 'dir /data\nrequirepass %s\n' "${redis_password}" > "${secrets_dir}/redis.conf"
+          chmod 0644 "${secrets_dir}/redis_password" "${secrets_dir}/redis.conf"
+          unset redis_password
           {
             echo "ENV=production"
             echo "IMAGE_TAG=${IMAGE_TAG}"
             echo "DATABASE__PASSWORD=$(secret)"
             echo "MKOBI_APP_PASSWORD=$(secret)"
             echo "JWT__SECRET_KEY=$(secret)"
-            echo "ADMIN_USERNAME=ci-smoke-operator"
+            echo "ADMIN_USERNAME=ci-smoke-operator@ci-smoke.example"
             echo "ADMIN_PASSWORD=$(secret)"
             echo 'CORS_ORIGINS=["https://ci-smoke.invalid"]'
             # TEST-ONLY TLS wiring for the production edge: the throwaway
@@ -825,7 +840,33 @@ jobs:
               --profile production "$@"
           }
           cleanup() { compose down -v --remove-orphans >/dev/null 2>&1 || true; }
-          trap cleanup EXIT
+          diagnostics() {
+            # Bound and sanitize failure output: never emit secrets, credentials
+            # or absolute host paths, and cap lines and characters.
+            echo "::group::Sanitized smoke stack logs (bounded tail)"
+            compose logs --no-color --tail=100 db redis migrate app nginx 2>&1 \
+              | sed -E \
+                -e 's/("?[A-Za-z0-9_]*(PASSWORD|PASSWD|SECRET|TOKEN|BEARER|PASSPHRASE|CREDENTIAL|AUTHORIZATION|API_KEY|PRIVATE_KEY)[A-Za-z0-9_]*"?[[:space:]]*[=:][[:space:]]*)"[^"]*"/\1"[REDACTED]"/gI' \
+                -e 's/(Authorization[[:space:]]*:[[:space:]]*)[^[:space:]].*/\1[REDACTED]/gI' \
+                -e 's/("?[A-Za-z0-9_]*(PASSWORD|PASSWD|SECRET|TOKEN|BEARER|PASSPHRASE|CREDENTIAL|AUTHORIZATION|API_KEY|PRIVATE_KEY)[A-Za-z0-9_]*"?[[:space:]]*[=:][[:space:]]*)[^ ,;"]+/\1[REDACTED]/gI' \
+                -e 's/(Bearer[[:space:]]+)[A-Za-z0-9._~+\/=-]+/\1[REDACTED]/gI' \
+                -e 's#([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@:[:space:]]+:[^/@[:space:]]+@#\1[REDACTED]@#g' \
+                -e 's/[0-9a-fA-F]{32,}/[REDACTED]/g' \
+                -e 's#(/home/|/Users/|/root/)[^ "]+#\1[REDACTED]#g' \
+              | tail -n 200 \
+              | cut -c1-400 \
+              | head -c 24000 \
+              || true
+            echo "::endgroup::"
+          }
+          on_exit() {
+            local status=$?
+            if [ "${status}" -ne 0 ]; then
+              diagnostics || true
+            fi
+            cleanup
+          }
+          trap on_exit EXIT
           # `--no-build` grades the images built above, not a fresh build.
           compose up --detach --wait --wait-timeout 300 --no-build \
             db redis migrate app nginx
