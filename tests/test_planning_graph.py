@@ -2101,11 +2101,17 @@ def _derived_findings(
       because open tasks exist but none is ready and no blocker, decision or
       acceptance action is named;
     * an active objective with no ready task serving it and no stored
-      continuation publishes exactly one ``continuity`` finding.
+      continuation publishes exactly one ``continuity`` finding;
+    * an active objective whose stored ``planned_stage`` trigger the engine's
+      ``trigger_met`` reports met publishes the same ``continuity`` finding,
+      because a placeholder whose trigger has passed is stale;
+    * an active objective whose stored continuation has an elapsed due date and
+      a deferred objective whose disposition ``review_by`` has elapsed publish
+      that same ``continuity`` finding, using the engine's own due-date rule.
 
-    A class that gains a further sub-rule - a stale planned stage, an overdue
-    deferral - adds that rule here when the corpus first exercises it. The
-    comparison stays an equality, so no finding is tolerated silently.
+    A class that gains a further sub-rule adds that rule here when the corpus
+    first exercises it. The comparison stays an equality, so no finding is
+    tolerated silently.
     """
     expected = set(baseline)
     for task_id in sorted(graph.tasks):
@@ -2149,11 +2155,32 @@ def _derived_findings(
                 "",
             ))
     for objective in graph.objectives:
-        if objective.state != "active" or objective.continuation is not None:
+        if objective.state == "deferred":
+            disposition = objective.disposition
+            if disposition is not None and planning_graph._due_elapsed(
+                disposition.review_by
+            ):
+                expected.add((
+                    planning_graph.CHECK_CONTINUITY,
+                    objective.id,
+                    "",
+                ))
             continue
-        if planning_graph.ready_tasks(graph, objective_id=objective.id):
+        if objective.state != "active":
             continue
-        expected.add((planning_graph.CHECK_CONTINUITY, objective.id, ""))
+        if objective.continuation is None and not planning_graph.ready_tasks(
+            graph, objective_id=objective.id
+        ):
+            expected.add((planning_graph.CHECK_CONTINUITY, objective.id, ""))
+        stored = objective.continuation
+        if stored is None:
+            continue
+        if stored.kind == "planned_stage" and planning_graph.trigger_met(
+            graph, stored.trigger
+        ):
+            expected.add((planning_graph.CHECK_CONTINUITY, objective.id, ""))
+        if planning_graph._due_elapsed(stored.due):
+            expected.add((planning_graph.CHECK_CONTINUITY, objective.id, ""))
     return tuple(sorted(expected))
 
 
@@ -2229,6 +2256,93 @@ def test_a_lawful_corpus_growth_predicts_the_new_findings(
     }
     assert len(after) == len(before) + 2
     assert _finding_triples(planning_graph.integrity_findings(grown)) == after
+
+
+def test_derived_expectation_models_stale_stage_overdue_and_deferred_review(
+    planning_state: types.ModuleType,
+    planning_graph: types.ModuleType,
+    tmp_path: Path,
+) -> None:
+    """The stale-stage, overdue-continuation and deferred-review rules derive findings.
+
+    Every expectation is derived from the fixture's authoritative dates and
+    triggers: the met trigger and elapsed dates add one ``continuity`` finding
+    each, while the unmet text trigger and future dates add none.
+    """
+    root = _repository(
+        tmp_path,
+        objectives=[
+            _objective(
+                id="OBJ-101",
+                continuation={
+                    "kind": "planned_stage",
+                    "title": "Stale placeholder",
+                    "owner": "tech-lead",
+                    "trigger": "2020-01-01",
+                },
+            ),
+            _objective(
+                id="OBJ-102",
+                continuation={
+                    "kind": "pending_decision",
+                    "title": "Overdue decision",
+                    "owner": "tech-lead",
+                    "decision_request": "The owner rules on the request",
+                    "due": date(2020, 1, 1),
+                },
+            ),
+            _objective(
+                id="OBJ-103",
+                continuation={
+                    "kind": "planned_stage",
+                    "title": "Open stage",
+                    "owner": "tech-lead",
+                    "trigger": "an unobservable condition",
+                },
+            ),
+            _objective(
+                id="OBJ-104",
+                continuation={
+                    "kind": "pending_decision",
+                    "title": "Current decision",
+                    "owner": "tech-lead",
+                    "decision_request": "The owner rules on the request",
+                    "due": date(2099, 1, 1),
+                },
+            ),
+            _objective(
+                id="OBJ-105",
+                state="deferred",
+                disposition={
+                    "decided_by": "maintainer",
+                    "decided_at": date(2026, 1, 1),
+                    "rationale": "Awaiting an owner ruling.",
+                    "reentry_when": "The ruling is recorded",
+                    "review_by": date(2020, 1, 1),
+                },
+            ),
+            _objective(
+                id="OBJ-106",
+                state="deferred",
+                disposition={
+                    "decided_by": "maintainer",
+                    "decided_at": date(2026, 1, 1),
+                    "rationale": "Awaiting a future review.",
+                    "reentry_when": "The review date passes",
+                    "review_by": date(2099, 1, 1),
+                },
+            ),
+        ],
+    )
+    graph = _graph(planning_state, planning_graph, root)
+    expected = _derived_findings(planning_graph, graph, ())
+    findings = planning_graph.integrity_findings(graph)
+    assert _finding_triples(findings) == expected
+    assert {
+        subject
+        for check, subject, _reference in expected
+        if check == planning_graph.CHECK_CONTINUITY
+    } == {"OBJ-101", "OBJ-102", "OBJ-105"}
 
 
 def test_the_derived_expectation_cannot_tolerate_a_missing_finding(

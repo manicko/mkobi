@@ -1,7 +1,7 @@
 id: '532'
 title: Derive live planning-graph findings for stale planned stages and overdue continuations
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -136,3 +136,42 @@ documentation_impact:
     Test-only derivation aligned with the existing documented planning-graph engine semantics
     and the test's own docstring; no production behavior, command, configuration, contract or
     user/operator documentation changes.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-22
+  revision: e59016b9dd792d529ed68f39add4d199cefce5b3
+  evidence:
+  - >-
+    Change: extended `_derived_findings` in `tests/test_planning_graph.py` to derive every
+    objective continuity sub-rule the engine publishes from loaded graph facts using the engine's
+    own semantics: active objective whose stored `planned_stage` has `trigger_met(graph, trigger)`
+    (stale placeholder), active objective whose stored continuation has an elapsed due date, and
+    deferred objective whose disposition `review_by` has elapsed (`_due_elapsed`), alongside the
+    existing dependency, milestone-continuation and active-without-continuation rules. No live
+    subject id, finding count or literal triple is hardcoded; no filter or suppression was added
+    and the equality contract plus `PRE_SPLIT_FINDINGS` baseline stay intact. Added focused
+    positive/negative fixture test
+    `test_derived_expectation_models_stale_stage_overdue_and_deferred_review` without live ids or
+    counts. The engine, planning_state, objectives.yaml, roadmap.yaml, milestone records and task
+    corpus are unchanged; stale planned-stage warnings remain visible WARN findings (not FAIL).
+  - >-
+    Before fix (HEAD e59016b9dd792d529ed68f39add4d199cefce5b3): `uv run --no-sync pytest -q
+    --no-cov tests/test_planning_graph.py` -> 2 failed, 69 passed; the two failures were
+    `test_live_graph_findings_are_derived_from_the_corpus` and
+    `test_the_derived_expectation_cannot_tolerate_a_missing_finding` with the two extra published
+    triples `('continuity', 'OBJ-032', '')` and `('continuity', 'OBJ-033', '')` (19 published vs 17
+    derived). After fix: `uv run --no-sync pytest -q --no-cov tests/test_planning_graph.py` -> 72
+    passed; the derived expectation has 19 triples and equals the engine's published triples,
+    including both stale planned-stage continuity rows derived from authoritative corpus facts
+    (`trigger: '505'`, `trigger_met(graph, '505') is True`). The missing-finding control remains an
+    equality check: dropping the last predicted triple `('milestone-continuation', 'TRR-01', '')`
+    leaves `_finding_triples(kept) != expected`, proving no tolerance or suppression.
+  - >-
+    Checks: `uv run --no-sync pytest -q --no-cov tests/test_planning_graph.py` -> 72 passed;
+    `.\Makefile.ps1 static-quality` -> verdict 0 fail (19 static-quality tests passed, knip
+    unused_files=1 unused_dependencies=0, jscpd clone_pairs=3 matched_manifest_entries=4);
+    `uv run --no-sync ruff check tests/test_planning_graph.py` -> All checks passed;
+    `uv run --no-sync ruff format --check tests/test_planning_graph.py` -> 1 file already formatted.
+    Task moved from todo/ to done/ as `*_DONE.yaml`; docs/ROADMAP.md re-rendered and
+    `tests/test_roadmap_render.py` `LIVE_REGION_SHA256` re-pinned in the same commit.
