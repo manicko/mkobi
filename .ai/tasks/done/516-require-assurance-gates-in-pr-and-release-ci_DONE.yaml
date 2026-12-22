@@ -1,7 +1,7 @@
 id: '516'
 title: Require bounded assurance gates in PR CI
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PERF-04
@@ -307,3 +307,47 @@ amendments:
     done, while R513-HOSTED-ACTIONS stays an outstanding acceptance prerequisite (not a dispatch block) and
     closure and acceptance still require exact hosted 521 evidence. Original description stays verbatim in
     superseded.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-22
+  revision: ff4f1b7cb459cc521243271b2d478c204075b1bb
+  evidence:
+  - >-
+    Passing control at head ff4f1b7cb459cc521243271b2d478c204075b1bb (repository manicko/mkobi, workflow ci,
+    PR #1 feat/perf-04-assurance -> main, event pull_request, base 4cec23ebb90c5c5fdc56d0c139781bc2cf05db84):
+    run 51073570970 (created 2026-12-22T13:47:39Z), ci-assurance-performance job id 157725176149 run attempt 2
+    SUCCESS (started 2026-12-22T14:21:19Z, completed 14:34:58Z), artifact
+    assurance-performance-51073570970-2 id 17557039384: report exit 0, regression_verdict pass /
+    within_regression_boundary, gate_passed true, matched_base pass, fixed_reference inconclusive advisory
+    gating false with owner tech-lead / authority product-owner / re-entry recorded, harness_retry not_needed,
+    cleanup passed, 7-day retention.
+  - >-
+    Passing control deterministic lane: same run 51073570970 attempt 1, ci-assurance-static job id 157725179774
+    SUCCESS (2026-12-22T13:47:42Z -> 13:49:26Z) at head ff4f1b7c; pure-AST guards and knip/jscpd baseline
+    passed.
+  - >-
+    Controlled failing PR candidate: PR #2 feat/perf-04-negative-control (throwaway unimported module
+    src/mkobi/core/controlled_negative_probe.py), run 50848290457 run attempt 1, event pull_request, head
+    c4798e552dba26694dc0c12f0f2f046e093702c0: ci-assurance-static job id 156938246820 FAILURE on step
+    "Deterministic static-quality gate" with
+    AssertionError: ['unlisted unimported module: mkobi.core.controlled_negative_probe
+    (src/mkobi/core/controlled_negative_probe.py)'], static-quality failed: pure-ast, exit 1 (fail closed, no
+    hidden skip).
+  - >-
+    Branch protection/ruleset in-required-ci id 30135882, enforcement active, target branch, condition include
+    ~DEFAULT_BRANCH; required status checks include both new handles ci-assurance-static and
+    ci-assurance-performance plus the six preserved handles ci-static-and-frontend, ci-backend-tests,
+    ci-postgresql18-parity, ci-config, ci-deployable-images and ci-host-contracts.
+  - >-
+    Local verification from the implementation (commit 7e56f9ba, later workflow fix b9c9e5ee): 19 passed for
+    tests/test_ci_assurance_workflow.py at b9c9e5ee; .\Makefile.ps1 static-quality passed; test-fast 162
+    passed; template-compliance 162 passed; roadmap-check 0 fail; config-check --offline clean; actionlint
+    clean on all workflows; hosted report confirmed 7-day retention, artifacts and cleanup.
+  - >-
+    Honest note: the four pre-existing blocked/failing jobs on the same PR are not caused by 516's wiring;
+    they are pre-existing hosted-environment defects surfaced by the first-ever hosted ci.yml run
+    (planning-graph test derivation drift; hosted Docker Compose v2.38.2 rejecting the repository's documented
+    Compose v5.8.1 develop.watch.initial_sync; docker/nginx/entrypoint-render.sh git mode 100644). Separate
+    remediation tasks are being planned, and the ruleset requires their handles too; the advisory
+    dependency-maintenance/candidate-vs-base check is non-required.
