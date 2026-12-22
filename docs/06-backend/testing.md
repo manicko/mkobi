@@ -1109,59 +1109,110 @@ smoke in plan 09.
 
 ## Hosted performance qualification lane
 
-PERF-03 / OBJ-032 has one Product Owner-owned manual qualification lane. The
-binding authority and scope are the [519 PO decision](../../.ai/research/519-po-capacity-decision.md)
-and its 2026-12-20 correction: the **corrected revision alone** runs on a
-standard GitHub-hosted `ubuntu-24.04` runner after a short suitability check,
-started only by the Product Owner through manual `workflow_dispatch`. There is
-no push, pull request or schedule trigger, no automatic expensive run, no
-dedicated/self-hosted runner, no workflow dispatch through `GH_READ_TOKEN` and
-no retry loop. Agents never push, dispatch or rerun hosted jobs; read-only
-evidence retrieval belongs to task 521 and the
+PERF-03 / OBJ-032 and PERF-04 / OBJ-033 have one Product Owner-owned
+qualification lane. The binding authority and scope are the
+[519 PO decision](../../.ai/research/519-po-capacity-decision.md) and its
+2026-12-20 correction for the manual lane (task 520), and the Product Owner
+final decision of 2026-12-21 (`R513-SCHEDULE-AUTHORITY`, task 522) for the
+approved scheduled/release authority: the **corrected revision alone** runs on
+a standard GitHub-hosted `ubuntu-24.04` runner after a short suitability check,
+started through manual `workflow_dispatch` on an approved revision (pre-release
+check) or the approved weekly schedule (Monday **06:17 UTC**, cron
+`17 6 * * 1`). There is no push, pull request or release trigger, no automatic
+expensive run, no dedicated/self-hosted runner, no workflow dispatch through
+`GH_READ_TOKEN` and no retry loop. Agents never push, dispatch or rerun hosted
+jobs; read-only evidence retrieval belongs to task 521 and the
 [agent verification playbook](../99-reference/agent-verification-playbook.md).
 
 The lane is deliberately small and reusable by task 515: the regression
 comparison suite owns multi-revision comparison, not this workflow. Task 520
-provides the lane and its bounded synthetic suitability smoke; task 510 owns
-the approved 60-90 minute first-stage campaign and harness. Full-matrix and
-10x/30 s capacity claims remain unauthorized, and an unmet target is reported,
-never tuned away. The 200 ms p95 filter target, OBJ-011/C1 10x/30 s requirement,
-OBJ-011/C2 exact cardinality refusal and task 362's block are unchanged.
+provides the lane and its bounded synthetic suitability smoke; task 522 adds
+the approved scheduled/release trigger without a new workflow file; task 510
+owns the approved 60-90 minute first-stage campaign and harness. Full-matrix
+and 10x/30 s capacity claims remain unauthorized, and an unmet target is
+reported, never tuned away. The 200 ms p95 filter target, OBJ-011/C1 10x/30 s
+requirement, OBJ-011/C2 exact cardinality refusal and task 362's block are
+unchanged.
+
+### Scheduled/release qualification versus the PR lane
+
+The scheduled/release lane (task 522, `performance-qualification.yml`) and the
+bounded PR assurance gates (task 516, `ci.yml`) share the single callable
+runner [`.ai/tools/qualification_runner.py`](../../.ai/tools/qualification_runner.py),
+the approved manifest and the protected reference (`PERF-R15`); there is no
+separate periodic-testing framework.
+
+| Lane | Trigger | Scope/envelope | Budget | Retention |
+| --- | --- | --- | --- | --- |
+| Bounded PR assurance (`ci-assurance-performance`) | `pull_request` (+ `workflow_dispatch`) | `pr_bounded`: `baseline_1x`/`read_3x` matched base+candidate arms, at most 1 confirmation rerun | 15-minute job, scratch <= 3 GiB | 7 days |
+| Scheduled/release qualification (`performance-qualification`) | Weekly Monday 06:17 UTC schedule + manual `workflow_dispatch` on an approved revision | Only the five previously approved first-stage scenarios (`baseline_1x`, `read_3x`, `fresh`, `append`, `concurrent_load`) on the approved manifest, standard `ubuntu-24.04` hosted runner | 120-minute workflow timeout, measurement at most 90 minutes (5400 s manifest budget) | 30 days for small sanitized reports, 7 days for bulky artifacts (the approved lane produces no bulky artifact today) |
+
+The scheduled/release lane keeps the existing testing mechanism and the
+reliable protected baseline: it does not create a separate framework, expand
+the matrix, run heavier cells without explicit Product Owner approval or
+update the baseline automatically; the PR-lane 7-day retention is unchanged.
+An unavailable, inconclusive, missed, skipped, failed, cancelled or wrong-SHA
+run is never a pass. GitHub automatically disables a schedule after 60 days of
+repository inactivity on public repositories; this repository is public.
+
+**Owner, notification and re-entry.** The owner is the **Maintainer**, with
+verification that they actually receive the failure notifications; a missed
+notification is an owned gap, not a pass. Periodic and manual failures are
+re-entered by the Maintainer/Product Owner through a documented manual
+`workflow_dispatch` on an approved revision with the exact `revision_sha` and
+`manifest_path`, followed by read-only 521 evidence retrieval at the matching
+repository, workflow, event, exact SHA, run ID, attempt and artifact digest.
+Hosted scheduled/manual runs exist only after the Product Owner merges the
+reviewed workflow to the default branch and acts on `R513-HOSTED-ACTIONS`;
+until then the absence of hosted scheduled/manual evidence is a visible
+acceptance blocker and is never substituted by local tests or claimed as
+hosted success.
 
 ### Workflow, trigger and inputs
 
 The workflow is [performance-qualification.yml](../../.github/workflows/performance-qualification.yml):
 
-- **Trigger:** `workflow_dispatch` only. Inputs are `mode` (`smoke` by default,
-  or `first-stage`), an exact 40-character lowercase `revision_sha` that must
-  equal the dispatched `GITHUB_SHA`, and `manifest_path` (repo-relative,
-  first-stage only; empty for smoke). Invalid mode, SHA or manifest shape is
-  rejected before checkout or tool setup. Raw dispatch inputs are read from the
-  workflow event payload inside the validator, never interpolated into step
-  environment or commands; only validated values are emitted as step outputs
-  and consumed by checkout, suitability, run, cleanup and artifact naming. The
-  validator also generates a fresh 64-hex per-invocation random token and emits
-  it as a validated output passed to `suitability`, `run` and `cleanup`; the
-  uploaded `dispatch.json` then carries only bounded error codes/messages,
-  boolean validation checks and the generated token, never rejected raw input
-  values.
+- **Trigger:** the preserved manual `workflow_dispatch` and the approved weekly
+  `schedule` (Monday 06:17 UTC, cron `17 6 * * 1`; the 17-minute offset avoids
+  the GitHub Actions top-of-hour load warning). Manual inputs are `mode`
+  (`smoke` by default, or `first-stage`), an exact 40-character lowercase
+  `revision_sha` that must equal the dispatched `GITHUB_SHA`, and
+  `manifest_path` (repo-relative, first-stage only; empty for smoke). The
+  scheduled run accepts no inputs and always runs `first-stage` on the
+  approved manifest
+  `tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml`
+  from the default-branch ref `refs/heads/main` at `GITHUB_SHA`. Invalid
+  event, mode, SHA, ref or manifest shape is rejected before checkout or tool
+  setup. Raw dispatch inputs are read from the workflow event payload inside
+  the validator, never interpolated into step environment or commands; only
+  validated values (including the declared `manual_dispatch` or `schedule`
+  lane identity and lane ref) are emitted as step outputs and consumed by
+  checkout, suitability, run, cleanup and artifact naming. The validator also
+  generates a fresh 64-hex per-invocation random token and emits it as a
+  validated output passed to `suitability`, `run` and `cleanup`; the uploaded
+  `dispatch.json` then carries only bounded error codes/messages, boolean
+  validation checks and the generated token, never rejected raw input values.
   For `first-stage`, the validated manifest path is passed to both
   `suitability` and `run`.
 - **Runner and permissions:** `ubuntu-24.04`, workflow-level
   `permissions: contents: read`, pinned action SHAs copied from `ci.yml`,
   `persist-credentials: false` on every checkout, a bounded `concurrency`
-  group with no cancellation, and a 120-minute job timeout covering the
-  approved 60-90 minute first-stage budget plus setup and cleanup overhead.
+  group with no cancellation (serialized heavyweight measurements) and a
+  120-minute job timeout with the measurement itself at most 90 minutes
+  (5400 s manifest budget) plus setup and cleanup overhead.
 - **Revision identity:** separate checkouts provide the workflow runner and a
   disposable origin pinned to `revision_sha`. The origin HEAD is verified
   against the requested SHA before any service starts. No previous revision is
   checked out or compared. A first-stage manifest path is resolved in that
   exact checkout; the manifest does **not** embed its own commit SHA, and run
   evidence binds the checked-out revision SHA, `manifest_path` and the
-  manifest file's SHA-256 digest.
-- **Artifacts:** a single always-uploaded artifact with 7-day retention holds
-  only sanitized `dispatch.json`, `suitability.json`, `result.json` and
-  `cleanup.json`. No credential, raw response body, private dataset or `.env`
+  manifest file's SHA-256 digest. No deploy side effect or production mutation
+  exists.
+- **Artifacts:** a single always-uploaded artifact holds only the sanitized
+  small reports `dispatch.json`, `suitability.json`, `result.json` and
+  `cleanup.json`, retained **30 days** on this scheduled/release lane; bulky
+  artifacts (none produced by the approved lane today) stay within the
+  **7-day** cap. No credential, raw response body, private dataset or `.env`
   file enters an artifact. A failed cleanup proof fails the run.
 
 ### Canonical runner and exit contract

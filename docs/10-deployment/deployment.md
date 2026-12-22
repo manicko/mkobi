@@ -1649,6 +1649,56 @@ readiness procedure above; the reproduction pointer is the
 (local reproduction output is never hosted evidence). Historical evidence stays
 labeled.
 
+#### Scheduled and release performance qualification (task 522)
+
+The approved recurring and pre-release performance qualification runs through
+the existing Product Owner-owned workflow
+[`performance-qualification.yml`](../../.github/workflows/performance-qualification.yml)
+under Product Owner decision `R513-SCHEDULE-AUTHORITY` (final decision
+2026-12-21). Triggers are the approved weekly schedule every Monday **06:17
+UTC** (cron `17 6 * * 1`; the 17-minute offset avoids the GitHub Actions
+top-of-hour load warning) and a manual `workflow_dispatch` on an approved
+revision as the pre-release check. The lane covers only the five previously
+approved first-stage scenarios (`baseline_1x`, `read_3x`, `fresh`, `append`,
+`concurrent_load`) on the approved manifest and protected reference, on the
+standard `ubuntu-24.04` hosted runner, with a **120-minute** workflow timeout
+and the measurement itself at most **90 minutes** (5400 s manifest budget).
+Heavyweight runs serialize on one concurrency group with no cancellation,
+permissions are `contents: read`, checkouts persist no credentials, resources
+are cleaned up on every exit path, and there is **no deploy side effect** — a
+release qualification never auto-deploys or mutates production. It consumes
+the same callable runner and reference as the bounded PR lane; no separate
+periodic-testing framework, matrix expansion or automatic baseline update
+exists. GitHub automatically disables a schedule after 60 days of repository
+inactivity on public repositories; this repository is public.
+
+**Outcome and evidence.** Results retain latency/throughput/resource
+measurements, separate regression and target verdicts, and report unmeasured
+axes and product target misses separately. Small sanitized reports
+(`dispatch.json`, `suitability.json`, `result.json`, `cleanup.json`) are
+retained **30 days** on this scheduled/release lane; bulky artifacts stay
+within the **7-day** cap (the approved lane produces no bulky artifact today),
+and the PR lane's 7-day retention is unchanged. The 50674529338 evidence
+recorded above predates this retention change and expired after its historical
+7-day window. Agents read hosted evidence read-only through the 521 protocol,
+binding repository, workflow, event, exact SHA, run ID, attempt, conclusion
+and artifact digest. A missed, queued, skipped, failed, cancelled, unavailable
+or wrong-SHA run is **never a pass**. Hosted schedule/manual runs exist only
+after the Product Owner merges the reviewed workflow to the default branch and
+acts on `R513-HOSTED-ACTIONS`; until then the missing hosted evidence is a
+visible blocker and is never replaced by local tests.
+
+**Owner, notification and operator responsibility.** The owner is the
+**Maintainer**, with verification that failure notifications are actually
+received; an unverified or missed notification is an owned gap, not a pass.
+The operator (Maintainer/Product Owner) is responsible for re-entry after a
+periodic or manual failure: investigate the run and report at the exact
+revision/attempt, then re-enter with a manual `workflow_dispatch` on an
+approved revision (exact `revision_sha`, `mode` and `manifest_path`), and read
+the resulting hosted evidence read-only. See
+[Hosted performance qualification lane](../06-backend/testing.md#hosted-performance-qualification-lane)
+for the full workflow contract.
+
 #### Queue telemetry (collected internally; alerting operator-gated)
 
 The
