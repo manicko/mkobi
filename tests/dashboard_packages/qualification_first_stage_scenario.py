@@ -133,6 +133,37 @@ RESOURCE_MAX_SAMPLES_PER_PHASE = 12
 MAX_STRUCTURED_READ_BYTES = 1024 * 1024
 MAX_MANIFEST_BYTES = 512 * 1024
 
+# Bounded sanitized diagnostics captured only when stack:up_app fails
+# (PERF-R20, Tech Lead design decision under the Product Owner
+# regression-detection requirement, 2026-12-22). Failure-only: no diagnostic
+# command runs on the success path.
+STACK_UP_FAILURE_BASE_DETAIL = "app/rq-worker failed to become healthy"
+STACK_UP_DIAGNOSTIC_TIMEOUT_SECONDS = 15.0
+STACK_UP_DIAGNOSTIC_LOG_TAIL_LINES = 40
+STACK_UP_DIAGNOSTIC_LOG_MAX_LINES = 6
+STACK_UP_DIAGNOSTIC_LOG_MAX_CHARS = 240
+STACK_UP_DIAGNOSTIC_PS_MAX_ENTRIES = 6
+STACK_UP_DIAGNOSTIC_PS_MAX_CHARS = 160
+STACK_UP_DIAGNOSTIC_DETAIL_MAX_CHARS = 960
+STACK_UP_DIAGNOSTIC_SERVICES: tuple[str, ...] = ("app", "rq-worker")
+_STACK_DIAGNOSTIC_REDACTED = "[redacted]"
+_STACK_DIAGNOSTIC_PATH = "<path>"
+_STACK_DIAGNOSTIC_SECRET_ASSIGNMENT_RE = re.compile(
+    r"""(?ix)
+    ["']?[\w.-]*(?:password|passwd|secret|token|api[_-]?key|authorization|credential)[\w.-]*["']?
+    \s*[:=]\s*
+    (?:"[^"]*"|'[^']*'|\S+)
+    """
+)
+_STACK_DIAGNOSTIC_BEARER_RE = re.compile(r"(?i)\bbearer\s+\S+")
+_STACK_DIAGNOSTIC_TOKEN_RE = re.compile(
+    r"(?i)\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|"
+    r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|"
+    r"sk-[A-Za-z0-9_-]{16,})\b"
+)
+_STACK_DIAGNOSTIC_WINDOWS_PATH_RE = re.compile(r"(?i)(?<![\w])[a-z]:[\\/][^\s'\"<>|]*")
+_STACK_DIAGNOSTIC_POSIX_PATH_RE = re.compile(r"(?<![\w.])/(?:[^\s'\"`<>|,;)\]}]+)")
+
 
 class ScenarioFailure(RuntimeError):
     """A sanitized runtime failure; the message is static and safe to record."""
@@ -401,6 +432,178 @@ def _parse_int_line(stdout: str) -> int | None:
     if not text.isdigit() or len(text) > 20:
         return None
     return int(text)
+
+
+def _sanitize_stack_diagnostic_text(
+    value: Any,
+    *,
+    secrets: Sequence[str] = (),
+    max_lines: int,
+    max_chars: int,
+) -> str:
+    """Return bounded, sanitized diagnostic text (no secrets, paths or tokens)."""
+    if not isinstance(value, str):
+        return ""
+    text = value.replace("\r\n", "\n").replace("\r", "\n")
+    for secret in sorted(
+        (item for item in secrets if isinstance(item, str) and item),
+        key=len,
+        reverse=True,
+    ):
+        text = text.replace(secret, _STACK_DIAGNOSTIC_REDACTED)
+    text = _STACK_DIAGNOSTIC_BEARER_RE.sub(_STACK_DIAGNOSTIC_REDACTED, text)
+    text = _STACK_DIAGNOSTIC_SECRET_ASSIGNMENT_RE.sub(_STACK_DIAGNOSTIC_REDACTED, text)
+    text = _STACK_DIAGNOSTIC_TOKEN_RE.sub(_STACK_DIAGNOSTIC_REDACTED, text)
+    text = _STACK_DIAGNOSTIC_WINDOWS_PATH_RE.sub(_STACK_DIAGNOSTIC_PATH, text)
+    text = _STACK_DIAGNOSTIC_POSIX_PATH_RE.sub(_STACK_DIAGNOSTIC_PATH, text)
+    text = "".join(ch if ch.isprintable() or ch in "\n\t" else " " for ch in text)
+    lines = [" ".join(line.split()) for line in text.splitlines()]
+    lines = [line for line in lines if line]
+    if max_lines > 0:
+        lines = lines[-max_lines:]
+    else:
+        lines = []
+    joined = " / ".join(lines)
+    if len(joined) > max_chars:
+        joined = joined[: max(0, max_chars - 3)].rstrip() + "..."
+    return joined
+
+
+def _compose_ps_summary(stdout: str, *, secrets: Sequence[str]) -> str:
+    """Return a bounded service/state/health/exit summary from compose ps JSON."""
+    text = (stdout or "").strip()
+    if not text:
+        return "unavailable"
+    entries: list[Any] = []
+    try:
+        loaded = json.loads(text)
+    except ValueError:
+        loaded = None
+    if isinstance(loaded, list):
+        entries = loaded
+    elif isinstance(loaded, dict):
+        entries = [loaded]
+    else:
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                parsed = json.loads(stripped)
+            except ValueError:
+                continue
+            if isinstance(parsed, dict):
+                entries.append(parsed)
+    parts: list[str] = []
+    for entry in entries[:STACK_UP_DIAGNOSTIC_PS_MAX_ENTRIES]:
+        if not isinstance(entry, Mapping):
+            continue
+        service = entry.get("Service") or entry.get("Name") or "unknown"
+        state = entry.get("State") or entry.get("Status") or "unknown"
+        health = entry.get("Health")
+        exit_code = entry.get("ExitCode")
+        part = f"{service}={state}"
+        if isinstance(health, str) and health:
+            part += f"/{health}"
+        if isinstance(exit_code, int) and not isinstance(exit_code, bool):
+            part += f"/exit={exit_code}"
+        parts.append(part)
+    if not parts:
+        return (
+            _sanitize_stack_diagnostic_text(
+                text,
+                secrets=secrets,
+                max_lines=2,
+                max_chars=STACK_UP_DIAGNOSTIC_PS_MAX_CHARS,
+            )
+            or "unavailable"
+        )
+    return (
+        _sanitize_stack_diagnostic_text(
+            ", ".join(parts),
+            secrets=secrets,
+            max_lines=2,
+            max_chars=STACK_UP_DIAGNOSTIC_PS_MAX_CHARS,
+        )
+        or "unavailable"
+    )
+
+
+def _stack_service_log_excerpt(
+    deps: ScenarioDeps,
+    compose_base: Sequence[str],
+    service: str,
+    *,
+    secrets: Sequence[str],
+) -> str:
+    """Return one bounded, sanitized compose logs excerpt for one service."""
+    outcome = run_command(
+        deps,
+        [
+            *compose_base,
+            "logs",
+            "--no-color",
+            "--tail",
+            str(STACK_UP_DIAGNOSTIC_LOG_TAIL_LINES),
+            service,
+        ],
+        timeout=STACK_UP_DIAGNOSTIC_TIMEOUT_SECONDS,
+    )
+    if not outcome.ok:
+        return f"unavailable:{outcome.unavailable or outcome.returncode}"
+    combined = outcome.stdout
+    if outcome.stderr:
+        combined = f"{combined}\n{outcome.stderr}" if combined else outcome.stderr
+    excerpt = _sanitize_stack_diagnostic_text(
+        combined,
+        secrets=secrets,
+        max_lines=STACK_UP_DIAGNOSTIC_LOG_MAX_LINES,
+        max_chars=STACK_UP_DIAGNOSTIC_LOG_MAX_CHARS,
+    )
+    return excerpt or "empty"
+
+
+def _stack_up_failure_detail(
+    deps: ScenarioDeps,
+    compose_base: Sequence[str],
+    *,
+    base_detail: str,
+    secrets: Sequence[str],
+) -> str:
+    """Capture bounded sanitized stack diagnostics for a stack:up_app failure.
+
+    Diagnostics are failure-only, bounded (three short-timeout commands, line
+    and character caps, front-loaded summary) and sanitized. Any diagnostic
+    command failure is swallowed so the original stack:up_app failure is never
+    masked.
+    """
+    try:
+        ps_outcome = run_command(
+            deps,
+            [*compose_base, "ps", "--all", "--format", "json"],
+            timeout=STACK_UP_DIAGNOSTIC_TIMEOUT_SECONDS,
+        )
+        if ps_outcome.ok:
+            ps_summary = _compose_ps_summary(ps_outcome.stdout, secrets=secrets)
+        else:
+            ps_summary = (
+                f"unavailable:{ps_outcome.unavailable or ps_outcome.returncode}"
+            )
+    except Exception:  # noqa: BLE001 - diagnostics never mask the failure
+        ps_summary = "unavailable"
+    sections = [f"ps[{ps_summary}]"]
+    for service in STACK_UP_DIAGNOSTIC_SERVICES:
+        try:
+            excerpt = _stack_service_log_excerpt(
+                deps, compose_base, service, secrets=secrets
+            )
+        except Exception:  # noqa: BLE001 - diagnostics never mask the failure
+            excerpt = "unavailable"
+        sections.append(f"logs:{service}[{excerpt}]")
+    detail = f"{base_detail} | " + " | ".join(sections)
+    if len(detail) > STACK_UP_DIAGNOSTIC_DETAIL_MAX_CHARS:
+        detail = detail[: STACK_UP_DIAGNOSTIC_DETAIL_MAX_CHARS - 3].rstrip() + "..."
+    return detail
 
 
 def render_scratch_override() -> str:
@@ -2292,9 +2495,15 @@ async def run_cell_async(
             ],
             timeout=UP_TIMEOUT_SECONDS,
         )
-        conduct.require(
-            "stack:up_app", up_app.ok, "app/rq-worker failed to become healthy"
-        )
+        up_app_detail = STACK_UP_FAILURE_BASE_DETAIL
+        if not up_app.ok:
+            up_app_detail = _stack_up_failure_detail(
+                deps,
+                compose_work,
+                base_detail=STACK_UP_FAILURE_BASE_DETAIL,
+                secrets=shadow_secrets,
+            )
+        conduct.require("stack:up_app", up_app.ok, up_app_detail)
         timings["setup"]["stack_ready_ms"] = round(
             (deps.perf_counter() - stack_ready_started) * 1000.0, 3
         )

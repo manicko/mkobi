@@ -654,24 +654,50 @@ def test_clean_positive_control_passes_with_two_independent_verdicts(
     assert report["policy"]["noise_max_drift_fraction"] == 0.05
     thresholds = report["policy"]["noise_thresholds"]
     assert thresholds["application_envelope"] == "pr_bounded"
-    assert thresholds["envelope_noise_max_drift_fraction"] == 0.10
+    assert thresholds["envelope_noise_max_drift_fraction"] == 0.15
     assert thresholds["reference_rule"] == 0.05
-    assert thresholds["pr_bounded"] == 0.10
+    assert thresholds["pr_bounded"] == 0.15
+    assert thresholds["source"] == pr.NOISE_RULE_SOURCE
+    assert "PERF-R19/PERF-R20" in thresholds["source"]
+    assert "Tech Lead PR-lane calibration decision" in thresholds["source"]
+    assert "regression-detection requirement" in thresholds["source"]
+    assert "Product Owner PR-lane calibration decision" not in thresholds["source"]
+    assert "Tech Lead design calibration" in thresholds["basis"]
     assert report["policy"]["regression_max_slowdown_fraction"] == 0.1
     assert report["policy"]["cpu_percent_absolute_floor_percentage_points"] == 5.0
+    assert report["policy"]["memory_mib_absolute_floor_mib"] == 32.0
+    assert report["policy"]["publication_stage_advisory"] is True
+    assert (
+        report["policy"]["publication_stage_advisory_source"]
+        == pr.PUBLICATION_STAGE_ADVISORY_SOURCE
+    )
     assert "median delta" in report["policy"]["shape_timing_boundary"]
     assert (
         "absolute increase greater than 5.0"
         in (report["policy"]["resource_counter_boundary"])
     )
+    assert (
+        "absolute increase greater than 32.0 MiB"
+        in (report["policy"]["resource_counter_boundary"])
+    )
+    assert "advisory/non-gating" in report["policy"]["publication_stage_boundary"]
     assert report["policy"]["min_p95_samples"] == 15
     assert report["policy"]["p95_method"] == "nearest_rank_ceil_0.95n"
     cell_noise = baseline_cell["noise"]
-    assert cell_noise["rule"]["max_drift_fraction"] == 0.10
+    assert cell_noise["rule"]["max_drift_fraction"] == 0.15
     assert cell_noise["rule"]["basis"] == "envelope:pr_bounded"
-    assert cell_noise["base"]["rule"]["max_drift_fraction"] == 0.10
-    assert cell_noise["candidate"]["rule"]["max_drift_fraction"] == 0.10
+    assert cell_noise["base"]["rule"]["max_drift_fraction"] == 0.15
+    assert cell_noise["candidate"]["rule"]["max_drift_fraction"] == 0.15
     assert "PERF-R19" in cell_noise["rule"]["source"]
+    assert "PERF-R20" in cell_noise["rule"]["source"]
+    assert "Tech Lead" in cell_noise["rule"]["source"]
+    summary_line = pr._policy_summary_line(report)
+    assert summary_line is not None
+    assert "noise_max_drift_fraction=0.15" in summary_line
+    assert "reference_noise_max_drift_fraction=0.05" in summary_line
+    assert "memory_mib_absolute_floor_mib=32.0" in summary_line
+    assert "publication_stage_advisory=True" in summary_line
+    assert "PERF-R19/PERF-R20" in summary_line
     assert report["capacity_claim"] == "none"
     assert report["artifact_policy"]["retention_days"] == 7
     assert report["artifact_policy"]["sanitized"] is True
@@ -684,13 +710,25 @@ def test_policy_constants_match_approved_po_decisions(
 ) -> None:
     assert pr.NOISE_MAX_DRIFT_FRACTION == 0.05
     assert runner.NOISE_MAX_DRIFT_FRACTION == 0.05
-    assert pr.PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION == 0.10
-    assert pr.BOUNDED_PR_ENVELOPE.noise_max_drift_fraction == 0.10
+    assert pr.PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION == 0.15
+    assert pr.BOUNDED_PR_ENVELOPE.noise_max_drift_fraction == 0.15
     assert pr.APPROVED_FIRST_STAGE_ENVELOPE.noise_max_drift_fraction == 0.05
-    assert pr.BOUNDED_PR_ENVELOPE.to_dict()["noise_max_drift_fraction"] == 0.10
+    assert pr.BOUNDED_PR_ENVELOPE.to_dict()["noise_max_drift_fraction"] == 0.15
     assert pr.REGRESSION_MAX_SLOWDOWN_FRACTION == 0.10
     assert pr.CPU_PERCENT_UNIT == "percent"
     assert pr.CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS == 5.0
+    assert pr.MEMORY_UNIT == "MiB"
+    assert pr.MEMORY_MIB_ABSOLUTE_FLOOR_MIB == 32.0
+    assert pr.PUBLICATION_STAGE_ADVISORY_STATUS == "advisory"
+    assert "PERF-R19/PERF-R20" in pr.NOISE_RULE_SOURCE
+    assert "Tech Lead PR-lane calibration decision" in pr.NOISE_RULE_SOURCE
+    assert "regression-detection requirement" in pr.NOISE_RULE_SOURCE
+    assert "Tech Lead" in pr.PUBLICATION_STAGE_ADVISORY_SOURCE
+    assert pr.TRANSIENT_STACK_RETRY_REASON == "transient_stack_up_app_health"
+    assert pr.TRANSIENT_STACK_HEALTH_FAILURE_MARKER == (
+        "stack:up_app: app/rq-worker failed to become healthy"
+    )
+    assert pr.HARNESS_RETRY_MAX_RETRIES_PER_ARM == 1
     assert pr.MIN_P95_SAMPLES == 15
     assert pr.BOUNDED_PR_ENVELOPE.max_wall_seconds == 900
     assert pr.BOUNDED_PR_ENVELOPE.max_confirmation_reruns == 1
@@ -699,6 +737,10 @@ def test_policy_constants_match_approved_po_decisions(
     assert pr.BOUNDED_PR_ENVELOPE.artifact_retention_days == 7
     assert pr.BOUNDED_PR_ENVELOPE.capacity_claim == "none"
     assert pr.BOUNDED_PR_ENVELOPE.scenario_group == "read_options"
+    assert pr._publication_stage_advisory(pr.BOUNDED_PR_ENVELOPE) is True
+    assert pr._publication_stage_advisory(pr.APPROVED_FIRST_STAGE_ENVELOPE) is False
+    assert pr._harness_retry_allowed(pr.BOUNDED_PR_ENVELOPE) is True
+    assert pr._harness_retry_allowed(pr.APPROVED_FIRST_STAGE_ENVELOPE) is False
 
 
 # --- Injected regressions ----------------------------------------------------
@@ -958,26 +1000,26 @@ def test_recorded_noise_rejection_is_honoured_even_with_stable_evidence(
 def test_cross_arm_host_drift_over_five_percent_is_rejected(
     pr: types.ModuleType,
 ) -> None:
-    # PR-lane calibration (PERF-R19): 10% cross-arm duty drift is admitted on
-    # the bounded PR envelope, > 10% is rejected, and the non-PR envelope keeps
-    # the unchanged 5% rule.
+    # PR-lane calibration (PERF-R19/PERF-R20): 15% cross-arm duty drift is
+    # admitted on the bounded PR envelope, > 15% is rejected, and the non-PR
+    # envelope keeps the unchanged 5% rule.
     at_pr_threshold = _evaluate_pair(
         pr,
         base_kwargs={"p95_full": 100.0, "duty_busy": (0.10, 0.10)},
-        candidate_kwargs={"p95_full": 100.0, "duty_busy": (0.20, 0.20)},
+        candidate_kwargs={"p95_full": 100.0, "duty_busy": (0.25, 0.25)},
         reference_cell_overrides={"p95_full": 100.0},
     )
     assert _verdict(at_pr_threshold)["status"] == "pass"
     at_cell = at_pr_threshold["comparisons"]["matched_base"]["cells"]["baseline_1x"]
-    assert at_cell["noise"]["cross_arm_duty_drift_fraction"] == 0.1
-    assert at_cell["noise"]["rule"]["max_drift_fraction"] == 0.10
+    assert at_cell["noise"]["cross_arm_duty_drift_fraction"] == 0.15
+    assert at_cell["noise"]["rule"]["max_drift_fraction"] == 0.15
     assert at_cell["noise"]["rule"]["basis"] == "envelope:pr_bounded"
     assert at_cell["verdict"] == "pass"
 
     over_pr = _evaluate_pair(
         pr,
         base_kwargs={"p95_full": 100.0, "duty_busy": (0.10, 0.10)},
-        candidate_kwargs={"p95_full": 100.0, "duty_busy": (0.215, 0.215)},
+        candidate_kwargs={"p95_full": 100.0, "duty_busy": (0.265, 0.265)},
         reference_cell_overrides={"p95_full": 100.0},
     )
     over_verdict = _verdict(over_pr)
@@ -985,7 +1027,7 @@ def test_cross_arm_host_drift_over_five_percent_is_rejected(
     assert over_verdict["reason_code"] == "noise_rejected"
     assert over_pr["exit_code"] == 2
     over_cell = over_pr["comparisons"]["matched_base"]["cells"]["baseline_1x"]
-    assert over_cell["noise"]["cross_arm_duty_drift_fraction"] == 0.115
+    assert over_cell["noise"]["cross_arm_duty_drift_fraction"] == 0.165
     assert over_cell["noise"]["status"] == "rejected"
     assert over_cell["noise"]["cross_arm_drift_rejected"] is True
     assert over_cell["verdict"] == "inconclusive"
@@ -2290,6 +2332,8 @@ def test_publication_stage_regression_drives_verdict_only_when_noise_stable(
         reference_cell_overrides=reference_kwargs,
     )
     assert _verdict(at_boundary)["status"] == "pass"
+    # On pr_bounded a single-observation publication delta above +10% is
+    # reported unchanged but advisory/non-gating (PERF-R20).
     over_boundary = _evaluate_pair(
         pr,
         base_kwargs=base_kwargs,
@@ -2300,26 +2344,27 @@ def test_publication_stage_regression_drives_verdict_only_when_noise_stable(
         },
         reference_cell_overrides=reference_kwargs,
     )
-    verdict = _verdict(over_boundary)
-    assert verdict["status"] == "regression"
-    assert verdict["reason_code"] == "regression_boundary_exceeded"
-    assert over_boundary["exit_code"] == 1
+    assert _verdict(over_boundary)["status"] == "pass"
+    assert over_boundary["exit_code"] == 0
     cell = over_boundary["comparisons"]["matched_base"]["cells"]["baseline_1x"]
-    assert cell["verdict"] == "regression"
+    assert cell["verdict"] == "pass"
+    assert all(
+        item["code"] != "regression_boundary_exceeded" for item in cell["failures"]
+    )
     stage = next(
         entry
         for entry in cell["publication"]
         if entry["stage"] == "fresh_1x.publish_ms"
     )
-    assert stage["regression_boundary_exceeded"] is True
+    assert stage["regression_boundary_exceeded"] is False
     assert stage["reported_only"] is False
     assert stage["observed_boundary_exceeded"] is True
-    failure = next(
-        item
-        for item in cell["failures"]
-        if item["code"] == "regression_boundary_exceeded"
-    )
-    assert "fresh_1x.publish_ms" in failure["publication_stages"]
+    assert stage["advisory"] is True
+    assert stage["advisory_status"] == pr.PUBLICATION_STAGE_ADVISORY_STATUS
+    assert stage["advisory_source"] == pr.PUBLICATION_STAGE_ADVISORY_SOURCE
+    assert stage["gating"] is False
+    assert "regression_boundary_exceeded" not in cell["reason_codes"]
+
     noisy = _evaluate_pair(
         pr,
         base_kwargs=base_kwargs,
@@ -2347,6 +2392,67 @@ def test_publication_stage_regression_drives_verdict_only_when_noise_stable(
     assert noisy_stage["reported_only"] is True
     assert noisy_stage["regression_boundary_exceeded"] is False
     assert noisy_stage["observed_boundary_exceeded"] is True
+    assert noisy_stage["advisory"] is False
+    assert noisy_stage["gating"] is False
+
+    # The first_stage_approved (scheduled/release) envelope keeps
+    # publication-stage gating unchanged.
+    first_stage = _evaluate_pair(
+        pr,
+        base_kwargs=base_kwargs,
+        candidate_kwargs={
+            "p95_full": 100.0,
+            "p95_options": 40.0,
+            "publication_scale": 1.1001,
+        },
+        reference_cell_overrides=reference_kwargs,
+        cell_names=ALL_CELLS,
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+    )
+    first_stage_verdict = _verdict(first_stage)
+    assert first_stage_verdict["status"] == "regression"
+    assert first_stage_verdict["reason_code"] == "regression_boundary_exceeded"
+    assert first_stage["exit_code"] == 1
+    first_stage_cell = first_stage["comparisons"]["matched_base"]["cells"][
+        "baseline_1x"
+    ]
+    assert first_stage_cell["verdict"] == "regression"
+    gating_stage = next(
+        entry
+        for entry in first_stage_cell["publication"]
+        if entry["stage"] == "fresh_1x.publish_ms"
+    )
+    assert gating_stage["regression_boundary_exceeded"] is True
+    assert gating_stage["observed_boundary_exceeded"] is True
+    assert gating_stage["advisory"] is False
+    assert gating_stage["advisory_status"] is None
+    assert gating_stage["gating"] is True
+    failure = next(
+        item
+        for item in first_stage_cell["failures"]
+        if item["code"] == "regression_boundary_exceeded"
+    )
+    assert "fresh_1x.publish_ms" in failure["publication_stages"]
+
+    # A multi-observation shape median > +10% still fails on pr_bounded even
+    # though single-observation publication stages are advisory.
+    median = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "p95_options": 40.0},
+        candidate_kwargs={
+            "p95_full": 130.0,
+            "p95_options": 40.0,
+            "publication_scale": 1.50,
+        },
+        reference_cell_overrides=reference_kwargs,
+    )
+    assert _verdict(median)["status"] == "regression"
+    assert median["exit_code"] == 1
+    median_cell = median["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    full = next(
+        entry for entry in median_cell["shapes"] if entry["shape"] == "full_dashboard"
+    )
+    assert full["median_regression"] is True
 
 
 def test_missing_required_metric_with_rejected_noise_fails_closed_without_rerun(
@@ -4045,26 +4151,27 @@ def test_cpu_percent_requires_both_boundaries_to_regress(
 def test_non_percent_counters_keep_relative_only_boundary(
     pr: types.ModuleType,
 ) -> None:
-    # Small absolute deltas (< 5) with a > +10% relative increase still regress
-    # for memory MiB, storage/database bytes, SQL counts and queue depth.
+    # Storage/database bytes, SQL counts and queue depth keep the relative-only
+    # boundary; memory MiB additionally requires the 32 MiB absolute floor
+    # (PERF-R20). 100 -> 140 MiB (+40 MiB, +40%) exceeds both conditions.
     report = _evaluate_pair(
         pr,
         base_kwargs={
             "p95_full": 100.0,
-            "mem_mib": 10.0,
+            "mem_mib": 100.0,
             "scratch": 100,
             "queue_depth": 1,
             "database_bytes": 1000,
         },
         candidate_kwargs={
             "p95_full": 100.0,
-            "mem_mib": 12.0,
+            "mem_mib": 140.0,
             "scratch": 130,
             "queue_depth": 2,
             "database_bytes": 1300,
             "sql_scale": 1.2,
         },
-        reference_cell_overrides={"p95_full": 100.0, "mem_mib": 10.0},
+        reference_cell_overrides={"p95_full": 100.0, "mem_mib": 100.0},
     )
     verdict = _verdict(report)
     assert verdict["status"] == "regression"
@@ -4076,7 +4183,6 @@ def test_non_percent_counters_keep_relative_only_boundary(
         if entry.get("regression_boundary_exceeded") is True
     }
     for metric in (
-        "resource_peaks.app.peak_memory_mib",
         "storage.peak_owned_scratch_bytes",
         "database_bytes",
         "queue.max_depth",
@@ -4087,10 +4193,122 @@ def test_non_percent_counters_keep_relative_only_boundary(
         assert entry["unit"] != "percent"
         assert "boundary_rule" not in entry
         assert "absolute_floor_percentage_points" not in entry
+        assert "absolute_floor_mib" not in entry
+        assert "absolute_floor_exceeded" not in entry
     memory = exceeded["resource_peaks.app.peak_memory_mib"]
-    assert memory["delta"] == 2.0
-    assert memory["relative_delta_fraction"] == pytest.approx(0.2, abs=1e-6)
+    assert memory["unit"] == "MiB"
+    assert memory["delta"] == 40.0
+    assert memory["relative_delta_fraction"] == pytest.approx(0.4, abs=1e-6)
+    assert "absolute increase > 32.0 MiB" in memory["boundary_rule"]
+    assert memory["relative_boundary_exceeded"] is True
+    assert memory["absolute_floor_mib"] == 32.0
+    assert memory["absolute_floor_exceeded"] is True
     assert memory["regression_boundary_exceeded"] is True
+
+
+def test_memory_mib_counters_require_relative_and_absolute_32_mib_floor(
+    pr: types.ModuleType,
+) -> None:
+    # Observed read_3x noise: 4.4 -> 5.5 MiB (+1.1 MiB, +25%) does not exceed.
+    observed = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "mem_mib": 4.4},
+        candidate_kwargs={"p95_full": 100.0, "mem_mib": 5.5},
+        reference_cell_overrides={"p95_full": 100.0, "mem_mib": 4.4},
+    )
+    assert _verdict(observed)["status"] == "pass"
+    assert observed["exit_code"] == 0
+    entry = _counter_entry(observed, "resource_peaks.app.peak_memory_mib")
+    assert entry["unit"] == "MiB"
+    assert entry["base"] == 4.4
+    assert entry["candidate"] == 5.5
+    assert entry["delta"] == 1.1
+    assert entry["relative_delta_fraction"] == pytest.approx(0.25, abs=1e-6)
+    assert entry["boundary_rule"] == (
+        "relative > +10% AND absolute increase > 32.0 MiB"
+    )
+    assert entry["relative_boundary_exceeded"] is True
+    assert entry["absolute_floor_mib"] == 32.0
+    assert entry["absolute_floor_exceeded"] is False
+    assert entry["regression_boundary_exceeded"] is False
+    cell = observed["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert cell["verdict"] == "pass"
+    assert "regression_boundary_exceeded" not in cell["reason_codes"]
+
+    # 100 -> 140 MiB (+40 MiB, +40%) exceeds both conditions.
+    regressed = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "mem_mib": 100.0},
+        candidate_kwargs={"p95_full": 100.0, "mem_mib": 140.0},
+        reference_cell_overrides={"p95_full": 100.0, "mem_mib": 100.0},
+    )
+    assert _verdict(regressed)["status"] == "regression"
+    assert regressed["exit_code"] == 1
+    regressed_entry = _counter_entry(regressed, "resource_peaks.app.peak_memory_mib")
+    assert regressed_entry["delta"] == 40.0
+    assert regressed_entry["relative_boundary_exceeded"] is True
+    assert regressed_entry["absolute_floor_exceeded"] is True
+    assert regressed_entry["regression_boundary_exceeded"] is True
+
+    # Exactly +32.0 MiB stays within the boundary (strictly greater required).
+    at_floor = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "mem_mib": 100.0},
+        candidate_kwargs={"p95_full": 100.0, "mem_mib": 132.0},
+        reference_cell_overrides={"p95_full": 100.0, "mem_mib": 100.0},
+    )
+    assert _verdict(at_floor)["status"] == "pass"
+    at_floor_entry = _counter_entry(at_floor, "resource_peaks.app.peak_memory_mib")
+    assert at_floor_entry["delta"] == 32.0
+    assert at_floor_entry["relative_boundary_exceeded"] is True
+    assert at_floor_entry["absolute_floor_exceeded"] is False
+    assert at_floor_entry["regression_boundary_exceeded"] is False
+
+    over_floor = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "mem_mib": 100.0},
+        candidate_kwargs={"p95_full": 100.0, "mem_mib": 132.001},
+        reference_cell_overrides={"p95_full": 100.0, "mem_mib": 100.0},
+    )
+    assert _verdict(over_floor)["status"] == "regression"
+    over_floor_entry = _counter_entry(over_floor, "resource_peaks.app.peak_memory_mib")
+    assert over_floor_entry["absolute_floor_exceeded"] is True
+    assert over_floor_entry["regression_boundary_exceeded"] is True
+
+    # Exactly +10% relative stays within the boundary even with a large
+    # absolute increase.
+    at_relative = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "mem_mib": 1000.0},
+        candidate_kwargs={"p95_full": 100.0, "mem_mib": 1100.0},
+        reference_cell_overrides={"p95_full": 100.0, "mem_mib": 1000.0},
+    )
+    assert _verdict(at_relative)["status"] == "pass"
+    at_relative_entry = _counter_entry(
+        at_relative, "resource_peaks.app.peak_memory_mib"
+    )
+    assert at_relative_entry["relative_boundary_exceeded"] is False
+    assert at_relative_entry["absolute_floor_exceeded"] is True
+    assert at_relative_entry["regression_boundary_exceeded"] is False
+
+    # A missing required memory counter remains fail-closed missing evidence.
+    base_cells = {
+        name: _make_cell(name, p95_full=100.0) for name in ("baseline_1x", "read_3x")
+    }
+    candidate_cells = {
+        name: _make_cell(name, p95_full=100.0) for name in ("baseline_1x", "read_3x")
+    }
+    candidate_cells["baseline_1x"]["resource"]["services"]["app"].pop("peak_memory_mib")
+    missing = _evaluate_cell_pair(pr, base_cells, candidate_cells)
+    assert _verdict(missing)["status"] == "fail"
+    assert _verdict(missing)["reason_code"] == "missing_required_measurement"
+    missing_cell = missing["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    missing_metric = next(
+        item
+        for item in missing_cell["missing_measurements"]
+        if item["metric"] == "resource_peaks.app.peak_memory_mib"
+    )
+    assert missing_metric["required"] is True
 
 
 def test_shape_regression_verdict_is_median_gated_with_p95_reported(
@@ -4201,12 +4419,12 @@ def test_absolute_target_verdict_still_comes_from_p95_under_median_gating(
 def test_pr_lane_noise_threshold_admits_observed_eight_percent_drift(
     pr: types.ModuleType,
 ) -> None:
-    # Observed read_3x candidate A/A drift 8.2761% on pr_bounded is stable and
-    # permits the comparison (10% PR-lane threshold, PERF-R19).
+    # Observed read_3x candidate A/A drift 11.82% on pr_bounded is stable and
+    # permits the comparison (15% PR-lane threshold, PERF-R19/PERF-R20).
     report = _evaluate_pair(
         pr,
-        base_kwargs={"p95_full": 100.0, "aa_drift": 0.082761},
-        candidate_kwargs={"p95_full": 101.5, "aa_drift": 0.082761},
+        base_kwargs={"p95_full": 100.0, "aa_drift": 0.1182},
+        candidate_kwargs={"p95_full": 101.5, "aa_drift": 0.1182},
         reference_cell_overrides={"p95_full": 100.0},
     )
     verdict = _verdict(report)
@@ -4217,21 +4435,22 @@ def test_pr_lane_noise_threshold_admits_observed_eight_percent_drift(
     assert cell["verdict"] == "pass"
     assert cell["noise"]["status"] == "stable"
     assert cell["noise"]["comparison_permitted"] is True
-    assert cell["noise"]["rule"]["max_drift_fraction"] == 0.10
+    assert cell["noise"]["rule"]["max_drift_fraction"] == 0.15
     assert cell["noise"]["rule"]["basis"] == "envelope:pr_bounded"
-    assert cell["noise"]["base"]["aa_median_drift_fraction"] == pytest.approx(0.082761)
+    assert cell["noise"]["rule"]["source"] == pr.NOISE_RULE_SOURCE
+    assert cell["noise"]["base"]["aa_median_drift_fraction"] == pytest.approx(0.1182)
     assert cell["noise"]["base"]["status"] == "stable"
-    assert cell["noise"]["base"]["rule"]["max_drift_fraction"] == 0.10
-    assert cell["noise"]["candidate"]["rule"]["max_drift_fraction"] == 0.10
+    assert cell["noise"]["base"]["rule"]["max_drift_fraction"] == 0.15
+    assert cell["noise"]["candidate"]["rule"]["max_drift_fraction"] == 0.15
 
-    # Exactly 10% is admitted; the envelope field is the effective threshold.
-    at_threshold_cell = _make_cell("baseline_1x", aa_drift=0.10)
+    # Exactly 15% is admitted; the envelope field is the effective threshold.
+    at_threshold_cell = _make_cell("baseline_1x", aa_drift=0.15)
     admitted = pr.re_evaluate_noise(
         at_threshold_cell,
         envelope=pr.BOUNDED_PR_ENVELOPE,
     )
     assert admitted["status"] == "stable"
-    assert admitted["rule"]["max_drift_fraction"] == 0.10
+    assert admitted["rule"]["max_drift_fraction"] == 0.15
     assert admitted["rule"]["basis"] == "envelope:pr_bounded"
     # Without an envelope the unchanged 5% reference rule applies.
     reference_rule = pr.re_evaluate_noise(at_threshold_cell)
@@ -4245,8 +4464,8 @@ def test_pr_lane_noise_above_ten_percent_is_inconclusive_no_pass(
 ) -> None:
     report = _evaluate_pair(
         pr,
-        base_kwargs={"p95_full": 100.0, "aa_drift": 0.1001},
-        candidate_kwargs={"p95_full": 130.0, "aa_drift": 0.1001},
+        base_kwargs={"p95_full": 100.0, "aa_drift": 0.155},
+        candidate_kwargs={"p95_full": 130.0, "aa_drift": 0.155},
         reference_cell_overrides={"p95_full": 100.0},
     )
     verdict = _verdict(report)
@@ -4255,12 +4474,13 @@ def test_pr_lane_noise_above_ten_percent_is_inconclusive_no_pass(
     assert verdict["gate_passed"] is False
     assert verdict["rerun_eligible"] is True
     assert report["exit_code"] == 2
-    assert "10%" in verdict["reason"]
+    assert "15%" in verdict["reason"]
+    assert "PERF-R19/PERF-R20" in verdict["reason"]
     cell = report["comparisons"]["matched_base"]["cells"]["baseline_1x"]
     assert cell["verdict"] == "inconclusive"
     assert cell["noise"]["status"] == "rejected"
     assert cell["noise"]["comparison_permitted"] is False
-    assert cell["noise"]["rule"]["max_drift_fraction"] == 0.10
+    assert cell["noise"]["rule"]["max_drift_fraction"] == 0.15
 
     # The existing bounded confirmation limit stays at one rerun (two attempts).
     reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
@@ -4268,7 +4488,7 @@ def test_pr_lane_noise_above_ten_percent_is_inconclusive_no_pass(
     def factory(*, role: str, attempt: int) -> dict[str, Any]:
         revision = BASE if role == "base" else CANDIDATE
         cells = {
-            name: _make_cell(name, p95_full=100.0, aa_drift=0.1001)
+            name: _make_cell(name, p95_full=100.0, aa_drift=0.155)
             for name in ("baseline_1x", "read_3x")
         }
         return _make_run(
@@ -4449,3 +4669,601 @@ def test_calibration_keeps_every_active_check_failing(pr: types.ModuleType) -> N
         noisy,
     ):
         assert pr.find_sanitization_problems(report) == []
+
+
+# --- PR-lane design calibration and bounded transient harness retry ---------
+
+
+def _calibrated_transient_detail() -> str:
+    return (
+        "app/rq-worker failed to become healthy | ps[app=exited/exit=1] | "
+        "logs:app[ERROR worker exited]"
+    )
+
+
+def _stack_health_failure_document(cell: str = "baseline_1x") -> dict[str, Any]:
+    detail = _calibrated_transient_detail()
+    return {
+        "status": "failed",
+        "exit_code": 1,
+        "cleanup": {"passed": True, "failures": []},
+        "failures": [f"{cell}:failed"],
+        "cells": [
+            {
+                "cell": cell,
+                "status": "failed",
+                "failures": [],
+                "oracles": {
+                    "correctness": {
+                        "passed": False,
+                        "checks": [
+                            {"name": "stack:up_app", "passed": False, "detail": detail},
+                            {
+                                "name": "failure:stack:up_app",
+                                "passed": False,
+                                "detail": detail,
+                            },
+                        ],
+                    }
+                },
+            }
+        ],
+    }
+
+
+def _write_stable_run_for_argv(
+    argv: Any,
+    reference: Any,
+    *,
+    p95: float = 100.0,
+) -> None:
+    cli = list(argv)
+    output = Path(cli[cli.index("--output") + 1])
+    revision = cli[cli.index("--revision-sha") + 1]
+    cells = {
+        name: _make_cell(name, p95_full=p95) for name in ("baseline_1x", "read_3x")
+    }
+    document = _make_run(
+        cells,
+        revision_sha=revision,
+        reference_measured=reference.document["measured_reference"],
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(document), encoding="utf-8")
+
+
+def _execute_retry_case(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    invoker: Any,
+    *,
+    run_key: str,
+    envelope: Any = None,
+    reference: Any = None,
+    selected_cells: tuple[str, ...] | None = None,
+    monotonic: Any = None,
+) -> dict[str, Any]:
+    active_reference = reference or _permitted_reference(
+        pr, cell_overrides={"p95_full": 100.0}
+    )
+    kwargs: dict[str, Any] = {}
+    if monotonic is not None:
+        kwargs["monotonic"] = monotonic
+    if selected_cells is not None:
+        kwargs["selected_cells"] = selected_cells
+    return pr.execute_comparison(
+        repo_root=_REPO_ROOT,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        workflow_sha=MERGE,
+        lane_identity=_pull_request_lane(),
+        scratch_root=tmp_path / f"scratch-{run_key}",
+        origin_base=tmp_path / "origin-base",
+        origin_candidate=tmp_path / "origin-candidate",
+        run_key=run_key,
+        invocation_token="a" * 64,
+        invoker=invoker,
+        envelope=envelope or pr.BOUNDED_PR_ENVELOPE,
+        reference=active_reference,
+        **kwargs,
+    )
+
+
+def test_calibrated_noise_rule_attribution_is_tech_lead_design(
+    pr: types.ModuleType,
+) -> None:
+    assert pr.NOISE_RULE_SOURCE == (
+        "PERF-R19/PERF-R20 / Tech Lead PR-lane calibration decision under the "
+        "Product Owner regression-detection requirement"
+    )
+    assert "Product Owner PR-lane calibration decision 2026-12-22" not in (
+        pr.NOISE_RULE_SOURCE
+    )
+    assert "po-decisions-5" not in pr.NOISE_RULE_SOURCE
+    rule = pr._noise_rule(
+        envelope=pr.BOUNDED_PR_ENVELOPE,
+        max_drift_fraction=pr.PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION,
+    )
+    assert rule["max_drift_fraction"] == 0.15
+    assert rule["source"] == pr.NOISE_RULE_SOURCE
+    assert "15%" in rule["text"]
+    assert "envelope:pr_bounded" in rule["text"]
+    reference_rule = pr._noise_rule(
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+        max_drift_fraction=pr.NOISE_MAX_DRIFT_FRACTION,
+    )
+    assert reference_rule["max_drift_fraction"] == 0.05
+    assert reference_rule["source"] == pr.NOISE_RULE_SOURCE
+    # The 528 fixed-reference advisory fields are unchanged by this calibration.
+    advisory = _permitted_reference(
+        pr, comparison_permitted=False
+    ).fixed_reference_advisory()
+    assert advisory is not None
+    assert advisory["status"] == "advisory"
+    assert advisory["gating"] is False
+    assert advisory["owner"] == "tech-lead"
+    assert advisory["authorization_authority"] == "product-owner"
+
+
+def test_transient_stack_up_app_failure_retries_base_arm_once_and_continues(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        output = Path(cli[cli.index("--output") + 1])
+        revision = cli[cli.index("--revision-sha") + 1]
+        run_key = cli[cli.index("--run-key") + 1]
+        if revision == BASE and "stackretry" not in run_key:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(
+                json.dumps(_stack_health_failure_document("baseline_1x")),
+                encoding="utf-8",
+            )
+            return 1, "", ""
+        _write_stable_run_for_argv(cli, reference)
+        return 0, "", ""
+
+    report = _execute_retry_case(
+        pr, tmp_path, invoker, run_key="ci-retry-base", reference=reference
+    )
+    assert len(calls) == 3
+    revisions = [call[call.index("--revision-sha") + 1] for call in calls]
+    assert revisions == [BASE, BASE, CANDIDATE]
+    keys = [call[call.index("--run-key") + 1] for call in calls]
+    assert "stackretry" in keys[1]
+    assert keys[0] != keys[1]
+    assert _verdict(report)["status"] == "pass"
+    assert report["exit_code"] == 0
+    retry = report["harness_retry"]
+    assert retry["allowed"] is True
+    assert retry["arm"] == "base"
+    assert retry["transient_reason"] == pr.TRANSIENT_STACK_RETRY_REASON
+    assert retry["attempted"] is True
+    assert retry["attempts"] == 1
+    assert retry["performed"] is True
+    assert retry["skipped"] is False
+    assert retry["skip_reason"] is None
+    assert retry["outcome"] == "succeeded"
+    assert retry["max_wall_seconds"] == 900
+    assert retry["max_retries_per_arm"] == 1
+    assert retry["remaining_wall_seconds"] is not None
+    assert retry["remaining_wall_seconds"] > 0
+    assert report["confirmation_rerun"]["attempted"] is False
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_transient_stack_up_app_failure_retries_candidate_arm_once_and_continues(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        output = Path(cli[cli.index("--output") + 1])
+        revision = cli[cli.index("--revision-sha") + 1]
+        run_key = cli[cli.index("--run-key") + 1]
+        if revision == CANDIDATE and "stackretry" not in run_key:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(
+                json.dumps(_stack_health_failure_document("read_3x")),
+                encoding="utf-8",
+            )
+            return 1, "", ""
+        _write_stable_run_for_argv(cli, reference)
+        return 0, "", ""
+
+    report = _execute_retry_case(
+        pr, tmp_path, invoker, run_key="ci-retry-candidate", reference=reference
+    )
+    assert len(calls) == 3
+    revisions = [call[call.index("--revision-sha") + 1] for call in calls]
+    assert revisions == [BASE, CANDIDATE, CANDIDATE]
+    assert _verdict(report)["status"] == "pass"
+    assert report["exit_code"] == 0
+    retry = report["harness_retry"]
+    assert retry["arm"] == "candidate"
+    assert retry["attempted"] is True
+    assert retry["attempts"] == 1
+    assert retry["outcome"] == "succeeded"
+    assert report["confirmation_rerun"]["attempted"] is False
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_transient_stack_up_app_failure_twice_fails_typed_with_retry_recorded(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        output = Path(cli[cli.index("--output") + 1])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(
+            json.dumps(_stack_health_failure_document("baseline_1x")),
+            encoding="utf-8",
+        )
+        return 1, "", ""
+
+    report = _execute_retry_case(
+        pr, tmp_path, invoker, run_key="ci-retry-twice", reference=reference
+    )
+    assert len(calls) == 2
+    revisions = [call[call.index("--revision-sha") + 1] for call in calls]
+    assert revisions == [BASE, BASE]
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "runner_failed"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    retry = report["harness_retry"]
+    assert retry["arm"] == "base"
+    assert retry["attempted"] is True
+    assert retry["attempts"] == 1
+    assert retry["outcome"] == "failed"
+    assert retry["skipped"] is False
+    failure = report["runner_invocation_failure"]
+    assert failure["arm"] == "base"
+    assert failure["classification"] == "runner_failed"
+    assert any(
+        pr.TRANSIENT_STACK_HEALTH_FAILURE_MARKER in entry
+        for entry in failure.get("cell_failures", [])
+    )
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_transient_stack_up_app_retry_is_skipped_when_budget_insufficient(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        output = Path(cli[cli.index("--output") + 1])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(
+            json.dumps(_stack_health_failure_document("baseline_1x")),
+            encoding="utf-8",
+        )
+        return 1, "", ""
+
+    clock = iter([0.0, 0.0, 0.0, 901.0])
+    report = _execute_retry_case(
+        pr,
+        tmp_path,
+        invoker,
+        run_key="ci-retry-budget",
+        reference=reference,
+        monotonic=lambda: next(clock),
+    )
+    assert len(calls) == 1
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "runner_failed"
+    assert report["exit_code"] == 1
+    retry = report["harness_retry"]
+    assert retry["arm"] == "base"
+    assert retry["attempted"] is False
+    assert retry["attempts"] == 0
+    assert retry["performed"] is False
+    assert retry["skipped"] is True
+    assert retry["skip_reason"] == "insufficient_remaining_wall_budget"
+    assert retry["reason"] == "wall_budget_insufficient_for_retry"
+    assert retry["outcome"] == "skipped"
+    assert retry["remaining_wall_seconds"] == -1.0
+    assert retry["max_wall_seconds"] == 900
+    failure = report["runner_invocation_failure"]
+    assert failure["arm"] == "base"
+    assert failure["classification"] == "runner_failed"
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_transient_stack_up_app_retry_is_not_used_on_first_stage_envelope(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        output = Path(cli[cli.index("--output") + 1])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(
+            json.dumps(_stack_health_failure_document("baseline_1x")),
+            encoding="utf-8",
+        )
+        return 1, "", ""
+
+    report = _execute_retry_case(
+        pr,
+        tmp_path,
+        invoker,
+        run_key="ci-retry-first-stage",
+        reference=reference,
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+        selected_cells=("baseline_1x", "read_3x"),
+    )
+    assert len(calls) == 1
+    assert _verdict(report)["status"] == "fail"
+    assert report["exit_code"] == 1
+    retry = report["harness_retry"]
+    assert retry["allowed"] is False
+    assert retry["attempted"] is False
+    assert retry["arm"] == "base"
+    assert retry["transient_reason"] == pr.TRANSIENT_STACK_RETRY_REASON
+    assert retry["reason"] == "envelope_not_eligible"
+
+
+@pytest.mark.parametrize(
+    ("failure_document", "expected_calls"),
+    [
+        (
+            {
+                "failures": ["missing_required_measurement"],
+                "cells": [],
+            },
+            2,
+        ),
+        (
+            {
+                "failures": ["invalid_reference"],
+                "cells": [],
+            },
+            2,
+        ),
+        (
+            {
+                "failures": ["baseline_1x:failed"],
+                "cells": [
+                    {
+                        "cell": "baseline_1x",
+                        "status": "failed",
+                        "failures": ["scenario_exit:1"],
+                        "oracles": {
+                            "correctness": {
+                                "passed": False,
+                                "checks": [
+                                    {
+                                        "name": "failure:oracle_mismatch",
+                                        "passed": False,
+                                        "detail": "baseline_1x: rows mismatch",
+                                    }
+                                ],
+                            }
+                        },
+                    }
+                ],
+            },
+            2,
+        ),
+        (
+            {
+                "failures": ["read_3x:failed"],
+                "cells": [
+                    {
+                        "cell": "read_3x",
+                        "status": "failed",
+                        "failures": ["scenario_exit:1"],
+                    }
+                ],
+            },
+            2,
+        ),
+    ],
+)
+def test_no_retry_for_non_transient_failures(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    failure_document: dict[str, Any],
+    expected_calls: int,
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        revision = cli[cli.index("--revision-sha") + 1]
+        if revision == BASE:
+            _write_stable_run_for_argv(cli, reference)
+            return 0, "", ""
+        output = Path(cli[cli.index("--output") + 1])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(failure_document), encoding="utf-8")
+        return 1, "", ""
+
+    report = _execute_retry_case(
+        pr,
+        tmp_path,
+        invoker,
+        run_key=f"ci-no-retry-{expected_calls}",
+        reference=reference,
+    )
+    assert len(calls) == expected_calls
+    assert _verdict(report)["status"] == "fail"
+    assert report["exit_code"] == 1
+    retry = report["harness_retry"]
+    assert retry["attempted"] is False
+    assert retry["skipped"] is False
+    assert retry["arm"] is None
+    assert retry["reason"] == "not_needed"
+
+
+def test_no_retry_for_usage_or_blocked_exit_even_with_stack_marker(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    marker = pr.TRANSIENT_STACK_HEALTH_FAILURE_MARKER
+    for returncode, expected_reason in (
+        (3, "runner_usage_error"),
+        (4, "runner_blocked"),
+    ):
+        calls: list[list[str]] = []
+
+        def invoker(
+            argv: Any,
+            cwd: Path,
+            timeout: float,
+            *,
+            _returncode: int = returncode,
+            _calls: list[list[str]] = calls,
+        ) -> tuple[int, str, str]:
+            _calls.append(list(argv))
+            stdout = json.dumps({"failures": [marker]})
+            return _returncode, stdout, ""
+
+        report = _execute_retry_case(
+            pr,
+            tmp_path,
+            invoker,
+            run_key=f"ci-no-retry-rc-{returncode}",
+            reference=reference,
+        )
+        assert len(calls) == 1
+        assert _verdict(report)["reason_code"] == expected_reason
+        retry = report["harness_retry"]
+        assert retry["attempted"] is False
+        assert retry["skipped"] is False
+        assert retry["reason"] == "not_needed"
+
+
+def test_transient_stack_up_app_unavailable_runner_is_retried_once(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+    marker = pr.TRANSIENT_STACK_HEALTH_FAILURE_MARKER
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        return 2, json.dumps({"failures": [f"baseline_1x:{marker}"]}), ""
+
+    report = _execute_retry_case(
+        pr, tmp_path, invoker, run_key="ci-retry-unavailable", reference=reference
+    )
+    assert len(calls) == 2
+    assert report["harness_retry"]["attempted"] is True
+    assert report["harness_retry"]["attempts"] == 1
+    assert report["harness_retry"]["outcome"] == "failed"
+    assert _verdict(report)["reason_code"] == "runner_unavailable"
+    assert report["exit_code"] == 2
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_no_retry_for_regression_boundary_failure(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        revision = cli[cli.index("--revision-sha") + 1]
+        p95 = 100.0 if revision == BASE else 140.0
+        _write_stable_run_for_argv(cli, reference, p95=p95)
+        return 0, "", ""
+
+    report = _execute_retry_case(
+        pr, tmp_path, invoker, run_key="ci-no-retry-regression", reference=reference
+    )
+    assert len(calls) == 2
+    assert _verdict(report)["status"] == "regression"
+    assert report["exit_code"] == 1
+    retry = report["harness_retry"]
+    assert retry["attempted"] is False
+    assert retry["skipped"] is False
+    assert retry["reason"] == "not_needed"
+
+
+def test_cli_run_gate_output_surfaces_bounded_harness_retry(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        output = Path(cli[cli.index("--output") + 1])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(
+            json.dumps(_stack_health_failure_document("baseline_1x")),
+            encoding="utf-8",
+        )
+        return 1, "", ""
+
+    monkeypatch.setattr(pr, "_default_invoke_runner", invoker)
+    monkeypatch.setattr(pr, "load_protected_reference", lambda _root: reference)
+    output = tmp_path / "report.json"
+    code = pr.main([
+        "run",
+        "--candidate-sha",
+        CANDIDATE,
+        "--base-sha",
+        BASE,
+        "--origin-base",
+        str(tmp_path / "origin-base"),
+        "--origin-candidate",
+        str(tmp_path / "origin-candidate"),
+        "--scratch-root",
+        str(tmp_path / "scratch"),
+        "--run-key",
+        "ci-retry-gate",
+        "--invocation-token",
+        "a" * 64,
+        "--runner-policy",
+        "local",
+        "--output",
+        str(output),
+    ])
+    assert code == 1
+    assert len(calls) == 2
+    captured = capsys.readouterr()
+    lines = captured.out.strip().splitlines()
+    printed = json.loads(lines[0])
+    assert printed["harness_retry"]["attempted"] is True
+    assert printed["harness_retry"]["arm"] == "base"
+    assert any(line.startswith("harness_retry ") for line in lines)
+    retry_line = next(line for line in lines if line.startswith("harness_retry "))
+    assert "arm=base" in retry_line
+    assert "attempted=true" in retry_line
+    assert "attempts=1" in retry_line
+    assert "max_wall_seconds=900" in retry_line
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["harness_retry"]["outcome"] == "failed"
+    assert pr.find_sanitization_problems(report) == []

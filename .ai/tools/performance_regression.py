@@ -20,23 +20,37 @@ Authority and fixed policy
   observed A/A and host duty-cycle evidence; where comparison is not permitted
   the fixed-reference comparison returns ``inconclusive`` (no pass). Recorded
   values are never treated as calibrated pass/fail thresholds.
-* The approved regression rule (Product Owner, 2026-12-21) and its PR-lane
-  evidence calibration (Product Owner, 2026-12-22; ``PERF-R19``): on a
-  noise-stable comparison a slowdown greater than +10 % against the matched
-  base or the fixed reference is a regression. The shape timing verdict is
-  derived from the MEDIAN delta at the unchanged +10 % boundary; p95 stays
-  reported as supporting evidence and the absolute ``dia_200ms_p95`` target
-  verdict is computed from p95 and stays separate. CPU-percent resource
-  counters (unit ``percent``) exceed only when BOTH the relative > +10 %
-  boundary AND an absolute increase greater than 5.0 percentage points hold;
-  every other counter keeps the relative-only boundary. The noise-rejection
-  threshold is envelope-aware: 10 % A/A median and host duty-cycle drift on
-  the bounded PR envelope (``pr_bounded``) only, 5 % on every other envelope
-  and for the reference/qualification rule (``NOISE_MAX_DRIFT_FRACTION`` from
-  the runner). Noise drift above the effective threshold or insufficient
-  samples is inconclusive: at most one bounded confirmation rerun within the
-  approved envelope, then no-pass. A verdict is never derived from a rejected
-  comparison.
+* The approved regression rule (Product Owner, 2026-12-21) and the PR-lane
+  design calibrations (Tech Lead design decisions under the Product Owner
+  regression-detection requirement, 2026-12-22; ``PERF-R19``/``PERF-R20``,
+  confirmed by the User): on a noise-stable comparison a slowdown greater than
+  +10 % against the matched base or the fixed reference is a regression. The
+  shape timing verdict is derived from the MEDIAN delta at the unchanged +10 %
+  boundary; p95 stays reported as supporting evidence and the absolute
+  ``dia_200ms_p95`` target verdict is computed from p95 and stays separate.
+  CPU-percent resource counters (unit ``percent``) exceed only when BOTH the
+  relative > +10 % boundary AND an absolute increase greater than 5.0
+  percentage points hold; memory resource counters (unit ``MiB``) exceed only
+  when BOTH the relative > +10 % boundary AND an absolute increase greater than
+  32 MiB hold; storage/database bytes, SQL counts, queue depth and every other
+  counter keep the relative-only boundary. On the bounded PR envelope
+  (``pr_bounded``) single-observation publication-stage timing deltas are
+  reported unchanged but are advisory and non-gating; the
+  ``first_stage_approved`` envelope keeps publication-stage gating. The
+  noise-rejection threshold is envelope-aware: 15 % A/A median and host
+  duty-cycle drift on the bounded PR envelope (``pr_bounded``) only, 5 % on
+  every other envelope and for the reference/qualification rule
+  (``NOISE_MAX_DRIFT_FRACTION`` from the runner). Noise drift above the
+  effective threshold or insufficient samples is inconclusive: at most one
+  bounded confirmation rerun within the approved envelope, then no-pass. A
+  verdict is never derived from a rejected comparison.
+* A bounded automatic harness retry (Tech Lead design decision D5, confirmed by
+  the User) on ``pr_bounded``: when an arm's runner result is a runner failure
+  and the bounded attribution identifies the transient hosted-harness
+  ``stack:up_app`` health failure, that arm is retried once within the
+  remaining envelope wall budget. No other failure is retried, the wall budget
+  is never extended or reset, the retry is recorded in the report and the
+  verdict rules are unchanged.
 * Two independent verdict objects are emitted: ``regression_verdict``
   (pass/regression/inconclusive/unavailable/skip_non_impact/invalid_reference/
   fail) and absolute ``target_verdict`` (``dia_200ms_p95``,
@@ -114,16 +128,24 @@ POLICY_VERSION = "mkobi.performance-regression-policy/v1"
 # --- Fixed policy ------------------------------------------------------------
 
 # Reference/qualification noise rule (unchanged 5 %); the bounded PR envelope
-# carries its own approved 10 % threshold (Product Owner calibration,
-# 2026-12-22; PERF-R19) so the reference rule is never rewritten.
+# carries its own approved 15 % threshold (Tech Lead design calibration under
+# the Product Owner regression-detection requirement, 2026-12-22;
+# PERF-R19/PERF-R20) so the reference rule is never rewritten.
 NOISE_MAX_DRIFT_FRACTION = float(_runner.NOISE_MAX_DRIFT_FRACTION)
-PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION = 0.10
+PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION = 0.15
 REGRESSION_MAX_SLOWDOWN_FRACTION = 0.10
 CPU_PERCENT_UNIT = "percent"
 CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS = 5.0
+MEMORY_UNIT = "MiB"
+MEMORY_MIB_ABSOLUTE_FLOOR_MIB = 32.0
 NOISE_RULE_SOURCE = (
-    "PERF-R19 / Product Owner PR-lane calibration decision 2026-12-22 "
-    "(.ai/tmp/batch-512/po-decisions-5.md)"
+    "PERF-R19/PERF-R20 / Tech Lead PR-lane calibration decision under the "
+    "Product Owner regression-detection requirement"
+)
+PUBLICATION_STAGE_ADVISORY_STATUS = "advisory"
+PUBLICATION_STAGE_ADVISORY_SOURCE = (
+    "PERF-R20 / Tech Lead PR-lane calibration decision under the Product "
+    "Owner regression-detection requirement"
 )
 MIN_P95_SAMPLES = 15
 P95_METHOD = "nearest_rank_ceil_0.95n"
@@ -305,6 +327,21 @@ _FAILURE_TOKEN_RE = re.compile(
 )
 _FAILURE_WINDOWS_PATH_RE = re.compile(r"(?i)(?<![\w])[a-z]:[\\/][^\s'\"<>|]*")
 _FAILURE_POSIX_PATH_RE = re.compile(r"(?<![\w.])/(?:[^\s'\"`<>|,;)\]}]+)")
+
+# Bounded automatic harness retry (D5, Tech Lead design decision under the
+# Product Owner regression-detection requirement, 2026-12-22; PERF-R20). Only
+# the transient hosted-harness stack:up_app health failure class is eligible,
+# only on the bounded PR envelope, at most once per arm within the remaining
+# envelope wall budget (never extended or reset).
+TRANSIENT_STACK_HEALTH_FAILURE_MARKER = (
+    "stack:up_app: app/rq-worker failed to become healthy"
+)
+TRANSIENT_STACK_RETRY_REASON = "transient_stack_up_app_health"
+HARNESS_RETRY_MAX_RETRIES_PER_ARM = 1
+_HARNESS_RETRY_ELIGIBLE_CLASSIFICATIONS: frozenset[str] = frozenset({
+    "runner_failed",
+    "runner_unavailable",
+})
 
 
 class PerformanceRegressionError(ValueError):
@@ -1367,7 +1404,7 @@ def re_evaluate_noise(
     scenario hard-codes it to false for initial-reference semantics. The
     recorded rejection status is honoured as a rejection; otherwise the A/A
     and host duty-cycle evidence is re-evaluated with the active envelope's
-    approved threshold (10 % on ``pr_bounded``, 5 % on every other envelope
+    approved threshold (15 % on ``pr_bounded``, 5 % on every other envelope
     and the reference rule). The runner's default 5 % rule is unchanged.
     """
     max_drift_fraction = (
@@ -1764,6 +1801,15 @@ def _cpu_percent_floor_exceeded(base: float, candidate: float) -> bool:
     )
 
 
+def _memory_mib_floor_exceeded(base: float, candidate: float) -> bool:
+    """True only when the absolute increase exceeds the 32 MiB memory floor."""
+    if base < 0 or candidate < 0:
+        return False
+    return Decimal(str(candidate)) - Decimal(str(base)) > Decimal(
+        str(MEMORY_MIB_ABSOLUTE_FLOOR_MIB)
+    )
+
+
 def _exceeds_regression_boundary(
     base: float,
     candidate: float,
@@ -1772,15 +1818,18 @@ def _exceeds_regression_boundary(
     """Return True when the candidate exceeds the approved regression boundary.
 
     Every counter uses the relative boundary of a strict slowdown above
-    +10 %. CPU-percent counters (unit ``percent``; Product Owner PR-lane
-    calibration, 2026-12-22) additionally require an absolute increase
-    strictly greater than 5.0 percentage points. Decreases and improvements
-    are never flagged.
+    +10 %. CPU-percent counters (unit ``percent``; PR-lane design calibration,
+    2026-12-22) additionally require an absolute increase strictly greater
+    than 5.0 percentage points. Memory counters (unit ``MiB``; PR-lane design
+    calibration, 2026-12-22) additionally require an absolute increase strictly
+    greater than 32 MiB. Decreases and improvements are never flagged.
     """
     if not _relative_boundary_exceeded(base, candidate):
         return False
     if unit == CPU_PERCENT_UNIT:
         return _cpu_percent_floor_exceeded(base, candidate)
+    if unit == MEMORY_UNIT:
+        return _memory_mib_floor_exceeded(base, candidate)
     return True
 
 
@@ -1820,6 +1869,20 @@ def _delta_record(base: float, candidate: float, unit: str) -> dict[str, Any]:
             CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS
         )
         record["absolute_floor_exceeded"] = _cpu_percent_floor_exceeded(
+            base,
+            candidate,
+        )
+    elif unit == MEMORY_UNIT:
+        record["boundary_rule"] = (
+            "relative > +10% AND absolute increase > "
+            f"{MEMORY_MIB_ABSOLUTE_FLOOR_MIB:.1f} MiB"
+        )
+        record["relative_boundary_exceeded"] = _relative_boundary_exceeded(
+            base,
+            candidate,
+        )
+        record["absolute_floor_mib"] = MEMORY_MIB_ABSOLUTE_FLOOR_MIB
+        record["absolute_floor_exceeded"] = _memory_mib_floor_exceeded(
             base,
             candidate,
         )
@@ -2010,21 +2073,27 @@ def _compare_publication(
     candidate_cell: Mapping[str, Any],
     *,
     comparison_permitted: bool,
+    advisory: bool = False,
 ) -> list[dict[str, Any]]:
     """Compare normalized publication stages and tie the boundary flag to noise.
 
-    On a noise-stable comparison a stage slowdown greater than +10 % counts in
-    the cell verdict; when the comparison is rejected or otherwise not
-    permitted the same delta is ``reported_only`` and never drives a verdict.
+    On a noise-stable comparison of the ``first_stage_approved`` envelope a
+    stage slowdown greater than +10 % counts in the cell verdict; when the
+    comparison is rejected or otherwise not permitted the same delta is
+    ``reported_only`` and never drives a verdict. On the ``pr_bounded``
+    envelope single-observation publication-stage deltas stay recorded
+    unchanged but are advisory/non-gating (PERF-R20, Tech Lead design
+    decision under the Product Owner regression-detection requirement).
     """
     base_pub = _publication_timings(base_cell)
     candidate_pub = _publication_timings(candidate_cell)
+    advisory_active = advisory and comparison_permitted
     deltas: list[dict[str, Any]] = []
     for key in sorted(set(base_pub) | set(candidate_pub)):
         if key in base_pub and key in candidate_pub:
             delta = _delta_record(base_pub[key], candidate_pub[key], "ms")
             observed_exceeded = bool(delta["regression_boundary_exceeded"])
-            if not comparison_permitted:
+            if not comparison_permitted or advisory_active:
                 delta["regression_boundary_exceeded"] = False
             deltas.append({
                 "stage": key,
@@ -2034,6 +2103,14 @@ def _compare_publication(
                 "comparison_permitted": comparison_permitted,
                 "reported_only": not comparison_permitted,
                 "observed_boundary_exceeded": observed_exceeded,
+                "advisory": advisory_active,
+                "advisory_status": (
+                    PUBLICATION_STAGE_ADVISORY_STATUS if advisory_active else None
+                ),
+                "advisory_source": (
+                    PUBLICATION_STAGE_ADVISORY_SOURCE if advisory_active else None
+                ),
+                "gating": comparison_permitted and not advisory_active,
             })
         else:
             deltas.append({
@@ -2046,6 +2123,10 @@ def _compare_publication(
                 "regression_boundary_exceeded": False,
                 "comparison_permitted": comparison_permitted,
                 "reported_only": True,
+                "advisory": False,
+                "advisory_status": None,
+                "advisory_source": None,
+                "gating": False,
             })
     return deltas
 
@@ -2799,6 +2880,16 @@ def _missing_reasons(missing: Sequence[Mapping[str, Any]]) -> list[str]:
     return reasons
 
 
+def _publication_stage_advisory(envelope: Envelope) -> bool:
+    """True only on the bounded PR envelope where n=1 publication stages are advisory.
+
+    The advisory state is a pure function of the declared envelope: there is
+    no toggle, flag, argument, environment variable or enable/disable constant.
+    ``first_stage_approved`` keeps publication-stage gating unchanged.
+    """
+    return envelope.name == BOUNDED_PR_ENVELOPE.name
+
+
 def _cell_verdict_from_evidence(
     *,
     reasons: Sequence[str],
@@ -2828,6 +2919,8 @@ def _cell_verdict_from_evidence(
         entry
         for entry in publication
         if entry.get("regression_boundary_exceeded") is True
+        and entry.get("gating") is not False
+        and entry.get("advisory") is not True
     ]
     if shape_regressions or counter_regressions or publication_regressions:
         return CellVerdict.REGRESSION
@@ -2852,6 +2945,8 @@ def _regression_failure(
             entry["stage"]
             for entry in publication
             if entry.get("regression_boundary_exceeded") is True
+            and entry.get("gating") is not False
+            and entry.get("advisory") is not True
         ],
     }
 
@@ -2865,6 +2960,7 @@ def _compare_cell_core(
     comparison_permitted: bool,
     reasons: list[str],
     failures: list[dict[str, Any]],
+    publication_advisory: bool = False,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -2883,7 +2979,10 @@ def _compare_cell_core(
     counters, counter_missing = _compare_counters(baseline_doc, candidate_doc)
     stage_permitted = comparison_permitted and not environment["drift_detected"]
     publication = _compare_publication(
-        baseline_doc, candidate_doc, comparison_permitted=stage_permitted
+        baseline_doc,
+        candidate_doc,
+        comparison_permitted=stage_permitted,
+        advisory=publication_advisory,
     )
     missing = [*shape_missing, *counter_missing]
     reasons.extend(_missing_reasons(missing))
@@ -3006,6 +3105,7 @@ def _compare_matched_cell(
         comparison_permitted=bool(noise["comparison_permitted"]),
         reasons=reasons,
         failures=failures,
+        publication_advisory=_publication_stage_advisory(envelope),
     )
     return _CellOutcome(
         cell=cell,
@@ -3173,6 +3273,7 @@ def _compare_reference_cell(
         comparison_permitted=comparison_permitted,
         reasons=reasons,
         failures=failures,
+        publication_advisory=_publication_stage_advisory(envelope),
     )
     correctness = {
         "reference_ok": reference_ok,
@@ -3331,6 +3432,30 @@ def report_exit_code(verdict: RegressionVerdict | str, reason_code: str = "") ->
     return EXIT_FAILED
 
 
+def _harness_retry_allowed(envelope: Envelope) -> bool:
+    """True only on the bounded PR envelope where the transient retry applies."""
+    return envelope.name == BOUNDED_PR_ENVELOPE.name
+
+
+def _empty_harness_retry(envelope: Envelope) -> dict[str, Any]:
+    """Return the typed bounded automatic harness-retry record (D5)."""
+    return {
+        "allowed": _harness_retry_allowed(envelope),
+        "attempted": False,
+        "attempts": 0,
+        "performed": False,
+        "skipped": False,
+        "skip_reason": None,
+        "outcome": None,
+        "arm": None,
+        "transient_reason": None,
+        "reason": "not_needed",
+        "remaining_wall_seconds": None,
+        "max_wall_seconds": envelope.max_wall_seconds,
+        "max_retries_per_arm": HARNESS_RETRY_MAX_RETRIES_PER_ARM,
+    }
+
+
 def _empty_report(
     *,
     workload_id: str,
@@ -3340,6 +3465,7 @@ def _empty_report(
     envelope: Envelope,
     reference: ProtectedReference,
 ) -> dict[str, Any]:
+    publication_advisory = _publication_stage_advisory(envelope)
     return {
         "schema_version": REPORT_SCHEMA_VERSION,
         "policy_version": POLICY_VERSION,
@@ -3353,7 +3479,12 @@ def _empty_report(
                 ),
                 "reference_rule": NOISE_MAX_DRIFT_FRACTION,
                 "pr_bounded": PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION,
-                "basis": "envelope-aware noise threshold (PERF-R19, PO 2026-12-22)",
+                "basis": (
+                    "envelope-aware noise threshold (PERF-R19/PERF-R20 Tech "
+                    "Lead design calibration under the Product Owner "
+                    "regression-detection requirement, 2026-12-22)"
+                ),
+                "source": NOISE_RULE_SOURCE,
             },
             "regression_max_slowdown_fraction": REGRESSION_MAX_SLOWDOWN_FRACTION,
             "shape_timing_boundary": (
@@ -3370,14 +3501,25 @@ def _empty_report(
                 "relative > +10% for every counter; CPU-percent counters "
                 "(resource_peaks.<service>.peak_cpu_percent, unit percent) also "
                 "require an absolute increase greater than "
-                f"{CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS:.1f} percentage points"
+                f"{CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS:.1f} percentage points; "
+                "memory counters (resource_peaks.<service>.peak_memory_mib, "
+                "unit MiB) also require an absolute increase greater than "
+                f"{MEMORY_MIB_ABSOLUTE_FLOOR_MIB:.1f} MiB"
             ),
             "cpu_percent_absolute_floor_percentage_points": (
                 CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS
             ),
+            "memory_mib_absolute_floor_mib": MEMORY_MIB_ABSOLUTE_FLOOR_MIB,
             "publication_stage_boundary": (
                 "same approved +10% relative boundary on noise-stable comparisons; "
-                "rejected/unavailable stage timings are reported_only"
+                "single-observation publication-stage deltas are "
+                "advisory/non-gating on pr_bounded and stay gating on "
+                "first_stage_approved; rejected/unavailable stage timings are "
+                "reported_only"
+            ),
+            "publication_stage_advisory": publication_advisory,
+            "publication_stage_advisory_source": (
+                PUBLICATION_STAGE_ADVISORY_SOURCE if publication_advisory else None
             ),
             "capacity_claim": "none",
             "initial_reference_semantics": True,
@@ -3418,6 +3560,7 @@ def _empty_report(
             "max_reruns": envelope.max_confirmation_reruns,
             "reason": "not_evaluated",
         },
+        "harness_retry": _empty_harness_retry(envelope),
         "regression_verdict": {
             "status": RegressionVerdict.UNAVAILABLE.value,
             "reason_code": "not_evaluated",
@@ -3929,8 +4072,9 @@ def evaluate_comparison(
             reason = (
                 "noise drift exceeded the approved envelope noise rule "
                 f"({envelope.noise_max_drift_fraction:.0%} A/A or host-drift on "
-                f"envelope {envelope.name}; PERF-R19); a verdict is never "
-                "derived from a rejected comparison"
+                f"envelope {envelope.name}; PERF-R19/PERF-R20 Tech Lead design "
+                "under the Product Owner regression-detection requirement); a "
+                "verdict is never derived from a rejected comparison"
             )
         elif reason_code == "noise_unavailable":
             reason = "noise evidence is unavailable; comparison is not permitted"
@@ -4120,6 +4264,131 @@ def _classify_runner_failure(
         "runner_failed",
         f"qualification runner exited with code {returncode}",
     )
+
+
+def _transient_stack_health_identified(
+    attribution: Mapping[str, Any],
+) -> bool:
+    """True when the bounded attribution identifies the stack:up_app health class.
+
+    Only the sanitized bounded failure text fields (``failures`` and
+    ``cell_failures``) are inspected; no other runner failure is retried.
+    """
+    for key in ("failures", "cell_failures"):
+        entries = attribution.get(key)
+        if not isinstance(entries, (list, tuple)):
+            continue
+        for entry in entries:
+            if (
+                isinstance(entry, str)
+                and TRANSIENT_STACK_HEALTH_FAILURE_MARKER in entry
+            ):
+                return True
+    return False
+
+
+def _invoke_arm_with_transient_retry(
+    *,
+    arm: str,
+    repo_root: Path,
+    revision_sha: str,
+    output_path: Path,
+    run_key: str,
+    origin: Path,
+    scratch_root: Path,
+    invocation_token: str,
+    lane_identity: Mapping[str, Any],
+    envelope: Envelope,
+    workflow_sha: str | None,
+    runner_policy: str,
+    invoke: RunnerInvoker,
+    read_result: ResultReader,
+    timeout: float,
+    remaining_wall_seconds: Callable[[], float],
+    harness_retry: dict[str, Any],
+    retry_permitted: bool,
+) -> tuple[int, str, str, Mapping[str, Any] | None]:
+    """Invoke one arm once, plus at most one bounded transient stack retry (D5).
+
+    A retry happens only when the arm exited with a runner failure whose
+    bounded attribution identifies the transient hosted-harness
+    ``stack:up_app`` health failure, the envelope allows it (``pr_bounded``),
+    the arm has not already been retried and the remaining wall budget is
+    positive. The wall budget is never extended or reset; an insufficient
+    remaining budget records a skip marker and returns the original failure.
+    """
+    argv = build_runner_argv(
+        repo_root=repo_root,
+        revision_sha=revision_sha,
+        output_path=output_path,
+        scratch_root=scratch_root,
+        origin=origin,
+        run_key=run_key,
+        invocation_token=invocation_token,
+        lane_identity=lane_identity,
+        envelope=envelope,
+        workflow_sha=workflow_sha,
+        runner_policy=runner_policy,
+    )
+    code, stdout, stderr = _call_invoker(invoke, argv, repo_root, max(1.0, timeout))
+    document = read_result(output_path)
+    if code == 0:
+        return code, stdout, stderr, document
+    _verdict, reason_code, _reason = _classify_runner_failure(code)
+    if reason_code not in _HARNESS_RETRY_ELIGIBLE_CLASSIFICATIONS:
+        return code, stdout, stderr, document
+    attribution = _runner_failure_attribution(
+        arm=arm,
+        returncode=code,
+        classification=reason_code,
+        result_document=document,
+        runner_stdout=stdout,
+        runner_stderr=stderr,
+    )
+    if not _transient_stack_health_identified(attribution):
+        return code, stdout, stderr, document
+    harness_retry["arm"] = arm
+    harness_retry["transient_reason"] = TRANSIENT_STACK_RETRY_REASON
+    harness_retry["reason"] = TRANSIENT_STACK_RETRY_REASON
+    if not _harness_retry_allowed(envelope):
+        harness_retry["reason"] = "envelope_not_eligible"
+        return code, stdout, stderr, document
+    if not retry_permitted:
+        harness_retry["reason"] = "retry_limit_reached"
+        return code, stdout, stderr, document
+    remaining = remaining_wall_seconds()
+    harness_retry["remaining_wall_seconds"] = round(remaining, 3)
+    if remaining <= 0:
+        harness_retry["skipped"] = True
+        harness_retry["skip_reason"] = "insufficient_remaining_wall_budget"
+        harness_retry["outcome"] = "skipped"
+        harness_retry["reason"] = "wall_budget_insufficient_for_retry"
+        return code, stdout, stderr, document
+    retry_output = output_path.with_name(
+        f"{output_path.stem}-stackretry{output_path.suffix}"
+    )
+    retry_argv = build_runner_argv(
+        repo_root=repo_root,
+        revision_sha=revision_sha,
+        output_path=retry_output,
+        scratch_root=scratch_root,
+        origin=origin,
+        run_key=f"{run_key}-stackretry",
+        invocation_token=invocation_token,
+        lane_identity=lane_identity,
+        envelope=envelope,
+        workflow_sha=workflow_sha,
+        runner_policy=runner_policy,
+    )
+    harness_retry["attempted"] = True
+    harness_retry["attempts"] = 1
+    harness_retry["performed"] = True
+    retry_code, retry_stdout, retry_stderr = _call_invoker(
+        invoke, retry_argv, repo_root, max(1.0, remaining)
+    )
+    retry_document = read_result(retry_output)
+    harness_retry["outcome"] = "succeeded" if retry_code == 0 else "failed"
+    return retry_code, retry_stdout, retry_stderr, retry_document
 
 
 def _cleanup_passed_evidence(document: Mapping[str, Any] | None) -> bool | None:
@@ -4364,6 +4633,7 @@ def _runner_failure_report(
     runner_stdout: str = "",
     runner_stderr: str = "",
     confirmation_rerun: Mapping[str, Any] | None = None,
+    harness_retry: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     report = _empty_report(
         workload_id=FIXTURE_ID,
@@ -4375,6 +4645,8 @@ def _runner_failure_report(
     )
     if confirmation_rerun is not None:
         report["confirmation_rerun"] = dict(confirmation_rerun)
+    if harness_retry is not None:
+        report["harness_retry"] = dict(harness_retry)
     cells = tuple(cell for cell in selected_cells if cell in envelope.cells)
     report["coverage"] = _coverage_report(cells)
     report["target_verdict"] = _target_verdict(
@@ -4591,7 +4863,10 @@ def execute_comparison(
     reports with explicit reasons rather than uncaught exceptions. When an arm
     exits non-zero its captured stdout/stderr and readable result document are
     reduced to bounded, sanitized failure attribution under
-    ``runner_invocation_failure``.
+    ``runner_invocation_failure``. On the bounded PR envelope a transient
+    hosted-harness ``stack:up_app`` health failure retries that arm once within
+    the remaining wall budget (D5); no other failure is retried and the verdict
+    rules are unchanged.
     """
     normalized_lane = normalize_lane_identity(lane_identity)
     policy = _normalize_runner_policy(runner_policy)
@@ -4637,6 +4912,12 @@ def execute_comparison(
         "attempts": 0,
         "reason": "not_needed",
     }
+    harness_retry = _empty_harness_retry(envelope)
+    retried_arms: set[str] = set()
+
+    def remaining_wall_seconds() -> float:
+        return float(envelope.max_wall_seconds) - (monotonic() - started)
+
     selected = tuple(
         selected_cells
         or (
@@ -4663,40 +4944,34 @@ def execute_comparison(
         base_key = f"{run_key}{attempt_suffix}-base"
         candidate_key = f"{run_key}{attempt_suffix}-candidate"
         # Two sequential single-revision invocations, never parallel.
-        base_argv = build_runner_argv(
-            repo_root=repo_root,
-            revision_sha=base_sha,
-            output_path=base_output,
-            scratch_root=scratch_root,
-            origin=origin_base,
-            run_key=base_key,
-            invocation_token=invocation_token,
-            lane_identity=normalized_lane,
-            envelope=envelope,
-            workflow_sha=workflow_sha,
-            runner_policy=policy,
-        )
-        candidate_argv = build_runner_argv(
-            repo_root=repo_root,
-            revision_sha=candidate_sha,
-            output_path=candidate_output,
-            scratch_root=scratch_root,
-            origin=origin_candidate,
-            run_key=candidate_key,
-            invocation_token=invocation_token,
-            lane_identity=normalized_lane,
-            envelope=envelope,
-            workflow_sha=workflow_sha,
-            runner_policy=policy,
-        )
         base_arm_remaining = float(envelope.max_wall_seconds) - (monotonic() - started)
         if base_arm_remaining <= 0:
             confirmation["reason"] = "wall_budget_exhausted"
             break
-        base_code, base_stdout, base_stderr = _call_invoker(
-            invoke, base_argv, repo_root, max(1.0, base_arm_remaining)
+        base_code, base_stdout, base_stderr, base_doc = (
+            _invoke_arm_with_transient_retry(
+                arm="base",
+                repo_root=repo_root,
+                revision_sha=base_sha,
+                output_path=base_output,
+                run_key=base_key,
+                origin=origin_base,
+                scratch_root=scratch_root,
+                invocation_token=invocation_token,
+                lane_identity=normalized_lane,
+                envelope=envelope,
+                workflow_sha=workflow_sha,
+                runner_policy=policy,
+                invoke=invoke,
+                read_result=read_result,
+                timeout=base_arm_remaining,
+                remaining_wall_seconds=remaining_wall_seconds,
+                harness_retry=harness_retry,
+                retry_permitted="base" not in retried_arms,
+            )
         )
-        base_doc = read_result(base_output)
+        if harness_retry.get("arm") == "base" and harness_retry.get("attempted"):
+            retried_arms.add("base")
         if base_code != 0:
             verdict, reason_code, reason = _classify_runner_failure(base_code)
             return _runner_failure_report(
@@ -4715,6 +4990,7 @@ def execute_comparison(
                 runner_stdout=base_stdout,
                 runner_stderr=base_stderr,
                 confirmation_rerun=confirmation,
+                harness_retry=harness_retry,
             )
         candidate_arm_remaining = float(envelope.max_wall_seconds) - (
             monotonic() - started
@@ -4738,11 +5014,32 @@ def execute_comparison(
                 returncode=None,
                 base_doc=base_doc,
                 confirmation_rerun=confirmation,
+                harness_retry=harness_retry,
             )
-        candidate_code, candidate_stdout, candidate_stderr = _call_invoker(
-            invoke, candidate_argv, repo_root, max(1.0, candidate_arm_remaining)
+        candidate_code, candidate_stdout, candidate_stderr, candidate_doc = (
+            _invoke_arm_with_transient_retry(
+                arm="candidate",
+                repo_root=repo_root,
+                revision_sha=candidate_sha,
+                output_path=candidate_output,
+                run_key=candidate_key,
+                origin=origin_candidate,
+                scratch_root=scratch_root,
+                invocation_token=invocation_token,
+                lane_identity=normalized_lane,
+                envelope=envelope,
+                workflow_sha=workflow_sha,
+                runner_policy=policy,
+                invoke=invoke,
+                read_result=read_result,
+                timeout=candidate_arm_remaining,
+                remaining_wall_seconds=remaining_wall_seconds,
+                harness_retry=harness_retry,
+                retry_permitted="candidate" not in retried_arms,
+            )
         )
-        candidate_doc = read_result(candidate_output)
+        if harness_retry.get("arm") == "candidate" and harness_retry.get("attempted"):
+            retried_arms.add("candidate")
         if candidate_code != 0:
             verdict, reason_code, reason = _classify_runner_failure(candidate_code)
             return _runner_failure_report(
@@ -4762,6 +5059,7 @@ def execute_comparison(
                 runner_stdout=candidate_stdout,
                 runner_stderr=candidate_stderr,
                 confirmation_rerun=confirmation,
+                harness_retry=harness_retry,
             )
         confirmation["attempts"] = attempt
         if attempt > 1:
@@ -4778,6 +5076,7 @@ def execute_comparison(
             selected_cells=selected,
             confirmation_rerun=confirmation,
         )
+        last_report["harness_retry"] = dict(harness_retry)
         verdict = last_report["regression_verdict"]
         if verdict["status"] != RegressionVerdict.INCONCLUSIVE.value:
             break
@@ -4809,12 +5108,15 @@ def execute_comparison(
             arm="none",
             returncode=None,
             confirmation_rerun=confirmation,
+            harness_retry=harness_retry,
         )
     if confirmation["attempts"] == 0:
         confirmation["reason"] = "wall_budget_exhausted"
         last_report["confirmation_rerun"] = dict(confirmation)
+        last_report["harness_retry"] = dict(harness_retry)
         return last_report
     last_report["confirmation_rerun"] = dict(confirmation)
+    last_report["harness_retry"] = dict(harness_retry)
     sanitized = _sanitize_value(last_report)
     return sanitized if isinstance(sanitized, dict) else last_report
 
@@ -4863,12 +5165,43 @@ def _policy_summary_line(document: Mapping[str, Any]) -> str | None:
         "noise_max_drift_fraction="
         f"{thresholds.get('envelope_noise_max_drift_fraction')}",
         f"reference_noise_max_drift_fraction={thresholds.get('reference_rule')}",
+        f"noise_rule_source={thresholds.get('source')}",
         "shape_timing_basis=median",
         "regression_max_slowdown_fraction="
         f"{policy.get('regression_max_slowdown_fraction')}",
         "cpu_percent_absolute_floor_percentage_points="
         f"{policy.get('cpu_percent_absolute_floor_percentage_points')}",
+        f"memory_mib_absolute_floor_mib={policy.get('memory_mib_absolute_floor_mib')}",
+        f"publication_stage_advisory={policy.get('publication_stage_advisory')}",
     ]
+    line = " ".join(parts)
+    if len(line) > 512:
+        line = line[:509].rstrip() + "..."
+    return line
+
+
+def _harness_retry_summary_line(document: Mapping[str, Any]) -> str | None:
+    """Return a concise line when the bounded harness retry was attempted/skipped."""
+    retry = document.get("harness_retry")
+    if not isinstance(retry, Mapping):
+        return None
+    if not retry.get("attempted") and not retry.get("skipped"):
+        return None
+    parts = [
+        "harness_retry",
+        f"arm={retry.get('arm')}",
+        f"reason={retry.get('reason')}",
+        f"attempted={str(bool(retry.get('attempted'))).lower()}",
+        f"attempts={retry.get('attempts')}",
+        f"outcome={retry.get('outcome')}",
+        f"skipped={str(bool(retry.get('skipped'))).lower()}",
+    ]
+    if retry.get("skip_reason") is not None:
+        parts.append(f"skip_reason={retry.get('skip_reason')}")
+    parts.extend([
+        f"remaining_wall_seconds={retry.get('remaining_wall_seconds')}",
+        f"max_wall_seconds={retry.get('max_wall_seconds')}",
+    ])
     line = " ".join(parts)
     if len(line) > 512:
         line = line[:509].rstrip() + "..."
@@ -4889,6 +5222,9 @@ def _print(document: Mapping[str, Any]) -> None:
     advisory_summary = _fixed_reference_advisory_summary_line(document)
     if advisory_summary is not None:
         sys.stdout.write(advisory_summary + "\n")
+    retry_summary = _harness_retry_summary_line(document)
+    if retry_summary is not None:
+        sys.stdout.write(retry_summary + "\n")
 
 
 def _parse_paths_argument(values: Sequence[str] | None, file_path: str | None) -> Any:
@@ -5049,6 +5385,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "regression_verdict": report["regression_verdict"],
                 "target_verdict": report["target_verdict"],
                 "runner_invocation_failure": report.get("runner_invocation_failure"),
+                "harness_retry": report.get("harness_retry"),
                 "exit_code": report["exit_code"],
             }
             advisory_record = _fixed_reference_advisory_from_report(report)
@@ -5124,6 +5461,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "regression_verdict": report["regression_verdict"],
                 "target_verdict": report["target_verdict"],
                 "confirmation_rerun": report.get("confirmation_rerun"),
+                "harness_retry": report.get("harness_retry"),
                 "exit_code": report["exit_code"],
             }
             failure = report.get("runner_invocation_failure")

@@ -1,7 +1,7 @@
 id: '530'
 title: Calibrate PR-lane advisory boundaries, add bounded stack-up diagnostics and transient harness retry
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -593,3 +593,188 @@ documentation_impact:
       51024102254 head 8bea2074 attempts 1-3 artifacts 17530524867/17535082335/17540146966;
       `performance_regression.py`, `testing.md`). Existing rows (`PERF-R12`..`PERF-R19`) are not
       edited.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-22
+  revision: ab2ff3231a15ad9c49e39053b395b9c082987794
+  evidence:
+  - 'Tech Lead design decisions of 2026-12-22 taken under the Product Owner
+    regression-detection requirement and confirmed by the User
+    (`.ai/tmp/batch-512/po-decisions-6.md`, retitled "Tech Lead design
+    decisions - pack 6 (second PR-lane calibration + stack diagnostics)"):
+    attribution corrected - the Product Owner owns the requirement (detect
+    regressions, do not disable active regression checks, no thresholds from an
+    unreliable baseline) while regression-gate design, statistics and thresholds
+    are the Tech Lead responsibility; the `PERF-R19` calibration values are Tech
+    Lead design decisions too and its "Product Owner PR-lane calibration
+    decision" label is corrected by the appended `PERF-R20` row only. Four
+    answers plus D5: (1) advisory/non-gating single-observation
+    publication stages on `pr_bounded`; (2) memory counters relative > +10% AND
+    absolute > 32 MiB; (3) `pr_bounded` noise threshold 15% versus the 5%
+    reference/qualification rule; (4) bounded sanitized stack-up diagnostics;
+    D5 bounded one-shot automatic harness retry for the transient
+    `stack:up_app` health failure.'
+  - 'Observed hosted evidence (run 51024102254, head
+    8bea2074d435af69a590562d6ad8731e6f67657b): attempt 1 (artifact
+    assurance-performance-51024102254-1 id 17530524867) base arm
+    `baseline_1x:stack:up_app: app/rq-worker failed to become healthy`
+    (runner_failed); attempt 2 (artifact id 17535082335) read_3x same
+    stack:up_app failure (runner_failed); attempt 3 (artifact
+    assurance-performance-51024102254-3 id 17540146966) both arms completed
+    (correctness/cleanup passed), overall inconclusive/noise_rejected (exit 2):
+    baseline_1x noise stable A/A 2.77%/1.70%, shape medians
+    full_dashboard 112.894 -> 111.578 ms (-1.17%), options_only 20.887 ->
+    19.935 ms (-4.56%), p95 flat (-0.05%/-0.14%), only fresh_1x.publish_ms
+    2996.446 -> 4169.028 ms (+39.13%) and fresh_1x.queue_wait_ms 2996.446 ->
+    4169.027 ms (+39.13%, +1.17 s) gated; db.peak_cpu_percent 18.35 -> 23.16
+    (+4.81 pp, +26.2% relative) correctly not flagged below the 5.0 pp floor;
+    read_3x candidate A/A 11.82% above the 10% threshold, medians +0.47%/-0.10%,
+    p95 +1.53%/+22.95%, redis.peak_memory_mib 4.4 -> 5.5 MiB (+1.1 MiB, +25%)
+    flagged; fixed_reference_advisory worked as approved (advisory/non-gating).'
+  - 'Implementation in .ai/tools/performance_regression.py: (1) publication
+    stages advisory on pr_bounded only via _publication_stage_advisory(envelope)
+    (pure declared-envelope function, no toggle/flag/argument/env/constant);
+    entries keep base/candidate/delta/relative_delta_fraction/
+    observed_boundary_exceeded/comparison_permitted and add advisory,
+    advisory_status "advisory", advisory_source, gating false;
+    regression_boundary_exceeded is false only for advisory/permitted or
+    rejected comparisons, reported_only is preserved, _cell_verdict_from_evidence
+    and _regression_failure skip non-gating advisory entries, first_stage_approved
+    keeps publication gating; (2) _exceeds_regression_boundary adds MEMORY_UNIT
+    MiB with MEMORY_MIB_ABSOLUTE_FLOOR_MIB 32.0 (strictly greater) and
+    _delta_record records boundary_rule, relative_boundary_exceeded,
+    absolute_floor_mib, absolute_floor_exceeded; CPU-percent 5.0 pp floor
+    unchanged, storage/database bytes, SQL counts, queue depth relative-only,
+    missing required counters fail-closed; (3) PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION
+    0.15 (NOISE_MAX_DRIFT_FRACTION and qualification_runner stay 0.05);
+    NOISE_RULE_SOURCE = "PERF-R19/PERF-R20 / Tech Lead PR-lane calibration
+    decision under the Product Owner regression-detection requirement" recorded
+    in noise.rule and policy noise_thresholds source/basis and printed summary;
+    528 FIXED_REFERENCE_EXCEPTION_* fields unchanged; (4) policy block carries
+    memory_mib_absolute_floor_mib, publication_stage_boundary,
+    publication_stage_advisory/source and the policy_calibration line names the
+    effective threshold, source, memory floor and advisory state; (5) D5
+    _transient_stack_health_identified + _invoke_arm_with_transient_retry retry
+    the failing base/candidate arm once on pr_bounded within the remaining 900 s
+    envelope wall budget only for runner_failed/runner_unavailable whose bounded
+    attribution failures/cell_failures contain `stack:up_app: app/rq-worker
+    failed to become healthy`; at most once per arm (retried_arms), never for
+    correctness/oracle, regression-boundary, invalid-reference, missing-evidence,
+    usage/blocked or other failures; insufficient remaining budget records the
+    skip marker and fails with the existing typed reason; report harness_retry
+    typed bounded object (allowed, arm, transient_reason, reason, attempted,
+    attempts, performed, skipped, skip_reason, outcome, remaining_wall_seconds,
+    max_wall_seconds 900, max_retries_per_arm 1) beside confirmation_rerun and
+    printed harness_retry line; verdict rules/exit mapping unchanged;
+    first_stage_approved keeps single-invocation-per-arm behaviour.'
+  - 'Scenario diagnostics in
+    tests/dashboard_packages/qualification_first_stage_scenario.py: on
+    stack:up_app failure only (no diagnostic command on success, unchanged
+    success detail) capture `docker compose ps --all --format json`
+    status/state/health/exit summary and capped `docker compose logs --no-color
+    --tail 40` excerpts for app and rq-worker (3 bounded commands, 15 s
+    per-command timeout, max 6 log lines / 240 chars per service, 160 char ps
+    summary, detail max 960 chars, front-loaded base detail so it survives the
+    240-char sanitized attribution excerpt); sanitized with shadow-secret
+    redaction (qf.build_cell_result secrets) plus absolute Windows/POSIX path,
+    bearer token, credential assignment and JWT/API-token scrubbing; diagnostic
+    command failures swallowed; detail attached to the failed stack:up_app check
+    and failure:stack:up_app so the cell result and 527 per-cell attribution
+    surface it; cleanup still runs; no fixture change required.'
+  - 'Tests: uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py
+    -> 132 passed; uv run --no-sync pytest -q --no-cov
+    tests/dashboard_packages/test_qualification_first_stage_scenario.py
+    tests/dashboard_packages/test_qualification_first_stage_reference.py -> 46
+    passed; .\Makefile.ps1 test-select
+    tests/dashboard_packages/test_qualification_first_stage_scenario.py
+    tests/dashboard_packages/test_qualification_first_stage_reference.py -s ->
+    46 passed; uv run --no-sync pytest -q --no-cov
+    tests/test_qualification_runner.py -> 241 passed. New tests:
+    test_calibrated_noise_rule_attribution_is_tech_lead_design,
+    test_memory_mib_counters_require_relative_and_absolute_32_mib_floor,
+    test_transient_stack_up_app_failure_retries_base_arm_once_and_continues,
+    test_transient_stack_up_app_failure_retries_candidate_arm_once_and_continues,
+    test_transient_stack_up_app_failure_twice_fails_typed_with_retry_recorded,
+    test_transient_stack_up_app_retry_is_skipped_when_budget_insufficient,
+    test_transient_stack_up_app_retry_is_not_used_on_first_stage_envelope,
+    test_transient_stack_up_app_unavailable_runner_is_retried_once,
+    test_no_retry_for_non_transient_failures,
+    test_no_retry_for_usage_or_blocked_exit_even_with_stack_marker,
+    test_no_retry_for_regression_boundary_failure,
+    test_cli_run_gate_output_surfaces_bounded_harness_retry,
+    test_stack_up_app_failure_captures_bounded_sanitized_diagnostics,
+    test_stack_up_diagnostic_text_truncates_and_swallows_command_failures,
+    test_stack_up_app_success_path_runs_no_diagnostic_commands. Existing tests
+    deliberately updated: test_clean_positive_control_passes_with_two_independent_verdicts
+    (15% thresholds, policy source/basis/memory/advisory assertions, policy
+    summary assertions), test_policy_constants_match_approved_po_decisions
+    (0.15 pr_bounded vs 0.05 reference/runner, memory 32 MiB floor, Tech Lead
+    source, advisory/retry constants), test_cross_arm_host_drift_over_five_percent_is_rejected
+    (15% admitted on pr_bounded, 16.5% rejected, non-PR 5% retained),
+    test_publication_stage_regression_drives_verdict_only_when_noise_stable
+    (pr_bounded publication delta > +10% advisory/non-gating pass with
+    observed_boundary_exceeded true; shape median > +10% still regresses;
+    first_stage_approved publication gating retained),
+    test_non_percent_counters_keep_relative_only_boundary (memory separated
+    with 32 MiB floor; storage/database/SQL/queue remain relative-only),
+    test_pr_lane_noise_threshold_admits_observed_eight_percent_drift (11.82%
+    and exactly 15% admitted on pr_bounded; 5% reference rule rejected),
+    test_pr_lane_noise_above_ten_percent_is_inconclusive_no_pass (15.5%
+    rejected inconclusive/no-pass exit 2, one confirmation rerun = 2 attempts,
+    4 calls). No existing test deleted or weakened.'
+  - 'Report/policy excerpt: policy_calibration line "policy_calibration
+    policy_version=mkobi.performance-regression-policy/v1 envelope=pr_bounded
+    noise_max_drift_fraction=0.15 reference_noise_max_drift_fraction=0.05
+    noise_rule_source=PERF-R19/PERF-R20 / Tech Lead PR-lane calibration decision
+    under the Product Owner regression-detection requirement
+    shape_timing_basis=median regression_max_slowdown_fraction=0.1
+    cpu_percent_absolute_floor_percentage_points=5.0
+    memory_mib_absolute_floor_mib=32.0 publication_stage_advisory=True";
+    noise.rule {"basis": "envelope:pr_bounded", "max_drift_fraction": 0.15,
+    "source": "PERF-R19/PERF-R20 / Tech Lead PR-lane calibration decision under
+    the Product Owner regression-detection requirement", "text": "... more than
+    15% on envelope:pr_bounded"}; memory delta 4.4 -> 5.5 MiB {"absolute_floor_exceeded":
+    false, "absolute_floor_mib": 32.0, "boundary_rule": "relative > +10% AND
+    absolute increase > 32.0 MiB", "delta": 1.1, "regression_boundary_exceeded":
+    false, "relative_boundary_exceeded": true, "relative_delta_fraction": 0.25};
+    publication advisory entry fresh_1x.publish_ms 2996.446 -> 4169.028
+    (+39.13%) {"advisory": true, "advisory_status": "advisory", "gating": false,
+    "observed_boundary_exceeded": true, "regression_boundary_exceeded": false,
+    "reported_only": false}; harness_retry record fields {allowed, arm,
+    attempted, attempts, performed, skipped, skip_reason, outcome,
+    transient_reason, reason, remaining_wall_seconds, max_wall_seconds 900,
+    max_retries_per_arm 1}; find_sanitization_problems == [].'
+  - 'Docs: docs/06-backend/testing.md records the Tech Lead design calibrations
+    of 2026-12-22 under the Product Owner regression-detection requirement
+    (attribution corrected from "Product Owner decision"; PERF-R19/PERF-R20),
+    advisory/non-gating publication stages on pr_bounded, 32 MiB memory floor
+    with the unchanged CPU-percent floor and relative-only other counters, 15%
+    pr_bounded noise threshold versus the 5% reference/qualification rule,
+    Tech Lead design source in noise.rule/policy/summary, bounded sanitized
+    stack-up failure diagnostics, D5 bounded automatic harness retry, evidence
+    pointers .ai/tmp/batch-512/po-decisions-6.md (Tech Lead design decisions,
+    confirmed by the User) and hosted run 51024102254 attempts 1-3.
+    docs/00-overview/decision-register.md appends exactly one PERF-R20 row as a
+    Tech Lead design ruling (owner tech-lead; authority Tech Lead design
+    authority under the Product Owner regression-detection requirement; no
+    Product Owner authorization authority named) with the attribution
+    correction for PERF-R19 (append-only, no existing row rewritten), D5,
+    rejected alternatives (keep publication stages gating; keep 10% PR-lane
+    noise; relative-only memory; no diagnostics; no bounded retry), consequence,
+    review/re-entry and evidence run 51024102254 attempts 1-3; existing rows
+    untouched.'
+  - 'Checks and diff scope: .\Makefile.ps1 static-quality -> static-quality
+    passed, 19 passed, knip unused_files=1 unused_dependencies=0, jscpd
+    clone_pairs=3 matched_manifest_entries=4, verdict 0 fail, exception manifest
+    byte-identical; .\Makefile.ps1 test-fast -> 162 passed; ruff check and ruff
+    format --check on .ai/tools/performance_regression.py,
+    tests/test_performance_regression.py,
+    tests/dashboard_packages/qualification_first_stage_scenario.py and
+    tests/dashboard_packages/test_qualification_first_stage_scenario.py ->
+    clean/already formatted; mypy .ai/tools/performance_regression.py and
+    tests/dashboard_packages/qualification_first_stage_scenario.py -> Success.
+    Diff limited to the seven listed paths plus the task move and re-rendered
+    roadmap/re-pin; qualification_runner.py untouched; no other threshold, pin,
+    limit, protected reference, manifest, dependency, workflow or CI wiring is
+    changed; no code toggle; no automatic reseed.'

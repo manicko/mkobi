@@ -112,6 +112,9 @@ class FakeHost:
         fail_pg_counters: bool = False,
         fail_build: bool = False,
         fail_down: bool = False,
+        fail_up_app: bool = False,
+        up_app_ps_output: str | None = None,
+        up_app_logs: dict[str, str] | None = None,
         stats_sequence: list[tuple[float, float]] | None = None,
     ) -> None:
         self.stored_plan = list(stored_plan)
@@ -124,9 +127,13 @@ class FakeHost:
         self.fail_pg_counters = fail_pg_counters
         self.fail_build = fail_build
         self.fail_down = fail_down
+        self.fail_up_app = fail_up_app
+        self.up_app_ps_output = up_app_ps_output
+        self.up_app_logs = dict(up_app_logs or {})
         self.stats_sequence = list(stats_sequence or [(0.5, 64.5)])
         self.stats_call_count = 0
         self.calls: list[list[str]] = []
+        self.timeouts: list[float | None] = []
         self.pg_counter = 0
         self.queue_depth = 0
 
@@ -137,9 +144,10 @@ class FakeHost:
         env: Any,
         timeout: float | None,
     ) -> tuple[int, str, str]:
-        del cwd, env, timeout
+        del cwd, env
         args = [str(item) for item in argv]
         self.calls.append(args)
+        self.timeouts.append(timeout)
         if args[:2] == ["docker", "info"]:
             return 0, "/var/lib/docker\n", ""
         if args[:2] == ["docker", "stats"]:
@@ -200,6 +208,31 @@ class FakeHost:
             return 0, "", ""
         if "build" in args:
             return (1, "", "build failed") if self.fail_build else (0, "", "")
+        if "logs" in args:
+            service = args[-1]
+            return 0, self.up_app_logs.get(service, ""), ""
+        if "ps" in args and "--format" in args:
+            if self.up_app_ps_output is None:
+                return (
+                    0,
+                    json.dumps([
+                        {
+                            "Service": "app",
+                            "State": "exited",
+                            "ExitCode": 1,
+                        },
+                        {
+                            "Service": "rq-worker",
+                            "State": "running",
+                            "Health": "starting",
+                            "ExitCode": 0,
+                        },
+                    ]),
+                    "",
+                )
+            return 0, self.up_app_ps_output, ""
+        if "up" in args and self.fail_up_app and "app" in args and "rq-worker" in args:
+            return 1, "", "service app failed to become healthy"
         if "pull" in args or "up" in args or "run" in args:
             return 0, "", ""
         if "ps" in args and "-q" in args:
@@ -1277,6 +1310,159 @@ async def test_parity_limit_mismatch_fails_cell(
         for check in result["oracles"]["correctness"]["checks"]
     }
     assert names["stack:limits:rq-worker"] is False
+
+
+@pytest.mark.asyncio
+async def test_stack_up_app_failure_captures_bounded_sanitized_diagnostics(
+    tmp_path: Path, fast_read_protocol: None
+) -> None:
+    db_secret = _SECRETS["DATABASE__PASSWORD"]
+    bearer_secret = "bearer-secret-" + "b" * 20
+    jwt_token = "eyJ" + "A" * 12 + "." + "B" * 12 + "." + "C" * 12
+    ps_output = json.dumps([
+        {
+            "Service": "app",
+            "State": "exited",
+            "Health": f"unhealthy token={db_secret}",
+            "ExitCode": 1,
+            "Name": r"C:\Users\qual\work\app",
+        },
+        {
+            "Service": "rq-worker",
+            "State": "running",
+            "Health": "starting",
+            "ExitCode": 0,
+        },
+    ])
+    app_log = "\n".join([
+        *[f"noise-{index}" for index in range(20)],
+        f"error at C:\\Users\\qual\\app.py password={db_secret}",
+        f"Authorization: Bearer {bearer_secret}",
+        f"token {jwt_token} /home/runner/work/app.py",
+        "exited with code 1",
+    ])
+    worker_log = " ".join(["worker-log-" + "w" * 80] * 20)
+    scene = build_scene(
+        tmp_path,
+        "fresh",
+        fail_up_app=True,
+        up_app_ps_output=ps_output,
+        up_app_logs={"app": app_log, "rq-worker": worker_log},
+    )
+    exit_code, result = await scenario.run_cell_async(
+        "fresh", env=scene.env, deps=scene.deps
+    )
+    assert exit_code == 0 and result is not None
+    assert result["status"] == "failed"
+    checks = result["oracles"]["correctness"]["checks"]
+    stack_check = next(check for check in checks if check["name"] == "stack:up_app")
+    failure_check = next(
+        check for check in checks if check["name"] == "failure:stack:up_app"
+    )
+    assert stack_check["passed"] is False
+    detail = stack_check["detail"]
+    assert detail.startswith(
+        "app/rq-worker failed to become healthy | ps[app=exited/unhealthy"
+    )
+    assert "rq-worker=running/starting/exit=0" in detail
+    assert "logs:app[" in detail
+    assert "logs:rq-worker[" in detail
+    assert "exited with code 1" in detail
+    assert len(detail) <= scenario.STACK_UP_DIAGNOSTIC_DETAIL_MAX_CHARS
+    assert len(detail) <= 1000
+    assert failure_check["detail"] == detail
+    serialized = json.dumps(result, sort_keys=True)
+    for forbidden in (
+        db_secret,
+        bearer_secret,
+        jwt_token,
+        "C:\\\\Users",
+        "C:/Users",
+        "/home/runner",
+    ):
+        assert forbidden not in serialized
+    assert "[redacted]" in detail
+    assert "<path>" in detail
+    diagnostic_calls = [
+        call
+        for call in scene.host.calls
+        if "logs" in call or ("ps" in call and "--format" in call)
+    ]
+    assert len(diagnostic_calls) == 3
+    assert sum(1 for call in diagnostic_calls if "ps" in call) == 1
+    assert sum(1 for call in diagnostic_calls if "logs" in call) == 2
+    ps_call = next(call for call in diagnostic_calls if "ps" in call)
+    assert "--all" in ps_call and "json" in ps_call
+    logs_calls = [call for call in diagnostic_calls if "logs" in call]
+    for call in logs_calls:
+        assert call[-1] in ("app", "rq-worker")
+        assert str(scenario.STACK_UP_DIAGNOSTIC_LOG_TAIL_LINES) in call
+    for call in diagnostic_calls:
+        timeout = scene.host.timeouts[scene.host.calls.index(call)]
+        assert timeout is not None
+        assert timeout <= scenario.STACK_UP_DIAGNOSTIC_TIMEOUT_SECONDS
+    assert result["oracles"]["cleanup"]["passed"] is True
+    assert qf.validate_cell_result(result) is None
+
+
+def test_stack_up_diagnostic_text_truncates_and_swallows_command_failures() -> None:
+    many_lines = "\n".join(f"line-{index}" for index in range(20))
+    bounded = scenario._sanitize_stack_diagnostic_text(
+        many_lines,
+        max_lines=scenario.STACK_UP_DIAGNOSTIC_LOG_MAX_LINES,
+        max_chars=1000,
+    )
+    assert bounded.count(" / ") == scenario.STACK_UP_DIAGNOSTIC_LOG_MAX_LINES - 1
+    assert bounded.startswith("line-14") and bounded.endswith("line-19")
+    long_text = "x" * 5000
+    capped = scenario._sanitize_stack_diagnostic_text(
+        long_text,
+        max_lines=6,
+        max_chars=scenario.STACK_UP_DIAGNOSTIC_LOG_MAX_CHARS,
+    )
+    assert len(capped) == scenario.STACK_UP_DIAGNOSTIC_LOG_MAX_CHARS
+    assert capped.endswith("...")
+
+    def raising_runner(
+        argv: Any, cwd: Path | None, env: Any, timeout: float | None
+    ) -> tuple[int, str, str]:
+        raise RuntimeError("diagnostic command exploded")
+
+    deps = scenario.ScenarioDeps(process_runner=raising_runner)
+    detail = scenario._stack_up_failure_detail(
+        deps,
+        ["docker", "compose", "-p", "project"],
+        base_detail=scenario.STACK_UP_FAILURE_BASE_DETAIL,
+        secrets=_SECRET_VALUES,
+    )
+    assert detail.startswith(
+        scenario.STACK_UP_FAILURE_BASE_DETAIL + " | ps[unavailable]"
+    )
+    assert "logs:app[unavailable]" in detail
+    assert "logs:rq-worker[unavailable]" in detail
+    assert len(detail) <= scenario.STACK_UP_DIAGNOSTIC_DETAIL_MAX_CHARS
+
+
+@pytest.mark.asyncio
+async def test_stack_up_app_success_path_runs_no_diagnostic_commands(
+    tmp_path: Path, fast_read_protocol: None
+) -> None:
+    scene = build_scene(tmp_path, "fresh")
+    exit_code, result = await scenario.run_cell_async(
+        "fresh", env=scene.env, deps=scene.deps
+    )
+    assert exit_code == 0 and result is not None
+    assert result["status"] == "passed"
+    diagnostic_calls = [
+        call
+        for call in scene.host.calls
+        if "logs" in call or ("ps" in call and "--format" in call)
+    ]
+    assert diagnostic_calls == []
+    checks = result["oracles"]["correctness"]["checks"]
+    stack_check = next(check for check in checks if check["name"] == "stack:up_app")
+    assert stack_check["detail"] == "app/rq-worker failed to become healthy"
+    assert qf.validate_cell_result(result) is None
 
 
 @pytest.mark.asyncio
