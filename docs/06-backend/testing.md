@@ -1968,13 +1968,40 @@ before any process.
   bounded PR envelope (`pr_bounded`) only, and the unchanged **5 %** rule
   (`NOISE_MAX_DRIFT_FRACTION = 0.05`) on every other envelope
   (`first_stage_approved`) and for the reference/qualification rule. Noise is
-  re-evaluated per comparison from the observed A/A probe and host
-  duty-cycle evidence against the active envelope's approved threshold
+  re-evaluated per comparison from the observed raw cell noise components (the
+  A/A probe median drift and the host duty-cycle / cross-arm busy drift)
+  against the active envelope's approved threshold
   (`Envelope.noise_max_drift_fraction`); the qualification runner's
   `NOISE_MAX_DRIFT_FRACTION = 0.05`, `evaluate_noise` default and the 510
-  first-stage reference semantics are unchanged. Drift above the effective
-  threshold, recorded rejection or missing noise evidence rejects the
+  first-stage reference semantics are unchanged. On the bounded PR envelope
+  (effective threshold 15 % differs from the runner/qualification 5 % rule) the
+  scenario's recorded 5%-rule rejection status is **not** honoured as a
+  rejection: the raw components are re-evaluated against the declared 15 %
+  threshold, while the recorded status (`recorded_status`,
+  `recorded_rejected`), `raw_components_available` and `re_evaluation_basis`
+  (`raw_components_at_envelope_threshold`) stay recorded in the report for
+  auditability.
+  Non-PR envelopes keep the unchanged 5 % rule, where the recorded rejection
+  equals the rule and is honoured. Raw A/A median or host/cross-arm duty drift
+  above the effective threshold (more than 15 % on `pr_bounded`, more than 5 %
+  on other envelopes) still rejects the comparison -> `inconclusive` ->
+  no-pass (exit `2`) with the existing bounded confirmation rerun; recorded
+  `unavailable` or missing raw noise evidence stays fail-closed (never treated
+  as stable, never a pass). The reference comparison semantics are unchanged:
+  `_reference_noise_permitted_by_reference` keeps the protected reference's
+  recorded status / `comparison_permitted: false` advisory under task
+  528/`PERF-R18`, and a permitted (reseeded) reference keeps its gating
   comparison. A verdict is never derived from a rejected comparison.
+  Hosted run `51055443359` attempt 2 (head `cb453015`, artifact
+  `assurance-performance-51055443359-2` id `17548504220`) is the evidence: the
+  `read_3x` base cell recorded noise status `rejected` with
+  `aa_median_drift_fraction` 0.050634 (5.06 % > the 510 scenario's 5 % rule)
+  and busy 0.005 while `baseline_1x` already passed (medians -1.87 % / -0.40 %,
+  p95 -4.5 % / -6.2 %); under the 15 % envelope threshold the comparison is
+  permitted (shape medians +1.36 % / +5.79 % within +10 %, p95 +1.14 % /
+  -5.17 % reported only, no counter exceeded, publication stages advisory) and
+  the fixed-reference comparison stayed advisory (PERF-R18) -> matched PASS
+  exit 0.
 - On a noise-stable comparison, a slowdown **greater than +10 %**
   (`REGRESSION_MAX_SLOWDOWN_FRACTION = 0.10`, strictly greater; exactly +10 %
   passes) against the matched base or the fixed reference is a regression.
@@ -2029,8 +2056,10 @@ before any process.
   `publication_stage_advisory` and `publication_stage_advisory_source`; the
   printed gate summary emits a `policy_calibration` line naming those effective
   thresholds and the source rather than a single 5 % figure. The report also
-  carries the typed bounded `harness_retry` record beside `confirmation_rerun`
-  and the printed summary surfaces it when a retry was attempted or skipped.
+  carries the typed bounded `harness_retry` record beside `confirmation_rerun`,
+  including a bounded per-attempt/arm `records` list/count (one entry per retry
+  event) beside the latest-event fields; the printed summary surfaces every
+  retry event.
 - Live queue counters normalize `resource.queue.depth_samples` to
   `queue.max_depth` (an explicit `max_depth` is accepted when present; with
   neither shape the counter is typed unavailable,
@@ -2154,23 +2183,43 @@ decisions, confirmed by the User; recorded as `PERF-R20`) are:
    assignment and JWT/API-token scrubbing) so no secrets, tokens, raw data or
    absolute host paths appear. Diagnostic command failures are swallowed and
    never mask the original failure; no diagnostic command runs and no result
-   field changes on success.
-5. **D5 bounded automatic harness retry:** when an arm's runner result is a
-   runner failure (`runner_failed` or otherwise unavailable) and the bounded
+   field changes on success. **Honest base-arm limitation:** the 530
+   diagnostics live in the measured origin's scenario
+   (`tests/dashboard_packages/qualification_first_stage_scenario.py`); the base
+   arm runs the base revision, whose scenario predates them, so base-arm
+   `stack:up_app` failures cannot show the diagnostics until the base includes
+   the scenario change (after merge). The candidate side and the transient
+   retry cover the lane (this limitation is documented only; the scenario
+   behaviour is not changed).
+5. **D5 bounded automatic harness retry (per comparison attempt; task 531
+   correction):** when an arm's runner result is a runner failure
+   (`runner_failed` or otherwise unavailable) and the bounded
    attribution/`cell_failures` identifies the transient hosted-harness
    `stack:up_app` health failure (`stack:up_app: app/rq-worker failed to become
-   healthy`), `execute_comparison` retries that arm once on `pr_bounded` within
-   the remaining envelope wall budget (900 s unchanged, never extended or
-   reset; insufficient remaining budget records a skip marker and fails with
-   the existing typed reason). No retry occurs for correctness/oracle mismatch,
+   healthy`), `execute_comparison` retries that arm once per arm per comparison
+   attempt on `pr_bounded` within the remaining envelope wall budget. The
+   per-arm transient retry allowance resets for each comparison attempt (the
+   initial attempt and the bounded confirmation rerun), still at most 1 retry
+   per arm per attempt; the envelope wall budget (`max_wall_seconds` 900 s) is
+   unchanged and never extended or reset, so insufficient remaining budget
+   records a skip marker and fails with the existing typed reason on whichever
+   attempt. No retry occurs on any attempt for correctness/oracle mismatch,
    regression-boundary, invalid-reference, missing-evidence, deterministic
-   guard, usage/blocked or any other failure; an arm is never retried more than
-   once; the successful arm's already-read result is kept. The report records
-   the typed bounded `harness_retry` object (arm, transient reason, `attempted`,
-   `attempts`, performed vs budget-skipped, outcome, remaining budget, unchanged
-   `max_wall_seconds`) and the printed summary/failure path surfaces it. The
-   verdict rules and exit mapping are unchanged; `first_stage_approved` keeps
-   single-invocation-per-arm behaviour.
+   guard, usage/blocked or any other failure; the successful arm's already-read
+   result is kept. The report records the typed bounded `harness_retry` object
+   with a bounded `records` list/count of per-attempt/arm events (attempt, arm,
+   reason/transient reason, `attempted`, `attempts`, performed/skipped and skip
+   reason, outcome, remaining budget and the unchanged `max_wall_seconds`)
+   instead of one overwritten record, beside the latest-event fields, and the
+   printed summary/failure path surfaces every retry event. The verdict rules
+   and exit mapping are unchanged; `first_stage_approved` keeps
+   single-invocation-per-arm behaviour. Evidence: hosted run `51055443359`
+   attempt 1 (artifact `assurance-performance-51055443359-1` id `17546118530`)
+   had the first base-arm transient `stack:up_app` retry succeed (outcome
+   `succeeded`, 732.848 s remaining wall budget), then the bounded confirmation
+   rerun hit the transient again and refused it as `retry_limit_reached` because
+   the old allowance was job-scoped (defect fixed by 531); the second transient
+   on the rerun is now retried once for that arm in that attempt.
 
 All active checks stay enabled: matched base/candidate comparison, exact
 oracles/correctness, cleanup, resource bounds, noise rejection, missing

@@ -331,13 +331,15 @@ _FAILURE_POSIX_PATH_RE = re.compile(r"(?<![\w.])/(?:[^\s'\"`<>|,;)\]}]+)")
 # Bounded automatic harness retry (D5, Tech Lead design decision under the
 # Product Owner regression-detection requirement, 2026-12-22; PERF-R20). Only
 # the transient hosted-harness stack:up_app health failure class is eligible,
-# only on the bounded PR envelope, at most once per arm within the remaining
-# envelope wall budget (never extended or reset).
+# only on the bounded PR envelope, at most once per arm per comparison attempt
+# within the remaining envelope wall budget (900 s unchanged, never extended or
+# reset). Every retry event is recorded per attempt/arm.
 TRANSIENT_STACK_HEALTH_FAILURE_MARKER = (
     "stack:up_app: app/rq-worker failed to become healthy"
 )
 TRANSIENT_STACK_RETRY_REASON = "transient_stack_up_app_health"
 HARNESS_RETRY_MAX_RETRIES_PER_ARM = 1
+HARNESS_RETRY_MAX_RECORDED_EVENTS = 2 * (1 + PR_ENVELOPE_MAX_CONFIRMATION_RERUNS)
 _HARNESS_RETRY_ELIGIBLE_CLASSIFICATIONS: frozenset[str] = frozenset({
     "runner_failed",
     "runner_unavailable",
@@ -1401,17 +1403,21 @@ def re_evaluate_noise(
     """Re-evaluate the envelope's approved noise rule from observed cell evidence.
 
     Recorded ``comparison_permitted`` is never trusted on its own: the 510
-    scenario hard-codes it to false for initial-reference semantics. The
-    recorded rejection status is honoured as a rejection; otherwise the A/A
-    and host duty-cycle evidence is re-evaluated with the active envelope's
-    approved threshold (15 % on ``pr_bounded``, 5 % on every other envelope
-    and the reference rule). The runner's default 5 % rule is unchanged.
+    scenario hard-codes it to false for initial-reference semantics. On the
+    bounded PR envelope (effective threshold != the runner/qualification 5 %
+    rule) the raw A/A median and host duty-cycle components are re-evaluated
+    against the declared envelope threshold, and the scenario's recorded
+    5 %-rule rejection status is not honoured as a rejection. Non-PR envelopes
+    and the reference rule keep the 5 % rule, where the recorded rejection
+    equals the rule. Recorded ``unavailable`` and missing raw noise evidence
+    stay fail-closed. The runner's default 5 % rule is unchanged.
     """
     max_drift_fraction = (
         envelope.noise_max_drift_fraction
         if envelope is not None
         else NOISE_MAX_DRIFT_FRACTION
     )
+    raw_threshold_re_evaluation = max_drift_fraction != NOISE_MAX_DRIFT_FRACTION
     evidence = _cell_noise_evidence(cell_doc)
     stats: dict[str, Any] = {}
     if evidence["aa_median_drift_fraction"] is not None:
@@ -1422,15 +1428,28 @@ def re_evaluate_noise(
         max_drift_fraction=max_drift_fraction,
     )
     status = outcome["status"]
-    if evidence["recorded_status"] == "rejected" or evidence["recorded_rejected"]:
-        status = "rejected"
-    elif evidence["recorded_status"] == "unavailable":
+    recorded_status = evidence["recorded_status"]
+    recorded_rejected = recorded_status == "rejected" or bool(
+        evidence["recorded_rejected"]
+    )
+    if recorded_status == "unavailable":
         status = "unavailable"
+    elif not raw_threshold_re_evaluation and recorded_rejected:
+        # Non-PR envelopes keep the 5 % rule, where the recorded rejection
+        # equals the rule and is honoured.
+        status = "rejected"
     return {
         "status": status,
         "stable": status == "stable",
         "comparison_permitted": status == "stable",
-        "recorded_status": evidence["recorded_status"],
+        "recorded_status": recorded_status,
+        "recorded_rejected": recorded_rejected,
+        "re_evaluation_basis": (
+            "raw_components_at_envelope_threshold"
+            if raw_threshold_re_evaluation
+            else "recorded_status_and_envelope_rule"
+        ),
+        "raw_components_available": bool(evidence["available"]),
         "rule": _noise_rule(
             envelope=envelope,
             max_drift_fraction=max_drift_fraction,
@@ -3448,12 +3467,42 @@ def _empty_harness_retry(envelope: Envelope) -> dict[str, Any]:
         "skip_reason": None,
         "outcome": None,
         "arm": None,
+        "attempt": None,
         "transient_reason": None,
         "reason": "not_needed",
         "remaining_wall_seconds": None,
         "max_wall_seconds": envelope.max_wall_seconds,
         "max_retries_per_arm": HARNESS_RETRY_MAX_RETRIES_PER_ARM,
+        "records": [],
     }
+
+
+def _record_harness_retry_event(
+    harness_retry: dict[str, Any],
+    record: dict[str, Any],
+) -> None:
+    """Append one bounded retry event and mirror it onto the latest-event fields."""
+    records = harness_retry.get("records")
+    if not isinstance(records, list):
+        records = []
+        harness_retry["records"] = records
+    if len(records) < HARNESS_RETRY_MAX_RECORDED_EVENTS:
+        records.append(record)
+    for key in (
+        "attempt",
+        "arm",
+        "transient_reason",
+        "reason",
+        "attempted",
+        "attempts",
+        "performed",
+        "skipped",
+        "skip_reason",
+        "outcome",
+        "remaining_wall_seconds",
+        "max_wall_seconds",
+    ):
+        harness_retry[key] = record[key]
 
 
 def _empty_report(
@@ -4290,6 +4339,7 @@ def _transient_stack_health_identified(
 def _invoke_arm_with_transient_retry(
     *,
     arm: str,
+    attempt: int,
     repo_root: Path,
     revision_sha: str,
     output_path: Path,
@@ -4308,14 +4358,17 @@ def _invoke_arm_with_transient_retry(
     harness_retry: dict[str, Any],
     retry_permitted: bool,
 ) -> tuple[int, str, str, Mapping[str, Any] | None]:
-    """Invoke one arm once, plus at most one bounded transient stack retry (D5).
+    """Invoke one arm once, plus at most one bounded transient stack retry per attempt (D5).
 
     A retry happens only when the arm exited with a runner failure whose
     bounded attribution identifies the transient hosted-harness
     ``stack:up_app`` health failure, the envelope allows it (``pr_bounded``),
-    the arm has not already been retried and the remaining wall budget is
-    positive. The wall budget is never extended or reset; an insufficient
-    remaining budget records a skip marker and returns the original failure.
+    the arm has not already been retried in this comparison attempt and the
+    remaining wall budget is positive. The wall budget is never extended or
+    reset; an insufficient remaining budget records a skip marker and returns
+    the original failure. Every retry event is recorded per attempt/arm in the
+    bounded ``records`` list while the latest event is mirrored on the typed
+    top-level fields.
     """
     argv = build_runner_argv(
         repo_root=repo_root,
@@ -4347,22 +4400,36 @@ def _invoke_arm_with_transient_retry(
     )
     if not _transient_stack_health_identified(attribution):
         return code, stdout, stderr, document
-    harness_retry["arm"] = arm
-    harness_retry["transient_reason"] = TRANSIENT_STACK_RETRY_REASON
-    harness_retry["reason"] = TRANSIENT_STACK_RETRY_REASON
+    record: dict[str, Any] = {
+        "attempt": attempt,
+        "arm": arm,
+        "transient_reason": TRANSIENT_STACK_RETRY_REASON,
+        "reason": TRANSIENT_STACK_RETRY_REASON,
+        "attempted": False,
+        "attempts": 0,
+        "performed": False,
+        "skipped": False,
+        "skip_reason": None,
+        "outcome": None,
+        "remaining_wall_seconds": None,
+        "max_wall_seconds": envelope.max_wall_seconds,
+    }
     if not _harness_retry_allowed(envelope):
-        harness_retry["reason"] = "envelope_not_eligible"
+        record["reason"] = "envelope_not_eligible"
+        _record_harness_retry_event(harness_retry, record)
         return code, stdout, stderr, document
     if not retry_permitted:
-        harness_retry["reason"] = "retry_limit_reached"
+        record["reason"] = "retry_limit_reached"
+        _record_harness_retry_event(harness_retry, record)
         return code, stdout, stderr, document
     remaining = remaining_wall_seconds()
-    harness_retry["remaining_wall_seconds"] = round(remaining, 3)
+    record["remaining_wall_seconds"] = round(remaining, 3)
     if remaining <= 0:
-        harness_retry["skipped"] = True
-        harness_retry["skip_reason"] = "insufficient_remaining_wall_budget"
-        harness_retry["outcome"] = "skipped"
-        harness_retry["reason"] = "wall_budget_insufficient_for_retry"
+        record["skipped"] = True
+        record["skip_reason"] = "insufficient_remaining_wall_budget"
+        record["outcome"] = "skipped"
+        record["reason"] = "wall_budget_insufficient_for_retry"
+        _record_harness_retry_event(harness_retry, record)
         return code, stdout, stderr, document
     retry_output = output_path.with_name(
         f"{output_path.stem}-stackretry{output_path.suffix}"
@@ -4380,14 +4447,15 @@ def _invoke_arm_with_transient_retry(
         workflow_sha=workflow_sha,
         runner_policy=runner_policy,
     )
-    harness_retry["attempted"] = True
-    harness_retry["attempts"] = 1
-    harness_retry["performed"] = True
+    record["attempted"] = True
+    record["attempts"] = 1
+    record["performed"] = True
     retry_code, retry_stdout, retry_stderr = _call_invoker(
         invoke, retry_argv, repo_root, max(1.0, remaining)
     )
     retry_document = read_result(retry_output)
-    harness_retry["outcome"] = "succeeded" if retry_code == 0 else "failed"
+    record["outcome"] = "succeeded" if retry_code == 0 else "failed"
+    _record_harness_retry_event(harness_retry, record)
     return retry_code, retry_stdout, retry_stderr, retry_document
 
 
@@ -4864,8 +4932,10 @@ def execute_comparison(
     exits non-zero its captured stdout/stderr and readable result document are
     reduced to bounded, sanitized failure attribution under
     ``runner_invocation_failure``. On the bounded PR envelope a transient
-    hosted-harness ``stack:up_app`` health failure retries that arm once within
-    the remaining wall budget (D5); no other failure is retried and the verdict
+    hosted-harness ``stack:up_app`` health failure retries that arm once per
+    comparison attempt within the remaining wall budget (D5); the per-arm
+    allowance is reset for each comparison attempt while the wall budget is
+    never extended or reset. No other failure is retried and the verdict
     rules are unchanged.
     """
     normalized_lane = normalize_lane_identity(lane_identity)
@@ -4913,7 +4983,6 @@ def execute_comparison(
         "reason": "not_needed",
     }
     harness_retry = _empty_harness_retry(envelope)
-    retried_arms: set[str] = set()
 
     def remaining_wall_seconds() -> float:
         return float(envelope.max_wall_seconds) - (monotonic() - started)
@@ -4934,6 +5003,9 @@ def execute_comparison(
         if remaining <= 0:
             confirmation["reason"] = "wall_budget_exhausted"
             break
+        # The per-arm transient retry allowance is scoped to one comparison
+        # attempt; the envelope wall budget itself is never reset or extended.
+        retried_arms: set[str] = set()
         attempt_suffix = "" if attempt == 1 else f"-r{attempt}"
         base_output = (
             scratch_root / f"comparison-{run_key}{attempt_suffix}-base-result.json"
@@ -4951,6 +5023,7 @@ def execute_comparison(
         base_code, base_stdout, base_stderr, base_doc = (
             _invoke_arm_with_transient_retry(
                 arm="base",
+                attempt=attempt,
                 repo_root=repo_root,
                 revision_sha=base_sha,
                 output_path=base_output,
@@ -4970,7 +5043,11 @@ def execute_comparison(
                 retry_permitted="base" not in retried_arms,
             )
         )
-        if harness_retry.get("arm") == "base" and harness_retry.get("attempted"):
+        if (
+            harness_retry.get("attempt") == attempt
+            and harness_retry.get("arm") == "base"
+            and harness_retry.get("attempted")
+        ):
             retried_arms.add("base")
         if base_code != 0:
             verdict, reason_code, reason = _classify_runner_failure(base_code)
@@ -5019,6 +5096,7 @@ def execute_comparison(
         candidate_code, candidate_stdout, candidate_stderr, candidate_doc = (
             _invoke_arm_with_transient_retry(
                 arm="candidate",
+                attempt=attempt,
                 repo_root=repo_root,
                 revision_sha=candidate_sha,
                 output_path=candidate_output,
@@ -5038,7 +5116,11 @@ def execute_comparison(
                 retry_permitted="candidate" not in retried_arms,
             )
         )
-        if harness_retry.get("arm") == "candidate" and harness_retry.get("attempted"):
+        if (
+            harness_retry.get("attempt") == attempt
+            and harness_retry.get("arm") == "candidate"
+            and harness_retry.get("attempted")
+        ):
             retried_arms.add("candidate")
         if candidate_code != 0:
             verdict, reason_code, reason = _classify_runner_failure(candidate_code)
@@ -5187,14 +5269,18 @@ def _harness_retry_summary_line(document: Mapping[str, Any]) -> str | None:
         return None
     if not retry.get("attempted") and not retry.get("skipped"):
         return None
+    records = retry.get("records")
+    record_count = len(records) if isinstance(records, list) else 0
     parts = [
         "harness_retry",
         f"arm={retry.get('arm')}",
+        f"attempt={retry.get('attempt')}",
         f"reason={retry.get('reason')}",
         f"attempted={str(bool(retry.get('attempted'))).lower()}",
         f"attempts={retry.get('attempts')}",
         f"outcome={retry.get('outcome')}",
         f"skipped={str(bool(retry.get('skipped'))).lower()}",
+        f"records={record_count}",
     ]
     if retry.get("skip_reason") is not None:
         parts.append(f"skip_reason={retry.get('skip_reason')}")
@@ -5206,6 +5292,45 @@ def _harness_retry_summary_line(document: Mapping[str, Any]) -> str | None:
     if len(line) > 512:
         line = line[:509].rstrip() + "..."
     return line
+
+
+def _harness_retry_record_summary_lines(
+    document: Mapping[str, Any],
+) -> list[str]:
+    """Return one concise printed line per bounded per-attempt/arm retry event."""
+    retry = document.get("harness_retry")
+    if not isinstance(retry, Mapping):
+        return []
+    records = retry.get("records")
+    if not isinstance(records, list):
+        return []
+    lines: list[str] = []
+    for record in records:
+        if not isinstance(record, Mapping):
+            continue
+        parts = [
+            "harness_retry_record",
+            f"attempt={record.get('attempt')}",
+            f"arm={record.get('arm')}",
+            f"reason={record.get('reason')}",
+            f"transient_reason={record.get('transient_reason')}",
+            f"attempted={str(bool(record.get('attempted'))).lower()}",
+            f"attempts={record.get('attempts')}",
+            f"performed={str(bool(record.get('performed'))).lower()}",
+            f"skipped={str(bool(record.get('skipped'))).lower()}",
+            f"outcome={record.get('outcome')}",
+        ]
+        if record.get("skip_reason") is not None:
+            parts.append(f"skip_reason={record.get('skip_reason')}")
+        parts.extend([
+            f"remaining_wall_seconds={record.get('remaining_wall_seconds')}",
+            f"max_wall_seconds={record.get('max_wall_seconds')}",
+        ])
+        line = " ".join(parts)
+        if len(line) > 512:
+            line = line[:509].rstrip() + "..."
+        lines.append(line)
+    return lines
 
 
 def _print(document: Mapping[str, Any]) -> None:
@@ -5225,6 +5350,8 @@ def _print(document: Mapping[str, Any]) -> None:
     retry_summary = _harness_retry_summary_line(document)
     if retry_summary is not None:
         sys.stdout.write(retry_summary + "\n")
+    for record_line in _harness_retry_record_summary_lines(document):
+        sys.stdout.write(record_line + "\n")
 
 
 def _parse_paths_argument(values: Sequence[str] | None, file_path: str | None) -> Any:

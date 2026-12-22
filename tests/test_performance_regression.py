@@ -955,6 +955,8 @@ def test_non_nearest_rank_p95_method_is_refused(pr: types.ModuleType) -> None:
 def test_noisy_environment_over_five_percent_is_inconclusive_not_regression(
     pr: types.ModuleType,
 ) -> None:
+    # Non-PR envelopes keep the unchanged 5 % reference/qualification rule
+    # (PERF-R19/PERF-R20); drift above 15 % on pr_bounded is covered separately.
     report = _evaluate_pair(
         pr,
         base_kwargs={"p95_full": 100.0},
@@ -966,6 +968,8 @@ def test_noisy_environment_over_five_percent_is_inconclusive_not_regression(
             "noise_rejected": True,
         },
         reference_cell_overrides={"p95_full": 100.0},
+        cell_names=ALL_CELLS,
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
     )
     verdict = _verdict(report)
     assert verdict["status"] == "inconclusive"
@@ -982,6 +986,9 @@ def test_noisy_environment_over_five_percent_is_inconclusive_not_regression(
 def test_recorded_noise_rejection_is_honoured_even_with_stable_evidence(
     pr: types.ModuleType,
 ) -> None:
+    # On non-PR envelopes the recorded rejection equals the unchanged 5 % rule
+    # and is honoured; on pr_bounded the raw components are re-evaluated at the
+    # 15 % envelope threshold instead (task 531, PERF-R19/PERF-R20).
     report = _evaluate_pair(
         pr,
         base_kwargs={
@@ -991,6 +998,8 @@ def test_recorded_noise_rejection_is_honoured_even_with_stable_evidence(
         },
         candidate_kwargs={"p95_full": 100.0},
         reference_cell_overrides={"p95_full": 100.0},
+        cell_names=ALL_CELLS,
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
     )
     verdict = _verdict(report)
     assert verdict["status"] == "inconclusive"
@@ -1641,7 +1650,7 @@ def test_bounded_confirmation_rerun_recovers_once_within_budget(
                 name: _make_cell(
                     name,
                     p95_full=100.0,
-                    duty_drift=0.08,
+                    duty_drift=0.16,
                     duty_busy=(0.10, 0.20),
                     noise_status="rejected",
                     noise_rejected=True,
@@ -1755,7 +1764,7 @@ def test_confirmation_rerun_is_not_attempted_after_regression_or_past_budget(
         revision = BASE if role == "base" else CANDIDATE
         cells = {
             name: _make_cell(
-                name, p95_full=100.0, duty_drift=0.09, noise_status="rejected"
+                name, p95_full=100.0, duty_drift=0.16, noise_status="rejected"
             )
             for name in ("baseline_1x", "read_3x")
         }
@@ -2374,7 +2383,7 @@ def test_publication_stage_regression_drives_verdict_only_when_noise_stable(
             "publication_scale": 1.50,
             "noise_status": "rejected",
             "noise_rejected": True,
-            "duty_drift": 0.08,
+            "duty_drift": 0.16,
             "duty_busy": (0.10, 0.20),
         },
         reference_cell_overrides=reference_kwargs,
@@ -2466,7 +2475,7 @@ def test_missing_required_metric_with_rejected_noise_fails_closed_without_rerun(
             "omit_sql": ("tup_fetched",),
             "noise_status": "rejected",
             "noise_rejected": True,
-            "duty_drift": 0.08,
+            "duty_drift": 0.16,
             "duty_busy": (0.10, 0.20),
         },
         reference_cell_overrides={"p95_full": 100.0},
@@ -3792,6 +3801,7 @@ def test_bounded_exception_initial_reference_matched_inconclusive_is_no_pass(
             "p95_full": 100.0,
             "noise_status": "rejected",
             "noise_rejected": True,
+            "aa_drift": 0.155,
         },
     )
     noisy_verdict = _verdict(noisy)
@@ -3965,6 +3975,7 @@ def test_bounded_exception_keeps_every_active_matched_check_enabled(
             "p95_full": 100.0,
             "noise_status": "rejected",
             "noise_rejected": True,
+            "aa_drift": 0.155,
         },
     )
     assert _verdict(noise)["status"] == "inconclusive"
@@ -4567,6 +4578,288 @@ def test_non_pr_envelope_keeps_five_percent_noise_rule(
     assert stable["status"] == "stable"
 
 
+# --- Task 531: envelope-aware noise re-evaluation and per-attempt retry ----
+#
+# Fixes to PERF-R20's implementation (not new policy, no decision-register row):
+# (1) on pr_bounded the raw cell noise components (A/A median drift and host
+#     duty-cycle drift) are re-evaluated against the declared 15% envelope
+#     threshold and the scenario's recorded 5%-rule rejection is not honoured;
+#     non-PR envelopes keep the 5% rule, >15% is still rejected -> inconclusive
+#     -> no-pass, unavailable/missing evidence stays fail-closed and the
+#     reference comparison semantics are unchanged;
+# (2) the transient stack:up_app retry allowance resets per comparison attempt
+#     (one retry per arm per attempt) within the unchanged 900 s wall budget
+#     with per-attempt/arm records; no other failure class is retried.
+
+
+def test_pr_bounded_re_evaluates_recorded_five_percent_rejection_from_raw_components(
+    pr: types.ModuleType,
+) -> None:
+    """Attempt-2-like recorded 5%-rule rejection is admitted at the 15% envelope."""
+    reference = _initial_reference(pr)
+    report = _evaluate_pair(
+        pr,
+        reference=reference,
+        base_kwargs={
+            "p95_full": 100.0,
+            "p95_options": 40.0,
+            "aa_drift": 0.050634,
+            "duty_drift": 0.005,
+            "duty_busy": (0.005, 0.005),
+            "noise_status": "rejected",
+            "noise_rejected": True,
+        },
+        candidate_kwargs={
+            "p95_full": 101.36,
+            "p95_options": 42.316,
+            "aa_drift": 0.0336,
+            "duty_drift": 0.005,
+            "duty_busy": (0.005, 0.005),
+            "noise_status": "stable",
+        },
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "pass"
+    assert verdict["gate_passed"] is True
+    assert verdict["reason_code"] == "within_regression_boundary"
+    assert report["exit_code"] == 0
+    assert report["comparisons"]["matched_base"]["verdict"] == "pass"
+    for name in ("baseline_1x", "read_3x"):
+        cell = report["comparisons"]["matched_base"]["cells"][name]
+        assert cell["verdict"] == "pass"
+        assert "noise_rejected" not in cell["reason_codes"]
+        noise = cell["noise"]
+        assert noise["status"] == "stable"
+        assert noise["comparison_permitted"] is True
+        assert noise["rule"]["max_drift_fraction"] == 0.15
+        assert noise["rule"]["basis"] == "envelope:pr_bounded"
+        base_noise = noise["base"]
+        assert base_noise["status"] == "stable"
+        assert base_noise["comparison_permitted"] is True
+        assert base_noise["recorded_status"] == "rejected"
+        assert base_noise["recorded_rejected"] is True
+        assert base_noise["raw_components_available"] is True
+        assert base_noise["re_evaluation_basis"] == (
+            "raw_components_at_envelope_threshold"
+        )
+        assert base_noise["aa_median_drift_fraction"] == pytest.approx(0.050634)
+        aa_component = next(
+            item for item in base_noise["components"] if item["component"] == "aa_probe"
+        )
+        assert aa_component["passed"] is True
+        assert aa_component["threshold"] == 0.15
+        assert noise["candidate"]["status"] == "stable"
+        assert noise["candidate"]["re_evaluation_basis"] == (
+            "raw_components_at_envelope_threshold"
+        )
+        assert noise["candidate"]["aa_median_drift_fraction"] == pytest.approx(0.0336)
+        shapes = {entry["shape"]: entry for entry in cell["shapes"]}
+        assert shapes["full_dashboard"]["median_regression"] is False
+        assert shapes["options_only"]["median_regression"] is False
+        assert shapes["full_dashboard"]["median_delta"][
+            "relative_delta_fraction"
+        ] == pytest.approx(0.0136)
+        assert shapes["options_only"]["median_delta"][
+            "relative_delta_fraction"
+        ] == pytest.approx(0.0579)
+        publication = {entry["stage"]: entry for entry in cell["publication"]}
+        assert publication["fresh_1x.publish_ms"]["advisory"] is True
+        assert publication["fresh_1x.publish_ms"]["gating"] is False
+    fixed = report["comparisons"]["fixed_reference"]
+    assert fixed["verdict"] == "inconclusive"
+    assert fixed["gating"] is False
+    assert fixed["reference_comparison_permitted"] is False
+    advisory = fixed["advisory_exception"]
+    assert advisory["status"] == "advisory"
+    assert advisory["reason_code"] == "reference_comparison_not_permitted"
+    assert advisory["gating"] is False
+    assert advisory["owner"] == "tech-lead"
+    assert advisory["authorization_authority"] == "product-owner"
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_pr_bounded_recorded_rejection_still_rejected_above_fifteen_percent(
+    pr: types.ModuleType,
+) -> None:
+    """Raw A/A drift > 15% stays rejected -> inconclusive -> no-pass despite recording."""
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={
+            "p95_full": 100.0,
+            "aa_drift": 0.16,
+            "noise_status": "rejected",
+            "noise_rejected": True,
+        },
+        candidate_kwargs={"p95_full": 100.0},
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "inconclusive"
+    assert verdict["reason_code"] == "noise_rejected"
+    assert verdict["gate_passed"] is False
+    assert verdict["rerun_eligible"] is True
+    assert report["exit_code"] == 2
+    cell = report["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert cell["verdict"] == "inconclusive"
+    assert cell["noise"]["status"] == "rejected"
+    assert cell["noise"]["comparison_permitted"] is False
+    assert cell["noise"]["rule"]["max_drift_fraction"] == 0.15
+    assert cell["noise"]["base"]["status"] == "rejected"
+    assert cell["noise"]["base"]["recorded_status"] == "rejected"
+    assert cell["noise"]["base"]["aa_median_drift_fraction"] == pytest.approx(0.16)
+    assert cell["noise"]["base"]["re_evaluation_basis"] == (
+        "raw_components_at_envelope_threshold"
+    )
+    assert cell["noise"]["candidate"]["status"] == "stable"
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_pr_bounded_duty_and_cross_arm_drift_above_fifteen_percent_rejected(
+    pr: types.ModuleType,
+) -> None:
+    """Host duty-cycle or cross-arm busy drift > 15% rejects even when A/A <= 15%."""
+    host = _evaluate_pair(
+        pr,
+        base_kwargs={
+            "p95_full": 100.0,
+            "aa_drift": 0.01,
+            "duty_drift": 0.01,
+            "noise_status": "rejected",
+            "noise_rejected": True,
+        },
+        candidate_kwargs={
+            "p95_full": 100.0,
+            "aa_drift": 0.01,
+            "duty_drift": 0.16,
+            "noise_status": "rejected",
+            "noise_rejected": True,
+        },
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    host_verdict = _verdict(host)
+    assert host_verdict["status"] == "inconclusive"
+    assert host_verdict["reason_code"] == "noise_rejected"
+    assert host["exit_code"] == 2
+    host_cell = host["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert host_cell["noise"]["base"]["status"] == "stable"
+    assert host_cell["noise"]["candidate"]["status"] == "rejected"
+    assert host_cell["noise"]["candidate"]["re_evaluation_basis"] == (
+        "raw_components_at_envelope_threshold"
+    )
+
+    cross = _evaluate_pair(
+        pr,
+        base_kwargs={
+            "p95_full": 100.0,
+            "aa_drift": 0.01,
+            "duty_busy": (0.10, 0.10),
+            "noise_status": "rejected",
+            "noise_rejected": True,
+        },
+        candidate_kwargs={
+            "p95_full": 100.0,
+            "aa_drift": 0.01,
+            "duty_busy": (0.30, 0.30),
+            "noise_status": "rejected",
+            "noise_rejected": True,
+        },
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    cross_verdict = _verdict(cross)
+    assert cross_verdict["status"] == "inconclusive"
+    assert cross_verdict["reason_code"] == "noise_rejected"
+    assert cross["exit_code"] == 2
+    cross_cell = cross["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert cross_cell["noise"]["status"] == "rejected"
+    assert cross_cell["noise"]["comparison_permitted"] is False
+    assert cross_cell["noise"]["cross_arm_duty_drift_fraction"] == pytest.approx(0.2)
+    assert cross_cell["noise"]["cross_arm_drift_rejected"] is True
+    assert cross_cell["noise"]["base"]["status"] == "stable"
+    assert cross_cell["noise"]["candidate"]["status"] == "stable"
+
+
+def test_pr_bounded_unavailable_or_missing_noise_evidence_fails_closed(
+    pr: types.ModuleType,
+) -> None:
+    """Recorded unavailable or absent raw noise evidence never becomes stable."""
+    recorded_unavailable = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 100.0, "noise_status": "unavailable"},
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    verdict = _verdict(recorded_unavailable)
+    assert verdict["status"] == "inconclusive"
+    assert verdict["reason_code"] in ("noise_unavailable", "noise_rejected")
+    assert verdict["gate_passed"] is False
+    assert recorded_unavailable["exit_code"] == 2
+    cell = recorded_unavailable["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert cell["verdict"] == "inconclusive"
+    assert cell["noise"]["candidate"]["status"] == "unavailable"
+    assert cell["noise"]["candidate"]["comparison_permitted"] is False
+
+    missing_evidence = _make_cell("baseline_1x")
+    missing_evidence["noise"]["aa_probe"] = {}
+    missing_evidence["noise"]["host_duty_cycle"] = {"available": False}
+    for shape in missing_evidence["timings"]["shapes"].values():
+        shape.pop("aa_median_drift_fraction", None)
+    re_evaluated = pr.re_evaluate_noise(
+        missing_evidence,
+        envelope=pr.BOUNDED_PR_ENVELOPE,
+    )
+    assert re_evaluated["status"] == "unavailable"
+    assert re_evaluated["stable"] is False
+    assert re_evaluated["comparison_permitted"] is False
+    assert re_evaluated["raw_components_available"] is False
+    assert re_evaluated["rule"]["max_drift_fraction"] == 0.15
+
+    paired = _evaluate_cell_pair(
+        pr,
+        base_cells={
+            "baseline_1x": _make_cell("baseline_1x", p95_full=100.0),
+            "read_3x": _make_cell("read_3x", p95_full=100.0),
+        },
+        candidate_cells={
+            "baseline_1x": missing_evidence,
+            "read_3x": _make_cell("read_3x", p95_full=100.0),
+        },
+    )
+    paired_verdict = _verdict(paired)
+    assert paired_verdict["status"] == "inconclusive"
+    assert paired_verdict["reason_code"] == "noise_unavailable"
+    assert paired_verdict["gate_passed"] is False
+    assert paired["exit_code"] == 2
+
+
+def test_non_pr_envelope_keeps_recorded_rejection_and_runner_rule(
+    pr: types.ModuleType,
+) -> None:
+    """Non-PR envelopes keep the 5% rule where recorded rejection is honoured."""
+    recorded = _make_cell(
+        "baseline_1x",
+        noise_status="rejected",
+        noise_rejected=True,
+    )
+    pr_bounded = pr.re_evaluate_noise(recorded, envelope=pr.BOUNDED_PR_ENVELOPE)
+    assert pr_bounded["status"] == "stable"
+    assert pr_bounded["re_evaluation_basis"] == "raw_components_at_envelope_threshold"
+    assert pr_bounded["rule"]["max_drift_fraction"] == 0.15
+    non_pr = pr.re_evaluate_noise(
+        recorded,
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+    )
+    assert non_pr["status"] == "rejected"
+    assert non_pr["comparison_permitted"] is False
+    assert non_pr["recorded_status"] == "rejected"
+    assert non_pr["re_evaluation_basis"] == "recorded_status_and_envelope_rule"
+    assert non_pr["rule"]["max_drift_fraction"] == 0.05
+    assert non_pr["rule"]["basis"] == "envelope:first_stage_approved"
+    reference_rule = pr.re_evaluate_noise(recorded)
+    assert reference_rule["status"] == "rejected"
+    assert reference_rule["rule"]["max_drift_fraction"] == 0.05
+    assert reference_rule["rule"]["basis"] == "reference_rule"
+
+
 def test_calibration_keeps_every_active_check_failing(pr: types.ModuleType) -> None:
     matched = _evaluate_pair(
         pr,
@@ -4652,6 +4945,7 @@ def test_calibration_keeps_every_active_check_failing(pr: types.ModuleType) -> N
             "p95_full": 100.0,
             "noise_status": "rejected",
             "noise_rejected": True,
+            "aa_drift": 0.155,
         },
         reference_cell_overrides={"p95_full": 100.0},
     )
@@ -4841,6 +5135,7 @@ def test_transient_stack_up_app_failure_retries_base_arm_once_and_continues(
     retry = report["harness_retry"]
     assert retry["allowed"] is True
     assert retry["arm"] == "base"
+    assert retry["attempt"] == 1
     assert retry["transient_reason"] == pr.TRANSIENT_STACK_RETRY_REASON
     assert retry["attempted"] is True
     assert retry["attempts"] == 1
@@ -4852,6 +5147,17 @@ def test_transient_stack_up_app_failure_retries_base_arm_once_and_continues(
     assert retry["max_retries_per_arm"] == 1
     assert retry["remaining_wall_seconds"] is not None
     assert retry["remaining_wall_seconds"] > 0
+    assert len(retry["records"]) == 1
+    record = retry["records"][0]
+    assert record["attempt"] == 1
+    assert record["arm"] == "base"
+    assert record["transient_reason"] == pr.TRANSIENT_STACK_RETRY_REASON
+    assert record["attempted"] is True
+    assert record["performed"] is True
+    assert record["skipped"] is False
+    assert record["outcome"] == "succeeded"
+    assert record["max_wall_seconds"] == 900
+    assert record["remaining_wall_seconds"] > 0
     assert report["confirmation_rerun"]["attempted"] is False
     assert pr.find_sanitization_problems(report) == []
 
@@ -4888,9 +5194,15 @@ def test_transient_stack_up_app_failure_retries_candidate_arm_once_and_continues
     assert report["exit_code"] == 0
     retry = report["harness_retry"]
     assert retry["arm"] == "candidate"
+    assert retry["attempt"] == 1
     assert retry["attempted"] is True
     assert retry["attempts"] == 1
     assert retry["outcome"] == "succeeded"
+    assert len(retry["records"]) == 1
+    assert retry["records"][0]["attempt"] == 1
+    assert retry["records"][0]["arm"] == "candidate"
+    assert retry["records"][0]["outcome"] == "succeeded"
+    assert retry["records"][0]["max_wall_seconds"] == 900
     assert report["confirmation_rerun"]["attempted"] is False
     assert pr.find_sanitization_problems(report) == []
 
@@ -4925,10 +5237,16 @@ def test_transient_stack_up_app_failure_twice_fails_typed_with_retry_recorded(
     assert report["exit_code"] == 1
     retry = report["harness_retry"]
     assert retry["arm"] == "base"
+    assert retry["attempt"] == 1
     assert retry["attempted"] is True
     assert retry["attempts"] == 1
     assert retry["outcome"] == "failed"
     assert retry["skipped"] is False
+    assert len(retry["records"]) == 1
+    assert retry["records"][0]["attempt"] == 1
+    assert retry["records"][0]["arm"] == "base"
+    assert retry["records"][0]["attempted"] is True
+    assert retry["records"][0]["outcome"] == "failed"
     failure = report["runner_invocation_failure"]
     assert failure["arm"] == "base"
     assert failure["classification"] == "runner_failed"
@@ -4972,6 +5290,7 @@ def test_transient_stack_up_app_retry_is_skipped_when_budget_insufficient(
     assert report["exit_code"] == 1
     retry = report["harness_retry"]
     assert retry["arm"] == "base"
+    assert retry["attempt"] == 1
     assert retry["attempted"] is False
     assert retry["attempts"] == 0
     assert retry["performed"] is False
@@ -4981,6 +5300,12 @@ def test_transient_stack_up_app_retry_is_skipped_when_budget_insufficient(
     assert retry["outcome"] == "skipped"
     assert retry["remaining_wall_seconds"] == -1.0
     assert retry["max_wall_seconds"] == 900
+    assert len(retry["records"]) == 1
+    assert retry["records"][0]["attempt"] == 1
+    assert retry["records"][0]["skipped"] is True
+    assert retry["records"][0]["skip_reason"] == "insufficient_remaining_wall_budget"
+    assert retry["records"][0]["outcome"] == "skipped"
+    assert retry["records"][0]["max_wall_seconds"] == 900
     failure = report["runner_invocation_failure"]
     assert failure["arm"] == "base"
     assert failure["classification"] == "runner_failed"
@@ -5020,8 +5345,13 @@ def test_transient_stack_up_app_retry_is_not_used_on_first_stage_envelope(
     assert retry["allowed"] is False
     assert retry["attempted"] is False
     assert retry["arm"] == "base"
+    assert retry["attempt"] == 1
     assert retry["transient_reason"] == pr.TRANSIENT_STACK_RETRY_REASON
     assert retry["reason"] == "envelope_not_eligible"
+    assert len(retry["records"]) == 1
+    assert retry["records"][0]["attempt"] == 1
+    assert retry["records"][0]["reason"] == "envelope_not_eligible"
+    assert retry["records"][0]["attempted"] is False
 
 
 @pytest.mark.parametrize(
@@ -5116,6 +5446,8 @@ def test_no_retry_for_non_transient_failures(
     assert retry["attempted"] is False
     assert retry["skipped"] is False
     assert retry["arm"] is None
+    assert retry["attempt"] is None
+    assert retry["records"] == []
     assert retry["reason"] == "not_needed"
 
 
@@ -5154,6 +5486,7 @@ def test_no_retry_for_usage_or_blocked_exit_even_with_stack_marker(
         retry = report["harness_retry"]
         assert retry["attempted"] is False
         assert retry["skipped"] is False
+        assert retry["records"] == []
         assert retry["reason"] == "not_needed"
 
 
@@ -5176,6 +5509,10 @@ def test_transient_stack_up_app_unavailable_runner_is_retried_once(
     assert report["harness_retry"]["attempted"] is True
     assert report["harness_retry"]["attempts"] == 1
     assert report["harness_retry"]["outcome"] == "failed"
+    assert report["harness_retry"]["attempt"] == 1
+    assert len(report["harness_retry"]["records"]) == 1
+    assert report["harness_retry"]["records"][0]["attempt"] == 1
+    assert report["harness_retry"]["records"][0]["outcome"] == "failed"
     assert _verdict(report)["reason_code"] == "runner_unavailable"
     assert report["exit_code"] == 2
     assert pr.find_sanitization_problems(report) == []
@@ -5204,7 +5541,168 @@ def test_no_retry_for_regression_boundary_failure(
     retry = report["harness_retry"]
     assert retry["attempted"] is False
     assert retry["skipped"] is False
+    assert retry["records"] == []
     assert retry["reason"] == "not_needed"
+
+
+def test_transient_stack_retry_resets_per_attempt_on_confirmation_rerun(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        output = Path(cli[cli.index("--output") + 1])
+        revision = cli[cli.index("--revision-sha") + 1]
+        run_key = cli[cli.index("--run-key") + 1]
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if revision == BASE and "stackretry" not in run_key:
+            output.write_text(
+                json.dumps(_stack_health_failure_document("baseline_1x")),
+                encoding="utf-8",
+            )
+            return 1, "", ""
+        if "-r2-" in run_key:
+            _write_stable_run_for_argv(cli, reference)
+            return 0, "", ""
+        cells = {
+            name: _make_cell(name, p95_full=100.0, aa_drift=0.16)
+            for name in ("baseline_1x", "read_3x")
+        }
+        document = _make_run(
+            cells,
+            revision_sha=revision,
+            reference_measured=reference.document["measured_reference"],
+        )
+        output.write_text(json.dumps(document), encoding="utf-8")
+        return 0, "", ""
+
+    report = _execute_retry_case(
+        pr,
+        tmp_path,
+        invoker,
+        run_key="ci-retry-per-attempt",
+        reference=reference,
+    )
+    assert len(calls) == 6
+    revisions = [call[call.index("--revision-sha") + 1] for call in calls]
+    assert revisions == [BASE, BASE, CANDIDATE, BASE, BASE, CANDIDATE]
+    verdict = _verdict(report)
+    assert verdict["status"] == "pass"
+    assert verdict["gate_passed"] is True
+    assert report["exit_code"] == 0
+    confirmation = report["confirmation_rerun"]
+    assert confirmation["attempted"] is True
+    assert confirmation["attempts"] == 2
+    assert confirmation["reason"] == "inconclusive_confirmation_rerun"
+    retry = report["harness_retry"]
+    assert retry["attempt"] == 2
+    assert retry["arm"] == "base"
+    assert retry["attempted"] is True
+    assert retry["outcome"] == "succeeded"
+    assert retry["max_wall_seconds"] == 900
+    records = retry["records"]
+    assert len(records) == 2
+    assert [record["attempt"] for record in records] == [1, 2]
+    assert [record["arm"] for record in records] == ["base", "base"]
+    assert all(record["attempted"] is True for record in records)
+    assert all(record["attempts"] == 1 for record in records)
+    assert all(record["performed"] is True for record in records)
+    assert all(record["skipped"] is False for record in records)
+    assert all(record["outcome"] == "succeeded" for record in records)
+    assert all(record["max_wall_seconds"] == 900 for record in records)
+    assert all(record["remaining_wall_seconds"] > 0 for record in records)
+    assert records[0]["reason"] == pr.TRANSIENT_STACK_RETRY_REASON
+    assert records[1]["transient_reason"] == pr.TRANSIENT_STACK_RETRY_REASON
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_no_retry_on_confirmation_rerun_for_non_transient_failure(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    calls: list[list[str]] = []
+    oracle_failure = {
+        "status": "failed",
+        "exit_code": 1,
+        "cleanup": {"passed": True, "failures": []},
+        "failures": ["baseline_1x:failed"],
+        "cells": [
+            {
+                "cell": "baseline_1x",
+                "status": "failed",
+                "failures": ["scenario_exit:1"],
+                "oracles": {
+                    "correctness": {
+                        "passed": False,
+                        "checks": [
+                            {
+                                "name": "failure:oracle_mismatch",
+                                "passed": False,
+                                "detail": "baseline_1x: rows mismatch",
+                            }
+                        ],
+                    }
+                },
+            }
+        ],
+    }
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        output = Path(cli[cli.index("--output") + 1])
+        revision = cli[cli.index("--revision-sha") + 1]
+        run_key = cli[cli.index("--run-key") + 1]
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if revision == BASE and "stackretry" not in run_key and "-r2-" not in run_key:
+            output.write_text(
+                json.dumps(_stack_health_failure_document("baseline_1x")),
+                encoding="utf-8",
+            )
+            return 1, "", ""
+        if "-r2-" in run_key and revision == CANDIDATE:
+            output.write_text(json.dumps(oracle_failure), encoding="utf-8")
+            return 1, "", ""
+        if "-r2-" in run_key:
+            _write_stable_run_for_argv(cli, reference)
+            return 0, "", ""
+        cells = {
+            name: _make_cell(name, p95_full=100.0, aa_drift=0.16)
+            for name in ("baseline_1x", "read_3x")
+        }
+        document = _make_run(
+            cells,
+            revision_sha=revision,
+            reference_measured=reference.document["measured_reference"],
+        )
+        output.write_text(json.dumps(document), encoding="utf-8")
+        return 0, "", ""
+
+    report = _execute_retry_case(
+        pr,
+        tmp_path,
+        invoker,
+        run_key="ci-no-retry-confirmation",
+        reference=reference,
+    )
+    assert len(calls) == 5
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "runner_failed"
+    assert report["exit_code"] == 1
+    records = report["harness_retry"]["records"]
+    assert len(records) == 1
+    assert records[0]["attempt"] == 1
+    assert records[0]["arm"] == "base"
+    assert records[0]["attempted"] is True
+    failure = report["runner_invocation_failure"]
+    assert failure["arm"] == "candidate"
+    assert failure["classification"] == "runner_failed"
+    assert any("oracle_mismatch" in entry for entry in failure.get("cell_failures", []))
+    assert pr.find_sanitization_problems(report) == []
 
 
 def test_cli_run_gate_output_surfaces_bounded_harness_retry(
@@ -5258,12 +5756,23 @@ def test_cli_run_gate_output_surfaces_bounded_harness_retry(
     printed = json.loads(lines[0])
     assert printed["harness_retry"]["attempted"] is True
     assert printed["harness_retry"]["arm"] == "base"
+    assert printed["harness_retry"]["attempt"] == 1
+    assert len(printed["harness_retry"]["records"]) == 1
     assert any(line.startswith("harness_retry ") for line in lines)
     retry_line = next(line for line in lines if line.startswith("harness_retry "))
     assert "arm=base" in retry_line
+    assert "attempt=1" in retry_line
     assert "attempted=true" in retry_line
     assert "attempts=1" in retry_line
     assert "max_wall_seconds=900" in retry_line
+    assert "records=1" in retry_line
+    record_lines = [line for line in lines if line.startswith("harness_retry_record ")]
+    assert len(record_lines) == 1
+    assert "attempt=1" in record_lines[0]
+    assert "arm=base" in record_lines[0]
+    assert "attempted=true" in record_lines[0]
+    assert "outcome=failed" in record_lines[0]
+    assert "max_wall_seconds=900" in record_lines[0]
     report = json.loads(output.read_text(encoding="utf-8"))
     assert report["harness_retry"]["outcome"] == "failed"
     assert pr.find_sanitization_problems(report) == []
