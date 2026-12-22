@@ -540,6 +540,45 @@ def _evaluate_pair(
     )
 
 
+def _evaluate_cell_pair(
+    pr: types.ModuleType,
+    base_cells: dict[str, dict[str, Any]],
+    candidate_cells: dict[str, dict[str, Any]],
+    *,
+    reference: Any = None,
+    envelope: Any = None,
+    cell_names: tuple[str, ...] = ("baseline_1x", "read_3x"),
+    **eval_kwargs: Any,
+) -> dict[str, Any]:
+    active_reference = reference or _permitted_reference(pr, cell_names=cell_names)
+    measured = active_reference.document["measured_reference"]
+    base_run = _make_run(base_cells, revision_sha=BASE, reference_measured=measured)
+    candidate_run = _make_run(
+        candidate_cells, revision_sha=CANDIDATE, reference_measured=measured
+    )
+    return pr.evaluate_comparison(
+        candidate_run=candidate_run,
+        base_run=base_run,
+        reference=active_reference,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        envelope=envelope or pr.BOUNDED_PR_ENVELOPE,
+        **eval_kwargs,
+    )
+
+
+def _set_shape_timing(
+    cell: dict[str, Any],
+    shape: str,
+    *,
+    p95: float,
+    median: float,
+) -> None:
+    entry = cell["timings"]["shapes"][shape]
+    entry["p95_ms"] = p95
+    entry["median_ms"] = median
+
+
 def _verdict(report: dict[str, Any]) -> dict[str, Any]:
     return report["regression_verdict"]
 
@@ -613,9 +652,26 @@ def test_clean_positive_control_passes_with_two_independent_verdicts(
     assert targets["task_362"] == "blocked"
     assert targets["affects_gate"] is False
     assert report["policy"]["noise_max_drift_fraction"] == 0.05
+    thresholds = report["policy"]["noise_thresholds"]
+    assert thresholds["application_envelope"] == "pr_bounded"
+    assert thresholds["envelope_noise_max_drift_fraction"] == 0.10
+    assert thresholds["reference_rule"] == 0.05
+    assert thresholds["pr_bounded"] == 0.10
     assert report["policy"]["regression_max_slowdown_fraction"] == 0.1
+    assert report["policy"]["cpu_percent_absolute_floor_percentage_points"] == 5.0
+    assert "median delta" in report["policy"]["shape_timing_boundary"]
+    assert (
+        "absolute increase greater than 5.0"
+        in (report["policy"]["resource_counter_boundary"])
+    )
     assert report["policy"]["min_p95_samples"] == 15
     assert report["policy"]["p95_method"] == "nearest_rank_ceil_0.95n"
+    cell_noise = baseline_cell["noise"]
+    assert cell_noise["rule"]["max_drift_fraction"] == 0.10
+    assert cell_noise["rule"]["basis"] == "envelope:pr_bounded"
+    assert cell_noise["base"]["rule"]["max_drift_fraction"] == 0.10
+    assert cell_noise["candidate"]["rule"]["max_drift_fraction"] == 0.10
+    assert "PERF-R19" in cell_noise["rule"]["source"]
     assert report["capacity_claim"] == "none"
     assert report["artifact_policy"]["retention_days"] == 7
     assert report["artifact_policy"]["sanitized"] is True
@@ -623,9 +679,18 @@ def test_clean_positive_control_passes_with_two_independent_verdicts(
     assert pr.find_sanitization_problems(report) == []
 
 
-def test_policy_constants_match_approved_po_decisions(pr: types.ModuleType) -> None:
+def test_policy_constants_match_approved_po_decisions(
+    pr: types.ModuleType, runner: types.ModuleType
+) -> None:
     assert pr.NOISE_MAX_DRIFT_FRACTION == 0.05
+    assert runner.NOISE_MAX_DRIFT_FRACTION == 0.05
+    assert pr.PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION == 0.10
+    assert pr.BOUNDED_PR_ENVELOPE.noise_max_drift_fraction == 0.10
+    assert pr.APPROVED_FIRST_STAGE_ENVELOPE.noise_max_drift_fraction == 0.05
+    assert pr.BOUNDED_PR_ENVELOPE.to_dict()["noise_max_drift_fraction"] == 0.10
     assert pr.REGRESSION_MAX_SLOWDOWN_FRACTION == 0.10
+    assert pr.CPU_PERCENT_UNIT == "percent"
+    assert pr.CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS == 5.0
     assert pr.MIN_P95_SAMPLES == 15
     assert pr.BOUNDED_PR_ENVELOPE.max_wall_seconds == 900
     assert pr.BOUNDED_PR_ENVELOPE.max_confirmation_reruns == 1
@@ -893,17 +958,55 @@ def test_recorded_noise_rejection_is_honoured_even_with_stable_evidence(
 def test_cross_arm_host_drift_over_five_percent_is_rejected(
     pr: types.ModuleType,
 ) -> None:
-    report = _evaluate_pair(
+    # PR-lane calibration (PERF-R19): 10% cross-arm duty drift is admitted on
+    # the bounded PR envelope, > 10% is rejected, and the non-PR envelope keeps
+    # the unchanged 5% rule.
+    at_pr_threshold = _evaluate_pair(
         pr,
         base_kwargs={"p95_full": 100.0, "duty_busy": (0.10, 0.10)},
         candidate_kwargs={"p95_full": 100.0, "duty_busy": (0.20, 0.20)},
         reference_cell_overrides={"p95_full": 100.0},
     )
-    verdict = _verdict(report)
-    assert verdict["status"] == "inconclusive"
-    cell = report["comparisons"]["matched_base"]["cells"]["baseline_1x"]
-    assert cell["noise"]["cross_arm_duty_drift_fraction"] == 0.1
-    assert cell["verdict"] == "inconclusive"
+    assert _verdict(at_pr_threshold)["status"] == "pass"
+    at_cell = at_pr_threshold["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert at_cell["noise"]["cross_arm_duty_drift_fraction"] == 0.1
+    assert at_cell["noise"]["rule"]["max_drift_fraction"] == 0.10
+    assert at_cell["noise"]["rule"]["basis"] == "envelope:pr_bounded"
+    assert at_cell["verdict"] == "pass"
+
+    over_pr = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "duty_busy": (0.10, 0.10)},
+        candidate_kwargs={"p95_full": 100.0, "duty_busy": (0.215, 0.215)},
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    over_verdict = _verdict(over_pr)
+    assert over_verdict["status"] == "inconclusive"
+    assert over_verdict["reason_code"] == "noise_rejected"
+    assert over_pr["exit_code"] == 2
+    over_cell = over_pr["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert over_cell["noise"]["cross_arm_duty_drift_fraction"] == 0.115
+    assert over_cell["noise"]["status"] == "rejected"
+    assert over_cell["noise"]["cross_arm_drift_rejected"] is True
+    assert over_cell["verdict"] == "inconclusive"
+
+    non_pr = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "duty_busy": (0.10, 0.10)},
+        candidate_kwargs={"p95_full": 100.0, "duty_busy": (0.20, 0.20)},
+        reference_cell_overrides={"p95_full": 100.0},
+        cell_names=ALL_CELLS,
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+    )
+    non_pr_verdict = _verdict(non_pr)
+    assert non_pr_verdict["status"] == "inconclusive"
+    assert non_pr_verdict["reason_code"] == "noise_rejected"
+    non_pr_cell = non_pr["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert non_pr_cell["noise"]["cross_arm_duty_drift_fraction"] == 0.1
+    assert non_pr_cell["noise"]["rule"]["max_drift_fraction"] == 0.05
+    assert non_pr_cell["noise"]["rule"]["basis"] == "envelope:first_stage_approved"
+    assert non_pr_cell["noise"]["status"] == "rejected"
+    assert non_pr_cell["verdict"] == "inconclusive"
 
 
 def test_environment_drift_between_arms_is_inconclusive(
@@ -3780,4 +3883,569 @@ def test_bounded_exception_keeps_every_active_matched_check_enabled(
         fixed = report["comparisons"]["fixed_reference"]
         assert fixed["gating"] is False
         assert fixed["advisory_exception"]["gating"] is False
+        assert pr.find_sanitization_problems(report) == []
+
+
+# --- PR-lane evidence calibration (task 529; PO decision 2026-12-22, PERF-R19) ---
+#
+# Three bounded calibrations from hosted evidence (run 50866171266 attempt 2):
+# (1) CPU-percent counters require BOTH the +10% relative boundary AND an
+#     absolute increase > 5.0 percentage points; every other counter keeps the
+#     relative-only boundary;
+# (2) the shape regression verdict is median-gated, with p95 reported and the
+#     absolute dia_200ms_p95 target verdict unchanged and separate;
+# (3) the noise threshold is envelope-aware: 10% on pr_bounded, 5% on every
+#     other envelope and for the reference/qualification rule.
+# All active checks stay enabled.
+
+
+def _counter_entry(
+    report: dict[str, Any],
+    metric: str,
+    *,
+    section: str = "matched_base",
+    cell: str = "baseline_1x",
+) -> dict[str, Any]:
+    entries = report["comparisons"][section]["cells"][cell]["counters"]
+    return next(entry for entry in entries if entry["metric"] == metric)
+
+
+def test_cpu_percent_noise_below_absolute_floor_does_not_regress(
+    pr: types.ModuleType,
+) -> None:
+    # Observed baseline_1x noise: 2.68% -> 3.13% (+0.45 pp, +16.79%) did not
+    # exceed the calibrated boundary and must not trip the verdict.
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "cpu": 2.68},
+        candidate_kwargs={"p95_full": 100.0, "cpu": 3.13},
+        reference_cell_overrides={"p95_full": 100.0, "cpu": 2.68},
+    )
+    assert _verdict(report)["status"] == "pass"
+    assert _verdict(report)["gate_passed"] is True
+    assert report["exit_code"] == 0
+    entry = _counter_entry(report, "resource_peaks.app.peak_cpu_percent")
+    assert entry["unit"] == "percent"
+    assert entry["base"] == 2.68
+    assert entry["candidate"] == 3.13
+    assert entry["delta"] == 0.45
+    assert entry["relative_delta_fraction"] == pytest.approx(0.16791, abs=1e-4)
+    assert entry["relative_boundary_exceeded"] is True
+    assert entry["absolute_floor_percentage_points"] == 5.0
+    assert entry["absolute_floor_exceeded"] is False
+    assert entry["regression_boundary_exceeded"] is False
+    assert "absolute increase > 5.0 percentage points" in entry["boundary_rule"]
+    cell = report["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert cell["verdict"] == "pass"
+    assert "regression_boundary_exceeded" not in cell["reason_codes"]
+
+    # Observed read_3x redis: 4.33 -> 6.45 (+2.12 pp, +49%) also does not exceed
+    # because the absolute floor is unmet.
+    redis_report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "cpu": 4.33},
+        candidate_kwargs={"p95_full": 100.0, "cpu": 6.45},
+        reference_cell_overrides={"p95_full": 100.0, "cpu": 4.33},
+    )
+    assert _verdict(redis_report)["status"] == "pass"
+    redis_entry = _counter_entry(redis_report, "resource_peaks.redis.peak_cpu_percent")
+    assert redis_entry["delta"] == 2.12
+    assert redis_entry["relative_delta_fraction"] == pytest.approx(0.48961, abs=1e-4)
+    assert redis_entry["relative_boundary_exceeded"] is True
+    assert redis_entry["absolute_floor_exceeded"] is False
+    assert redis_entry["regression_boundary_exceeded"] is False
+
+    # Improvements (decreases) are never flagged.
+    improvement = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "cpu": 20.0},
+        candidate_kwargs={"p95_full": 100.0, "cpu": 10.0},
+        reference_cell_overrides={"p95_full": 100.0, "cpu": 20.0},
+    )
+    assert _verdict(improvement)["status"] == "pass"
+    improved = _counter_entry(improvement, "resource_peaks.app.peak_cpu_percent")
+    assert improved["direction"] == "decrease"
+    assert improved["regression_boundary_exceeded"] is False
+
+
+def test_cpu_percent_requires_both_boundaries_to_regress(
+    pr: types.ModuleType,
+) -> None:
+    # Observed read_3x app: 18.88 -> 23.91 (+5.03 pp, +26.6%) DOES exceed.
+    app_report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "cpu": 18.88},
+        candidate_kwargs={"p95_full": 100.0, "cpu": 23.91},
+        reference_cell_overrides={"p95_full": 100.0, "cpu": 18.88},
+    )
+    assert _verdict(app_report)["status"] == "regression"
+    assert app_report["exit_code"] == 1
+    app_entry = _counter_entry(app_report, "resource_peaks.app.peak_cpu_percent")
+    assert app_entry["delta"] == 5.03
+    assert app_entry["relative_boundary_exceeded"] is True
+    assert app_entry["absolute_floor_exceeded"] is True
+    assert app_entry["regression_boundary_exceeded"] is True
+    assert app_report["comparisons"]["matched_base"]["verdict"] == "regression"
+
+    # Observed read_3x db: 36.67 -> 42.2 (+5.53 pp, +15.1%) DOES exceed.
+    db_report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "cpu": 36.67},
+        candidate_kwargs={"p95_full": 100.0, "cpu": 42.2},
+        reference_cell_overrides={"p95_full": 100.0, "cpu": 36.67},
+    )
+    assert _verdict(db_report)["status"] == "regression"
+    db_entry = _counter_entry(db_report, "resource_peaks.db.peak_cpu_percent")
+    assert db_entry["delta"] == 5.53
+    assert db_entry["relative_boundary_exceeded"] is True
+    assert db_entry["absolute_floor_exceeded"] is True
+    assert db_entry["regression_boundary_exceeded"] is True
+
+    # Exactly +10% relative does not exceed the strictly-greater relative rule,
+    # even with a large absolute increase.
+    at_relative = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "cpu": 100.0},
+        candidate_kwargs={"p95_full": 100.0, "cpu": 110.0},
+        reference_cell_overrides={"p95_full": 100.0, "cpu": 100.0},
+    )
+    assert _verdict(at_relative)["status"] == "pass"
+    at_relative_entry = _counter_entry(
+        at_relative, "resource_peaks.app.peak_cpu_percent"
+    )
+    assert at_relative_entry["relative_boundary_exceeded"] is False
+    assert at_relative_entry["absolute_floor_exceeded"] is True
+    assert at_relative_entry["regression_boundary_exceeded"] is False
+
+    # Exactly +5.0 percentage points does not exceed the strictly-greater floor.
+    at_floor = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "cpu": 10.0},
+        candidate_kwargs={"p95_full": 100.0, "cpu": 15.0},
+        reference_cell_overrides={"p95_full": 100.0, "cpu": 10.0},
+    )
+    assert _verdict(at_floor)["status"] == "pass"
+    at_floor_entry = _counter_entry(at_floor, "resource_peaks.app.peak_cpu_percent")
+    assert at_floor_entry["relative_boundary_exceeded"] is True
+    assert at_floor_entry["absolute_floor_exceeded"] is False
+    assert at_floor_entry["regression_boundary_exceeded"] is False
+
+    over_floor = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "cpu": 10.0},
+        candidate_kwargs={"p95_full": 100.0, "cpu": 15.001},
+        reference_cell_overrides={"p95_full": 100.0, "cpu": 10.0},
+    )
+    assert _verdict(over_floor)["status"] == "regression"
+    over_floor_entry = _counter_entry(over_floor, "resource_peaks.app.peak_cpu_percent")
+    assert over_floor_entry["absolute_floor_exceeded"] is True
+    assert over_floor_entry["regression_boundary_exceeded"] is True
+
+
+def test_non_percent_counters_keep_relative_only_boundary(
+    pr: types.ModuleType,
+) -> None:
+    # Small absolute deltas (< 5) with a > +10% relative increase still regress
+    # for memory MiB, storage/database bytes, SQL counts and queue depth.
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={
+            "p95_full": 100.0,
+            "mem_mib": 10.0,
+            "scratch": 100,
+            "queue_depth": 1,
+            "database_bytes": 1000,
+        },
+        candidate_kwargs={
+            "p95_full": 100.0,
+            "mem_mib": 12.0,
+            "scratch": 130,
+            "queue_depth": 2,
+            "database_bytes": 1300,
+            "sql_scale": 1.2,
+        },
+        reference_cell_overrides={"p95_full": 100.0, "mem_mib": 10.0},
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "regression"
+    assert report["exit_code"] == 1
+    cell = report["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    exceeded = {
+        entry["metric"]: entry
+        for entry in cell["counters"]
+        if entry.get("regression_boundary_exceeded") is True
+    }
+    for metric in (
+        "resource_peaks.app.peak_memory_mib",
+        "storage.peak_owned_scratch_bytes",
+        "database_bytes",
+        "queue.max_depth",
+        "sql.pg_delta.tup_fetched",
+    ):
+        assert metric in exceeded
+        entry = exceeded[metric]
+        assert entry["unit"] != "percent"
+        assert "boundary_rule" not in entry
+        assert "absolute_floor_percentage_points" not in entry
+    memory = exceeded["resource_peaks.app.peak_memory_mib"]
+    assert memory["delta"] == 2.0
+    assert memory["relative_delta_fraction"] == pytest.approx(0.2, abs=1e-6)
+    assert memory["regression_boundary_exceeded"] is True
+
+
+def test_shape_regression_verdict_is_median_gated_with_p95_reported(
+    pr: types.ModuleType,
+) -> None:
+    base_cells = {
+        name: _make_cell(name, p95_full=100.0) for name in ("baseline_1x", "read_3x")
+    }
+    candidate_cells = {
+        name: _make_cell(name, p95_full=100.0) for name in ("baseline_1x", "read_3x")
+    }
+    # Observed read_3x options pattern: p95 +13.3% but median +1.1% at n=30.
+    for cell in candidate_cells.values():
+        _set_shape_timing(cell, "full_dashboard", p95=113.3, median=80.88)
+    report = _evaluate_cell_pair(pr, base_cells, candidate_cells)
+    assert _verdict(report)["status"] == "pass"
+    cell = report["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    full = next(entry for entry in cell["shapes"] if entry["shape"] == "full_dashboard")
+    assert full["p95_valid"] is True
+    assert full["p95_delta"]["relative_delta_fraction"] == pytest.approx(
+        0.133, abs=1e-6
+    )
+    assert full["p95_regression"] is True
+    assert full["median_delta"]["relative_delta_fraction"] == pytest.approx(
+        0.011, abs=1e-6
+    )
+    assert full["median_regression"] is False
+    assert cell["verdict"] == "pass"
+    assert "regression_boundary_exceeded" not in cell["reason_codes"]
+
+
+def test_shape_median_above_boundary_regresses_with_p95_within(
+    pr: types.ModuleType,
+) -> None:
+    base_cells = {
+        name: _make_cell(name, p95_full=100.0) for name in ("baseline_1x", "read_3x")
+    }
+    # Exactly +10% on the median passes the strictly-greater boundary.
+    at_boundary_cells = {
+        name: _make_cell(name, p95_full=100.0) for name in ("baseline_1x", "read_3x")
+    }
+    for cell in at_boundary_cells.values():
+        _set_shape_timing(cell, "full_dashboard", p95=101.0, median=88.0)
+    at_boundary = _evaluate_cell_pair(pr, base_cells, at_boundary_cells)
+    assert _verdict(at_boundary)["status"] == "pass"
+    at_cell = at_boundary["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    at_full = next(
+        entry for entry in at_cell["shapes"] if entry["shape"] == "full_dashboard"
+    )
+    assert at_full["median_delta"]["relative_delta_fraction"] == 0.1
+    assert at_full["median_regression"] is False
+    assert at_full["p95_regression"] is False
+
+    # Median > +10% (p95 within) is a regression driven by the median.
+    over_cells = {
+        name: _make_cell(name, p95_full=100.0) for name in ("baseline_1x", "read_3x")
+    }
+    for cell in over_cells.values():
+        _set_shape_timing(cell, "full_dashboard", p95=101.0, median=88.001)
+    over = _evaluate_cell_pair(pr, base_cells, over_cells)
+    assert _verdict(over)["status"] == "regression"
+    assert over["exit_code"] == 1
+    over_cell = over["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    over_full = next(
+        entry for entry in over_cell["shapes"] if entry["shape"] == "full_dashboard"
+    )
+    assert over_full["median_regression"] is True
+    assert over_full["p95_delta"]["relative_delta_fraction"] == pytest.approx(
+        0.01, abs=1e-6
+    )
+    assert over_full["p95_regression"] is False
+    assert over_cell["verdict"] == "regression"
+
+
+def test_absolute_target_verdict_still_comes_from_p95_under_median_gating(
+    pr: types.ModuleType,
+) -> None:
+    base_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=40.0)
+        for name in ("baseline_1x", "read_3x")
+    }
+    candidate_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=40.0)
+        for name in ("baseline_1x", "read_3x")
+    }
+    for cell in candidate_cells.values():
+        # Options p95 rises to 250 ms (target miss) while the median stays
+        # within the +10% boundary (36.0 ms, unchanged).
+        _set_shape_timing(cell, "options_only", p95=250.0, median=36.0)
+    report = _evaluate_cell_pair(pr, base_cells, candidate_cells)
+    verdict = _verdict(report)
+    assert verdict["status"] == "pass"
+    assert verdict["gate_passed"] is True
+    target = report["target_verdict"]["dia_200ms_p95"]
+    assert target["status"] == "miss"
+    assert target["observed_p95_ms"] == 250.0
+    assert target["target_ms"] == 200.0
+    assert report["target_verdict"]["affects_gate"] is False
+    cell = report["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    options = next(
+        entry for entry in cell["shapes"] if entry["shape"] == "options_only"
+    )
+    assert options["median_regression"] is False
+    assert options["p95_regression"] is True
+    assert options["p95_valid"] is True
+
+
+def test_pr_lane_noise_threshold_admits_observed_eight_percent_drift(
+    pr: types.ModuleType,
+) -> None:
+    # Observed read_3x candidate A/A drift 8.2761% on pr_bounded is stable and
+    # permits the comparison (10% PR-lane threshold, PERF-R19).
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "aa_drift": 0.082761},
+        candidate_kwargs={"p95_full": 101.5, "aa_drift": 0.082761},
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "pass"
+    assert verdict["gate_passed"] is True
+    assert report["exit_code"] == 0
+    cell = report["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert cell["verdict"] == "pass"
+    assert cell["noise"]["status"] == "stable"
+    assert cell["noise"]["comparison_permitted"] is True
+    assert cell["noise"]["rule"]["max_drift_fraction"] == 0.10
+    assert cell["noise"]["rule"]["basis"] == "envelope:pr_bounded"
+    assert cell["noise"]["base"]["aa_median_drift_fraction"] == pytest.approx(0.082761)
+    assert cell["noise"]["base"]["status"] == "stable"
+    assert cell["noise"]["base"]["rule"]["max_drift_fraction"] == 0.10
+    assert cell["noise"]["candidate"]["rule"]["max_drift_fraction"] == 0.10
+
+    # Exactly 10% is admitted; the envelope field is the effective threshold.
+    at_threshold_cell = _make_cell("baseline_1x", aa_drift=0.10)
+    admitted = pr.re_evaluate_noise(
+        at_threshold_cell,
+        envelope=pr.BOUNDED_PR_ENVELOPE,
+    )
+    assert admitted["status"] == "stable"
+    assert admitted["rule"]["max_drift_fraction"] == 0.10
+    assert admitted["rule"]["basis"] == "envelope:pr_bounded"
+    # Without an envelope the unchanged 5% reference rule applies.
+    reference_rule = pr.re_evaluate_noise(at_threshold_cell)
+    assert reference_rule["status"] == "rejected"
+    assert reference_rule["rule"]["max_drift_fraction"] == 0.05
+    assert reference_rule["rule"]["basis"] == "reference_rule"
+
+
+def test_pr_lane_noise_above_ten_percent_is_inconclusive_no_pass(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "aa_drift": 0.1001},
+        candidate_kwargs={"p95_full": 130.0, "aa_drift": 0.1001},
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "inconclusive"
+    assert verdict["reason_code"] == "noise_rejected"
+    assert verdict["gate_passed"] is False
+    assert verdict["rerun_eligible"] is True
+    assert report["exit_code"] == 2
+    assert "10%" in verdict["reason"]
+    cell = report["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert cell["verdict"] == "inconclusive"
+    assert cell["noise"]["status"] == "rejected"
+    assert cell["noise"]["comparison_permitted"] is False
+    assert cell["noise"]["rule"]["max_drift_fraction"] == 0.10
+
+    # The existing bounded confirmation limit stays at one rerun (two attempts).
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        cells = {
+            name: _make_cell(name, p95_full=100.0, aa_drift=0.1001)
+            for name in ("baseline_1x", "read_3x")
+        }
+        return _make_run(
+            cells,
+            revision_sha=revision,
+            reference_measured=reference.document["measured_reference"],
+        )
+
+    invoker, calls = _fake_cycle_invoker(pr, factory)
+    executed = pr.execute_comparison(
+        repo_root=_REPO_ROOT,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        workflow_sha=MERGE,
+        lane_identity=_pull_request_lane(),
+        scratch_root=tmp_path / "scratch",
+        origin_base=tmp_path / "origin-base",
+        origin_candidate=tmp_path / "origin-candidate",
+        run_key="ci-calibration",
+        invocation_token="a" * 64,
+        invoker=invoker,
+        reference=reference,
+    )
+    executed_verdict = _verdict(executed)
+    assert executed_verdict["status"] == "inconclusive"
+    assert executed_verdict["reason_code"] == "noise_rejected"
+    assert executed_verdict["gate_passed"] is False
+    assert executed["exit_code"] == 2
+    assert executed["confirmation_rerun"]["attempted"] is True
+    assert executed["confirmation_rerun"]["attempts"] == 2
+    assert executed["confirmation_rerun"]["reason"] == "rerun_limit_reached"
+    assert len(calls) == 4
+    assert pr.find_sanitization_problems(executed) == []
+
+
+def test_non_pr_envelope_keeps_five_percent_noise_rule(
+    pr: types.ModuleType, runner: types.ModuleType
+) -> None:
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "aa_drift": 0.082761},
+        candidate_kwargs={"p95_full": 100.0, "aa_drift": 0.082761},
+        reference_cell_overrides={"p95_full": 100.0},
+        cell_names=ALL_CELLS,
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "inconclusive"
+    assert verdict["reason_code"] == "noise_rejected"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 2
+    cell = report["comparisons"]["matched_base"]["cells"]["baseline_1x"]
+    assert cell["verdict"] == "inconclusive"
+    assert cell["noise"]["status"] == "rejected"
+    assert cell["noise"]["rule"]["max_drift_fraction"] == 0.05
+    assert cell["noise"]["rule"]["basis"] == "envelope:first_stage_approved"
+    assert report["policy"]["noise_thresholds"]["application_envelope"] == (
+        "first_stage_approved"
+    )
+    assert report["policy"]["noise_thresholds"][
+        "envelope_noise_max_drift_fraction"
+    ] == (0.05)
+    # The reference / qualification runner 5% rule and default are unchanged.
+    assert pr.NOISE_MAX_DRIFT_FRACTION == 0.05
+    assert runner.NOISE_MAX_DRIFT_FRACTION == 0.05
+    outcome = runner.evaluate_noise(
+        stats={"aa_median_drift_fraction": 0.06},
+        duty_probe=None,
+    )
+    assert outcome["rule"]["max_drift_fraction"] == 0.05
+    assert outcome["status"] == "rejected"
+    stable = runner.evaluate_noise(
+        stats={"aa_median_drift_fraction": 0.04},
+        duty_probe=None,
+    )
+    assert stable["status"] == "stable"
+
+
+def test_calibration_keeps_every_active_check_failing(pr: types.ModuleType) -> None:
+    matched = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 130.0},
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    assert _verdict(matched)["status"] == "regression"
+    assert matched["exit_code"] == 1
+
+    correctness = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 50.0, "correctness": False},
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    assert _verdict(correctness)["status"] == "fail"
+    assert _verdict(correctness)["reason_code"] == "correctness_failed"
+    assert correctness["exit_code"] == 1
+
+    cleanup = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 100.0, "cleanup": False},
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    assert _verdict(cleanup)["status"] == "fail"
+    assert _verdict(cleanup)["reason_code"] == "cleanup_failed"
+    assert cleanup["exit_code"] == 1
+
+    missing = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={"p95_full": 100.0, "omit_sql": ("tup_fetched",)},
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    assert _verdict(missing)["status"] == "fail"
+    assert _verdict(missing)["reason_code"] == "missing_required_measurement"
+    assert missing["exit_code"] == 1
+
+    invalid_reference = pr.evaluate_comparison(
+        candidate_run=None,
+        base_run=None,
+        reference=pr.ProtectedReference(
+            identity=None,
+            identity_problems=(
+                pr.ReferenceIdentityProblem("reference_missing", "absent"),
+            ),
+            document=None,
+        ),
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+    )
+    assert _verdict(invalid_reference)["status"] == "invalid_reference"
+    assert _verdict(invalid_reference)["reason_code"] == "invalid_reference"
+    assert invalid_reference["exit_code"] == 1
+
+    skipped = _evaluate_pair(
+        pr,
+        routing=pr.route_impact(
+            base_sha=BASE,
+            candidate_sha=CANDIDATE,
+            changed_paths=["docs/06-backend/testing.md"],
+        ),
+    )
+    assert _verdict(skipped)["status"] == "skip_non_impact"
+    failed_skip = _evaluate_pair(
+        pr,
+        routing=pr.route_impact(
+            base_sha=BASE,
+            candidate_sha=CANDIDATE,
+            changed_paths=["docs/06-backend/testing.md"],
+        ),
+        deterministic_checks_passed=False,
+    )
+    assert _verdict(failed_skip)["status"] == "fail"
+    assert failed_skip["exit_code"] == 1
+
+    noisy = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0},
+        candidate_kwargs={
+            "p95_full": 100.0,
+            "noise_status": "rejected",
+            "noise_rejected": True,
+        },
+        reference_cell_overrides={"p95_full": 100.0},
+    )
+    assert _verdict(noisy)["status"] == "inconclusive"
+    assert noisy["exit_code"] == 2
+
+    for report in (
+        matched,
+        correctness,
+        cleanup,
+        missing,
+        invalid_reference,
+        skipped,
+        failed_skip,
+        noisy,
+    ):
         assert pr.find_sanitization_problems(report) == []

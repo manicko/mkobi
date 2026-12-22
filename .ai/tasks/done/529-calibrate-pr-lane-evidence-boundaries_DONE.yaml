@@ -1,7 +1,7 @@
 id: '529'
 title: Calibrate the PR-lane evidence boundaries for CPU percent, median-gated timing and PR-lane noise
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -369,3 +369,122 @@ documentation_impact:
       re-entry, and the evidence (`.ai/tmp/batch-512/po-decisions-5.md`, run 50866171268 /
       50866171266 attempt 2, `performance_regression.py`, `testing.md`). Existing rows
       (`PERF-R12`..`PERF-R18`) are not edited.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-22
+  revision: 6c57c1be6c352cac1270b51bbf55f520ef2738fe
+  evidence:
+  - 'Product Owner PR-lane evidence calibration decision of 2026-12-22
+    (.ai/tmp/batch-512/po-decisions-5.md), selected option "Evidence-calibrated
+    PR lane (Recommended)": three bounded calibrations — (1) CPU-percent
+    counters (resource_peaks.<service>.peak_cpu_percent, unit percent) exceed
+    only when BOTH relative > +10% AND an absolute increase > 5.0 percentage
+    points hold while every other counter keeps the relative-only boundary;
+    (2) the shape timing regression verdict uses the median delta at the
+    unchanged +10% boundary with p95 reported/supporting and the absolute
+    dia_200ms_p95 target verdict still computed from candidate p95, separate
+    (affects_gate false); (3) envelope-aware noise threshold 10% A/A median and
+    host duty-cycle drift on pr_bounded only, 5% on every other envelope and
+    for the reference/qualification rule. Conditions retained: all active
+    correctness/regression checks stay enabled, the 528 fixed-reference bounded
+    exception and no-pass rules remain.'
+  - 'Observed hosted evidence (run 50866171266 attempt 2, artifact
+    assurance-performance-50866171266-2): baseline_1x app.peak_cpu_percent
+    2.68 -> 3.13 (+0.45 pp, +16.79%) does NOT exceed; read_3x app 18.88 -> 23.91
+    (+5.03 pp, +26.6%) and db 36.67 -> 42.2 (+5.53 pp, +15.1%) DO exceed; redis
+    4.33 -> 6.45 (+2.12 pp, +49%) does NOT exceed because the absolute floor is
+    unmet; A/A observed 2.61-8.28% so the PR-lane 10% threshold admits 8.2761%
+    while >10% is still rejected; medians +0.9-1.5% vs p95 -1.1%/+13.3%. The
+    real read_3x CPU-percent regression remains flagged.'
+  - 'Implementation in .ai/tools/performance_regression.py: Envelope gains
+    noise_max_drift_fraction (pr_bounded = 0.10 via
+    PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION; first_stage_approved = 0.05);
+    NOISE_MAX_DRIFT_FRACTION stays 0.05 (reference rule) and
+    qualification_runner.NOISE_MAX_DRIFT_FRACTION/evaluate_noise default are
+    unchanged; re_evaluate_noise and every comparison caller
+    (_compare_matched_cell, _compare_reference_cell,
+    _reference_noise_permitted_by_reference, cross-arm duty-drift checks) use
+    the envelope threshold and record noise.rule {source PERF-R19, text,
+    max_drift_fraction, envelope, basis}; _exceeds_regression_boundary is
+    unit-aware (CPU_PERCENT_UNIT percent + CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS
+    5.0) and _delta_record records boundary_rule, relative_boundary_exceeded,
+    absolute_floor_percentage_points and absolute_floor_exceeded for percent
+    deltas only; _shape_regression returns median_regression only and
+    _compare_shapes always records median_delta/median_regression (missing
+    median is required missing evidence); _target_verdict is unchanged; the
+    report policy block reports noise_thresholds (application envelope,
+    effective/reference thresholds), shape_timing_boundary,
+    resource_counter_boundary and cpu_percent_absolute_floor_percentage_points,
+    the noise_rejected reason names the effective envelope threshold, and _print
+    emits a policy_calibration summary line for completed comparison reports.'
+  - 'Tests: uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py
+    -> 117 passed (was 107). Added positive/negative calibration controls:
+    test_cpu_percent_noise_below_absolute_floor_does_not_regress (2.68 -> 3.13,
+    4.33 -> 6.45, improvement), test_cpu_percent_requires_both_boundaries_to_regress
+    (18.88 -> 23.91, 36.67 -> 42.2, exactly +10% relative, exactly +5.0 pp floor,
+    15.001 pp over floor), test_non_percent_counters_keep_relative_only_boundary
+    (memory MiB, storage bytes, database bytes, queue depth, SQL counts),
+    test_shape_regression_verdict_is_median_gated_with_p95_reported (p95 +13.3%
+    with median +1.1% -> pass, p95_regression true, median_regression false),
+    test_shape_median_above_boundary_regresses_with_p95_within (median +10%
+    pass, median > +10% regression with p95 within),
+    test_absolute_target_verdict_still_comes_from_p95_under_median_gating
+    (options p95 250 ms target miss while median within -> regression pass,
+    affects_gate false), test_pr_lane_noise_threshold_admits_observed_eight_percent_drift
+    (8.2761% and exactly 10% stable on pr_bounded; 5% reference default),
+    test_pr_lane_noise_above_ten_percent_is_inconclusive_no_pass (10.01%
+    inconclusive exit 2, one bounded confirmation rerun = 2 attempts, 4 calls),
+    test_non_pr_envelope_keeps_five_percent_noise_rule (first_stage_approved
+    rejects 8.2761%; runner default 5% unchanged) and
+    test_calibration_keeps_every_active_check_failing (matched regression,
+    correctness, cleanup, missing evidence, invalid reference, skip, failed
+    deterministic checks, noise rejection). Existing tests deliberately updated
+    under the PO calibration: test_clean_positive_control_passes_with_two_independent_verdicts
+    (policy/noise.rule assertions extended), test_policy_constants_match_approved_po_decisions
+    (both 0.05 reference/runner rule and 0.10 pr_bounded threshold, CPU floor
+    5.0, Envelope field) and test_cross_arm_host_drift_over_five_percent_is_rejected
+    (10% admitted on pr_bounded, >10% rejected, 5% retained on
+    first_stage_approved). No existing test deleted or weakened.'
+  - 'Report/policy evidence: pr_bounded policy block noise_thresholds
+    {application_envelope pr_bounded, envelope_noise_max_drift_fraction 0.1,
+    reference_rule 0.05, pr_bounded 0.1}, shape_timing_boundary median-gated,
+    resource_counter_boundary with CPU-percent floor,
+    cpu_percent_absolute_floor_percentage_points 5.0; cell noise.rule {source
+    PERF-R19 (...po-decisions-5.md), max_drift_fraction 0.1, envelope
+    pr_bounded, basis envelope:pr_bounded}; passing matched verdict for
+    2.68 -> 3.13 CPU percent: regression_verdict status pass reason_code
+    within_regression_boundary gate_passed true exit_code 0, matched_base
+    verdict pass, resource_peaks.app.peak_cpu_percent delta 0.45
+    relative_delta_fraction 0.16791 relative_boundary_exceeded true
+    absolute_floor_exceeded false regression_boundary_exceeded false;
+    printed summary line "policy_calibration policy_version=mkobi.performance-regression-policy/v1
+    envelope=pr_bounded noise_max_drift_fraction=0.1
+    reference_noise_max_drift_fraction=0.05 shape_timing_basis=median
+    regression_max_slowdown_fraction=0.1
+    cpu_percent_absolute_floor_percentage_points=5.0"; find_sanitization_problems
+    == [].'
+  - 'Docs: docs/06-backend/testing.md records the approved PR-lane evidence
+    calibration of 2026-12-22 (CPU-percent floor, median-gated timing verdict
+    with p95 reported and the absolute 200 ms p95 target separate, 10% pr_bounded
+    noise threshold versus the 5% reference/qualification rule, effective
+    thresholds in noise.rule and the policy block/printed summary, evidence
+    pointers po-decisions-5.md, run 50866171266 attempt 2/3, PERF-R19, all
+    active checks enabled); docs/00-overview/decision-register.md appends
+    exactly one PERF-R19 row (decision, rejected alternatives keeping the 5%
+    rule + p95 gating + relative-only CPU counters and a documentation-only
+    passing control, consequence, status active, owner Tech Lead, authorization
+    authority Product Owner, review/re-entry, evidence run 50866171266 attempt
+    2) with existing rows untouched.'
+  - 'Checks and diff scope: .\Makefile.ps1 static-quality -> 19 passed, knip
+    unused_files=1 unused_dependencies=0, jscpd clone_pairs=3
+    matched_manifest_entries=4, verdict 0 fail, exception manifest
+    byte-identical; .\Makefile.ps1 test-fast -> 162 passed; uv run --no-sync
+    ruff check and ruff format --check on .ai/tools/performance_regression.py
+    and tests/test_performance_regression.py clean; uv run --no-sync mypy
+    .ai/tools/performance_regression.py -> Success. No other threshold, pin,
+    limit, protected reference, manifest, dependency, workflow or CI wiring is
+    changed; the diff is limited to .ai/tools/performance_regression.py,
+    tests/test_performance_regression.py, docs/06-backend/testing.md and
+    docs/00-overview/decision-register.md plus the task move and re-rendered
+    roadmap re-pin.'

@@ -20,13 +20,23 @@ Authority and fixed policy
   observed A/A and host duty-cycle evidence; where comparison is not permitted
   the fixed-reference comparison returns ``inconclusive`` (no pass). Recorded
   values are never treated as calibrated pass/fail thresholds.
-* The approved regression rule (Product Owner, 2026-12-21): on a noise-stable
-  comparison a slowdown greater than +10 % against the matched base or the
-  fixed reference is a regression. The approved 5 % A/A and host-drift noise
-  rejection rule is unchanged (``NOISE_MAX_DRIFT_FRACTION`` from the runner).
-  Noise drift > 5 % or insufficient samples is inconclusive: at most one
-  bounded confirmation rerun within the approved envelope, then no-pass. A
-  verdict is never derived from a rejected comparison.
+* The approved regression rule (Product Owner, 2026-12-21) and its PR-lane
+  evidence calibration (Product Owner, 2026-12-22; ``PERF-R19``): on a
+  noise-stable comparison a slowdown greater than +10 % against the matched
+  base or the fixed reference is a regression. The shape timing verdict is
+  derived from the MEDIAN delta at the unchanged +10 % boundary; p95 stays
+  reported as supporting evidence and the absolute ``dia_200ms_p95`` target
+  verdict is computed from p95 and stays separate. CPU-percent resource
+  counters (unit ``percent``) exceed only when BOTH the relative > +10 %
+  boundary AND an absolute increase greater than 5.0 percentage points hold;
+  every other counter keeps the relative-only boundary. The noise-rejection
+  threshold is envelope-aware: 10 % A/A median and host duty-cycle drift on
+  the bounded PR envelope (``pr_bounded``) only, 5 % on every other envelope
+  and for the reference/qualification rule (``NOISE_MAX_DRIFT_FRACTION`` from
+  the runner). Noise drift above the effective threshold or insufficient
+  samples is inconclusive: at most one bounded confirmation rerun within the
+  approved envelope, then no-pass. A verdict is never derived from a rejected
+  comparison.
 * Two independent verdict objects are emitted: ``regression_verdict``
   (pass/regression/inconclusive/unavailable/skip_non_impact/invalid_reference/
   fail) and absolute ``target_verdict`` (``dia_200ms_p95``,
@@ -103,8 +113,18 @@ POLICY_VERSION = "mkobi.performance-regression-policy/v1"
 
 # --- Fixed policy ------------------------------------------------------------
 
+# Reference/qualification noise rule (unchanged 5 %); the bounded PR envelope
+# carries its own approved 10 % threshold (Product Owner calibration,
+# 2026-12-22; PERF-R19) so the reference rule is never rewritten.
 NOISE_MAX_DRIFT_FRACTION = float(_runner.NOISE_MAX_DRIFT_FRACTION)
+PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION = 0.10
 REGRESSION_MAX_SLOWDOWN_FRACTION = 0.10
+CPU_PERCENT_UNIT = "percent"
+CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS = 5.0
+NOISE_RULE_SOURCE = (
+    "PERF-R19 / Product Owner PR-lane calibration decision 2026-12-22 "
+    "(.ai/tmp/batch-512/po-decisions-5.md)"
+)
 MIN_P95_SAMPLES = 15
 P95_METHOD = "nearest_rank_ceil_0.95n"
 
@@ -371,6 +391,7 @@ class Envelope:
     scenario_group: str
     capacity_claim: str = "none"
     requires_po_authorization: bool = False
+    noise_max_drift_fraction: float = NOISE_MAX_DRIFT_FRACTION
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -383,6 +404,7 @@ class Envelope:
             "scenario_group": self.scenario_group,
             "capacity_claim": self.capacity_claim,
             "requires_po_authorization": self.requires_po_authorization,
+            "noise_max_drift_fraction": self.noise_max_drift_fraction,
         }
 
 
@@ -395,6 +417,7 @@ BOUNDED_PR_ENVELOPE = Envelope(
     artifact_retention_days=ARTIFACT_RETENTION_DAYS,
     scenario_group=_runner.SCENARIO_GROUP_READ_OPTIONS,
     requires_po_authorization=False,
+    noise_max_drift_fraction=PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION,
 )
 APPROVED_FIRST_STAGE_ENVELOPE = Envelope(
     name="first_stage_approved",
@@ -405,6 +428,7 @@ APPROVED_FIRST_STAGE_ENVELOPE = Envelope(
     artifact_retention_days=ARTIFACT_RETENTION_DAYS,
     scenario_group=_runner.SCENARIO_GROUP_ALL,
     requires_po_authorization=True,
+    noise_max_drift_fraction=NOISE_MAX_DRIFT_FRACTION,
 )
 ENVELOPES: dict[str, Envelope] = {
     BOUNDED_PR_ENVELOPE.name: BOUNDED_PR_ENVELOPE,
@@ -1313,14 +1337,44 @@ def _cell_noise_evidence(cell_doc: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def re_evaluate_noise(cell_doc: Mapping[str, Any]) -> dict[str, Any]:
-    """Re-evaluate the approved 5 % noise rule from observed cell evidence.
+def _noise_rule(
+    *,
+    envelope: Envelope | None,
+    max_drift_fraction: float,
+) -> dict[str, Any]:
+    """Return the reported noise rule with its effective threshold and basis."""
+    basis = f"envelope:{envelope.name}" if envelope is not None else "reference_rule"
+    return {
+        "source": NOISE_RULE_SOURCE,
+        "text": (
+            "reject comparisons when an A/A median or host probe drifts by more "
+            f"than {max_drift_fraction:.0%} on {basis}"
+        ),
+        "max_drift_fraction": max_drift_fraction,
+        "envelope": envelope.name if envelope is not None else None,
+        "basis": basis,
+    }
+
+
+def re_evaluate_noise(
+    cell_doc: Mapping[str, Any],
+    *,
+    envelope: Envelope | None = None,
+) -> dict[str, Any]:
+    """Re-evaluate the envelope's approved noise rule from observed cell evidence.
 
     Recorded ``comparison_permitted`` is never trusted on its own: the 510
     scenario hard-codes it to false for initial-reference semantics. The
     recorded rejection status is honoured as a rejection; otherwise the A/A
-    and host duty-cycle evidence is re-evaluated with the runner's rule.
+    and host duty-cycle evidence is re-evaluated with the active envelope's
+    approved threshold (10 % on ``pr_bounded``, 5 % on every other envelope
+    and the reference rule). The runner's default 5 % rule is unchanged.
     """
+    max_drift_fraction = (
+        envelope.noise_max_drift_fraction
+        if envelope is not None
+        else NOISE_MAX_DRIFT_FRACTION
+    )
     evidence = _cell_noise_evidence(cell_doc)
     stats: dict[str, Any] = {}
     if evidence["aa_median_drift_fraction"] is not None:
@@ -1328,7 +1382,7 @@ def re_evaluate_noise(cell_doc: Mapping[str, Any]) -> dict[str, Any]:
     outcome = _runner.evaluate_noise(
         stats=stats,
         duty_probe=evidence["duty_probe"],
-        max_drift_fraction=NOISE_MAX_DRIFT_FRACTION,
+        max_drift_fraction=max_drift_fraction,
     )
     status = outcome["status"]
     if evidence["recorded_status"] == "rejected" or evidence["recorded_rejected"]:
@@ -1340,7 +1394,10 @@ def re_evaluate_noise(cell_doc: Mapping[str, Any]) -> dict[str, Any]:
         "stable": status == "stable",
         "comparison_permitted": status == "stable",
         "recorded_status": evidence["recorded_status"],
-        "rule": outcome["rule"],
+        "rule": _noise_rule(
+            envelope=envelope,
+            max_drift_fraction=max_drift_fraction,
+        ),
         "components": outcome["components"],
         "aa_median_drift_fraction": evidence["aa_median_drift_fraction"],
         "max_busy_fraction": evidence["max_busy_fraction"],
@@ -1685,7 +1742,7 @@ def compare_environments(
 # --- Counter and timing comparison helpers ----------------------------------
 
 
-def _exceeds_regression_boundary(base: float, candidate: float) -> bool:
+def _relative_boundary_exceeded(base: float, candidate: float) -> bool:
     """True only when candidate is strictly greater than base * 1.10."""
     if base < 0 or candidate < 0:
         return False
@@ -1698,6 +1755,35 @@ def _exceeds_regression_boundary(base: float, candidate: float) -> bool:
     )
 
 
+def _cpu_percent_floor_exceeded(base: float, candidate: float) -> bool:
+    """True only when the absolute increase exceeds the CPU-percent floor."""
+    if base < 0 or candidate < 0:
+        return False
+    return Decimal(str(candidate)) - Decimal(str(base)) > Decimal(
+        str(CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS)
+    )
+
+
+def _exceeds_regression_boundary(
+    base: float,
+    candidate: float,
+    unit: str = "count",
+) -> bool:
+    """Return True when the candidate exceeds the approved regression boundary.
+
+    Every counter uses the relative boundary of a strict slowdown above
+    +10 %. CPU-percent counters (unit ``percent``; Product Owner PR-lane
+    calibration, 2026-12-22) additionally require an absolute increase
+    strictly greater than 5.0 percentage points. Decreases and improvements
+    are never flagged.
+    """
+    if not _relative_boundary_exceeded(base, candidate):
+        return False
+    if unit == CPU_PERCENT_UNIT:
+        return _cpu_percent_floor_exceeded(base, candidate)
+    return True
+
+
 def _delta_record(base: float, candidate: float, unit: str) -> dict[str, Any]:
     delta = candidate - base
     relative: float | None
@@ -1708,15 +1794,36 @@ def _delta_record(base: float, candidate: float, unit: str) -> dict[str, Any]:
     else:
         relative = None
     direction = "increase" if delta > 0 else ("decrease" if delta < 0 else "unchanged")
-    return {
+    record: dict[str, Any] = {
         "unit": unit,
         "base": round(base, 4),
         "candidate": round(candidate, 4),
         "delta": round(delta, 4),
         "relative_delta_fraction": relative,
         "direction": direction,
-        "regression_boundary_exceeded": _exceeds_regression_boundary(base, candidate),
+        "regression_boundary_exceeded": _exceeds_regression_boundary(
+            base,
+            candidate,
+            unit,
+        ),
     }
+    if unit == CPU_PERCENT_UNIT:
+        record["boundary_rule"] = (
+            "relative > +10% AND absolute increase > "
+            f"{CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS:.1f} percentage points"
+        )
+        record["relative_boundary_exceeded"] = _relative_boundary_exceeded(
+            base,
+            candidate,
+        )
+        record["absolute_floor_percentage_points"] = (
+            CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS
+        )
+        record["absolute_floor_exceeded"] = _cpu_percent_floor_exceeded(
+            base,
+            candidate,
+        )
+    return record
 
 
 def _compare_counters(
@@ -1761,7 +1868,15 @@ def _compare_counters(
 
 
 def _shape_regression(entry: Mapping[str, Any]) -> bool:
-    return entry.get("p95_regression") is True or entry.get("median_regression") is True
+    """Return True when the shape's MEDIAN delta exceeds the +10 % boundary.
+
+    The shape regression verdict is median-gated (Product Owner PR-lane
+    calibration, 2026-12-22): ``p95_delta``/``p95_valid``/``p95_regression``
+    stay reported as supporting evidence but no longer gate the verdict, and
+    the absolute ``dia_200ms_p95`` target verdict stays computed from p95 in
+    ``_target_verdict`` and separate from this regression verdict.
+    """
+    return entry.get("median_regression") is True
 
 
 def _compare_shapes(
@@ -1865,9 +1980,26 @@ def _compare_shapes(
         delta = _delta_record(base_timing.p95_ms, candidate_timing.p95_ms, "ms")
         entry["p95_delta"] = delta
         entry["p95_regression"] = bool(delta["regression_boundary_exceeded"])
-        if base_timing.median_ms is not None and candidate_timing.median_ms is not None:
-            entry["median_delta"] = _delta_record(
+        if base_timing.median_ms is None or candidate_timing.median_ms is None:
+            entry["median_unavailable"] = "median_missing"
+            entry["median_regression"] = False
+            missing.append({
+                "metric": f"shape.{name}.median_ms",
+                "required": True,
+                "base_reason": (
+                    None if base_timing.median_ms is not None else "median_missing"
+                ),
+                "candidate_reason": (
+                    None if candidate_timing.median_ms is not None else "median_missing"
+                ),
+            })
+        else:
+            median_delta = _delta_record(
                 base_timing.median_ms, candidate_timing.median_ms, "ms"
+            )
+            entry["median_delta"] = median_delta
+            entry["median_regression"] = bool(
+                median_delta["regression_boundary_exceeded"]
             )
         deltas.append(entry)
     return deltas, missing
@@ -2825,11 +2957,16 @@ def _compare_matched_cell(
         "base": _cell_correctness(base_doc),
         "candidate": _cell_correctness(candidate_doc),
     }
-    base_noise = re_evaluate_noise(base_doc)
-    candidate_noise = re_evaluate_noise(candidate_doc)
+    base_noise = re_evaluate_noise(base_doc, envelope=envelope)
+    candidate_noise = re_evaluate_noise(candidate_doc, envelope=envelope)
+    noise_rule = _noise_rule(
+        envelope=envelope,
+        max_drift_fraction=envelope.noise_max_drift_fraction,
+    )
     noise: dict[str, Any] = {
         "base": base_noise,
         "candidate": candidate_noise,
+        "rule": noise_rule,
         "status": "unavailable",
         "comparison_permitted": False,
     }
@@ -2851,7 +2988,7 @@ def _compare_matched_cell(
                 6,
             )
         noise["cross_arm_duty_drift_fraction"] = cross_drift
-        if cross_drift is not None and cross_drift > NOISE_MAX_DRIFT_FRACTION:
+        if cross_drift is not None and cross_drift > envelope.noise_max_drift_fraction:
             noise["status"] = "rejected"
             noise["cross_arm_drift_rejected"] = True
             reasons.append("noise_rejected")
@@ -2885,7 +3022,9 @@ def _compare_matched_cell(
 
 
 def _reference_noise_permitted_by_reference(
-    reference: ProtectedReference, cell: str
+    reference: ProtectedReference,
+    cell: str,
+    envelope: Envelope,
 ) -> tuple[bool, str]:
     if not reference.comparison_permitted:
         return False, "reference_comparison_not_permitted"
@@ -2895,7 +3034,7 @@ def _reference_noise_permitted_by_reference(
     noise = _mapping(cell_doc.get("noise"))
     if noise.get("status") != "stable" or noise.get("rejected") is True:
         return False, "reference_cell_noise_rejected"
-    re_evaluated = re_evaluate_noise(cell_doc)
+    re_evaluated = re_evaluate_noise(cell_doc, envelope=envelope)
     if re_evaluated["status"] != "stable":
         return False, "reference_cell_noise_not_stable"
     return True, ""
@@ -2967,13 +3106,17 @@ def _compare_reference_cell(
         reasons.extend(reference_reasons)
         reasons.append("invalid_reference")
     permitted_by_reference, permit_reason = _reference_noise_permitted_by_reference(
-        reference, cell
+        reference, cell, envelope
     )
-    reference_noise = re_evaluate_noise(reference_doc)
-    candidate_noise = re_evaluate_noise(candidate_doc)
+    reference_noise = re_evaluate_noise(reference_doc, envelope=envelope)
+    candidate_noise = re_evaluate_noise(candidate_doc, envelope=envelope)
     noise: dict[str, Any] = {
         "reference": reference_noise,
         "candidate": candidate_noise,
+        "rule": _noise_rule(
+            envelope=envelope,
+            max_drift_fraction=envelope.noise_max_drift_fraction,
+        ),
         "reference_recorded_permitted": reference.comparison_permitted,
         "permitted_by_reference": permitted_by_reference,
         "permit_reason": permit_reason or None,
@@ -2998,7 +3141,7 @@ def _compare_reference_cell(
                 6,
             )
         noise["cross_arm_duty_drift_fraction"] = cross_drift
-        if cross_drift is not None and cross_drift > NOISE_MAX_DRIFT_FRACTION:
+        if cross_drift is not None and cross_drift > envelope.noise_max_drift_fraction:
             noise["status"] = "rejected"
             noise["cross_arm_drift_rejected"] = True
             reasons.append("noise_rejected")
@@ -3203,13 +3346,34 @@ def _empty_report(
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "policy": {
             "noise_max_drift_fraction": NOISE_MAX_DRIFT_FRACTION,
+            "noise_thresholds": {
+                "application_envelope": envelope.name,
+                "envelope_noise_max_drift_fraction": (
+                    envelope.noise_max_drift_fraction
+                ),
+                "reference_rule": NOISE_MAX_DRIFT_FRACTION,
+                "pr_bounded": PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION,
+                "basis": "envelope-aware noise threshold (PERF-R19, PO 2026-12-22)",
+            },
             "regression_max_slowdown_fraction": REGRESSION_MAX_SLOWDOWN_FRACTION,
+            "shape_timing_boundary": (
+                "median delta > +10% gates the shape regression verdict; p95 "
+                "stays reported supporting evidence and the absolute "
+                "dia_200ms_p95 target verdict is computed from p95 and stays "
+                "separate (affects_gate: false)"
+            ),
             "min_p95_samples": MIN_P95_SAMPLES,
             "p95_method": P95_METHOD,
             "single_observation_cells": sorted(SINGLE_OBSERVATION_CELLS),
             "max_confirmation_reruns": envelope.max_confirmation_reruns,
             "resource_counter_boundary": (
-                "same approved +10% relative boundary; no separate threshold invented"
+                "relative > +10% for every counter; CPU-percent counters "
+                "(resource_peaks.<service>.peak_cpu_percent, unit percent) also "
+                "require an absolute increase greater than "
+                f"{CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS:.1f} percentage points"
+            ),
+            "cpu_percent_absolute_floor_percentage_points": (
+                CPU_PERCENT_ABSOLUTE_FLOOR_PERCENT_POINTS
             ),
             "publication_stage_boundary": (
                 "same approved +10% relative boundary on noise-stable comparisons; "
@@ -3763,8 +3927,10 @@ def evaluate_comparison(
             )
         elif reason_code == "noise_rejected":
             reason = (
-                "noise drift exceeded the approved 5% A/A or host-drift rule; "
-                "a verdict is never derived from a rejected comparison"
+                "noise drift exceeded the approved envelope noise rule "
+                f"({envelope.noise_max_drift_fraction:.0%} A/A or host-drift on "
+                f"envelope {envelope.name}; PERF-R19); a verdict is never "
+                "derived from a rejected comparison"
             )
         elif reason_code == "noise_unavailable":
             reason = "noise evidence is unavailable; comparison is not permitted"
@@ -4682,6 +4848,33 @@ def write_report(path: Path, report: Mapping[str, Any]) -> int:
     return len(encoded)
 
 
+def _policy_summary_line(document: Mapping[str, Any]) -> str | None:
+    """Return a concise line naming the effective calibrated thresholds."""
+    policy = document.get("policy")
+    if not isinstance(policy, Mapping):
+        return None
+    thresholds = policy.get("noise_thresholds")
+    if not isinstance(thresholds, Mapping):
+        return None
+    parts = [
+        "policy_calibration",
+        f"policy_version={document.get('policy_version')}",
+        f"envelope={thresholds.get('application_envelope')}",
+        "noise_max_drift_fraction="
+        f"{thresholds.get('envelope_noise_max_drift_fraction')}",
+        f"reference_noise_max_drift_fraction={thresholds.get('reference_rule')}",
+        "shape_timing_basis=median",
+        "regression_max_slowdown_fraction="
+        f"{policy.get('regression_max_slowdown_fraction')}",
+        "cpu_percent_absolute_floor_percentage_points="
+        f"{policy.get('cpu_percent_absolute_floor_percentage_points')}",
+    ]
+    line = " ".join(parts)
+    if len(line) > 512:
+        line = line[:509].rstrip() + "..."
+    return line
+
+
 def _print(document: Mapping[str, Any]) -> None:
     sys.stdout.write(
         json.dumps(document, sort_keys=True, ensure_ascii=True, allow_nan=False) + "\n"
@@ -4689,6 +4882,10 @@ def _print(document: Mapping[str, Any]) -> None:
     summary = _failure_summary_line(document)
     if summary is not None:
         sys.stdout.write(summary + "\n")
+    else:
+        policy_summary = _policy_summary_line(document)
+        if policy_summary is not None:
+            sys.stdout.write(policy_summary + "\n")
     advisory_summary = _fixed_reference_advisory_summary_line(document)
     if advisory_summary is not None:
         sys.stdout.write(advisory_summary + "\n")

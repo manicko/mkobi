@@ -1887,7 +1887,8 @@ evidence, but it is **advisory and non-gating**: it does not by itself make the
 overall `regression_verdict` non-pass. In that state the overall verdict is
 composed from the matched base/candidate comparison (exact
 oracles/correctness, cleanup, resource bounds, the approved +10 % slowdown
-boundary, the approved 5 % noise-rejection rule, missing required evidence,
+boundary, the approved envelope-aware noise-rejection rule (10 % on the
+bounded PR lane, 5 % elsewhere), missing required evidence,
 invalid reference, invalid routing/unauthorised skip) and the deterministic
 guards; the relative `regression_verdict` and absolute `target_verdict` stay
 separate. **Every active regression check stays enabled**: a real
@@ -1960,25 +1961,56 @@ before any process.
   median, spread and spread fraction, temporal A/A median drift. Improvements
   are reported as observed deltas; they never fail the regression gate and are
   never claimed as an effect or a capacity statement.
-- The approved **5 % noise-rejection rule** (`NOISE_MAX_DRIFT_FRACTION = 0.05`)
-  is unchanged and is re-evaluated per comparison from the observed A/A probe
-  and host duty-cycle evidence: drift above 5 %, recorded rejection or missing
-  noise evidence rejects the comparison. A verdict is never derived from a
-  rejected comparison.
+- The noise-rejection threshold is **envelope-aware** (Product Owner PR-lane
+  evidence calibration, 2026-12-22; `PERF-R19`): **10 %** A/A median and host
+  duty-cycle drift (including cross-arm duty drift) on the bounded PR envelope
+  (`pr_bounded`) only, and the unchanged **5 %** rule
+  (`NOISE_MAX_DRIFT_FRACTION = 0.05`) on every other envelope
+  (`first_stage_approved`) and for the reference/qualification rule. Noise is
+  re-evaluated per comparison from the observed A/A probe and host
+  duty-cycle evidence against the active envelope's approved threshold
+  (`Envelope.noise_max_drift_fraction`); the qualification runner's
+  `NOISE_MAX_DRIFT_FRACTION = 0.05`, `evaluate_noise` default and the 510
+  first-stage reference semantics are unchanged. Drift above the effective
+  threshold, recorded rejection or missing noise evidence rejects the
+  comparison. A verdict is never derived from a rejected comparison.
 - On a noise-stable comparison, a slowdown **greater than +10 %**
   (`REGRESSION_MAX_SLOWDOWN_FRACTION = 0.10`, strictly greater; exactly +10 %
   passes) against the matched base or the fixed reference is a regression.
+  The shape timing verdict is **median-gated**: it is derived from the MEDIAN
+  delta at the unchanged +10 % boundary, while `p95_delta`, `p95_valid` and
+  `p95_regression` remain reported as supporting evidence and no longer gate
+  the regression verdict (n=30 on shared runners). The absolute
+  `dia_200ms_p95` target verdict keeps computing from the candidate p95,
+  unchanged and separate (`affects_gate: false`).
   The same approved +10 % relative boundary applies to required work/resource
   counters (SQL `pg_delta`, storage scratch peak, resource peaks, queue depth,
   database bytes), to noise-stable single-observation medians and to
   noise-stable publication/stage timing deltas; no separate numeric threshold
-  is invented. Publication timings normalize both producer shapes to the same
+  is invented. **CPU-percent counters** (`resource_peaks.<service>.
+  peak_cpu_percent`, unit `percent`) exceed the boundary only when **BOTH**
+  the relative > +10 % boundary **AND** an absolute increase strictly greater
+  than **5.0 percentage points** hold; every other counter (memory MiB,
+  storage/database bytes, SQL `pg_delta` counts, queue depth, milliseconds)
+  keeps the relative-only boundary. The CPU-percent delta record states the
+  applied `boundary_rule`, the `absolute_floor_percentage_points` and both
+  `relative_boundary_exceeded` / `absolute_floor_exceeded` flags. Publication
+  timings normalize both producer shapes to the same
   stage names: the flat `fresh_1x` publication of `baseline_1x`/`read_3x`/
   `fresh` and the nested `fresh_1x`/`append` publication of `append`/
   `concurrent_load`. When the comparison is rejected, unavailable or
   noise-unstable, stage deltas are `reported_only`
   (`regression_boundary_exceeded: false`) and never drive a pass or
   regression.
+- The effective calibration is recorded in the report: every cell `noise.rule`
+  carries the effective `max_drift_fraction`, `envelope`, `basis`
+  (`envelope:pr_bounded` / `envelope:first_stage_approved` / `reference_rule`)
+  and `source` (`PERF-R19`); the report `policy` block carries
+  `noise_thresholds` (application envelope, effective and reference
+  thresholds), `shape_timing_boundary`, `resource_counter_boundary` and
+  `cpu_percent_absolute_floor_percentage_points`; the printed gate summary
+  emits a `policy_calibration` line naming those effective thresholds rather
+  than a single 5 % figure.
 - Live queue counters normalize `resource.queue.depth_samples` to
   `queue.max_depth` (an explicit `max_depth` is accepted when present; with
   neither shape the counter is typed unavailable,
@@ -1992,11 +2024,54 @@ before any process.
 - Environment drift between the compared arms (runner image, database version,
   limits, parity deviations, fixture/batch counts) makes the comparison
   inconclusive.
-- Noise drift > 5 % or insufficient samples is `inconclusive`: at most **one**
-  bounded confirmation rerun within the approved wall budget, then no-pass
-  (`exit 2`). A third attempt is never made; a rerun is never attempted for a
-  regression, invalid reference, correctness/resource failure or a reference
-  that does not permit comparison.
+- Noise drift above the envelope's effective threshold (10 % on `pr_bounded`,
+  5 % on other envelopes and the reference rule) or insufficient samples is
+  `inconclusive`: at most **one** bounded confirmation rerun within the
+  approved wall budget, then no-pass (`exit 2`). A third attempt is never
+  made; a rerun is never attempted for a regression, invalid reference,
+  correctness/resource failure or a reference that does not permit
+  comparison.
+
+#### Approved PR-lane evidence calibration (task 529; Product Owner decision, 2026-12-22; PERF-R19)
+
+Hosted attempt 2 of run `50866171266` (head `1ab5b02c338a4d63532a5488af09f3572dac1b2c`,
+attempt 2, artifact `assurance-performance-50866171266-2`) completed both arms
+but returned `inconclusive`/`noise_rejected`: on `baseline_1x` the only flagged
+delta was `resource_peaks.app.peak_cpu_percent` 2.68 % -> 3.13 % (+0.45
+percentage points, +16.79 %) and on `read_3x` the candidate A/A drift was
+8.2761 % (> 5 % -> comparison not permitted), while medians were +0.9-1.5 %
+against p95 deltas of -1.1 % to +13.3 % at n=30 on a shared runner (observed
+CPU-percent counters `read_3x`: app 18.88 -> 23.91, +5.03 pp, +26.6 %; db
+36.67 -> 42.2, +5.53 pp, +15.1 %; redis 4.33 -> 6.45, +2.12 pp, +49 %).
+Attempt 3 failed on the known transient hosted stack flake
+(`read_3x:stack:up_app`). The Product Owner decision (`.ai/tmp/batch-512/
+po-decisions-5.md`, recorded as `PERF-R19` in the
+[decision register](../00-overview/decision-register.md)) calibrated three
+bounded boundaries from that evidence:
+
+1. **CPU-percent counter floor:** `resource_peaks.<service>.peak_cpu_percent`
+   (unit `percent`) stays gating but exceeds only when BOTH relative > +10 %
+   AND absolute increase > 5.0 percentage points. 2.68 -> 3.13 and 4.33 -> 6.45
+   do not exceed; 18.88 -> 23.91 and 36.67 -> 42.2 still exceed (the real
+   `read_3x` regression remains flagged). Memory/storage/SQL/queue/bytes
+   counters keep the relative-only boundary.
+2. **Median-gated timing verdict:** the shape regression verdict follows the
+   median delta at the unchanged +10 % boundary; p95 stays reported and
+   supporting; the absolute `dia_200ms_p95` target verdict stays computed from
+   p95 and separate (`affects_gate: false`).
+3. **Envelope-aware noise threshold:** 10 % A/A median and host duty-cycle
+   drift on `pr_bounded` only (observed 2.61-8.28 % is admitted), 5 % on every
+   other envelope and for the reference/qualification rule; drift > 10 % on the
+   PR lane is still rejected -> inconclusive -> no-pass (exit 2) with at most
+   one bounded confirmation rerun.
+
+All active checks stay enabled: matched base/candidate comparison, exact
+oracles/correctness, cleanup, resource bounds, noise rejection, missing
+required evidence, invalid reference, invalid routing, unauthorised
+skip/envelope, the fixed-reference bounded exception of task 528 (`PERF-R18`)
+and the no-pass rules. No other threshold, pin, limit, reference, manifest or
+CI wiring is changed; the effective thresholds are reported in `noise.rule`
+and the report `policy` block/printed summary.
 
 ### Reference identity and digest protection
 
@@ -2217,8 +2292,10 @@ changes and for shared/cross-cutting/unknown/empty/missing scope (all bounded
 relevant scenarios); only the reviewed non-impact allowlist (for example
 documentation-only or planning metadata) records `runtime_skip_non_impact` with
 a reason, never skipping deterministic checks; invalid routing fails.
-Detected regression (greater than +10 % slowdown on a noise-stable comparison;
-the 5 % noise rule is unchanged), missing/inconclusive/unavailable required
+Detected regression (median-gated greater than +10 % slowdown on a
+noise-stable comparison, with the approved CPU-percent floor and the
+envelope-aware noise threshold of 10 % on `pr_bounded` and 5 % elsewhere;
+`PERF-R19`), missing/inconclusive/unavailable required
 evidence, invalid reference, invalid routing, an unauthorized skip or a
 resource/cleanup failure fails the gate non-zero (`1` fail/regression/invalid
 reference, `2` inconclusive/unavailable no-pass, `3` usage). Hosted PR evidence
