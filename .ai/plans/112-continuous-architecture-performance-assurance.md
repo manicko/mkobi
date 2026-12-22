@@ -927,6 +927,146 @@ both failure detection and economical selection. Preserve the existing dependenc
   Hosted green re-run evidence for the six compose-invoking jobs via 521 stays with the Product
   Owner's `R513-HOSTED-ACTIONS` action and is recorded by 518, never assumed.
 
+## EXTEND — 2026-12-22 (four Tech Lead review findings from hosted PR #1 run 51108263066; observed HEAD 9529416e)
+
+- **State and evidence.** Observed HEAD `9529416ebb86caee5562278a7dcc1b7c98f93456` (working tree
+  clean); hosted PR #1 run 51108263066 (head `9529416e`, base `4cec23eb`, merge
+  `6de6376b7198e6f90e01259a7a0bd8d8948cb123`). Passing: `ci-assurance-static`, `ci-config`,
+  `ci-static-and-frontend`, `ci-postgresql18-parity`, `ci-host-contracts`. Failing required jobs:
+  `ci-assurance-performance` job 157821397396 (`regression_boundary_exceeded`), `ci-backend-tests`
+  job 157821397916 (`test_external_cancellation_is_not_settled` and
+  `test_tracked_entrypoint_mode_is_executable_in_git`), `ci-deployable-images` job 157821398019
+  (smoke migrate exit 1). Findings in `.ai/tmp/batch-512/finding-run-51108263066.md`; research
+  `.ai/tmp/batch-512/research-cancellation-flake.md` and
+  `.ai/tmp/batch-512/research-perf-gate-noise.md`; failing/passing reports
+  `.ai/tmp/run-51108263066/artifact/report.json` and
+  `.ai/tmp/run-51073570970/a2/out/report.json`. 522's implementation landed at `9529416e` and it
+  stays open pending its `R513-HOSTED-ACTIONS` acceptance prerequisite; 518 open; closed members
+  513-535.
+- **F1 — `R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01` (rework of closed 534).** Hosted
+  `ci-backend-tests`: `tests/test_nginx_edge_listener.py::test_tracked_entrypoint_mode_is_executable_in_git`
+  fails `git ls-files -s -- docker/nginx/entrypoint-render.sh` exit 128 in `/app` inside the
+  `test-app` container because `docker/docker-compose.test.yml` does not mount `.git` and
+  `.dockerignore` excludes it; closed 534's guarded mode contract (`100755`, Dockerfile
+  `--chmod=755`) is correct, the test's access path is wrong for the containerized lane. Tech
+  Lead design ruling (approved, may not be reopened): do NOT mount `.git` into the test container
+  (it would change other git-dependent tests, e.g. the `tests/test_config.py` git check-ignore
+  test that currently skip without `.git`); make the guard platform-aware in
+  `tests/test_nginx_edge_listener.py` only — POSIX asserts the executable filesystem mode (exec
+  bits) of the checkout/mounted `docker/nginx/entrypoint-render.sh` (a Linux checkout preserves
+  git mode `100755` and compose mounts `../docker:/app/docker`), Windows (`os.name == 'nt'`)
+  asserts the git index mode `100755` via `git ls-files -s`; keep the Dockerfile
+  `COPY --chmod=755` assertion. Preserve the entrypoint mode/content and the Dockerfile. New
+  member **536** (`.ai/tasks/todo/536-make-the-nginx-entrypoint-mode-guard-platform-aware.yaml`,
+  implementation, DeepSeek, priority low, risk medium, `depends_on: ['534']`, `batch_parent:
+  '512'`, objective `OBJ-033`, `roadmap_milestone: PERF-04`, `source_findings:
+  [R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01]`; evidenced `no_impact_reason`).
+- **F2 — `R536-TL-REVIEW-SMOKE-ENV-02`.** Hosted `ci-deployable-images` "Smoke the disposable
+  production stack": `migrate` exits 1; locally reproduced with the synthetic env and production
+  compose — `.github/workflows/ci.yml` writes `ADMIN_USERNAME=ci-smoke-operator`, rejected by the
+  settings email validation (`is_valid_email_address`; `ci-smoke-operator@ci-smoke.example` is
+  accepted, `.invalid`/`.test` domains rejected); the clean checkout also lacks the gitignored
+  `docker/secrets/redis.conf` and `docker/secrets/redis_password`, so Compose creates
+  directories, Redis starts WITHOUT `requirepass`, and `REDIS__PASSWORD_FILE` resolves to a
+  directory (warning) — the smoke does not exercise the production-authenticated Redis path. New
+  member **537**
+  (`.ai/tasks/todo/537-repair-the-disposable-production-stack-smoke-environment.yaml`,
+  implementation, DeepSeek, priority medium, risk high, `depends_on: ['516']`, `batch_parent:
+  '512'`, objective `OBJ-033`, `roadmap_milestone: PERF-04`, `source_findings:
+  [R536-TL-REVIEW-SMOKE-ENV-02]`): sets a valid email `ADMIN_USERNAME`; generates throwaway
+  per-run equal Redis auth material exactly as production compose expects
+  (`docker/secrets/redis_password` raw secret and `docker/secrets/redis.conf` with `dir /data`
+  and `requirepass <secret>`, never printed/logged/committed; the checkout is disposable and the
+  files are gitignored) so Redis is authenticated and the app reads `REDIS__PASSWORD_FILE`; adds
+  bounded sanitized `docker compose logs` tail diagnostics on smoke failure; verifies the whole
+  smoke step locally against production-target images built from the candidate revision with
+  the exact synthetic env/override and TLS certs (`migrate` exit 0, app/nginx healthy,
+  TLS/redirect/health probes work); fixes any additional pre-existing smoke-env defect only if
+  needed for the step to pass honestly; never weakens production compose, image pins, probes or
+  gates. Updates `tests/test_ci_assurance_workflow.py` only if it pins the step shape; evidenced
+  `no_impact_reason` (docs already record the valid-email `ADMIN_USERNAME` and the
+  `redis_password`/`redis.conf` contract).
+- **F3 — `R536-TL-REVIEW-CANCELLATION-CLASS-03`.** `tests/dashboard_packages/test_batch_publication.py::test_external_cancellation_is_not_settled`
+  intermittently failed (`State.FAILED` committed while `CancelledError` propagated), passed at
+  `ff4f1b7c` on identical source. Research found a real pre-existing production
+  misclassification in `src/mkobi/workers/ingestion_batch_worker.py` (`external_cancel` is
+  False when a `CancelledError` overlaps an expired `asyncio.Timeout` scope because
+  `scope.expired()` is true in `EXPIRING`/`EXPIRED` and an overlapping external cancel prevents
+  CPython 3.12 `Timeout` converting to `TimeoutError`; the handler then takes the relaxed
+  `settle_deadline_failure` branch and commits `FAILED`, then re-raises `CancelledError`) plus a
+  structurally flaky test (the row-lock-contending `UPDATE` makes `task.cancel()` always follow
+  the worker's 60 s deadline). Tech Lead ruling: treat an external `CancelledError` as external
+  regardless of `scope.expired()` (the owned scope expiry converts to `TimeoutError`),
+  preserving owned-deadline settlement and live-lease `repo.fail` behaviour; verify the
+  documented invariant "an external cancellation is never the deadline"; rewrite the test
+  deterministically (comfortably larger `job_timeout_seconds` e.g. 300, event-gated writer
+  instead of `sleep(60)`, remove the row-lock-contending `UPDATE`, wait/poll via a separate
+  read-only session for committed lease expiry, then cancel -> `CancelledError` and
+  `State.PREPARING`); add a deterministic positive/negative overlap control; keep existing
+  deadline-failure tests passing unchanged. New member **538**
+  (`.ai/tasks/todo/538-classify-external-cancellation-and-make-batch-cancellation-test-deterministic.yaml`,
+  implementation, DeepSeek, priority medium, risk high, `depends_on: []`, `batch_parent: '512'`,
+  objective `OBJ-033`, `roadmap_milestone: PERF-04`, `source_findings:
+  [R536-TL-REVIEW-CANCELLATION-CLASS-03]`; evidenced `no_impact_reason`).
+- **F4 — `R536-TL-REVIEW-PR-GATE-CROSSARM-04`.** Hosted `ci-assurance-performance` returned a
+  false `regression_boundary_exceeded` on runtime-identical code (run 51073570970 at `ff4f1b7c`
+  passed; run 51108263066 at `9529416e` failed; `src/` and `.ai/tools/` byte-identical; only
+  Dockerfile/nginx-mode/workflow/docs/tests changed); sequential whole arms on a shared runner
+  with cross-arm host speed shift, within-arm A/A drift and duty-cycle probe structurally blind
+  to it. Tech Lead design ruling (approved, may not be reopened): counterbalanced bounded
+  confirmation on `pr_bounded` for the matched-base comparison only — attempt 1 unchanged;
+  attempt 2 triggered only on matched-boundary regression (shape median and/or gated counter)
+  with noise stable, all hard checks passing, and the remaining 900 s PR gate wall budget able to
+  cover attempt-1 elapsed plus a small safety margin; never more than two attempts total and one
+  rerun kind per run; attempt 2 runs reversed arm order (candidate then base); shape regression
+  confirmed only when `combined_ratio = sqrt((1+r1)*(1+r2))` exceeds the unchanged strict +10 %
+  boundary, else the single-attempt exceedance is rescinded and recorded; p95 reported only;
+  gated counters confirmed only when the same counter exceeds its unchanged boundary in BOTH
+  attempts; confirmed regression -> `regression` exit 1; all attempt-1 exceedances rescinded
+  with both attempts valid and hard checks passing -> `pass` exit 0 with the confirmation
+  recorded; attempt 2 invalid/noise-rejected/unavailable/missing-evidence/environment-drift/
+  invalid-routing/budget-insufficient or any hard-check failure -> no-pass (inconclusive exit 2)
+  typed, never a pass; typed bounded sanitized confirmation record preserving
+  `confirmation_rerun`; report-only non-gating arm order, attempt elapsed wall time and small
+  host-side throughput probe; scenario module unchanged (executes from each arm's origin
+  revision); unchanged +10 % boundary, 15 % `pr_bounded` noise threshold, 5 %
+  reference/qualification rule, CPU 5 pp floor, memory 32 MiB floor, relative-only counters,
+  publication advisory, `PERF-R18` and gating state, `first_stage_approved`, routing/envelope/
+  no-pass rules, workflow handles/triggers/permissions/action pins/retention, no new dependency
+  or service; active regression checks stay enabled; no threshold from the available baseline.
+  New member **539**
+  (`.ai/tasks/todo/539-counterbalance-the-pr-lane-matched-base-performance-confirmation.yaml`,
+  implementation, DeepSeek, priority high, risk high, `depends_on: ['515']`, `batch_parent:
+  '512'`, objective `OBJ-033`, `roadmap_milestone: PERF-04`, `source_findings:
+  [R536-TL-REVIEW-PR-GATE-CROSSARM-04]`): implementation in
+  `.ai/tools/performance_regression.py` (and `.ai/tools/qualification_runner.py` only for the
+  report-only host probe), tests in `tests/test_performance_regression.py` (and
+  `tests/test_qualification_runner.py` only if the runner changes), `docs/06-backend/testing.md`
+  and a NEW appended decision-register row (expected `PERF-R22`); out of scope: `ci.yml`/
+  timeout, scenario/fixture, protected reference, thresholds/noise rule/floors, qualification
+  runner 5 % semantics, the earlier 15 % calibration and PO decisions.
+- **Edges and unchanged records.** Added task edges: `534 -> 536`, `516 -> 537`, `515 -> 539`
+  (538 has no prerequisites). 518 is amended to add 536, 537, 538 and 539 to `verifies` and
+  `depends_on` (original lists kept verbatim in its `amendments` `superseded`; executor,
+  criteria, steps and evidence unchanged). Approved decisions stand and are not reopened: the
+  batch 512 constraints (no new dependency/service without justification; pinned tool downloads
+  ok; no gate weakening; production code is king; test-only platform guard per F1;
+  `R513-HOSTED-ACTIONS` remains the Product Owner action via 521; agents never push/dispatch);
+  the Tech Lead rulings above; closed 513-535 records and open 522/518 requirement fields are
+  not edited; no status or milestone state changed; nothing reopened.
+- **Documentation obligations and evidence for closure.** 536, 537 and 538 declare evidenced
+  `no_impact_reason` (test-only platform guard; CI-only synthetic smoke env aligned with already
+  documented behaviour; internal failure-classification correction matching its documented
+  invariant). 539 updates `docs/06-backend/testing.md` and appends one `PERF-R22` decision-register
+  row under the objective's documentation obligation. Evidence: the hosted job/run identities
+  above; local F1 before/after guard runs and the recorded container-path expectation; F2 full
+  local smoke run (`migrate` exit 0, authenticated Redis, TLS/redirect/health probes) and
+  `tests/test_ci_assurance_workflow.py`; F3 deterministic cancellation test and overlap control
+  with the existing deadline tests unchanged; F4 positive/negative confirmation controls, exact
+  boundary, counters both-attempt rule, no-pass and budget controls, sanitized report; scoped
+  ruff/static-quality/test-fast; hosted green re-run evidence for all four through 521 once the
+  Product Owner acts on `R513-HOSTED-ACTIONS`, recorded by 518 and never assumed.
+
 ## Tools and gate design
 
 513 inventories and pilots current checks before comparing off-the-shelf tools. Evaluate actual coverage, runtime,
@@ -1036,6 +1176,23 @@ attempt/arm (a bounded records list/count instead of a single overwritten record
 `docs/06-backend/testing.md` wording also notes the honest limitation that the 530 stack-up
 diagnostics live in the measured origin's scenario, so the base arm (which runs the base revision
 predating them) cannot show them until the base includes the scenario change (after merge).
+The 2026-12-22 EXTEND adds the counterbalanced bounded confirmation (member 539, finding
+`R536-TL-REVIEW-PR-GATE-CROSSARM-04`; see the EXTEND entry above; `PERF-R22`): on `pr_bounded`
+only and for the matched-base comparison only, attempt 2 runs with reversed arm order (candidate
+then base) when attempt 1's verdict is a matched-boundary regression with noise stable, all hard
+checks passing, and the remaining 900 s wall budget can cover attempt-1 elapsed plus a small
+safety margin, with at most two attempts total and one rerun kind per run; shape regression is
+confirmed only when `combined_ratio = sqrt((1+r1)*(1+r2))` exceeds the unchanged strict +10 %
+boundary (otherwise the single-attempt shape exceedance is rescinded and recorded), gated
+counters are confirmed only when the same counter exceeds its unchanged boundary in both
+attempts, confirmed regression yields exit 1, all rescinded exceedances with both attempts valid
+and hard checks passing yield pass exit 0 with the confirmation recorded, and any invalid/
+unavailable/noise-rejected/missing-evidence/environment-drift/invalid-routing/budget-insufficient
+attempt 2 or hard-check failure is a typed no-pass (exit 2), never a pass; the typed bounded
+sanitized confirmation record preserves `confirmation_rerun`; report-only non-gating diagnostics
+carry arm order, attempt elapsed wall time and a symmetric host-side throughput probe; the
+scenario module, protected reference, thresholds/noise rule/floors, `PERF-R18`, `first_stage_approved`,
+routing/envelope/no-pass rules and workflow timeout stay unchanged.
 
 ## CI integration
 
@@ -1056,6 +1213,24 @@ job-level `if` skip for a required gate. No branch protection/ruleset exists tod
 handle outside the file; `R513-HOSTED-ACTIONS` is recorded as 516's outstanding acceptance prerequisite (not a
 dispatch block: 514 and 515 are closed done and local implementation is dispatchable; closure and acceptance
 still require exact hosted 521 evidence at the matching SHA/run/attempt).
+
+The 2026-12-22 EXTEND adds three hosted CI rework members under the same CI integration contract:
+536 (finding `R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01`) makes the nginx entrypoint
+executable-mode guard platform-aware in `tests/test_nginx_edge_listener.py` only — POSIX asserts
+the executable filesystem mode of the mounted `docker/nginx/entrypoint-render.sh`, Windows
+asserts the git index mode `100755` via `git ls-files -s`, keeping the Dockerfile `--chmod=755`
+assertion — without mounting `.git` into the test container (which would change other
+git-dependent tests that skip without it); 537 (finding `R536-TL-REVIEW-SMOKE-ENV-02`) repairs
+the disposable production-stack smoke environment in `.github/workflows/ci.yml` with a valid
+email `ADMIN_USERNAME`, throwaway per-run equal `docker/secrets/redis_password` +
+`docker/secrets/redis.conf` Redis auth material matching production compose (never printed,
+logged or committed), bounded sanitized `docker compose logs` tail diagnostics on failure, and a
+full local smoke verification against production-target images without weakening production
+compose, image pins, probes or gates; and 538 (finding `R536-TL-REVIEW-CANCELLATION-CLASS-03`)
+fixes the pre-existing external-cancellation misclassification in
+`src/mkobi/workers/ingestion_batch_worker.py` (external `CancelledError` is external regardless
+of `scope.expired()`) and makes `test_external_cancellation_is_not_settled` deterministic with
+an overlap control, without weakening any deadline settlement or active check.
 
 ## Scheduled and release qualification workflow
 
@@ -1123,8 +1298,12 @@ via the 515 report schema; serialize `docs/10-deployment/deployment.md` with 522
 | 532 | DeepSeek implementor | - | Test-only remediation of the pre-existing hosted `ci-backend-tests` failure (R516-PREEXISTING-PLANNING-GRAPH-TESTS-01): `_derived_findings` models every class the engine publishes from the loaded corpus — including the stale planned-stage continuity warnings for active objectives whose stored `planned_stage` trigger is met (OBJ-032/OBJ-033 trigger 505) and overdue continuations/deferred review_by — using engine helpers/dates, keeping the equality and missing-finding control with no filter/suppression or hardcoded ids/counts; engine, objectives, roadmap registry and milestones untouched; verified by 518. |
 | 533 | DeepSeek implementor | 516 | Remediation of the pre-existing hosted `ci-config`/`ci-static-and-frontend` Compose failure (R516-PREEXISTING-CI-COMPOSE-VERSION-02): after read-only official asset/checksum verification, pin checksum-verified Docker Compose v5.8.1 in `.github/workflows/ci.yml` with exact-version verification before compose use in every compose-invoking PR job, preserving six existing handles, triggers, permissions, concurrency, both 516 assurance handles, action pins and required gates while keeping `docker/docker-compose.override.yml` `develop.watch.*.initial_sync` dev behavior unchanged; update `tests/test_ci_assurance_workflow.py` deliberately and document the CI Compose pin in `docs/11-guides/docker.md`; verified by 518. |
 | 534 | DeepSeek implementor | - | Remediation of the pre-existing hosted `ci-deployable-images` nginx permission failure (R516-PREEXISTING-NGINX-EXEC-BIT-03): set git mode 100755 on `docker/nginx/entrypoint-render.sh` (content unchanged), optionally add additive `COPY --chmod=755` for the `frontend-nginx` stage without changing compose bind mounts (never a substitute for the git mode), and add a cheap platform-independent guard test asserting git index mode 100755 without Docker; existing nginx edge/TLS/read-only contracts preserved; verified by 518. |
-| 535 | DeepSeek implementor | 533 | Rework of closed 533 (R533-TL-REVIEW-PLUGIN-DIR-01, Tech Lead review before the Product Owner's push): create the user CLI plugin directory (`mkdir -p "${plugin_dir}"`, i.e. `~/.docker/cli-plugins`) before the checksum-verified Compose v5.8.1 `curl` download in all six `Install the checksum-verified Docker Compose release` steps, keeping the checksum verification, exact-version assertion and fail-closed branches unchanged, and extend the `tests/test_ci_assurance_workflow.py` contract assertion to require the directory creation before the download in every compose-invoking job; code/test-only (`docs/11-guides/docker.md` already states `~/.docker/cli-plugins`, evidenced `no_impact_reason`); all handles/triggers/permissions/pins/constants and `docker/docker-compose.override.yml` unchanged; verified by 518. |
-| 518 | Codex validator | 516, 517, 522, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535 | Independent integrated verification of actual enforcement and operational alert; also verifies the 525 clone-pair rework, the 526 cross-revision parity/failure-attribution rework, the 527 per-cell attribution rework, the 528 bounded initial-reference gating exception with its automatic restoration (EXTEND 2026-12-21), the 529 PR-lane evidence calibration (EXTEND 2026-12-22), the 530 Tech Lead design second PR-lane calibration, bounded stack-up diagnostics and transient harness retry (EXTEND 2026-12-22), including the Tech Lead-owned calibration values/attribution and that the bounded retry is limited to the transient stack class and masks no real regression/correctness failure, the 531 noise re-evaluation and per-attempt transient retry rework (EXTEND 2026-12-22), the 532 planning-graph finding derivation fix, the 533 checksum-verified Docker Compose v5.8.1 CI pin and the 534 nginx entrypoint executable mode/guard (pre-existing hosted CI remediations, EXTEND 2026-12-22), and the 535 plugin-directory creation before the Compose download (rework of closed 533, R533-TL-REVIEW-PLUGIN-DIR-01, EXTEND 2026-12-22), confirming the reference advisory exception, the no-pass rules and every active regression check are unchanged. |
+| 535 | DeepSeek implementor | 533 | Rework of closed 533 (R533-TL-REVIEW-PLUGIN-DIR-01, Tech Lead review before the Product Owner's push): create the user CLI plugin directory (`mkdir -p "${plugin_dir}"`, i.e. `~/.docker/cli-plugins`) before the checksum-verified Compose v5.8.1 `curl` download in all six `Install the checksum-verified Docker Compose release` steps, keeping the checksum verification, exact-version assertion and fail-closed branches unchanged, and extend the `tests/test_ci_assurance_workflow.py` contract assertion to require the directory creation before the download in every compose-invoking job; code/test-only (`docs/11-guides/docker.md` already states `~/.docker/cli-plugins`, evidenced `no_impact_reason`); all handles/triggers/permissions/pins/constants and `docker/docker-compose.override.yml` unchanged; verified by 518. Closed done at 5b484a2b. |
+| 536 | DeepSeek implementor | 534 | Rework of closed 534 (R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01, hosted `ci-backend-tests`): make the nginx entrypoint executable-mode guard platform-aware in `tests/test_nginx_edge_listener.py` only — POSIX asserts the executable filesystem mode of the checkout/mounted `docker/nginx/entrypoint-render.sh`, Windows (`os.name == 'nt'`) asserts the git index mode `100755` via `git ls-files -s`; keep the Dockerfile `COPY --chmod=755` assertion, do NOT mount `.git` into the test container, and leave the entrypoint content/mode, Dockerfile, test mounts and other git-dependent test behaviour unchanged; evidenced `no_impact_reason`; verified by 518. |
+| 537 | DeepSeek implementor | 516 | Repair the disposable production-stack smoke environment (R536-TL-REVIEW-SMOKE-ENV-02, hosted `ci-deployable-images`): valid-email `ADMIN_USERNAME` in the synthetic smoke env, throwaway per-run equal `docker/secrets/redis_password` + `docker/secrets/redis.conf` Redis auth material matching production compose (never printed/logged/committed), bounded sanitized `docker compose logs` tail diagnostics on smoke failure, and full local smoke verification against production-target images with the exact synthetic env/override and TLS certs; update `tests/test_ci_assurance_workflow.py` only if it pins the step shape; never weaken production compose, image pins, probes or gates; evidenced `no_impact_reason`; verified by 518. |
+| 538 | DeepSeek implementor | - | Classify external cancellation as external and make the batch cancellation test deterministic (R536-TL-REVIEW-CANCELLATION-CLASS-03, hosted `ci-backend-tests`): in `src/mkobi/workers/ingestion_batch_worker.py` treat an external `CancelledError` as external regardless of `scope.expired()` while preserving owned-deadline settlement and live-lease `repo.fail`; rewrite `tests/dashboard_packages/test_batch_publication.py::test_external_cancellation_is_not_settled` deterministically (larger `job_timeout_seconds` e.g. 300, event-gated writer, no row-lock-contending `UPDATE`, committed-lease-expiry precondition, cancel -> `CancelledError` and `State.PREPARING`) with a deterministic positive/negative overlap control and existing deadline tests unchanged; evidenced `no_impact_reason`; verified by 518. |
+| 539 | DeepSeek implementor | 515 | Counterbalance the PR-lane matched-base performance confirmation (R536-TL-REVIEW-PR-GATE-CROSSARM-04, hosted `ci-assurance-performance`): counterbalanced bounded confirmation on `pr_bounded` for the matched-base comparison only — attempt 1 unchanged, attempt 2 only on matched-boundary regression with noise stable, hard checks passing and remaining 900 s budget sufficient (max two attempts total, one rerun kind per run), reversed arm order (candidate then base), combined shape ratio `sqrt((1+r1)*(1+r2))` against the unchanged strict +10 % boundary with rescission recorded, gated counters confirmed only when exceeded in both attempts, confirmed regression -> exit 1, all rescinded with both attempts valid and hard checks passing -> pass exit 0 with confirmation recorded, invalid/unavailable/noise-rejected/missing/environment-drift/invalid-routing/budget-insufficient attempt 2 or hard-check failure -> typed no-pass exit 2 (never pass); typed bounded sanitized confirmation record preserving `confirmation_rerun`; report-only non-gating arm order/attempt elapsed/host probe; scenario/reference/thresholds/floors/`PERF-R18`/workflow timeout unchanged; updates `docs/06-backend/testing.md` and appends `PERF-R22`; verified by 518. |
+| 518 | Codex validator | 516, 517, 522, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537, 538, 539 | Independent integrated verification of actual enforcement and operational alert; also verifies the 525 clone-pair rework, the 526 cross-revision parity/failure-attribution rework, the 527 per-cell attribution rework, the 528 bounded initial-reference gating exception with its automatic restoration (EXTEND 2026-12-21), the 529 PR-lane evidence calibration (EXTEND 2026-12-22), the 530 Tech Lead design second PR-lane calibration, bounded stack-up diagnostics and transient harness retry (EXTEND 2026-12-22), including the Tech Lead-owned calibration values/attribution and that the bounded retry is limited to the transient stack class and masks no real regression/correctness failure, the 531 noise re-evaluation and per-attempt transient retry rework (EXTEND 2026-12-22), the 532 planning-graph finding derivation fix, the 533 checksum-verified Docker Compose v5.8.1 CI pin and the 534 nginx entrypoint executable mode/guard (pre-existing hosted CI remediations, EXTEND 2026-12-22), the 535 plugin-directory creation before the Compose download (rework of closed 533, R533-TL-REVIEW-PLUGIN-DIR-01, EXTEND 2026-12-22), and the 536 platform-aware nginx executable-mode guard, 537 disposable smoke environment/Redis auth repair, 538 external-cancellation classification/test determinism and 539 counterbalanced PR-lane confirmation (Tech Lead review findings from run 51108263066, EXTEND 2026-12-22), confirming the reference advisory exception, the no-pass rules and every active regression check are unchanged. |
 
 ## Integrated acceptance
 
@@ -1161,6 +1340,17 @@ for compose-invoking PR CI jobs) and 534 (nginx render entrypoint executable git
 all verified by 518; they restore honest green for the existing required handles alongside the two
 516 assurance handles required by ruleset `in-required-ci`, without weakening any gate or
 removing the documented dev Compose Watch `initial_sync` behavior.
+The 2026-12-22 EXTEND for hosted PR #1 run 51108263066 adds four Tech Lead review reworks, all
+verified by 518: 536 (platform-aware nginx entrypoint executable-mode guard without mounting
+`.git`), 537 (disposable production-stack smoke environment with valid-email `ADMIN_USERNAME`,
+throwaway per-run production-shaped Redis auth material and bounded sanitized failure
+diagnostics), 538 (external-cancellation classification corrected to match its documented
+invariant plus a deterministic cancellation test and overlap control), and 539 (counterbalanced
+bounded confirmation with reversed second attempt for matched-base `pr_bounded` boundary
+regressions, typed sanitized record, report-only diagnostics, documentation and the appended
+`PERF-R22` row), confirming no active regression check, threshold, noise rule, floor, protected
+reference, `PERF-R18` gating state, `first_stage_approved` behavior, routing/envelope/no-pass rule
+or workflow timeout is weakened.
 Open PO actions recorded on the members are outstanding acceptance prerequisites (not dispatch blocks), never
 passes; a local or branch-only proxy is never hosted evidence.
 
@@ -1183,6 +1373,15 @@ Task 535 (the 2026-12-22 Tech Lead review rework of closed 533, `R533-TL-REVIEW-
 declares an evidenced `no_impact_reason` as well: `docs/11-guides/docker.md` already records the
 checksum-verified CI Compose pin and the user CLI plugin directory (`~/.docker/cli-plugins`), and
 the fix is a code/test-only directory creation plus its contract assertion.
+The 2026-12-22 EXTEND for run 51108263066 adds `docs/06-backend/testing.md` and one appended
+`PERF-R22` decision-register row to the objective's documentation obligation (task 539: the
+counterbalanced bounded confirmation/adjudication, diagnostics, budget guard and unchanged
+thresholds; the row records the Tech Lead design ruling under the Product Owner
+regression-detection requirement with evidence runs 51073570970 pass vs 51108263066 false
+regression on identical runtime code and residual risks/open re-entry). Tasks 536, 537 and 538
+declare evidenced `no_impact_reason` (test-only platform guard; CI-only synthetic smoke env
+aligned with the already documented valid-email `ADMIN_USERNAME` and `redis_password`/`redis.conf`
+contract; internal failure-classification correction matching its documented invariant).
 
 ## Graph
 
@@ -1205,7 +1404,11 @@ flowchart LR
     Z["532 · DeepSeek · done"]
     AA["533 · DeepSeek · done"]
     AB["534 · DeepSeek · done"]
-    AC["535 · DeepSeek · pending"]
+    AC["535 · DeepSeek · done"]
+    AD["536 · DeepSeek · pending"]
+    AE["537 · DeepSeek · pending"]
+    AF["538 · DeepSeek · pending"]
+    AG["539 · DeepSeek · pending"]
     V["518 · Codex · pending"]
     G516["R513-HOSTED-ACTIONS · PO · open acceptance prerequisite"]
     R --> A
@@ -1238,12 +1441,19 @@ flowchart LR
     AA --> V
     AB --> V
     AC --> V
+    AB --> AD
+    I --> AE
+    AD --> V
+    AE --> V
+    AF --> V
+    C --> AG
+    AG --> V
     G516 -.-> I
     G516 -.-> S
     G516 -.-> V
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
-    class A,AA,AB,AC,B,C,I,M,P,Q,R,S,T,U,W,X,Y,Z,V task
+    class A,AA,AB,AC,AD,AE,AF,AG,B,C,I,M,P,Q,R,S,T,U,W,X,Y,Z,V task
     class G516 gate
 ```
 
@@ -1283,7 +1493,14 @@ for 534). `AC` is 535, the 2026-12-22 EXTEND rework
 of closed 533 (`R533-TL-REVIEW-PLUGIN-DIR-01`, Tech Lead review before the Product Owner's push):
 create the user CLI plugin directory (`mkdir -p "${plugin_dir}"`) before the checksum-verified Compose
 v5.8.1 download in all six compose-invoking jobs and extend the workflow contract assertion; edge
-`533 -> 535 -> 518`; verified by 518.
+`533 -> 535 -> 518`; verified by 518 and closed done at `5b484a2b` with its implementation at
+`5b484a2b`. `AD` is 536, `AE` is 537, `AF` is 538 and `AG` is 539, the 2026-12-22 EXTEND Tech
+Lead review reworks from hosted PR #1 run 51108263066: `AD` 536 (`R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01`,
+platform-aware nginx entrypoint guard, `534 -> 536 -> 518`); `AE` 537
+(`R536-TL-REVIEW-SMOKE-ENV-02`, disposable smoke env/Redis auth repair, `516 -> 537 -> 518`); `AF`
+538 (`R536-TL-REVIEW-CANCELLATION-CLASS-03`, external-cancellation classification and deterministic
+test, no task prerequisites, `538 -> 518`); `AG` 539 (`R536-TL-REVIEW-PR-GATE-CROSSARM-04`,
+counterbalanced PR-lane confirmation, `515 -> 539 -> 518`); all verified by 518.
 
 ## Finding dispositions and handoff
 
@@ -2200,3 +2417,171 @@ v5.8.1 download in all six compose-invoking jobs and extend the workflow contrac
   `LIVE_REGION_SHA256` from
   `7c3d571d32b201986caf777b2f2e05dc9e89a77f484a9a4292609479d4416daf` to
   `afa716629ad70ea7849d70963d2e8ae147a6cf2b998b68de34767234292149fb` in the same commit.
+
+### R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01 disposition (EXTEND 2026-12-22, observed HEAD 9529416e)
+
+- `R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01` → `new task` 536 (rework citing closed 534 for
+  lineage without editing it). Hosted PR #1 run 51108263066 job `ci-backend-tests` id 157821397916:
+  `tests/test_nginx_edge_listener.py::test_tracked_entrypoint_mode_is_executable_in_git` fails
+  with `git ls-files -s -- docker/nginx/entrypoint-render.sh` exit 128 at `cwd=/app` inside the
+  `test-app` container because `docker/docker-compose.test.yml` does not mount `.git` and
+  `.dockerignore` excludes it. Closed 534's guarded mode contract (`100755`, Dockerfile
+  `--chmod=755`) is correct; the test's access path is wrong for the containerized lane. Owner:
+  DeepSeek implementor (536); evidence: hosted job and root cause above; target: task 536.
+  Approved Tech Lead ruling: do not mount `.git` (it would change other git-dependent tests
+  such as the `tests/test_config.py` git check-ignore test that currently skip without `.git`);
+  make the guard platform-aware in `tests/test_nginx_edge_listener.py` only — POSIX asserts the
+  executable filesystem mode (exec bits) of the checkout/mounted
+  `docker/nginx/entrypoint-render.sh`, Windows (`os.name == 'nt'`) asserts the git index mode
+  `100755` via `git ls-files -s`, keeping the Dockerfile `COPY --chmod=755` assertion;
+  entrypoint content/mode and Dockerfile unchanged. Verified by 518 (`verifies` and `depends_on`
+  amended).
+
+### R536-TL-REVIEW-SMOKE-ENV-02 disposition (EXTEND 2026-12-22, observed HEAD 9529416e)
+
+- `R536-TL-REVIEW-SMOKE-ENV-02` → `new task` 537 (citing closed 516 for the workflow/test lineage
+  without editing it). Hosted PR #1 run 51108263066 job `ci-deployable-images` id 157821398019
+  "Smoke the disposable production stack" fails because `migrate` exits 1; locally reproduced:
+  the synthetic env `ADMIN_USERNAME=ci-smoke-operator` fails the settings email validation
+  (accepts `ci-smoke-operator@ci-smoke.example`, rejects `.invalid`/`.test`), and the clean
+  checkout lacks the gitignored `docker/secrets/redis.conf` and `docker/secrets/redis_password`,
+  so Compose creates directories, Redis starts without `requirepass`, and
+  `REDIS__PASSWORD_FILE` resolves to a directory (warning). Owner: DeepSeek implementor (537);
+  target: task 537. 537 sets a valid email `ADMIN_USERNAME`, generates throwaway per-run equal
+  Redis auth material exactly as production compose expects (`docker/secrets/redis_password` raw
+  secret and `docker/secrets/redis.conf` with `dir /data` and `requirepass <secret>`, never
+  printed/logged/committed), adds bounded sanitized `docker compose logs` tail diagnostics on
+  smoke failure, verifies the whole smoke step locally against production-target images built
+  from the candidate revision with the exact synthetic env/override and TLS certs (`migrate`
+  exit 0, app/nginx healthy, TLS/redirect/health probes work), fixes any additional pre-existing
+  smoke-env defect only if needed for the step to pass honestly, and never weakens production
+  compose, image pins, probes or gates. `tests/test_ci_assurance_workflow.py` is updated only if
+  it pins the step shape; evidenced `no_impact_reason` (docs already record the valid-email
+  `ADMIN_USERNAME` and `redis_password`/`redis.conf` contract). Verified by 518.
+
+### R536-TL-REVIEW-CANCELLATION-CLASS-03 disposition (EXTEND 2026-12-22, observed HEAD 9529416e)
+
+- `R536-TL-REVIEW-CANCELLATION-CLASS-03` → `new task` 538 (no closed record reopened or edited).
+  Hosted PR #1 run 51108263066 job `ci-backend-tests` id 157821397916:
+  `tests/dashboard_packages/test_batch_publication.py::test_external_cancellation_is_not_settled`
+  intermittently failed (`State.FAILED` committed while `CancelledError` propagated), passed at
+  `ff4f1b7c` on identical source. Research
+  (`.ai/tmp/batch-512/research-cancellation-flake.md`) found a real pre-existing production
+  misclassification in `src/mkobi/workers/ingestion_batch_worker.py` — an external
+  `CancelledError` overlapping an expired `asyncio.Timeout` scope makes `external_cancel` False
+  (the handler takes `settle_deadline_failure` and commits `FAILED`, then re-raises
+  `CancelledError`) — and a structurally flaky test (the row-lock-contending `UPDATE` makes
+  `task.cancel()` always follow the worker's 60 s deadline). Owner: DeepSeek implementor (538);
+  target: task 538. Tech Lead ruling: treat an external `CancelledError` as external regardless
+  of `scope.expired()` (the owned scope expiry converts to `TimeoutError`), keep deadline
+  settlement and live-lease `repo.fail` behaviour, verify the documented invariant, rewrite the
+  test deterministically (larger `job_timeout_seconds` e.g. 300, event-gated writer, no
+  row-lock-contending `UPDATE`, committed-lease-expired precondition via a separate read-only
+  session, cancel -> `CancelledError` and `State.PREPARING`), add a deterministic
+  positive/negative overlap control, and keep existing deadline tests unchanged. `depends_on` is
+  empty; evidenced `no_impact_reason`. Verified by 518.
+
+### R536-TL-REVIEW-PR-GATE-CROSSARM-04 disposition (EXTEND 2026-12-22, observed HEAD 9529416e)
+
+- `R536-TL-REVIEW-PR-GATE-CROSSARM-04` → `new task` 539 (citing closed 515 and the closed
+  526/527/528/529/530/531 comparison-module lineage for lineage without editing any closed
+  record). Hosted PR #1 run 51108263066 job `ci-assurance-performance` id 157821397396 returned a
+  false `regression_boundary_exceeded` on runtime-identical code: run 51073570970 at `ff4f1b7c`
+  passed while run 51108263066 at `9529416e` failed, `src/` and `.ai/tools/` byte-identical, only
+  Dockerfile/nginx-mode/workflow/docs/tests changed. Root cause: sequential whole arms on a
+  shared runner with cross-arm host speed shift; within-arm A/A drift and the duty-cycle probe
+  are structurally blind to it. Owner: DeepSeek implementor (539); target: task 539. Approved
+  Tech Lead design ruling (may not be reopened): counterbalanced bounded confirmation on
+  `pr_bounded` for the matched-base comparison only — attempt 1 unchanged; attempt 2 only on
+  matched-boundary regression (shape median and/or gated counter) with noise stable, all hard
+  checks passing and the remaining 900 s budget able to cover attempt-1 elapsed plus a small
+  safety margin; at most two attempts total and one rerun kind per run; reversed arm order
+  (candidate then base); shape regression confirmed only when
+  `combined_ratio = sqrt((1+r1)*(1+r2))` exceeds the unchanged strict +10 % boundary, else the
+  single-attempt exceedance is rescinded and recorded; p95 reported only; gated counters
+  confirmed only when the same counter exceeds its unchanged boundary in BOTH attempts; confirmed
+  regression -> exit 1; all rescinded with both attempts valid and hard checks passing -> pass
+  exit 0 with confirmation recorded; attempt 2 invalid/noise-rejected/unavailable/missing-
+  evidence/environment-drift/invalid-routing/budget-insufficient or any hard-check failure ->
+  typed no-pass exit 2 (never a pass); typed bounded sanitized confirmation record preserving
+  `confirmation_rerun`; report-only non-gating arm order, attempt elapsed wall time and small
+  host-side throughput probe; scenario module unchanged (executes from each arm's origin
+  revision); unchanged +10 % boundary, 15 % `pr_bounded` noise threshold, 5 %
+  reference/qualification rule, CPU 5 pp floor, memory 32 MiB floor, relative-only counters,
+  publication advisory, `PERF-R18` and gating state, `first_stage_approved`, routing/envelope/
+  no-pass rules, workflow handles/triggers/permissions/action pins/retention, no new
+  dependency/service; active regression checks stay enabled; no threshold from the available
+  baseline; out of scope `ci.yml`/timeout, scenario/fixture, protected reference,
+  thresholds/noise rule/floors, qualification runner 5 % semantics, the earlier 15 % calibration
+  and PO decisions. `docs/06-backend/testing.md` and a NEW appended `PERF-R22` decision-register
+  row record it. Verified by 518.
+
+### Live planning handoff — EXTEND 2026-12-22 (observed HEAD 9529416e, four Tech Lead review findings from hosted PR #1 run 51108263066)
+
+- Pending operation: none open. EXTEND created members **536**, **537**, **538** and **539**
+  (`.ai/tasks/todo/536-make-the-nginx-entrypoint-mode-guard-platform-aware.yaml`,
+  `.ai/tasks/todo/537-repair-the-disposable-production-stack-smoke-environment.yaml`,
+  `.ai/tasks/todo/538-classify-external-cancellation-and-make-batch-cancellation-test-deterministic.yaml`,
+  `.ai/tasks/todo/539-counterbalance-the-pr-lane-matched-base-performance-confirmation.yaml`),
+  appended 512 `batch_context.updates`, amended 518 (`verifies` and `depends_on` gain
+  536/537/538/539; original lists verbatim in its `amendments`), updated this plan and rendered
+  `docs/ROADMAP.md`. Closed 513-535 records, 522 fields, all statuses and milestone state are
+  untouched; no original statement, criterion or list entry was rewritten (the 518 lists keep
+  their originals verbatim in `superseded`).
+- Finding dispositions: `R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01` → `new task` 536 (cites closed
+  534 lineage); `R536-TL-REVIEW-SMOKE-ENV-02` → `new task` 537 (cites closed 516 lineage);
+  `R536-TL-REVIEW-CANCELLATION-CLASS-03` → `new task` 538 (pre-existing worker/test defect, no
+  prerequisites); `R536-TL-REVIEW-PR-GATE-CROSSARM-04` → `new task` 539 (cites closed 515
+  lineage; approved Tech Lead design ruling, documented in `docs/06-backend/testing.md` and the
+  appended `PERF-R22` row). All four are members of batch 512 verified by 518 under the batch's
+  existing independent-validator rule.
+- Pending decisions: `R513-HOSTED-ACTIONS` — owner Product Owner, still the only open ruling or
+  action (candidate push/open PR, branch-protection/ruleset required handle(s), default-branch
+  merge of the reviewed qualification workflow, authorized dispatches and read-only
+  `GH_READ_TOKEN`); unblocks 522 acceptance evidence and 518 hosted verification, including
+  hosted green re-runs of the remediated `ci-assurance-performance`, `ci-backend-tests` and
+  `ci-deployable-images` jobs. The standing 528 re-entry obligation (Tech Lead obtains a reliable
+  baseline at the next agreed hosted load test and prepares the independently reviewed reference
+  reseed; Product Owner authorizes; automatic restoration with no code toggle) remains. No
+  earlier decision is reopened; the four Tech Lead rulings above are recorded and may not be
+  reopened.
+- Blockers: 536 has no dispatch blocker (`depends_on` 534 is closed done with its implementation
+  and the guard test exists at 9529416e). 537 has no dispatch blocker (`depends_on` 516 is closed
+  done at `02923fee`; the workflow smoke step and contract test exist). 538 has no dispatch
+  blocker (`depends_on` empty; the worker and test exist at 9529416e). 539 has no dispatch
+  blocker (`depends_on` 515 is closed done; the comparison module/runner and tests exist). 522
+  remains open with its `R513-HOSTED-ACTIONS` outstanding acceptance prerequisite. 518 waits on
+  522 and 536-539 (all other members closed). A pushed branch without a recorded matching run,
+  or an unavailable runner, is an acceptance blocker and never a pass.
+- Next actions: (1) Tech Lead dispatches 536, 537, 538 and 539 (DeepSeek implementor) — all four
+  are ready now and touch disjoint files (`tests/test_nginx_edge_listener.py`;
+  `.github/workflows/ci.yml` + `tests/test_ci_assurance_workflow.py`;
+  `src/mkobi/workers/ingestion_batch_worker.py` +
+  `tests/dashboard_packages/test_batch_publication.py`;
+  `.ai/tools/performance_regression.py`/`.ai/tools/qualification_runner.py` + tests +
+  `docs/06-backend/testing.md` + `docs/00-overview/decision-register.md`), preserving the
+  dispatch slot discipline; (2) continue 522's recorded local implementation lane as appropriate;
+  (3) Product Owner performs `R513-HOSTED-ACTIONS` (push/open PR, branch protection required
+  handle(s), default-branch workflow merge, authorized runs including a hosted re-run confirming
+  the remediated jobs are green, read-only `GH_READ_TOKEN`) so 522 acceptance and 518 hosted
+  verification can be evidenced read-only via 521; (4) Tech Lead schedules the next agreed
+  hosted load test and prepares the independently reviewed reference reseed (528 re-entry
+  obligation); (5) after 522 and 536-539 are terminal, dispatch 518 (Codex validator), which now
+  also verifies the four reworks and confirms the platform-aware guard, the repaired smoke
+  environment/Redis auth path, the external-cancellation classification/deterministic test and
+  the counterbalanced PR-lane confirmation (documented in `docs/06-backend/testing.md` and
+  `PERF-R22`) without weakening any active check, threshold, noise rule, floor, protected
+  reference, `PERF-R18` gating state, `first_stage_approved` behavior, routing/no-pass rule or
+  workflow timeout. No runtime scheduler exists; the trigger is the next dispatch, the recorded
+  Product Owner action and the next agreed hosted load test. Do not release on individual member
+  completion.
+- Render note: `roadmap render` regenerated `docs/ROADMAP.md` (536, 537, 538 and 539 added to the
+  PERF-04 hierarchy, the batch 512 internal-order graph and the global task graph; 535 left the
+  open diagrams on closure; batch 512 open entries are now 522, 536, 537, 538, 539, 518 plus the
+  parent; the Now block reads "512 in progress; next member 522 - Wire scheduled and release
+  capacity qualification in Actions" because 522 has the lower id among the ready members and
+  the dispatch order stays the Tech Lead's). `roadmap check` exits 0 with 0 fail and the
+  pre-existing 53 warnings. The planner cannot edit `tests/test_roadmap_render.py`; the
+  Implementor must re-pin `LIVE_REGION_SHA256` from
+  `7c3d571d32b201986caf777b2f2e05dc9e89a77f484a9a4292609479d4416daf` to
+  `e44f4d3b624e09daf70ec7ba76178350cc09c792d14476773bd1930c2fa3374f` in the same commit.

@@ -1,0 +1,158 @@
+id: '536'
+title: Make the nginx entrypoint executable-mode guard platform-aware
+type: implementation
+status: pending
+priority: low
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on:
+- '534'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: CI integration
+source_findings:
+- R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01
+description: >-
+  Finding R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01 (Tech Lead review of closed task 534, observed
+  at HEAD 9529416ebb86caee5562278a7dcc1b7c98f93456, working tree clean; hosted PR #1 run
+  51108263066, head 9529416e, base 4cec23eb, job ci-backend-tests id 157821397916; record
+  `.ai/tmp/batch-512/finding-run-51108263066.md` F1) reports that
+  `tests/test_nginx_edge_listener.py::test_tracked_entrypoint_mode_is_executable_in_git` fails
+  in the hosted `ci-backend-tests` lane with `subprocess.CalledProcessError: Command ['git',
+  'ls-files', '-s', '--', 'docker/nginx/entrypoint-render.sh'] returned non-zero exit status
+  128` with `cwd=PosixPath('/app')`. Root cause: the test runs inside the `test-app` container.
+  `docker/docker-compose.test.yml` never mounts `.git` and `.dockerignore` excludes `.git/`, so
+  `/app` is not a git repository and `git ls-files` exits 128. On the Windows host the test
+  passed because the worktree has `.git`. Closed 534's guarded mode contract (git index mode
+  `100755`, Dockerfile `COPY --chmod=755`) is correct; the test's access path to git metadata is
+  wrong for the containerized lane. Rework lineage: this new member of batch 512 cites closed 534
+  (`.ai/tasks/done/534-make-nginx-render-entrypoint-executable-in-the-repository_DONE.yaml`,
+  implementation at `a9cac2fc`/`76ac04a3`) and closed 533 for lineage without editing any closed
+  record; `534 -> 536` is the only prerequisite.
+  Approved Tech Lead design ruling (may not be reopened): do NOT mount `.git` into the test
+  container, because that would change the behaviour of other git-dependent tests (for example
+  the `git check-ignore` test in `tests/test_config.py`), which currently skip without `.git`;
+  keep `docker/docker-compose.test.yml`, `.dockerignore` and every other test container mount
+  unchanged. Make the guard platform-aware in `tests/test_nginx_edge_listener.py` only: on
+  POSIX (`os.name != 'nt'`) assert the executable filesystem mode (the execute permission bits)
+  of the checkout/mounted `docker/nginx/entrypoint-render.sh` (a Linux checkout preserves the
+  committed git mode `100755` and compose bind-mounts `../docker:/app/docker`, so the same path
+  is `/app/docker/nginx/entrypoint-render.sh` inside the container and
+  `<repo>/docker/nginx/entrypoint-render.sh` on a POSIX host); on Windows (`os.name == 'nt'`)
+  assert the git index mode `100755` via `git ls-files -s` because Windows host filesystem
+  permissions are unreliable with `core.filemode=false`. Keep the existing Dockerfile
+  `COPY --chmod=755 docker/nginx/entrypoint-render.sh /etc/nginx/entrypoint-render.sh`
+  assertion (`test_edge_stage_bakes_the_entrypoint_executable`) unchanged. Preserve
+  `docker/nginx/entrypoint-render.sh` content and git mode and `docker/Dockerfile` unchanged; no
+  other file changes.
+batch_parent: '512'
+files:
+- path: tests/test_nginx_edge_listener.py
+  targets:
+  - type: function
+    name: test_tracked_entrypoint_mode_is_executable_in_git
+  - type: function
+    name: _tracked_entrypoint_mode
+  - type: function
+    name: test_edge_stage_bakes_the_entrypoint_executable
+  - type: contract
+    name: Platform-aware entrypoint executable-mode guard - POSIX asserts the executable filesystem
+      mode (execute permission bits) of docker/nginx/entrypoint-render.sh at its checkout/mounted
+      path, while Windows asserts the git index mode 100755 via git ls-files -s; the guard requires
+      no git metadata inside the containerized POSIX lane and needs no Docker daemon; the existing
+      Dockerfile COPY --chmod=755 assertion stays unchanged
+acceptance_criteria:
+- >-
+  Platform-aware guard: on POSIX (`os.name != 'nt'`, including the hosted `ci-backend-tests`
+  `test-app` container lane where `/app` has no `.git`) the guard asserts the executable
+  filesystem mode (the execute permission bits, e.g. via `os.stat(...).st_mode` or an equivalent
+  execute-bit check) of the checkout/mounted `docker/nginx/entrypoint-render.sh` at its resolved
+  path (`<repo>/docker/nginx/entrypoint-render.sh` on a POSIX host,
+  `/app/docker/nginx/entrypoint-render.sh` inside the container via the existing
+  `../docker:/app/docker` bind mount); it does not invoke `git` in that lane. On Windows
+  (`os.name == 'nt'`) the guard asserts the git index mode `100755` via
+  `git ls-files -s -- docker/nginx/entrypoint-render.sh` (host filesystem permissions are
+  unreliable with `core.filemode=false`). Both branches fail when the mode is wrong (a
+  non-executable file on POSIX or a non-`100755` index entry on Windows), need no Docker daemon
+  and no live container, and the test name and intent (`test_tracked_entrypoint_mode_is_executable_in_git`)
+  remain a meaningful guard against a non-executable entrypoint.
+- >-
+  Scope preserved: `.git` is NOT mounted into the test container and `docker/docker-compose.test.yml`,
+  `.dockerignore` and every other test container mount/environment are unchanged, so other
+  git-dependent tests (for example the `tests/test_config.py` `git check-ignore` test) keep their
+  current skip-without-`.git` behaviour. `docker/nginx/entrypoint-render.sh` content, LF line
+  endings and tracked git mode `100755` are unchanged; `docker/Dockerfile` is unchanged,
+  including the `frontend-nginx` stage `COPY --chmod=755 docker/nginx/entrypoint-render.sh
+  /etc/nginx/entrypoint-render.sh` and the existing
+  `test_edge_stage_bakes_the_entrypoint_executable` assertion; all existing nginx/edge/TLS and
+  read-only-root contracts stay valid.
+- >-
+  Verification and evidence: `uv run --no-sync pytest -q --no-cov tests/test_nginx_edge_listener.py`,
+  `uv run --no-sync pytest -q --no-cov tests/test_docker_build_efficiency.py`, `.\Makefile.ps1
+  static-quality` and scoped ruff check/format pass. The acceptance evidence states why the
+  containerized POSIX lane is expected to pass and, if the implementor can run the guard inside
+  the `test-app` container locally, records the observed pass; otherwise it states the exact
+  expected artifact path `/app/docker/nginx/entrypoint-render.sh` from the bind mount and that
+  the POSIX branch reads its filesystem execute bits there. Hosted `ci-backend-tests` green
+  evidence is recorded through 521/518 after the Product Owner acts on `R513-HOSTED-ACTIONS` and
+  is never assumed from a local proxy. `git diff` is limited to
+  `tests/test_nginx_edge_listener.py` plus the task move and re-rendered roadmap.
+acceptance_evidence:
+- >-
+  Hosted failure evidence at the observed revision (HEAD
+  9529416ebb86caee5562278a7dcc1b7c98f93456, working tree clean): hosted PR #1 run 51108263066,
+  job `ci-backend-tests` id 157821397916, test
+  `tests/test_nginx_edge_listener.py::test_tracked_entrypoint_mode_is_executable_in_git` failed
+  with `subprocess.CalledProcessError` exit status 128 for `git ls-files -s -- ...` at
+  `cwd=PosixPath('/app')`; root cause: the `test-app` container has no `.git` mount and
+  `.dockerignore` excludes `.git/`; on the Windows host the worktree has `.git` so the old guard
+  passed.
+- >-
+  Diff evidence: the test now branches on `os.name == 'nt'`/POSIX - Windows asserts the git index
+  mode `100755` via `git ls-files -s`, POSIX asserts the entrypoint file's execute permission
+  bits at the checkout/mounted path; the Dockerfile `COPY --chmod=755` assertion is unchanged;
+  `docker/docker-compose.test.yml`, `.dockerignore`, `docker/nginx/entrypoint-render.sh` (content
+  and mode) and `docker/Dockerfile` are unchanged; `git diff` is limited to
+  `tests/test_nginx_edge_listener.py` plus the task move and re-rendered roadmap.
+- >-
+  Checks: `uv run --no-sync pytest -q --no-cov tests/test_nginx_edge_listener.py` and
+  `uv run --no-sync pytest -q --no-cov tests/test_docker_build_efficiency.py` passing;
+  `.\Makefile.ps1 static-quality` passing; `uv run --no-sync ruff check
+  tests/test_nginx_edge_listener.py` and `uv run --no-sync ruff format --check
+  tests/test_nginx_edge_listener.py` clean; negative control evidence (a non-executable
+  entrypoint on POSIX or a non-100755 index entry on Windows fails the guard); and, where
+  practical, the guard executed inside the local `test-app` container recording the observed
+  pass against `/app/docker/nginx/entrypoint-render.sh`. Hosted `ci-backend-tests` green evidence
+  for this test remains through 521/518 after the Product Owner's `R513-HOSTED-ACTIONS` action
+  and is never assumed.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_nginx_edge_listener.py
+- uv run --no-sync pytest -q --no-cov tests/test_docker_build_efficiency.py
+- .\Makefile.ps1 static-quality
+- uv run --no-sync ruff check tests/test_nginx_edge_listener.py
+- uv run --no-sync ruff format --check tests/test_nginx_edge_listener.py
+out_of_scope:
+- >-
+  Mounting `.git` into the test container or changing `docker/docker-compose.test.yml`,
+  `.dockerignore`, test-app mounts/environment or any other test's git-dependent behaviour
+  (for example the `tests/test_config.py` `git check-ignore` skip).
+- >-
+  Changing `docker/nginx/entrypoint-render.sh` content, LF line endings or tracked git mode, or
+  changing `docker/Dockerfile` (the `COPY --chmod=755` bake and every nginx/edge/TLS/read-only-root
+  contract stays); replacing the git-mode/executable-mode contract with a CI-only `chmod` hack or
+  a Windows-host `os.access` check.
+- >-
+  Adding new dependencies, Docker daemon requirements, live-container-only guards, new tests
+  beyond the guard, or weakening/removing the existing Dockerfile or nginx assertions.
+- >-
+  Editing closed 513/514/515/516/517/525/526/527/528/529/530/531/532/533/534/535 records, open
+  522 or 518 requirement fields, any task status, milestone state, `tests/test_roadmap_render.py`
+  (re-pinned by the Implementor), decision register, documentation or CI workflow files,
+  `.ai/roadmap.yaml`, or hosting/pushing/dispatching Actions (`R513-HOSTED-ACTIONS` is the
+  Product Owner's action).
+documentation_impact:
+  no_impact_reason: >-
+    Test-only platform-awareness fix to an existing guard; the executable-mode contract and its
+    documentation stay as currently recorded, and no command, configuration, documented behavior
+    or operator procedure changes.

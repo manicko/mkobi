@@ -22,6 +22,10 @@ depends_on:
 - '533'
 - '534'
 - '535'
+- '536'
+- '537'
+- '538'
+- '539'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings: []
@@ -80,6 +84,10 @@ verifies:
 - '533'
 - '534'
 - '535'
+- '536'
+- '537'
+- '538'
+- '539'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -445,3 +453,66 @@ amendments:
     so 518 cannot run before the plugin-directory rework is terminal (535 itself depends only on
     closed 533). The original list stays verbatim in superseded; executor, criteria, steps,
     evidence, tests_to_run and documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-22'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  rationale: >-
+    EXTEND 2026-12-22 (findings R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01,
+    R536-TL-REVIEW-SMOKE-ENV-02, R536-TL-REVIEW-CANCELLATION-CLASS-03 and
+    R536-TL-REVIEW-PR-GATE-CROSSARM-04; observed HEAD
+    9529416ebb86caee5562278a7dcc1b7c98f93456, hosted PR #1 run 51108263066): append '536'
+    (platform-aware nginx entrypoint executable-mode guard so the test-app container lane passes
+    without mounting .git), '537' (repair the disposable production-stack smoke environment: valid
+    email ADMIN_USERNAME, throwaway per-run Redis auth material matching production compose,
+    bounded sanitized compose log diagnostics), '538' (classify external CancelledError as
+    external regardless of an expired scope and make the cancellation test deterministic with an
+    overlap control) and '539' (counterbalanced bounded confirmation for matched-base PR-lane
+    boundary regressions with reversed second attempt, adjudication ruling, typed report record,
+    report-only diagnostics, docs and the appended PERF-R22 row), so the integrated verification
+    covers the four reworks and confirms no active check was weakened. The original list stays
+    verbatim in superseded.
+- actor: planner
+  date: '2026-12-22'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  rationale: >-
+    EXTEND 2026-12-22 (findings R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01,
+    R536-TL-REVIEW-SMOKE-ENV-02, R536-TL-REVIEW-CANCELLATION-CLASS-03 and
+    R536-TL-REVIEW-PR-GATE-CROSSARM-04; observed HEAD
+    9529416ebb86caee5562278a7dcc1b7c98f93456): add '536', '537', '538' and '539' so 518 cannot
+    run before the four reworks are terminal (536 depends only on closed 534, 537 only on closed
+    516, 538 has no prerequisites and 539 only on closed 515). The original list stays verbatim
+    in superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
+    unchanged.
