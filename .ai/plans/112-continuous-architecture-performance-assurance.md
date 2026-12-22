@@ -755,6 +755,115 @@ both failure detection and economical selection. Preserve the existing dependenc
   `.ai/tools/performance_regression.py`, `tests/test_performance_regression.py` and
   `docs/06-backend/testing.md`.
 
+## EXTEND — 2026-12-22 (pre-existing hosted CI remediations F1/F2/F3; observed HEAD 02923fee)
+
+- **State and evidence.** Observed HEAD `02923feefe0fb99e874da70c10ccaefa7c9d7b19` (working tree
+  clean); `516` closed done at `02923fee` with hosted control evidence on PR #1 run 51073570970
+  (attempt 2; `ci-assurance-static` job 157725179774 success, `ci-assurance-performance` job
+  157725176149 success, artifact `assurance-performance-51073570970-2` id 17557039384, verdict
+  pass with fixed reference advisory). Ruleset `in-required-ci` (id 30135882, active)
+  requires both new handles and the six pre-existing handles. The remaining four red checks
+  are pre-existing defects of the existing jobs, first exercised on hosted because `ci.yml`
+  never ran before PR #1 and reproducible from base logic/environment; because the ruleset
+  requires all eight handles they block a green PR. Source:
+  `.ai/tmp/batch-512/finding-pre-existing-ci.md`. The batch constraints stand (no new
+  dependency/service without justification; a pinned tool download with checksum is
+  acceptable CI toolchain pinning for F2; no weakening of existing checks); 516's six
+  preserved handles/triggers/permissions/assurance jobs, the `in-required-ci` facts and the
+  Product Owner requirement that all required gates be green and honest are not reopened.
+- **F1 — `R516-PREEXISTING-PLANNING-GRAPH-TESTS-01`.** Hosted `ci-backend-tests` job
+  157725175956 attempt 2, step "Backend test suite (test-all)" failed
+  `2 failed, 6073 passed, 216 skipped, 1 deselected`: failures
+  `tests/test_planning_graph.py::test_live_graph_findings_are_derived_from_the_corpus` and
+  `::test_the_derived_expectation_cannot_tolerate_a_missing_finding`. Local repro
+  `uv run --no-sync pytest -q --no-cov tests/test_planning_graph.py -k "live_graph_findings or
+  cannot_tolerate"` fails because the engine publishes exactly two triples `_derived_findings`
+  omits: `('continuity', 'OBJ-032', '')` and `('continuity', 'OBJ-033', '')` — active
+  objectives whose stored `planned_stage` continuation has `trigger: "505"` met (505
+  delivered/closed), so `planning_graph.trigger_met` and `_objective_findings` publish the
+  stale-placeholder warning; the `_derived_findings` docstring explicitly anticipates "a stale
+  planned stage, an overdue deferral - adds that rule here when the corpus first exercises
+  it". New member **532**
+  (`.ai/tasks/todo/532-derive-live-planning-graph-findings-for-stale-stages-and-overdue-continuations.yaml`,
+  implementation, DeepSeek, priority high, risk medium, `depends_on: []`, `batch_parent: '512'`,
+  objective `OBJ-033`, `roadmap_milestone: PERF-04`, `source_findings:
+  [R516-PREEXISTING-PLANNING-GRAPH-TESTS-01]`) extends `_derived_findings` in
+  `tests/test_planning_graph.py` to derive every class the live corpus publishes per the
+  engine's designed semantics from authoritative corpus facts (stale planned-stage trigger
+  met, overdue stored continuation due date, deferred objective `review_by` elapsed, plus the
+  existing dependency/milestone/continuity classes), keeping the equality assertion and the
+  missing-finding control and adding no filter/suppression or hardcoded subject ids/counts.
+  Test-only: engine `planning_graph.py`, objectives ledger, roadmap registry, milestones and
+  live corpus are unchanged; the stale planned-stage warnings remain visible (never FAIL),
+  and a genuinely stale corpus state that needs a planning repair would be reported rather
+  than hidden.
+- **F2 — `R516-PREEXISTING-CI-COMPOSE-VERSION-02`.** Hosted `ci-config` job 157725175341
+  step "Render the deployment configuration (synthetic inputs)" failed
+  `docker compose config exited 1; no rendered document was produced`; `ci-static-and-frontend`
+  job 157725175779 steps "Build the checked-out tools image"/"Backend type check" failed
+  `validating .../docker/docker-compose.override.yml: services.frontend.develop.watch.0
+  additional properties 'initial_sync' not allowed`. Hosted runner Compose is v2.38.2; the
+  repository documents/requires Compose v5.8.1 features (`docs/11-guides/docker.md`,
+  `docs/11-guides/worktree-development.md`, `Makefile.ps1` comments; local v5.8.1 accepts
+  `initial_sync`). The dev override's `services.frontend.develop.watch.*.initial_sync: true`
+  is documented dev Compose Watch behaviour (MAINT-03/110 design) and must not be removed
+  without design justification. New member **533**
+  (`.ai/tasks/todo/533-pin-checksum-verified-docker-compose-release-in-pr-ci.yaml`,
+  implementation, DeepSeek, priority high, risk medium, `depends_on: ['516']`,
+  `batch_parent: '512'`, objective `OBJ-033`, `roadmap_milestone: PERF-04`,
+  `source_findings: [R516-PREEXISTING-CI-COMPOSE-VERSION-02]`, citing closed 516 for the
+  workflow/test lineage) first verifies read-only that the official Docker Compose v5.8.1
+  Linux x86-64 release asset and published SHA-256 exist, then pins version + checksum in
+  `.github/workflows/ci.yml` and installs/verifies it before the first compose invocation in
+  every Linux PR job that invokes `docker compose` (`ci-static-and-frontend`,
+  `ci-backend-tests`, `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`,
+  `ci-assurance-performance`), failing closed on any download/checksum/version mismatch; it
+  preserves the six existing handles, both 516 assurance handles, `pull_request` +
+  `workflow_dispatch`, `contents: read`, concurrency, action SHA pins and all required gates
+  (no new workflow file, no `paths:` filter, no job-level `if` skip, no new Actions
+  dependency); `tests/test_ci_assurance_workflow.py` is deliberately updated for the pin's
+  contract and legitimate step shape only, and `docs/11-guides/docker.md` records the CI pin
+  and aligns prerequisite wording. `docker/docker-compose.override.yml` and `initial_sync`
+  stay unchanged.
+- **F3 — `R516-PREEXISTING-NGINX-EXEC-BIT-03`.** Hosted `ci-deployable-images` job
+  157725175851 step "Render the edge configuration and run nginx -t" failed
+  `exec: "/etc/nginx/entrypoint-render.sh": permission denied` (exit code 126);
+  `git ls-files -s docker/nginx/entrypoint-render.sh` shows `100644`, so a Linux checkout's
+  bind mount keeps 0644 and cannot exec the entrypoint. New member **534**
+  (`.ai/tasks/todo/534-make-nginx-render-entrypoint-executable-in-the-repository.yaml`,
+  implementation, DeepSeek, priority high, risk medium, `depends_on: []`, `batch_parent: '512'`,
+  objective `OBJ-033`, `roadmap_milestone: PERF-04`, `source_findings:
+  [R516-PREEXISTING-NGINX-EXEC-BIT-03]`) marks `docker/nginx/entrypoint-render.sh` executable
+  as git mode `100755` (content/LF unchanged), optionally adds an additive
+  `COPY --chmod=755 docker/nginx/entrypoint-render.sh /etc/nginx/entrypoint-render.sh` in
+  the `frontend-nginx` stage without changing compose mounts (never a substitute for the git
+  mode), and adds a cheap platform-independent guard test asserting git index mode `100755`
+  (and the Dockerfile `--chmod=755` if included) without requiring a Docker daemon; existing
+  nginx/edge/read-only-root/tmpfs contracts stay unchanged.
+- **Edges and unchanged records.** Only new task dependency edge: `516 -> 533` (516 closed
+  done at `02923fee`; 532 and 534 have no prerequisites). 518 is amended to add `532`, `533`
+  and `534` to `verifies` and `depends_on` (original lists kept verbatim in its `amendments`
+  `superseded`; executor, criteria, steps, evidence, tests_to_run and documentation_impact
+  unchanged). Closed 513/514/515/516/517/525/526/527/528/529/530/531 records, 522 fields, all
+  statuses and milestone state are not edited; nothing is reopened. The 528 re-entry
+  obligation (Tech Lead; Product Owner authorization) and `R513-HOSTED-ACTIONS` (Product
+  Owner; the only open ruling or action) remain as recorded.
+- **Documentation obligations and evidence for closure.** Task 533 updates
+  `docs/11-guides/docker.md` under the objective's documentation obligation; 532 and 534
+  declare evidenced `no_impact_reason` (test-only derivation; restored executable mode).
+  Evidence: the hosted job/run identities above; local F1 before/after
+  `uv run --no-sync pytest -q --no-cov tests/test_planning_graph.py` showing equality now
+  includes the stale planned-stage findings with the missing-finding control still failing on
+  a dropped triple; F2 read-only official asset/checksum verification, workflow diff with
+  checksum verification/exact `docker compose version` assertion in every compose-invoking
+  job, `uv run --no-sync pytest -q --no-cov tests/test_ci_assurance_workflow.py`,
+  `.\Makefile.ps1 roadmap-check`, `.\Makefile.ps1 config-check --offline`; F3
+  `git ls-files -s`/committed tree mode `100755`, unit guard without Docker,
+  `tests/test_nginx_edge_listener.py`, `tests/test_docker_build_efficiency.py` and
+  `.\Makefile.ps1 static-quality` passing; hosted green re-run evidence for all three through
+  521 once the Product Owner acts on `R513-HOSTED-ACTIONS` is recorded by 518 and is never
+  assumed.
+
 ## Tools and gate design
 
 513 inventories and pilots current checks before comparing off-the-shelf tools. Evaluate actual coverage, runtime,
@@ -938,7 +1047,7 @@ via the 515 report schema; serialize `docs/10-deployment/deployment.md` with 522
 | 513 | DeepSeek research | - | Risk containment: ready-made tools versus reuse, approve thresholds and CI/env policy first. Closed done (go) at b83fad68. |
 | 514 | DeepSeek implementor | 513 | Deterministic guard oracle separate from noisy timing evidence; owns static quality implementation including approved knip/jscpd, hygiene module, manifest and tool configs. |
 | 515 | DeepSeek implementor | 513, 514 | Independent benchmark/comparison oracle; owns comparison module and event-neutral entry point, reuses 510 runner/scenario (not retired load_profile); serialize shared fixture and testing documentation edits. |
-| 516 | DeepSeek implementor | 514, 515 | Bounded required PR checks after callable guards; owns ci.yml/Makefile.ps1 wiring and workflow tests; no new workflow; dispatchable for local implementation (514/515 closed done); `R513-HOSTED-ACTIONS` is an outstanding acceptance prerequisite. |
+| 516 | DeepSeek implementor | 514, 515 | Bounded required PR checks after callable guards; owns ci.yml/Makefile.ps1 wiring and workflow tests; no new workflow; `R513-HOSTED-ACTIONS` was an outstanding acceptance prerequisite. Closed done at 02923fee with hosted control evidence on PR #1 run 51073570970 (`ci-assurance-static` and `ci-assurance-performance` succeeded; six existing handles preserved; ruleset `in-required-ci` requires all eight handles). |
 | 522 | DeepSeek implementor | 515, 516 | Separate scheduled/release qualification under the PO final authority of 2026-12-21 (weekly Monday 06:17 UTC, manual workflow_dispatch on an approved revision, five approved first-stage scenarios, ubuntu-24.04, 120-min workflow / at-most-90-min measurement, 30-day/7-day retention, Maintainer owner); owns performance-qualification.yml and policy tests; `R513-HOSTED-ACTIONS` is an outstanding acceptance prerequisite; serialize shared CI/docs. |
 | 517 | DeepSeek implementor | 513 | Independent telemetry/alert oracle with no overlap in CI wiring; PO threshold/scope decisions answered 2026-12-21 (approved thresholds, named owners, stdlib metrics mechanism, revision + CPU/memory additions, T2 typed unmeasured, isolated staging exercise, client-errors-only frontend boundary); serialize deployment.md with 522. |
 | 525 | DeepSeek implementor | 517 | Rework of closed 517 (R516-STATIC-CLONE-01): eliminate the unlisted jscpd clone pair between core/operational_metrics.py and queue_exporter.py with one shared helper; no manifest growth; verified by 518. |
@@ -947,8 +1056,11 @@ via the 515 report schema; serialize `docs/10-deployment/deployment.md` with 522
 | 528 | DeepSeek implementor | 527 | Product Owner bounded exception (R516-REFERENCE-GATING-01): while the protected reference is initial/noise-rejected and does not permit comparison, the fixed-reference comparison is recorded inconclusive/advisory and non-gating (typed status/reason, `gating: false`, owner Tech Lead, authorization Product Owner, re-entry condition), the overall verdict is driven by the matched base/candidate comparison and deterministic guards, every active regression check stays enabled, and the gating comparison is restored automatically once the reference is reseeded with `comparison_permitted: true` with no code toggle; testing.md and the appended `PERF-R18` row record it; verified by 518. |
 | 529 | DeepSeek implementor | 528 | Tech Lead design PR-lane evidence calibration (R516-PR-LANE-CALIBRATION-01; recorded with a "Product Owner" label at the time, corrected by 530/`PERF-R20` — Tech Lead design decision under the Product Owner regression-detection requirement): CPU-percent counters require BOTH the +10% relative boundary and absolute >5.0 pp while every other counter keeps the relative-only boundary; shape regression verdict from the median delta with p95 reported and the absolute 200 ms p95 target separate; envelope-aware noise threshold 10% on `pr_bounded` versus the 5% reference/qualification rule; testing.md and the appended `PERF-R19` row record it; verified by 518. Closed done at 8bea2074. |
 | 530 | DeepSeek implementor | 529 | Tech Lead design PR-lane calibration, bounded stack-up diagnostics and transient harness retry (R516-PR-LANE-CALIBRATION-02; taken under the Product Owner regression-detection requirement, confirmed by the User): single-observation publication stage timings are advisory/non-gating on `pr_bounded` while still reported (shape medians, counters, correctness, cleanup stay gating; `first_stage_approved` keeps its publication gating); memory resource counters (`resource_peaks.*.peak_memory_mib`) require BOTH relative >+10% AND absolute >32 MiB with every other counter unchanged; `pr_bounded` noise threshold 15% versus the 5% reference/qualification rule with Tech Lead design attribution (`PERF-R19`/`PERF-R20`) in `noise.rule`/policy/summary; bounded sanitized `docker compose ps`/logs stack-up diagnostics attached to the failed `stack:up_app` check detail (no change on success); D5 bounded one-shot automatic harness retry for the transient `stack:up_app` runner health failure within the remaining envelope wall budget (no retry for real failures; verdict rules unchanged); testing.md and the appended `PERF-R20` Tech Lead design ruling record it; verified by 518. Closed done at ab2ff323 with its implementation at cb453015. |
-| 531 | DeepSeek implementor | 530 | Rework of closed 530 (R516-PR-LANE-EVIDENCE-03; bug fixes to `PERF-R20`'s implementation, no new policy, no decision-register row): on the bounded PR envelope (`pr_bounded`, 15% != the runner/qualification 5% rule) `re_evaluate_noise` re-evaluates the raw cell noise components (A/A median drift and host duty-cycle drift) against the envelope threshold instead of honouring the scenario's recorded 5%-rule rejection status, with the reference comparison semantics unchanged (`_reference_noise_permitted_by_reference` as is; 528/`PERF-R18` advisory), non-PR envelopes on the 5% rule, unavailable/missing noise fail-closed and >15% still rejected/inconclusive/no-pass; `execute_comparison` resets the per-arm transient `stack:up_app` retry allowance per comparison attempt in the bounded PR envelope (at most one retry per arm per attempt, 900 s wall budget unchanged and never extended or reset, transient stack class only, never other failure classes) and records each retry event per attempt/arm (a records list/count, not one overwritten record); testing.md records the corrected wording and the base-arm stack-up diagnostics limitation; verified by 518. |
-| 518 | Codex validator | 516, 517, 522, 525, 526, 527, 528, 529, 530, 531 | Independent integrated verification of actual enforcement and operational alert; also verifies the 525 clone-pair rework, the 526 cross-revision parity/failure-attribution rework, the 527 per-cell attribution rework, the 528 bounded initial-reference gating exception with its automatic restoration (EXTEND 2026-12-21), the 529 PR-lane evidence calibration (EXTEND 2026-12-22), the 530 Tech Lead design second PR-lane calibration, bounded stack-up diagnostics and transient harness retry (EXTEND 2026-12-22), including the Tech Lead-owned calibration values/attribution and that the bounded retry is limited to the transient stack class and masks no real regression/correctness failure, and the 531 noise re-evaluation and per-attempt transient retry rework (EXTEND 2026-12-22), confirming the reference advisory exception, the no-pass rules and every active regression check are unchanged. |
+| 531 | DeepSeek implementor | 530 | Rework of closed 530 (R516-PR-LANE-EVIDENCE-03; bug fixes to `PERF-R20`'s implementation, no new policy, no decision-register row): on the bounded PR envelope (`pr_bounded`, 15% != the runner/qualification 5% rule) `re_evaluate_noise` re-evaluates the raw cell noise components (A/A median drift and host duty-cycle drift) against the envelope threshold instead of honouring the scenario's recorded 5%-rule rejection status, with the reference comparison semantics unchanged (`_reference_noise_permitted_by_reference` as is; 528/`PERF-R18` advisory), non-PR envelopes on the 5% rule, unavailable/missing noise fail-closed and >15% still rejected/inconclusive/no-pass; `execute_comparison` resets the per-arm transient `stack:up_app` retry allowance per comparison attempt in the bounded PR envelope (at most one retry per arm per attempt, 900 s wall budget unchanged and never extended or reset, transient stack class only, never other failure classes) and records each retry event per attempt/arm (a records list/count, not one overwritten record); testing.md records the corrected wording and the base-arm stack-up diagnostics limitation; verified by 518. Closed done at ff4f1b7c. |
+| 532 | DeepSeek implementor | - | Test-only remediation of the pre-existing hosted `ci-backend-tests` failure (R516-PREEXISTING-PLANNING-GRAPH-TESTS-01): `_derived_findings` models every class the engine publishes from the loaded corpus — including the stale planned-stage continuity warnings for active objectives whose stored `planned_stage` trigger is met (OBJ-032/OBJ-033 trigger 505) and overdue continuations/deferred review_by — using engine helpers/dates, keeping the equality and missing-finding control with no filter/suppression or hardcoded ids/counts; engine, objectives, roadmap registry and milestones untouched; verified by 518. |
+| 533 | DeepSeek implementor | 516 | Remediation of the pre-existing hosted `ci-config`/`ci-static-and-frontend` Compose failure (R516-PREEXISTING-CI-COMPOSE-VERSION-02): after read-only official asset/checksum verification, pin checksum-verified Docker Compose v5.8.1 in `.github/workflows/ci.yml` with exact-version verification before compose use in every compose-invoking PR job, preserving six existing handles, triggers, permissions, concurrency, both 516 assurance handles, action pins and required gates while keeping `docker/docker-compose.override.yml` `develop.watch.*.initial_sync` dev behavior unchanged; update `tests/test_ci_assurance_workflow.py` deliberately and document the CI Compose pin in `docs/11-guides/docker.md`; verified by 518. |
+| 534 | DeepSeek implementor | - | Remediation of the pre-existing hosted `ci-deployable-images` nginx permission failure (R516-PREEXISTING-NGINX-EXEC-BIT-03): set git mode 100755 on `docker/nginx/entrypoint-render.sh` (content unchanged), optionally add additive `COPY --chmod=755` for the `frontend-nginx` stage without changing compose bind mounts (never a substitute for the git mode), and add a cheap platform-independent guard test asserting git index mode 100755 without Docker; existing nginx edge/TLS/read-only contracts preserved; verified by 518. |
+| 518 | Codex validator | 516, 517, 522, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534 | Independent integrated verification of actual enforcement and operational alert; also verifies the 525 clone-pair rework, the 526 cross-revision parity/failure-attribution rework, the 527 per-cell attribution rework, the 528 bounded initial-reference gating exception with its automatic restoration (EXTEND 2026-12-21), the 529 PR-lane evidence calibration (EXTEND 2026-12-22), the 530 Tech Lead design second PR-lane calibration, bounded stack-up diagnostics and transient harness retry (EXTEND 2026-12-22), including the Tech Lead-owned calibration values/attribution and that the bounded retry is limited to the transient stack class and masks no real regression/correctness failure, and the 531 noise re-evaluation and per-attempt transient retry rework (EXTEND 2026-12-22), plus the 532 planning-graph finding derivation fix, the 533 checksum-verified Docker Compose v5.8.1 CI pin and the 534 nginx entrypoint executable mode/guard (pre-existing hosted CI remediations, EXTEND 2026-12-22), confirming the reference advisory exception, the no-pass rules and every active regression check are unchanged. |
 
 ## Integrated acceptance
 
@@ -979,6 +1091,12 @@ bounded confirmation rerun then no-pass, conservative routing including
 unknown/shared changes, `static-quality` knip/jscpd baselines and exception manifest, typed four-class telemetry
 classification with absence-not-zero, staged alert/recovery, bounded sanitized stack-up failure
 diagnostics surfaced through the per-cell attribution, 7-day retention and hosted evidence via 521 only.
+The 2026-12-22 pre-existing hosted CI EXTEND adds members 532 (planning-graph finding derivation
+for stale planned-stage/overdue continuations), 533 (checksum-verified Docker Compose v5.8.1 pin
+for compose-invoking PR CI jobs) and 534 (nginx render entrypoint executable git mode and guard),
+all verified by 518; they restore honest green for the existing required handles alongside the two
+516 assurance handles required by ruleset `in-required-ci`, without weakening any gate or
+removing the documented dev Compose Watch `initial_sync` behavior.
 Open PO actions recorded on the members are outstanding acceptance prerequisites (not dispatch blocks), never
 passes; a local or branch-only proxy is never hosted evidence.
 
@@ -993,6 +1111,10 @@ assigned to 530). Member 531 records the corrected noise re-evaluation/retry wor
 base-arm stack-up diagnostics limitation in `docs/06-backend/testing.md` under the same objective
 obligation; it is a bug fix to `PERF-R20`'s implementation and appends no decision-register row
 (`PERF-R18`/`PERF-R19`/`PERF-R20` rows stay untouched). No extra state store or duplicate workflow.
+The 2026-12-22 pre-existing CI EXTEND adds `docs/11-guides/docker.md` (task 533) to the objective's
+documentation obligation to record the checksum-verified Docker Compose v5.8.1 CI pin and align the
+prerequisite wording with the documented Compose Watch `initial_sync` requirement; tasks 532 and
+534 declare evidenced `no_impact_reason` (test-only derivation; restored executable mode).
 
 ## Graph
 
@@ -1002,7 +1124,7 @@ flowchart LR
     R["513 · DeepSeek · done"]
     A["514 · DeepSeek · done"]
     C["515 · DeepSeek · done"]
-    I["516 · DeepSeek · pending"]
+    I["516 · DeepSeek · done"]
     M["517 · DeepSeek · done"]
     S["522 · DeepSeek · pending"]
     P["525 · DeepSeek · done"]
@@ -1011,7 +1133,10 @@ flowchart LR
     U["528 · DeepSeek · done"]
     W["529 · DeepSeek · done"]
     X["530 · DeepSeek · done"]
-    Y["531 · DeepSeek · pending"]
+    Y["531 · DeepSeek · done"]
+    Z["532 · DeepSeek · pending"]
+    AA["533 · DeepSeek · pending"]
+    AB["534 · DeepSeek · pending"]
     V["518 · Codex · pending"]
     G516["R513-HOSTED-ACTIONS · PO · open acceptance prerequisite"]
     R --> A
@@ -1038,12 +1163,16 @@ flowchart LR
     W --> X
     X --> Y
     Y --> V
+    I --> AA
+    Z --> V
+    AA --> V
+    AB --> V
     G516 -.-> I
     G516 -.-> S
     G516 -.-> V
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
-    class A,B,C,I,M,P,Q,R,S,T,U,W,X,Y,V task
+    class A,AA,AB,B,C,I,M,P,Q,R,S,T,U,W,X,Y,Z,V task
     class G516 gate
 ```
 
@@ -1052,7 +1181,9 @@ The Tech Lead released 512 after 505 integrated acceptance (505 closed accepted 
 describe the authoring snapshot only. Dashed arrows are external decisions/actions, not task dependencies.
 `R513-SCHEDULE-AUTHORITY` is answered (2026-12-21) and `R513-ROOT-NODE-TOOLCHAIN` is resolved by the
 tech-lead decision; the dashed `R513-HOSTED-ACTIONS` gate is an outstanding acceptance prerequisite for
-516/522/518, not a dispatch block, and 516 is dispatchable for local implementation. `P` is 525, the
+522 and hosted re-verification in 518, not a task dependency. `516` closed done at `02923fee` with
+hosted control evidence (run 51073570970: `ci-assurance-static` and `ci-assurance-performance`
+succeeded; six existing handles preserved; ruleset `in-required-ci` requires all eight handles). `P` is 525, the
 2026-12-21 EXTEND rework of closed 517 (`R516-STATIC-CLONE-01`): `517 -> 525 -> 518`, verified by 518. `Q` is
 526, the 2026-12-21 EXTEND rework of closed 515 (`R516-ASSURANCE-PARITY-01`): `515 -> 526 -> 518`, verified
 by 518 and closed done at `99c335d0`. `T` is 527, the 2026-12-21 EXTEND rework of closed 526
@@ -1070,7 +1201,12 @@ verified by 518 and closed done at `ab2ff323` with its implementation at `cb4530
 the 2026-12-22 EXTEND rework of closed 530 (`R516-PR-LANE-EVIDENCE-03`; bug fixes to `PERF-R20`'s
 implementation, no new policy): envelope-aware PR-lane noise re-evaluation from the raw cell
 components and the per-attempt transient `stack:up_app` retry allowance with per-attempt/arm
-records: `530 -> 531 -> 518`, verified by 518.
+records: `530 -> 531 -> 518`, verified by 518 and closed done at `ff4f1b7c`. `Z` is 532, `AA` is 533
+and `AB` is 534, the 2026-12-22 EXTEND pre-existing hosted CI remediation members (`532`:
+`R516-PREEXISTING-PLANNING-GRAPH-TESTS-01`, test-only planning-graph finding derivation, no task
+prerequisites; `533`: `R516-PREEXISTING-CI-COMPOSE-VERSION-02`, checksum-verified Docker Compose
+v5.8.1 pin, `516 -> 533 -> 518`; `534`: `R516-PREEXISTING-NGINX-EXEC-BIT-03`, nginx entrypoint
+executable git mode and guard, no task prerequisites), all verified by 518.
 
 ## Finding dispositions and handoff
 
@@ -1776,3 +1912,124 @@ records: `530 -> 531 -> 518`, verified by 518.
   `tests/test_roadmap_render.py`; the Implementor must re-pin `LIVE_REGION_SHA256` from
   `862a455f79d3e8dd39c131bc088376d7fe84439f18a80cbd0f9a2c0dfed5ab64` to
   `6ad01a9f968feb747908917b344ee6b006d5003fdfb81de21610dd3ccb388703` in the same commit.
+
+### R516-PREEXISTING-PLANNING-GRAPH-TESTS-01 disposition (EXTEND 2026-12-22, observed HEAD 02923fee)
+
+- `R516-PREEXISTING-PLANNING-GRAPH-TESTS-01` → `new task` 532 (no closed record reopened or
+  edited). Hosted PR #1 run 51073570970 attempt 2, job `ci-backend-tests` id 157725175956 step
+  "Backend test suite (test-all)" failed `2 failed, 6073 passed, 216 skipped, 1 deselected` on
+  `tests/test_planning_graph.py::test_live_graph_findings_are_derived_from_the_corpus` and
+  `::test_the_derived_expectation_cannot_tolerate_a_missing_finding`; local repro shows the
+  engine publishes `('continuity', 'OBJ-032', '')` and `('continuity', 'OBJ-033', '')` for the
+  active objectives' stale `planned_stage` continuations whose `trigger: "505"` is met, and
+  `_derived_findings` does not model that class (the docstring says a stale planned stage or
+  overdue deferral adds its rule here when the corpus first exercises it). Owner: DeepSeek
+  implementor (532); evidence: hosted job plus local repro/exact triples; target: task 532.
+  532 extends `_derived_findings` to derive every class the engine publishes from the loaded
+  corpus (stale planned-stage `trigger_met`, overdue continuation due date, deferred
+  `review_by` elapsed, plus existing dependency/milestone/continuity rules) using engine
+  helpers/dates with no hardcoded live ids/counts and no filter/suppression, keeps the
+  equality and missing-finding control, and is test-only (engine, objectives, roadmap
+  registry and milestones untouched; stale warnings remain visible as designed; a genuinely
+  stale corpus needing planning repair is reported rather than hidden). Verified by 518
+  (`verifies` and `depends_on` amended).
+
+### R516-PREEXISTING-CI-COMPOSE-VERSION-02 disposition (EXTEND 2026-12-22, observed HEAD 02923fee)
+
+- `R516-PREEXISTING-CI-COMPOSE-VERSION-02` → `new task` 533 (citing closed 516 for the
+  workflow/test lineage; no closed record reopened or edited). Hosted PR #1 run 51073570970
+  attempt 2, job `ci-config` id 157725175341 step "Render the deployment configuration
+  (synthetic inputs)" failed `docker compose config exited 1; no rendered document was
+  produced`, and job `ci-static-and-frontend` id 157725175779 steps "Build the checked-out
+  tools image"/"Backend type check" failed `validating .../docker/docker-compose.override.yml:
+  services.frontend.develop.watch.0 additional properties 'initial_sync' not allowed`; hosted
+  runner Compose v2.38.2 versus repository-documented/required v5.8.1 features (dev Compose
+  Watch `initial_sync`, local v5.8.1 accepts). Owner: DeepSeek implementor (533); evidence:
+  hosted jobs and reports; target: task 533. 533 verifies the official Docker Compose v5.8.1
+  Linux x86-64 asset and published SHA-256 read-only first, then pins checksum-verified Compose
+  v5.8.1 in `.github/workflows/ci.yml` with exact `docker compose version` verification before
+  compose use in every compose-invoking PR job (`ci-static-and-frontend`, `ci-backend-tests`,
+  `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`, `ci-assurance-performance`),
+  failing closed on download/checksum/version mismatch; preserves the six existing handles,
+  both 516 assurance handles, `pull_request`+`workflow_dispatch`, `contents: read`,
+  concurrency, action SHA pins, required gates and the dev override's `initial_sync` behavior;
+  updates `tests/test_ci_assurance_workflow.py` deliberately only for the pin contract/legit
+  shape and documents the CI pin in `docs/11-guides/docker.md`. Edge `516 -> 533` added;
+  verified by 518 (`verifies` and `depends_on` amended). The approved decision that pinned tool
+  downloads with checksum are acceptable CI toolchain pinning for this finding is used; no
+  unverified download, no new dependency/service, no gate weakening.
+
+### R516-PREEXISTING-NGINX-EXEC-BIT-03 disposition (EXTEND 2026-12-22, observed HEAD 02923fee)
+
+- `R516-PREEXISTING-NGINX-EXEC-BIT-03` → `new task` 534 (no closed record reopened or
+  edited). Hosted PR #1 run 51073570970 attempt 2, job `ci-deployable-images` id 157725175851
+  step "Render the edge configuration and run nginx -t" failed `exec:
+  "/etc/nginx/entrypoint-render.sh": permission denied` (exit 126); `git ls-files -s
+  docker/nginx/entrypoint-render.sh` shows `100644`, so on Linux the bind mount keeps 0644 and
+  cannot exec. Owner: DeepSeek implementor (534); evidence: hosted job and git ls-files;
+  target: task 534. 534 sets `docker/nginx/entrypoint-render.sh` executable as git mode
+  `100755` (content/LF unchanged), optionally adds an additive `COPY --chmod=755
+  docker/nginx/entrypoint-render.sh /etc/nginx/entrypoint-render.sh` in the `frontend-nginx`
+  stage without changing compose bind mounts (never a substitute for git mode), and adds a
+  cheap platform-independent guard test asserting git index mode `100755` (and the Dockerfile
+  `--chmod=755` if present) without a Docker daemon; existing nginx/edge/TLS/read-only-root
+  contracts are preserved. Verified by 518 (`verifies` and `depends_on` amended).
+
+### Live planning handoff — EXTEND 2026-12-22 (observed HEAD 02923fee, pre-existing hosted CI F1/F2/F3)
+
+- Pending operation: none open. EXTEND created members **532**, **533** and **534**
+  (`.ai/tasks/todo/532-derive-live-planning-graph-findings-for-stale-stages-and-overdue-continuations.yaml`,
+  `.ai/tasks/todo/533-pin-checksum-verified-docker-compose-release-in-pr-ci.yaml`,
+  `.ai/tasks/todo/534-make-nginx-render-entrypoint-executable-in-the-repository.yaml`), appended
+  512 `batch_context.updates`, amended 518 (`verifies` and `depends_on` gain 532/533/534;
+  original lists verbatim in its `amendments`), updated this plan and rendered
+  `docs/ROADMAP.md`. Closed 513/514/515/516/517/525/526/527/528/529/530/531 records, 522
+  fields, all statuses and milestone state are untouched; no original statement, criterion or
+  list entry was rewritten (the 518 lists keep their originals verbatim in `superseded`).
+- Finding dispositions: `R516-PREEXISTING-PLANNING-GRAPH-TESTS-01` → `new task` 532;
+  `R516-PREEXISTING-CI-COMPOSE-VERSION-02` → `new task` 533 (cites closed 516 lineage);
+  `R516-PREEXISTING-NGINX-EXEC-BIT-03` → `new task` 534. They address the three pre-existing
+  red handles that, with the ruleset `in-required-ci` requiring all eight handles, block a
+  green PR; 516 already closed done at 02923fee with hosted control evidence on run
+  51073570970 (`ci-assurance-static` and `ci-assurance-performance` success).
+- Pending decisions: `R513-HOSTED-ACTIONS` — owner Product Owner, still the only open ruling
+  or action (candidate push/open PR, branch-protection/ruleset required handle(s),
+  default-branch merge of the reviewed qualification workflow, authorized dispatches and
+  read-only `GH_READ_TOKEN`); unblocks 522 acceptance evidence and 518 hosted verification
+  (including hosted green re-runs of the three remediated jobs). The standing 528 re-entry
+  obligation (Tech Lead obtains a reliable baseline at the next agreed hosted load test and
+  prepares the independently reviewed reference reseed, Product Owner authorizes, automatic
+  restoration with no code toggle) remains. No earlier decision is reopened.
+- Blockers: 532 has no dispatch blocker (`depends_on` empty; `tests/test_planning_graph.py`
+  exists at 02923fee). 533 has no dispatch blocker: `depends_on` 516 is closed done at
+  02923fee; its first step is the read-only official v5.8.1 asset/checksum verification, and
+  an unavailable or unverifiable asset/checksum is a named blocker for the Tech Lead rather
+  than an assumed pass. 534 has no dispatch blocker (`depends_on` empty). 522 remains open
+  with `depends_on` 516 and 515 both closed done and `R513-HOSTED-ACTIONS` as its outstanding
+  acceptance prerequisite. 518 waits on 516 (closed), 517 (closed), 522, 525-531 (closed),
+  532, 533 and 534. A pushed branch without a recorded matching run, or an unavailable runner,
+  is an acceptance blocker and never a pass.
+- Next actions: (1) Tech Lead dispatches 532, 533 and 534 (DeepSeek implementor) — all three
+  are ready now and touch disjoint files (tests/test_planning_graph.py; ci.yml +
+  tests/test_ci_assurance_workflow.py + docs/11-guides/docker.md; nginx entrypoint/Dockerfile
+  + nginx tests), preserving the dispatch slot discipline; (2) continue 522's recorded local
+  implementation lane as appropriate; (3) Product Owner performs `R513-HOSTED-ACTIONS`
+  (push/open PR, branch protection required handle(s), default-branch workflow merge,
+  authorized runs including a host re-run to confirm the remediated `ci-backend-tests`,
+  `ci-config`, `ci-static-and-frontend` and `ci-deployable-images` are green, read-only
+  `GH_READ_TOKEN`) so 522 acceptance and 518 hosted verification can be evidenced read-only
+  via 521; (4) Tech Lead schedules the next agreed hosted load test and prepares the
+  independently reviewed reference reseed (528 re-entry obligation); (5) after 516/522 and
+  532/533/534 are terminal, dispatch 518 (Codex validator), which now also verifies 532, 533
+  and 534 and confirms the three pre-existing hosted CI defects are honestly fixed with the
+  ruleset's eight required handles green. No runtime scheduler exists; the trigger is the
+  next dispatch, the recorded Product Owner action and the next agreed hosted load test. Do
+  not release on individual member completion.
+- Render note: `roadmap render` regenerated `docs/ROADMAP.md` (532, 533 and 534 added to the
+  PERF-04 hierarchy, the batch 512 internal-order graph and the global task graph; batch 512
+  open members are now 522, 532, 533, 534, 518 plus the parent, with 532/533/534 ready and
+  the Now block naming the lowest-id ready member). `roadmap check` exits 0 with 0 fail and
+  the pre-existing 53 warnings. The planner cannot edit `tests/test_roadmap_render.py`; the
+  Implementor must re-pin `LIVE_REGION_SHA256` from
+  `7c3d571d32b201986caf777b2f2e05dc9e89a77f484a9a4292609479d4416daf` to
+  `9b8d9d89830d78195043c860e5f98076f5db170983883aa9b93145f9f07a91a7` in the same commit.

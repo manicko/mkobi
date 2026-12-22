@@ -18,6 +18,9 @@ depends_on:
 - '529'
 - '530'
 - '531'
+- '532'
+- '533'
+- '534'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings: []
@@ -72,6 +75,9 @@ verifies:
 - '529'
 - '530'
 - '531'
+- '532'
+- '533'
+- '534'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -339,3 +345,51 @@ amendments:
     cannot run before the noise re-evaluation and per-attempt transient retry rework is terminal
     (531 itself depends only on closed 530). The original list stays verbatim in superseded;
     executor, criteria, steps, evidence, tests_to_run and documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-22'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  rationale: >-
+    EXTEND 2026-12-22 (findings R516-PREEXISTING-PLANNING-GRAPH-TESTS-01,
+    R516-PREEXISTING-CI-COMPOSE-VERSION-02 and R516-PREEXISTING-NGINX-EXEC-BIT-03; observed
+    HEAD 02923feefe0fb99e874da70c10ccaefa7c9d7b19): append '532' (test-only planning-graph
+    finding derivation for stale planned stages/overdue continuations), '533' (checksum-verified
+    Docker Compose v5.8.1 pin for compose-invoking PR CI jobs) and '534' (nginx render
+    entrypoint executable git mode and guard), so the integrated verification covers the three
+    pre-existing hosted CI remediations and confirms the required PR jobs are honest and green.
+    The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-22'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  rationale: >-
+    EXTEND 2026-12-22 (findings R516-PREEXISTING-PLANNING-GRAPH-TESTS-01,
+    R516-PREEXISTING-CI-COMPOSE-VERSION-02 and R516-PREEXISTING-NGINX-EXEC-BIT-03; observed
+    HEAD 02923feefe0fb99e874da70c10ccaefa7c9d7b19): add '532', '533' and '534' so 518 cannot
+    run before the three pre-existing CI remediations are terminal (533 itself depends only on
+    closed 516; 532 and 534 have no prerequisites). The original list stays verbatim in
+    superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
+    unchanged.

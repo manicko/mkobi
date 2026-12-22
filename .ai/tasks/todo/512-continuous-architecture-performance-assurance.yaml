@@ -516,6 +516,65 @@ batch_context:
       change; no new dependency; no code toggle; no decision-register row (bug fixes to
       PERF-R20's implementation). Closed 513/514/515/517/525/526/527/528/529/530 records, 516/522
       fields, statuses and milestone state are not edited; plan 112 records the same EXTEND.
+  - revision: 02923feefe0fb99e874da70c10ccaefa7c9d7b19
+    note: >-
+      EXTEND 2026-12-22 (observed HEAD 02923feefe0fb99e874da70c10ccaefa7c9d7b19; 516 closed done
+      at 02923fee with hosted control evidence on PR #1 run 51073570970: ci-assurance-static and
+      ci-assurance-performance succeeded; ruleset in-required-ci requires all eight handles; 522
+      and 518 open): three pre-existing hosted CI findings first exercised on PR #1
+      (`.ai/tmp/batch-512/finding-pre-existing-ci.md`). F1 R516-PREEXISTING-PLANNING-GRAPH-TESTS-01:
+      ci-backend-tests job 157725175956 failed test-all (2 failed, 6073 passed) on
+      tests/test_planning_graph.py::test_live_graph_findings_are_derived_from_the_corpus and
+      ::test_the_derived_expectation_cannot_tolerate_a_missing_finding because _derived_findings
+      omits the engine's stale planned-stage continuity findings for active objectives OBJ-032
+      and OBJ-033 (trigger 505 met) - the docstring explicitly anticipates "a stale planned stage,
+      an overdue deferral". Created member 532
+      (.ai/tasks/todo/532-derive-live-planning-graph-findings-for-stale-stages-and-overdue-continuations.yaml,
+      implementation, DeepSeek, priority high, risk medium, depends_on [], batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R516-PREEXISTING-PLANNING-GRAPH-TESTS-01): extend _derived_findings to derive every class
+      the live corpus publishes per engine semantics (stale planned stage when trigger_met,
+      overdue continuation due date, deferred review_by elapsed, plus existing classes) from
+      authoritative corpus facts without hardcoding live ids/counts, keeping the equality and
+      missing-finding control and no suppression; test-only, engine/objectives/roadmap untouched;
+      a genuinely stale corpus row is reported for planning repair rather than hidden. F2
+      R516-PREEXISTING-CI-COMPOSE-VERSION-02: ci-config job 157725175341 ("Render the deployment
+      configuration (synthetic inputs)": docker compose config exited 1) and ci-static-and-frontend
+      job 157725175779 ("Build the checked-out tools image"/"Backend type check") fail because the
+      hosted runner Compose v2.38.2 rejects services.frontend.develop.watch.0 initial_sync while
+      the repository documents/requires Compose v5.8.1 (dev Compose Watch rules). Created member
+      533 (.ai/tasks/todo/533-pin-checksum-verified-docker-compose-release-in-pr-ci.yaml,
+      implementation, DeepSeek, priority high, risk medium, depends_on 516, batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R516-PREEXISTING-CI-COMPOSE-VERSION-02): verify official v5.8.1 Linux x86-64 asset and
+      SHA-256 read-only first, then pin checksum-verified Docker Compose v5.8.1 in ci.yml with
+      exact-version assertion before compose use in every compose-invoking PR job (preserving
+      six handles, triggers, permissions, concurrency, both 516 assurance handles, gates and
+      initial_sync dev behavior; no unverified download; no dev override change); update
+      tests/test_ci_assurance_workflow.py deliberately for the Compose pin contract and
+      docs/11-guides/docker.md. F3 R516-PREEXISTING-NGINX-EXEC-BIT-03: ci-deployable-images job
+      157725175851 "Render the edge configuration and run nginx -t" fails exit 126
+      exec "/etc/nginx/entrypoint-render.sh": permission denied; git ls-files -s shows 100644.
+      Created member 534
+      (.ai/tasks/todo/534-make-nginx-render-entrypoint-executable-in-the-repository.yaml,
+      implementation, DeepSeek, priority high, risk medium, depends_on [], batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R516-PREEXISTING-NGINX-EXEC-BIT-03): set executable git mode 100755 for
+      docker/nginx/entrypoint-render.sh (content unchanged), optionally add additive
+      COPY --chmod=755 docker/nginx/entrypoint-render.sh in the frontend-nginx Dockerfile stage
+      (not a substitute for git mode), and add a cheap platform-independent guard test asserting
+      git index mode 100755 (no Docker daemon). Edges: 516 -> 533 added (the only new task
+      dependency; 532 and 534 have no prerequisites); 518 amended to add 532, 533 and 534 to
+      verifies and depends_on (original lists kept verbatim in superseded; executor, criteria,
+      steps, tests_to_run and evidence unchanged). Decisions and previous findings stand and
+      are not reopened: batch constraints (no new dependency/service without justification;
+      pinned tool downloads with checksum are acceptable CI toolchain pinning for F2; no gate
+      weakening), 516's six preserved handles/triggers/permissions/assurance jobs, the
+      in-required-ci ruleset facts and the Product Owner requirement that all required gates be
+      green and honest; R513-HOSTED-ACTIONS remains the only open Product Owner action and the
+      528 re-entry obligation remains. Closed 513/514/515/516/517/525/526/527/528/529/530/531
+      records, 522 fields, statuses and milestone state are not edited; plan 112 records the
+      same EXTEND.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

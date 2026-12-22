@@ -1,0 +1,175 @@
+id: '533'
+title: Pin a checksum-verified Docker Compose release in PR CI
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on:
+- '516'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: CI integration
+source_findings:
+- R516-PREEXISTING-CI-COMPOSE-VERSION-02
+description: >-
+  Finding R516-PREEXISTING-CI-COMPOSE-VERSION-02 (observed at HEAD
+  02923feefe0fb99e874da70c10ccaefa7c9d7b19, working tree clean; cites closed 516 for the
+  workflow/test lineage without editing its record): hosted PR #1 run 51073570970 attempt 2
+  failed `ci-config` job id 157725175341 step "Render the deployment configuration (synthetic
+  inputs)" with `docker compose config exited 1; no rendered document was produced`, and
+  `ci-static-and-frontend` job id 157725175779 steps "Build the checked-out tools image" /
+  "Backend type check" with `validating
+  /home/runner/work/mkobi/mkobi/docker/docker-compose.override.yml:
+  services.frontend.develop.watch.0 additional properties 'initial_sync' not allowed`. The
+  hosted runner's Docker Compose is v2.38.2; the repository documents and requires Compose
+  v5.8.1 features (`docs/11-guides/docker.md`, `docs/11-guides/worktree-development.md`,
+  `Makefile.ps1` comments; local v5.8.1 accepts `initial_sync`). The dev override uses
+  `develop.watch.*.initial_sync: true` for the Vite frontend (MAINT-03/110 design) and that
+  documented dev Compose Watch behavior must be preserved. Required fix: make every PR CI job
+  that invokes `docker compose` use a checksum-verified, pinned Docker Compose v5.8.1 rather
+  than the hosted runner's older version. FIRST verify read-only that the official v5.8.1
+  release asset for the Linux x86-64 runner and its published SHA-256 are available; if the
+  asset or checksum cannot be verified, stop and report the blocker to the Tech Lead rather
+  than inventing a checksum or downloading an unverified binary. Then pin the exact version
+  and SHA-256 digest in `.github/workflows/ci.yml` (match the existing toolchain-pin pattern:
+  named version/checksum constants plus an install step that downloads the official release
+  binary, verifies the SHA-256 before use, installs it where `docker compose` resolves it,
+  and asserts the exact version with `docker compose version`; fail closed on missing,
+  mismatched or unverifiable assets/checksums/version). Implement the install/verification
+  before the first compose invocation in every Linux job that runs `docker compose`:
+  `ci-static-and-frontend`, `ci-backend-tests`, `ci-postgresql18-parity`, `ci-config`,
+  `ci-deployable-images` and the 516-added `ci-assurance-performance` (jobs that never invoke
+  compose, `ci-assurance-static` and `ci-host-contracts`, are unchanged). The change may add
+  or extend toolchain setup steps, but must preserve the six existing job handles,
+  `pull_request` + `workflow_dispatch` triggers, `contents: read` permissions, concurrency,
+  the two 516 assurance job handles, all existing required gates, plain action SHA pins and
+  the 15-minute PR assurance envelope; no new workflow file, no `paths:` filter, no job-level
+  `if` skip, no new external Actions dependency. `tests/test_ci_assurance_workflow.py` stays
+  valid: update its pinned step-shape/toolchain expectations deliberately only for the
+  legitimate workflow shape changes, keep its six-handle/trigger/permission/action-pin
+  assertions, and add contract coverage that the workflow pins v5.8.1 with a SHA-256
+  checksum and installs/verifies it in every compose-invoking job. Document the CI Compose
+  pin in `docs/11-guides/docker.md` and align the prerequisite wording with the documented
+  v5.8.1 requirement. No `initial_sync` removal, no change to
+  `docker/docker-compose.override.yml`, no threshold/gate weakening, no new runtime
+  dependency or service.
+batch_parent: '512'
+files:
+- path: .github/workflows/ci.yml
+  targets:
+  - type: contract
+    name: Checksum-verified pinned Docker Compose v5.8.1 install and exact-version verification before compose usage in every compose-invoking PR CI job, preserving triggers, permissions, concurrency, six existing handles, two 516 assurance handles and action SHA pins
+- path: tests/test_ci_assurance_workflow.py
+  targets:
+  - type: contract
+    name: Workflow contract tests cover the Compose v5.8.1 version/checksum pin and install/verify coverage for compose-invoking jobs; deliberately updated pinned step shapes only, with six-handle/trigger/permission/action-pin/assurance contracts intact
+- path: docs/11-guides/docker.md
+  targets:
+  - type: contract
+    name: CI's pinned checksum-verified Docker Compose v5.8.1 requirement and prerequisite wording aligned with the dev Compose Watch initial_sync requirement
+acceptance_criteria:
+- >-
+  Read-only asset/checksum verification precedes the pin: the official Docker Compose
+  v5.8.1 Linux x86-64 release asset and published SHA-256 are confirmed available from the
+  authoritative source and recorded in closure evidence; no checksum is guessed or copied
+  from an unverified mirror. If unavailable or unverifiable, the task stops with a named
+  blocker for the Tech Lead instead of passing.
+- >-
+  `.github/workflows/ci.yml` pins Compose v5.8.1 and its SHA-256 in named constants, downloads
+  the official release binary, verifies the digest before use, installs it where the Docker
+  CLI resolves `docker compose` (so the runner's older plugin is not selected), and asserts
+  the exact 5.8.1 version via `docker compose version`, failing closed on any
+  download/checksum/version mismatch. No unverified `latest`/floating download, no new
+  external Actions dependency and no weak or skipped verification.
+- >-
+  Every Linux PR CI job that invokes `docker compose` (at least `ci-static-and-frontend`,
+  `ci-config`, `ci-backend-tests`, `ci-postgresql18-parity`, `ci-deployable-images` and
+  `ci-assurance-performance`) uses the pinned Compose v5.8.1 before its first compose
+  invocation, so `docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f
+  docker/docker-compose.override.yml config` parses the dev override with
+  `services.frontend.develop.watch.*.initial_sync: true`; `ci-assurance-static` and
+  `ci-host-contracts` are unchanged.
+- >-
+  Workflow contract preserved: six existing job handles (`ci-static-and-frontend`,
+  `ci-backend-tests`, `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`,
+  `ci-host-contracts`), both 516 handles (`ci-assurance-static`, `ci-assurance-performance`),
+  `pull_request` + `workflow_dispatch` triggers, `permissions: contents: read`, concurrency,
+  action SHA pins, existing no-skip/no-paths-filter guarantees and all required gates remain.
+  `tests/test_ci_assurance_workflow.py` passes with deliberate updates only for the legitimate
+  Compose-install step shape/constants and new assertions proving the pin/checksum/verify is
+  present in every compose-invoking job; no existing assertion is deleted or weakened to
+  pass.
+- >-
+  Dev behavior is preserved: `docker/docker-compose.override.yml` and
+  `services.frontend.develop.watch.*.initial_sync: true` are unchanged; no watch rule,
+  template/contract, resource pin/limit, quality gate, threshold or dependency is removed or
+  relaxed. `docs/11-guides/docker.md` records the CI Compose v5.8.1 pin and aligns the
+  prerequisites/wording. The listed `tests_to_run` pass; hosted green evidence for the
+  workflow change is recorded through 521 only when the Product Owner acts on
+  `R513-HOSTED-ACTIONS`, and a missing hosted run is a visible acceptance prerequisite, never
+  a pass.
+acceptance_evidence:
+- >-
+  Hosted failure evidence at the observed revision: run 51073570970 attempt 2, job
+  `ci-config` id 157725175341 step "Render the deployment configuration (synthetic inputs)"
+  (`docker compose config exited 1; no rendered document was produced`) and job
+  `ci-static-and-frontend` id 157725175779 steps "Build the checked-out tools image" /
+  "Backend type check" (`services.frontend.develop.watch.0 additional properties
+  'initial_sync' not allowed`); hosted runner Compose v2.38.2 versus local/repository v5.8.1.
+- >-
+  Read-only asset verification record (authoritative release source, exact asset name and
+  published SHA-256, observation date/time) and workflow diff showing `COMPOSE_VERSION`
+  `5.8.1`/equivalent and the verified SHA-256 constant, checksum verification command,
+  installation path used by `docker compose`, exact-version assertion and fail-closed error
+  handling for each compose-invoking job.
+- >-
+  Local evidence: `uv run --no-sync pytest -q --no-cov tests/test_ci_assurance_workflow.py`
+  passing with the new Compose-pin contract assertions and the preserved six-handle/trigger/
+  permission/action-pin/assurance contracts; `.\Makefile.ps1 roadmap-check`,
+  `.\Makefile.ps1 config-check --offline`, scoped ruff check/format on the changed test file;
+  the installed/verified Compose v5.8.1 command accepts the dev override (`docker compose
+  ... config` succeeds locally on v5.8.1) and the old v2.38.2 error is explained by the
+  version difference. Note: no `actionlint` binary exists in this repository
+  (`shutil.which('actionlint')` is None) and none is added as a dependency; workflow YAML
+  syntax is exercised by the contract tests.
+- >-
+  `git diff` scope: limited to `.github/workflows/ci.yml`,
+  `tests/test_ci_assurance_workflow.py`, `docs/11-guides/docker.md` plus the task record move
+  and re-rendered roadmap; no dev override, Dockerfile, image pin, resource limit, gate,
+  manifest, dependency, threshold or closed-task record change. Hosted green run evidence via
+  521 is recorded by 518 after the Product Owner's `R513-HOSTED-ACTIONS` push/PR action.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_ci_assurance_workflow.py
+- .\Makefile.ps1 roadmap-check
+- .\Makefile.ps1 config-check --offline
+- uv run --no-sync ruff check tests/test_ci_assurance_workflow.py
+- uv run --no-sync ruff format --check tests/test_ci_assurance_workflow.py
+out_of_scope:
+- >-
+  Removing or weakening `services.frontend.develop.watch.*.initial_sync`, changing
+  `docker/docker-compose.override.yml`, altering Compose Watch behaviour, dropping the
+  dev override from `ci-static-and-frontend`/`ci-config`, or making rendered/config checks
+  less strict to accept the old Compose engine.
+- >-
+  Changing the six existing job handles, trigger events, `permissions: contents: read`,
+  concurrency, action SHA pins, the two 516 assurance handles, `Makefile.ps1` entry points,
+  performance thresholds/references or any required gate; creating a new workflow file,
+  adding a `paths:` filter or job-level `if` skip; adding a new external Actions dependency
+  or runtime service; adding an unverified/`latest` Compose download; adding actionlint or
+  another new tool dependency.
+- >-
+  Editing closed 513/514/515/516/517/525/526/527/528/529/530/531 records, open 522 or 518
+  requirement fields, any task status, milestone state, `tests/test_roadmap_render.py`
+  (re-pinned by the Implementor), decision register, or hosting/pushing/dispatching Actions
+  (`R513-HOSTED-ACTIONS` is the Product Owner's action; agents read evidence via 521 only).
+documentation_impact:
+  affected:
+  - path: docs/11-guides/docker.md
+    action: >-
+      Record that PR CI pins and checksum-verifies Docker Compose v5.8.1 for every
+      compose-invoking job, align the Prerequisites section with the documented v5.8.1
+      requirement (including `develop.watch.*.initial_sync` used by the dev Compose Watch
+      rules) and note that hosted runners' default older Compose is not used by the pinned
+      CI jobs.
