@@ -1,7 +1,7 @@
 id: '538'
 title: Classify external cancellation as external and make the batch cancellation test deterministic
 type: implementation
-status: pending
+status: done
 priority: medium
 risk: high
 roadmap_milestone: PERF-04
@@ -201,3 +201,72 @@ documentation_impact:
     documented invariant and a deterministic rewrite of its existing test; no command,
     configuration, operator procedure, API contract or documented behavior changes (the
     invariant stays as recorded in the existing worker comment and tests).
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-22
+  revision: 5216afc308b5e4ab763c9d2f9cb4788eb70f0a40
+  evidence:
+  - >-
+    Hosted failure evidence (finding R536-TL-REVIEW-CANCELLATION-CLASS-03, run 51108263066,
+    job `ci-backend-tests` id 157821397916): `test_external_cancellation_is_not_settled`
+    failed with `State.FAILED` while `pytest.raises(asyncio.CancelledError)` passed; the same
+    test passed in run 51073570970 at `ff4f1b7c` on identical worker/test source. Research
+    `.ai/tmp/batch-512/research-cancellation-flake.md` verified the asyncio overlap mechanism
+    (`Timeout.expired()` is true in `EXPIRING`/`EXPIRED`; an overlapping external cancel makes
+    `Timeout.__aexit__` decline conversion to `TimeoutError`, leaving `CancelledError`) and
+    the test's row-lock/60 s-deadline coupling.
+  - >-
+    Production fix in `src/mkobi/workers/ingestion_batch_worker.py`: extracted `classify_failure`
+    (pure, with frozen `FailureClassification`) and used it in the `run_ingestion_batch`
+    handler. `external_cancel` is now `isinstance(exc, asyncio.CancelledError)` without the
+    `not scope.expired()` negation, and `deadline_expired = not external_cancel and
+    ((scope_expired and isinstance(exc, TimeoutError)) or (deadline is not None and now >=
+    deadline))`; the handler keeps `if deadline_expired and not external_cancel`, so an external
+    cancellation never takes `settle_deadline_failure`, while owned `TimeoutError` settlement,
+    the passed-monotonic-deadline cooperative `AppException` path and the live-lease `repo.fail`
+    path are unchanged. The comment records that `expired()` is true in `EXPIRING`/`EXPIRED`
+    and that a `CancelledError` with an expired scope is still external ("an external
+    cancellation is never the deadline").
+  - >-
+    Deterministic test rewrite in `tests/dashboard_packages/test_batch_publication.py`:
+    `test_external_cancellation_is_not_settled` now sets `job_timeout_seconds: 300` (keeping
+    `db_statement_timeout_seconds: 1`, `db_lock_timeout_seconds: 1`,
+    `lease_safety_margin_seconds: 1`, `heartbeat_seconds: 1`, `execution_lease_seconds: 3`),
+    gates `StorageManager.save_aggregates` on `started`/`release` `asyncio.Event`s instead of
+    `asyncio.sleep(60)`, removes the row-lock-contending `UPDATE`, and polls a separate
+    read-only session (`SELECT Batch.lease_deadline <= clock_timestamp()`) with a bounded 30 s
+    guard until the committed lease expired; then cancels, expects `CancelledError`, and asserts
+    `State.PREPARING` plus unchanged `generation` and `execution_token`. It runs in ~7.5 s
+    instead of ~60 s. Existing deadline-failure, unrelated-failure and settlement tests are
+    unchanged.
+  - >-
+    Overlap control in `tests/test_ingestion_batch_failure_classification.py` (11 table-driven
+    cases, pure unit): `classify_failure(CancelledError, scope_expired=True, deadline=100.0,
+    now=150.0)` yields `external_cancel=True`, `deadline_expired=False`. Under the pre-fix
+    predicate the same overlap yielded `external_cancel=False` (the `not scope.expired()`
+    clause) and `deadline_expired=True` (passed monotonic deadline), selecting
+    `settle_deadline_failure`, so the control would fail on the pre-fix condition. Owned
+    `TimeoutError` (expired scope / passed deadline) and unrelated `AppException` cases remain
+    classified as before.
+  - >-
+    Checks at this revision (Docker test-app stack unless noted): `.\Makefile.ps1 test-select
+    tests/dashboard_packages/test_batch_publication.py -v -k "cancellation or deadline_failure
+    or unrelated_failure"` -> 3 passed in 21.71s (`test_deadline_failure_settles_an_expired_claim`,
+    `test_unrelated_failure_on_an_expired_claim_stays_recoverable`,
+    `test_external_cancellation_is_not_settled`); the rewritten test alone passed twice
+    (`1 passed in 7.73s`, `1 passed in 7.39s`); broader `-k "cancellation or deadline or
+    expired"` -> 6 passed in 33.40s (the three above plus
+    `test_completion_that_returns_after_live_deadline_rolls_back`,
+    `test_controlled_deadline_commits_terminal_failure_within_rq_grace`,
+    `test_settlement_refuses_an_expired_batch_lifetime`); `.\Makefile.ps1 test-select
+    tests/test_ingestion_batch_failure_classification.py` -> 11 passed in 1.04s (imports the
+    worker, so run in the test-app container because the host venv lacks libmagic);
+    `.\Makefile.ps1 static-quality` -> 19 passed, verdict 0 fail (knip unused_files=1
+    unused_dependencies=0; jscpd clone_pairs=3 matched_manifest_entries=4); `uv run --no-sync
+    ruff check` -> All checks passed; `uv run --no-sync ruff format --check` -> 3 files already
+    formatted. `git diff` is limited to `src/mkobi/workers/ingestion_batch_worker.py`,
+    `tests/dashboard_packages/test_batch_publication.py` and the new pure
+    `tests/test_ingestion_batch_failure_classification.py`, plus the task move and re-rendered
+    roadmap. Hosted `ci-backend-tests` green evidence remains through 521/518 after the Product
+    Owner's `R513-HOSTED-ACTIONS` action and is never assumed.

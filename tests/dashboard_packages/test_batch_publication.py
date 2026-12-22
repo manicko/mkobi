@@ -2622,14 +2622,15 @@ async def test_unrelated_failure_on_an_expired_claim_stays_recoverable(
 async def test_external_cancellation_is_not_settled(managed_case, monkeypatch):
     """An injected CancelledError propagates and is never settled.
 
-    The publication is stalled until the committed lease has expired, then the
-    task is cancelled from outside. With an expired lease the live-lease ``fail``
+    The worker's own 300 s deadline is far away; the publication is stalled on an
+    event while the committed lease expires (the heartbeat stops before the
+    publication lock is taken and its in-session renewals roll back). A separate
+    read-only session waits until the committed lease is past before the task is
+    cancelled from outside. With an expired lease the live-lease ``fail``
     matches nothing either, so a terminal ``FAILED`` would prove the relaxed
     settlement ran for a cancellation -- which it must not.
     """
     import asyncio
-
-    from sqlalchemy import func, update
 
     from mkobi.db.models.ingestion_batch import IngestionBatch as Batch
     from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
@@ -2639,7 +2640,7 @@ async def test_external_cancellation_is_not_settled(managed_case, monkeypatch):
     await run(managed_case, await admit(managed_case, [[source_row()]]))
     config.managed_batch = config.managed_batch.model_copy(
         update={
-            "job_timeout_seconds": 60,
+            "job_timeout_seconds": 300,
             "db_statement_timeout_seconds": 1,
             "db_lock_timeout_seconds": 1,
             "lease_safety_margin_seconds": 1,
@@ -2648,10 +2649,11 @@ async def test_external_cancellation_is_not_settled(managed_case, monkeypatch):
         }
     )
     started = asyncio.Event()
+    release = asyncio.Event()
 
     async def blocking(store, *args, **kwargs):
         started.set()
-        await asyncio.sleep(60)
+        await release.wait()
 
     monkeypatch.setattr(worker.StorageManager, "save_aggregates", blocking)
     batch = await admit(managed_case, [[source_row(researchDate="2025-01-01")]])
@@ -2660,21 +2662,46 @@ async def test_external_cancellation_is_not_settled(managed_case, monkeypatch):
             batch.id, batch.generation, maker=maker, config=config
         )
     )
-    await asyncio.wait_for(started.wait(), timeout=30)
-    async with maker() as db:
-        # The owner's committed lease is now expired while it is still working.
-        await db.execute(
-            update(Batch)
-            .where(Batch.id == batch.id)
-            .values(lease_deadline=func.clock_timestamp() - timedelta(seconds=1))
-        )
-        await db.commit()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+
+    async def committed_claim() -> tuple[bool, object]:
+        # Read-only session: SELECT never contends with the publication row lock.
+        async with maker() as db:
+            row = (
+                await db.execute(
+                    select(
+                        Batch.lease_deadline <= func.clock_timestamp(),
+                        Batch.execution_token,
+                    ).where(Batch.id == batch.id)
+                )
+            ).one()
+            return bool(row[0]), row[1]
+
+    try:
+        await asyncio.wait_for(started.wait(), timeout=30)
+        expired = False
+        observed_token = None
+        poll_deadline = time.monotonic() + 30
+        while not expired:
+            expired, observed_token = await committed_claim()
+            if expired:
+                break
+            assert time.monotonic() < poll_deadline, (
+                "the committed lease did not expire before cancellation"
+            )
+            await asyncio.sleep(0.1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        if not task.done():
+            release.set()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
     async with maker() as db:
         current = await IngestionBatchRepository().get(batch.id, db)
     assert current.status == State.PREPARING, "cancellation was settled terminally"
+    assert current.generation == batch.generation
+    assert current.execution_token == observed_token
 
 
 async def test_settlement_refuses_a_recovery_that_advanced_the_generation(
