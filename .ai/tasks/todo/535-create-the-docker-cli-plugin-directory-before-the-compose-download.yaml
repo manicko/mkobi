@@ -1,0 +1,170 @@
+id: '535'
+title: Create the Docker CLI plugin directory before the pinned Compose download
+type: implementation
+status: pending
+priority: high
+risk: low
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on:
+- '533'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: CI integration
+source_findings:
+- R533-TL-REVIEW-PLUGIN-DIR-01
+description: >-
+  Finding R533-TL-REVIEW-PLUGIN-DIR-01 (Tech Lead review on closed task 533, observed at
+  HEAD 9d5601455895f799b466e005e0b7bc0f56b2a835, working tree clean; record
+  `.ai/tmp/batch-512/finding-533-plugin-dir.md`; cites closed 533
+  (`.ai/tasks/done/533-pin-checksum-verified-docker-compose-release-in-pr-ci_DONE.yaml`,
+  commit `9d560145`) for the workflow/test lineage without editing its record) reports that
+  the six identical `Install the checksum-verified Docker Compose release` steps in
+  `.github/workflows/ci.yml` compute `plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"`,
+  `plugin="${plugin_dir}/docker-compose"` and
+  `asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"`
+  and then run `curl --fail --location --silent --show-error --retry 3 --output "${plugin}.download" "${asset_url}"`
+  without ever creating `${plugin_dir}`. On a fresh GitHub-hosted `ubuntu-24.04` runner the
+  user CLI plugin directory `~/.docker/cli-plugins` is not guaranteed to exist (the runner
+  ships Compose as a system plugin under `/usr/libexec/docker/cli-plugins`). When the
+  directory is absent, `curl --output "${plugin}.download"` fails with "Failed to create the
+  file ... No such file or directory", the step exits 1 via the fail-closed branch, and all
+  six compose-invoking jobs (`ci-static-and-frontend`, `ci-backend-tests`,
+  `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`,
+  `ci-assurance-performance`) fail before any test runs. The fail-closed behaviour is
+  correct; the missing directory creation is the defect. The workflow contract test
+  `test_compose_invoking_jobs_install_and_verify_the_pinned_release_before_compose` in
+  `tests/test_ci_assurance_workflow.py` pins the install step's run body but does not assert
+  the directory creation, so the omission passed the suite. Required fix: in every one of
+  the six install steps create the user CLI plugin directory (`mkdir -p "${plugin_dir}"`)
+  before downloading `${plugin}.download`, keeping the checksum verification, exact
+  5.8.1 version assertion and fail-closed error handling unchanged, and extend the contract
+  assertion in `tests/test_ci_assurance_workflow.py` to require the directory creation
+  before the `curl` download in every compose-invoking job. Code/test-only fix: keep all
+  six handles, triggers, permissions, concurrency, action pins, `COMPOSE_VERSION` and
+  `COMPOSE_LINUX_X86_64_SHA256` constants, the two 516 assurance handles and
+  `docker/docker-compose.override.yml` unchanged; `docs/11-guides/docker.md` already states
+  `~/.docker/cli-plugins` and needs no change unless the fix wording requires it (prefer no
+  docs change).
+batch_parent: '512'
+files:
+- path: .github/workflows/ci.yml
+  targets:
+  - type: contract
+    name: Every compose-invoking PR job's checksum-verified Docker Compose v5.8.1 install step creates
+      the user CLI plugin directory (`mkdir -p "${plugin_dir}"`) before the `curl` download of
+      `${plugin}.download`, with checksum verification, exact-version assertion, fail-closed handling,
+      install path and constants unchanged
+- path: tests/test_ci_assurance_workflow.py
+  targets:
+  - type: contract
+    name: The workflow contract test asserts plugin-directory creation before the download in every
+      compose-invoking job, keeping all prior handle/trigger/permission/action-pin/checksum/version/fail-closed
+      contracts intact
+acceptance_criteria:
+- >-
+  In every one of the six `Install the checksum-verified Docker Compose release` steps in
+  `.github/workflows/ci.yml` (`ci-static-and-frontend`, `ci-backend-tests`,
+  `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`,
+  `ci-assurance-performance`), the step creates the user CLI plugin directory before the
+  download: `mkdir -p "${plugin_dir}"` (or an equivalent explicit creation of the same
+  computed `plugin_dir`) runs before the `curl --fail --location --silent --show-error
+  --retry 3 --output "${plugin}.download" "${asset_url}"` command, so on a fresh hosted
+  `ubuntu-24.04` runner where `~/.docker/cli-plugins` does not exist the download, checksum
+  verification and install succeed. The step still computes
+  `plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"` and
+  `plugin="${plugin_dir}/docker-compose"`; the directory creation fails closed under
+  `set -euo pipefail` (a failed `mkdir` must not proceed to the download).
+- >-
+  The Compose pin contract is preserved unchanged: release URL
+  `https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64`
+  with `COMPOSE_VERSION` `5.8.1`, `sha256sum` comparison against
+  `${COMPOSE_LINUX_X86_64_SHA256}` (digest
+  `cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359`), `chmod 0755` plus
+  `mv -f` install into the user CLI plugin directory, the exact
+  `Docker Compose version v${COMPOSE_VERSION}` assertion and every fail-closed `exit 1`
+  branch (> = 4) remain intact; no unverified or `latest` download is introduced.
+- >-
+  The contract assertion in `tests/test_ci_assurance_workflow.py`
+  (`test_compose_invoking_jobs_install_and_verify_the_pinned_release_before_compose`) is
+  extended to require the plugin-directory creation before the `curl` download in every
+  compose-invoking job (for each of the six handles a `mkdir -p` of the computed
+  `plugin_dir` appears in the install step's `run` body and precedes the `curl` download
+  that writes `${plugin}.download`). The assertion is positive and semantic (command plus
+  ordering), not a whole-body snapshot; no existing assertion for the six handles, triggers,
+  permissions, concurrency, action SHA pins, assurance handles, checksum verification,
+  exact-version assertion or fail-closed paths is deleted or weakened.
+- >-
+  Scope preserved and verified: `ci-assurance-static` and `ci-host-contracts` stay unchanged
+  (no install step), the two 516 assurance handles, `pull_request` + `workflow_dispatch`
+  triggers, `permissions: contents: read`, concurrency, `timeout-minutes`, action SHA pins,
+  no `paths:` filter, no job-level `if` skip, no new workflow file or external Actions
+  dependency, `docker/docker-compose.override.yml`
+  (`services.frontend.develop.watch.*.initial_sync: true`) and `docs/11-guides/docker.md`
+  remain unchanged. `tests/test_ci_assurance_workflow.py` passes with all prior contracts,
+  the workflow YAML parses (`yaml.safe_load`) and the listed `tests_to_run` pass. Hosted
+  green evidence for the six remediated jobs remains the Product Owner's
+  `R513-HOSTED-ACTIONS` push/PR action, recorded through 521/518; an absent hosted run is a
+  visible acceptance prerequisite, never a pass.
+acceptance_evidence:
+- >-
+  Finding and lineage evidence: `.ai/tmp/batch-512/finding-533-plugin-dir.md`; closed 533
+  record in `.ai/tasks/done/` and commit `9d5601455895f799b466e005e0b7bc0f56b2a835`;
+  `git show 9d560145 -- .github/workflows/ci.yml tests/test_ci_assurance_workflow.py`
+  showing the six install steps compute `plugin_dir`/`plugin` and run
+  `curl ... --output "${plugin}.download"` with no prior `mkdir -p "${plugin_dir}"` and no
+  directory-creation assertion in the contract test.
+- >-
+  Workflow diff for `.github/workflows/ci.yml`: the added directory creation
+  (`mkdir -p "${plugin_dir}"`) before the `curl` download in each of the six
+  `Install the checksum-verified Docker Compose release` steps, with checksum verification,
+  `chmod 0755`/`mv -f` install, exact `docker compose version` assertion and fail-closed
+  branches byte-for-byte unchanged and no other workflow edit.
+- >-
+  Contract-test evidence: `uv run --no-sync pytest -q --no-cov
+  tests/test_ci_assurance_workflow.py` passing with the extended
+  `test_compose_invoking_jobs_install_and_verify_the_pinned_release_before_compose` (mkdir
+  present before the download in all six compose-invoking jobs) and every prior
+  handle/trigger/permission/action-pin/assurance contract intact; a negative control (the
+  directory creation removed or moved after the download) fails the contract test; workflow
+  YAML `yaml.safe_load` parses.
+- >-
+  Local checks and scope: `.\Makefile.ps1 roadmap-check`,
+  `.\Makefile.ps1 config-check --offline`, `uv run --no-sync ruff check
+  tests/test_ci_assurance_workflow.py` and `uv run --no-sync ruff format --check
+  tests/test_ci_assurance_workflow.py` pass; `git diff` is limited to
+  `.github/workflows/ci.yml`, `tests/test_ci_assurance_workflow.py` plus the task record move
+  and re-rendered roadmap (`docs/ROADMAP.md` and the Implementor's
+  `tests/test_roadmap_render.py` `LIVE_REGION_SHA256` re-pin in the same commit). Hosted
+  green evidence for the six compose-invoking jobs via 521 is recorded by 518 after the
+  Product Owner's `R513-HOSTED-ACTIONS` push/PR action and is never assumed locally.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_ci_assurance_workflow.py
+- .\Makefile.ps1 roadmap-check
+- .\Makefile.ps1 config-check --offline
+- uv run --no-sync ruff check tests/test_ci_assurance_workflow.py
+- uv run --no-sync ruff format --check tests/test_ci_assurance_workflow.py
+out_of_scope:
+- >-
+  Changing the Docker Compose version/digest pin, download URL, checksum verification,
+  exact-version assertion, fail-closed handling, user plugin directory precedence or install
+  path; replacing the user plugin directory install with a system path, adding a new tool,
+  action, workflow, step, dependency or runtime service, or adding actionlint.
+- >-
+  Changing `docker/docker-compose.override.yml` (`services.frontend.develop.watch.*.initial_sync:
+  true`), Dockerfiles, image pins, resource limits, performance thresholds/references, quality
+  gates, `Makefile.ps1`, `docs/11-guides/docker.md` (already states `~/.docker/cli-plugins`;
+  no docs change expected) or any other workflow behaviour.
+- >-
+  Editing closed 513/514/515/516/517/525/526/527/528/529/530/531/532/533/534 records, open
+  522 or 518 requirement fields, any task status, milestone state, `tests/test_roadmap_render.py`
+  (re-pinned by the Implementor), decision register, `.ai/roadmap.yaml`, milestones, or
+  hosting/pushing/dispatching Actions (`R513-HOSTED-ACTIONS` is the Product Owner's action;
+  agents read evidence via 521 only). Absorbing unrelated CI findings or weakening any
+  existing workflow or contract assertion.
+documentation_impact:
+  no_impact_reason: >-
+    Code/test-only correction to the existing Compose install step and its workflow contract
+    test. `docs/11-guides/docker.md` already records the checksum-verified CI Compose pin and
+    the user CLI plugin directory (`~/.docker/cli-plugins`), and no command, configuration,
+    operator procedure or documented behavior changes.

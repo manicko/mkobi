@@ -21,6 +21,7 @@ depends_on:
 - '532'
 - '533'
 - '534'
+- '535'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings: []
@@ -78,6 +79,7 @@ verifies:
 - '532'
 - '533'
 - '534'
+- '535'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -393,3 +395,53 @@ amendments:
     closed 516; 532 and 534 have no prerequisites). The original list stays verbatim in
     superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
     unchanged.
+- actor: planner
+  date: '2026-12-22'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R533-TL-REVIEW-PLUGIN-DIR-01; observed HEAD 9d560145): append
+    '535', the rework of closed 533 that creates the user CLI plugin directory
+    (`~/.docker/cli-plugins`) before the checksum-verified Compose v5.8.1 download in all six
+    compose-invoking PR CI jobs and extends the workflow contract test to require it, so the
+    integrated verification confirms the six install steps work on a fresh hosted runner while
+    the checksum, exact-version and fail-closed contracts stay unchanged. The original list
+    stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-22'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R533-TL-REVIEW-PLUGIN-DIR-01; observed HEAD 9d560145): add '535'
+    so 518 cannot run before the plugin-directory rework is terminal (535 itself depends only on
+    closed 533). The original list stays verbatim in superseded; executor, criteria, steps,
+    evidence, tests_to_run and documentation_impact are unchanged.

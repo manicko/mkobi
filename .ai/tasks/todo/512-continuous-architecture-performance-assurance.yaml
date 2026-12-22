@@ -575,6 +575,45 @@ batch_context:
       528 re-entry obligation remains. Closed 513/514/515/516/517/525/526/527/528/529/530/531
       records, 522 fields, statuses and milestone state are not edited; plan 112 records the
       same EXTEND.
+  - revision: 9d5601455895f799b466e005e0b7bc0f56b2a835
+    note: >-
+      EXTEND 2026-12-22 (observed HEAD 9d5601455895f799b466e005e0b7bc0f56b2a835; 533 closed done
+      with its implementation at 9d560145; 532 and 534 also closed done; 522 and 518 open): Tech
+      Lead review finding R533-TL-REVIEW-PLUGIN-DIR-01 on closed 533
+      (`.ai/tmp/batch-512/finding-533-plugin-dir.md`). The six identical `Install the
+      checksum-verified Docker Compose release` steps in `.github/workflows/ci.yml` compute
+      plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins" and
+      plugin="${plugin_dir}/docker-compose" and run `curl ... --output "${plugin}.download"
+      "${asset_url}"` but never create ${plugin_dir}. On a fresh GitHub-hosted `ubuntu-24.04`
+      runner ~/.docker/cli-plugins is not guaranteed to exist (the runner ships Compose as a
+      system plugin under /usr/libexec/docker/cli-plugins); the download then fails with "Failed
+      to create the file ... No such file or directory", the step exits 1 via the fail-closed
+      branch and all six compose-invoking jobs (`ci-static-and-frontend`, `ci-backend-tests`,
+      `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`,
+      `ci-assurance-performance`) would fail before any test runs on PR #1. The fail-closed
+      behaviour is correct; the missing directory creation is the defect. The contract test
+      `test_compose_invoking_jobs_install_and_verify_the_pinned_release_before_compose` in
+      `tests/test_ci_assurance_workflow.py` pins the install step's run body but did not assert
+      the directory creation, so the omission passed the suite. Disposition: closed 533 cannot be
+      reopened or edited, so it is cited by new member 535
+      (.ai/tasks/todo/535-create-the-docker-cli-plugin-directory-before-the-compose-download.yaml,
+      implementation, DeepSeek, priority high, risk low, depends_on 533, batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R533-TL-REVIEW-PLUGIN-DIR-01): in every one of the six install steps run
+      `mkdir -p "${plugin_dir}"` before the curl download, keeping the checksum verification,
+      exact 5.8.1 version assertion and fail-closed handling unchanged, and extend the workflow
+      contract assertion to require the directory creation before the download in every
+      compose-invoking job; code/test-only fix, `docs/11-guides/docker.md` already states
+      ~/.docker/cli-plugins and needs no change. Edges: 533 -> 535 added; 518 amended to add 535
+      to verifies and depends_on (original lists kept verbatim in superseded; executor,
+      criteria, steps and evidence unchanged). Approved decisions stand and are not reopened:
+      the pinned official v5.8.1 digest
+      cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359, user plugin precedence,
+      fail-closed handling, no new external Actions dependency, no new workflow file, all six
+      handles/triggers/permissions/action pins/constants and docker/docker-compose.override.yml
+      unchanged, and the batch 512 constraints. Closed
+      513/514/515/516/517/525/526/527/528/529/530/531/532/533/534 records, 522 fields, statuses
+      and milestone state are not edited; plan 112 records the same EXTEND.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

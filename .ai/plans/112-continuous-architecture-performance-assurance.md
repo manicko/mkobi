@@ -864,6 +864,69 @@ both failure detection and economical selection. Preserve the existing dependenc
   521 once the Product Owner acts on `R513-HOSTED-ACTIONS` is recorded by 518 and is never
   assumed.
 
+## EXTEND — 2026-12-22 (R533-TL-REVIEW-PLUGIN-DIR-01 Compose install plugin directory; observed HEAD 9d560145)
+
+- **Finding.** Tech Lead review of closed task 533 (commit
+  `9d5601455895f799b466e005e0b7bc0f56b2a835`, working tree clean) before the Product Owner pushes
+  the branch (`.ai/tmp/batch-512/finding-533-plugin-dir.md`): the six identical `Install the
+  checksum-verified Docker Compose release` steps in `.github/workflows/ci.yml`
+  (`ci-static-and-frontend`, `ci-backend-tests`, `ci-postgresql18-parity`, `ci-config`,
+  `ci-deployable-images`, `ci-assurance-performance`) compute
+  `plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"`,
+  `plugin="${plugin_dir}/docker-compose"` and
+  `asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"`,
+  then run `curl --fail --location --silent --show-error --retry 3 --output "${plugin}.download"
+  "${asset_url}"` without ever creating `${plugin_dir}`. On a fresh GitHub-hosted `ubuntu-24.04`
+  runner the user CLI plugin directory `~/.docker/cli-plugins` is not guaranteed to exist (the
+  runner ships Compose as a system plugin under `/usr/libexec/docker/cli-plugins`), so `curl
+  --output` fails with "Failed to create the file ... No such file or directory", the step exits
+  1 via the fail-closed branch and all six compose-invoking jobs fail before any test runs on
+  PR #1. The fail-closed behaviour is correct; the missing directory creation is the defect. The
+  contract test `test_compose_invoking_jobs_install_and_verify_the_pinned_release_before_compose`
+  in `tests/test_ci_assurance_workflow.py` pins the install step's run body but does not assert
+  the directory creation, so the omission passed the suite. Finding id:
+  `R533-TL-REVIEW-PLUGIN-DIR-01`.
+- **Disposition and new member.** Closed 533 cannot be reopened or edited, so it is cited by
+  new member **535**
+  (`.ai/tasks/todo/535-create-the-docker-cli-plugin-directory-before-the-compose-download.yaml`,
+  implementation, DeepSeek, priority high, risk low, `depends_on: ['533']`, `batch_parent: '512'`,
+  objective `OBJ-033`, `roadmap_milestone: PERF-04`, `source_findings:
+  [R533-TL-REVIEW-PLUGIN-DIR-01]`, `source_reference` this plan, `source_section: CI
+  integration`). 535 runs `mkdir -p "${plugin_dir}"` before the `curl` download in every one of
+  the six install steps (failing closed under `set -euo pipefail`), keeping the official
+  v5.8.1 release URL, the `sha256sum` comparison against `${COMPOSE_LINUX_X86_64_SHA256}`
+  (`cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359`), the `chmod 0755`/`mv -f`
+  user-plugin install, the exact `Docker Compose version v${COMPOSE_VERSION}` assertion and every
+  fail-closed `exit 1` branch unchanged, and extends the contract assertion in
+  `tests/test_ci_assurance_workflow.py` to require the directory creation before the download in
+  every compose-invoking job (positive, semantic command-plus-ordering assertion; no existing
+  assertion deleted or weakened). Code/test-only fix: all six handles, triggers, permissions,
+  concurrency, action pins, constants, the two 516 assurance handles, `ci-assurance-static`/
+  `ci-host-contracts` and `docker/docker-compose.override.yml` stay unchanged; 535 declares an
+  evidenced `no_impact_reason` (`docs/11-guides/docker.md` already records the CI pin and
+  `~/.docker/cli-plugins`; no docs change expected). No new workflow file, no new external
+  Actions dependency, no tool added.
+- **Edges and unchanged records.** `533 -> 535` is added (the only prerequisite: 535 edits the
+  install steps and contract test delivered by closed 533 at `9d560145`). 518 is amended to add
+  `535` to `verifies` and `depends_on` (prior lists kept verbatim in its `amendments`; executor,
+  criteria, steps, evidence and `tests_to_run` unchanged). The approved decisions stand and are not
+  reopened: the pinned official v5.8.1 digest, user plugin precedence, fail-closed handling, no
+  new external Actions dependency, no new workflow file, and the batch 512 constraints. Closed
+  513/514/515/516/517/525/526/527/528/529/530/531/532/533/534 records, 522 fields, all statuses
+  and milestone state are not edited; nothing is reopened. `R513-HOSTED-ACTIONS` (Product Owner)
+  and the 528 re-entry obligation (Tech Lead) remain as recorded.
+- **Evidence for closure.** The finding record and `git show 9d560145 -- .github/workflows/ci.yml
+  tests/test_ci_assurance_workflow.py`; the workflow diff adding `mkdir -p "${plugin_dir}"`
+  before the download in the six install steps with checksum/version/fail-closed branches
+  unchanged; `uv run --no-sync pytest -q --no-cov tests/test_ci_assurance_workflow.py` passing
+  with the extended contract and every prior contract, a negative control (directory creation
+  removed or moved after the download) failing the contract test, workflow YAML `yaml.safe_load`
+  parsing, `.\Makefile.ps1 roadmap-check`, `.\Makefile.ps1 config-check --offline` and scoped
+  ruff check/format passing; diff limited to `.github/workflows/ci.yml`,
+  `tests/test_ci_assurance_workflow.py` plus the task record move and re-rendered roadmap.
+  Hosted green re-run evidence for the six compose-invoking jobs via 521 stays with the Product
+  Owner's `R513-HOSTED-ACTIONS` action and is recorded by 518, never assumed.
+
 ## Tools and gate design
 
 513 inventories and pilots current checks before comparing off-the-shelf tools. Evaluate actual coverage, runtime,
@@ -1060,7 +1123,8 @@ via the 515 report schema; serialize `docs/10-deployment/deployment.md` with 522
 | 532 | DeepSeek implementor | - | Test-only remediation of the pre-existing hosted `ci-backend-tests` failure (R516-PREEXISTING-PLANNING-GRAPH-TESTS-01): `_derived_findings` models every class the engine publishes from the loaded corpus — including the stale planned-stage continuity warnings for active objectives whose stored `planned_stage` trigger is met (OBJ-032/OBJ-033 trigger 505) and overdue continuations/deferred review_by — using engine helpers/dates, keeping the equality and missing-finding control with no filter/suppression or hardcoded ids/counts; engine, objectives, roadmap registry and milestones untouched; verified by 518. |
 | 533 | DeepSeek implementor | 516 | Remediation of the pre-existing hosted `ci-config`/`ci-static-and-frontend` Compose failure (R516-PREEXISTING-CI-COMPOSE-VERSION-02): after read-only official asset/checksum verification, pin checksum-verified Docker Compose v5.8.1 in `.github/workflows/ci.yml` with exact-version verification before compose use in every compose-invoking PR job, preserving six existing handles, triggers, permissions, concurrency, both 516 assurance handles, action pins and required gates while keeping `docker/docker-compose.override.yml` `develop.watch.*.initial_sync` dev behavior unchanged; update `tests/test_ci_assurance_workflow.py` deliberately and document the CI Compose pin in `docs/11-guides/docker.md`; verified by 518. |
 | 534 | DeepSeek implementor | - | Remediation of the pre-existing hosted `ci-deployable-images` nginx permission failure (R516-PREEXISTING-NGINX-EXEC-BIT-03): set git mode 100755 on `docker/nginx/entrypoint-render.sh` (content unchanged), optionally add additive `COPY --chmod=755` for the `frontend-nginx` stage without changing compose bind mounts (never a substitute for the git mode), and add a cheap platform-independent guard test asserting git index mode 100755 without Docker; existing nginx edge/TLS/read-only contracts preserved; verified by 518. |
-| 518 | Codex validator | 516, 517, 522, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534 | Independent integrated verification of actual enforcement and operational alert; also verifies the 525 clone-pair rework, the 526 cross-revision parity/failure-attribution rework, the 527 per-cell attribution rework, the 528 bounded initial-reference gating exception with its automatic restoration (EXTEND 2026-12-21), the 529 PR-lane evidence calibration (EXTEND 2026-12-22), the 530 Tech Lead design second PR-lane calibration, bounded stack-up diagnostics and transient harness retry (EXTEND 2026-12-22), including the Tech Lead-owned calibration values/attribution and that the bounded retry is limited to the transient stack class and masks no real regression/correctness failure, and the 531 noise re-evaluation and per-attempt transient retry rework (EXTEND 2026-12-22), plus the 532 planning-graph finding derivation fix, the 533 checksum-verified Docker Compose v5.8.1 CI pin and the 534 nginx entrypoint executable mode/guard (pre-existing hosted CI remediations, EXTEND 2026-12-22), confirming the reference advisory exception, the no-pass rules and every active regression check are unchanged. |
+| 535 | DeepSeek implementor | 533 | Rework of closed 533 (R533-TL-REVIEW-PLUGIN-DIR-01, Tech Lead review before the Product Owner's push): create the user CLI plugin directory (`mkdir -p "${plugin_dir}"`, i.e. `~/.docker/cli-plugins`) before the checksum-verified Compose v5.8.1 `curl` download in all six `Install the checksum-verified Docker Compose release` steps, keeping the checksum verification, exact-version assertion and fail-closed branches unchanged, and extend the `tests/test_ci_assurance_workflow.py` contract assertion to require the directory creation before the download in every compose-invoking job; code/test-only (`docs/11-guides/docker.md` already states `~/.docker/cli-plugins`, evidenced `no_impact_reason`); all handles/triggers/permissions/pins/constants and `docker/docker-compose.override.yml` unchanged; verified by 518. |
+| 518 | Codex validator | 516, 517, 522, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535 | Independent integrated verification of actual enforcement and operational alert; also verifies the 525 clone-pair rework, the 526 cross-revision parity/failure-attribution rework, the 527 per-cell attribution rework, the 528 bounded initial-reference gating exception with its automatic restoration (EXTEND 2026-12-21), the 529 PR-lane evidence calibration (EXTEND 2026-12-22), the 530 Tech Lead design second PR-lane calibration, bounded stack-up diagnostics and transient harness retry (EXTEND 2026-12-22), including the Tech Lead-owned calibration values/attribution and that the bounded retry is limited to the transient stack class and masks no real regression/correctness failure, the 531 noise re-evaluation and per-attempt transient retry rework (EXTEND 2026-12-22), the 532 planning-graph finding derivation fix, the 533 checksum-verified Docker Compose v5.8.1 CI pin and the 534 nginx entrypoint executable mode/guard (pre-existing hosted CI remediations, EXTEND 2026-12-22), and the 535 plugin-directory creation before the Compose download (rework of closed 533, R533-TL-REVIEW-PLUGIN-DIR-01, EXTEND 2026-12-22), confirming the reference advisory exception, the no-pass rules and every active regression check are unchanged. |
 
 ## Integrated acceptance
 
@@ -1115,6 +1179,10 @@ The 2026-12-22 pre-existing CI EXTEND adds `docs/11-guides/docker.md` (task 533)
 documentation obligation to record the checksum-verified Docker Compose v5.8.1 CI pin and align the
 prerequisite wording with the documented Compose Watch `initial_sync` requirement; tasks 532 and
 534 declare evidenced `no_impact_reason` (test-only derivation; restored executable mode).
+Task 535 (the 2026-12-22 Tech Lead review rework of closed 533, `R533-TL-REVIEW-PLUGIN-DIR-01`)
+declares an evidenced `no_impact_reason` as well: `docs/11-guides/docker.md` already records the
+checksum-verified CI Compose pin and the user CLI plugin directory (`~/.docker/cli-plugins`), and
+the fix is a code/test-only directory creation plus its contract assertion.
 
 ## Graph
 
@@ -1134,9 +1202,10 @@ flowchart LR
     W["529 · DeepSeek · done"]
     X["530 · DeepSeek · done"]
     Y["531 · DeepSeek · done"]
-    Z["532 · DeepSeek · pending"]
-    AA["533 · DeepSeek · pending"]
-    AB["534 · DeepSeek · pending"]
+    Z["532 · DeepSeek · done"]
+    AA["533 · DeepSeek · done"]
+    AB["534 · DeepSeek · done"]
+    AC["535 · DeepSeek · pending"]
     V["518 · Codex · pending"]
     G516["R513-HOSTED-ACTIONS · PO · open acceptance prerequisite"]
     R --> A
@@ -1164,15 +1233,17 @@ flowchart LR
     X --> Y
     Y --> V
     I --> AA
+    AA --> AC
     Z --> V
     AA --> V
     AB --> V
+    AC --> V
     G516 -.-> I
     G516 -.-> S
     G516 -.-> V
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
-    class A,AA,AB,B,C,I,M,P,Q,R,S,T,U,W,X,Y,Z,V task
+    class A,AA,AB,AC,B,C,I,M,P,Q,R,S,T,U,W,X,Y,Z,V task
     class G516 gate
 ```
 
@@ -1206,7 +1277,13 @@ and `AB` is 534, the 2026-12-22 EXTEND pre-existing hosted CI remediation member
 `R516-PREEXISTING-PLANNING-GRAPH-TESTS-01`, test-only planning-graph finding derivation, no task
 prerequisites; `533`: `R516-PREEXISTING-CI-COMPOSE-VERSION-02`, checksum-verified Docker Compose
 v5.8.1 pin, `516 -> 533 -> 518`; `534`: `R516-PREEXISTING-NGINX-EXEC-BIT-03`, nginx entrypoint
-executable git mode and guard, no task prerequisites), all verified by 518.
+executable git mode and guard, no task prerequisites), all verified by 518. `Z` (532), `AA` (533) and
+`AB` (534) closed done (implementations at `76ac04a3` for 532, `9d560145` for 533 and `a9cac2fc`
+for 534). `AC` is 535, the 2026-12-22 EXTEND rework
+of closed 533 (`R533-TL-REVIEW-PLUGIN-DIR-01`, Tech Lead review before the Product Owner's push):
+create the user CLI plugin directory (`mkdir -p "${plugin_dir}"`) before the checksum-verified Compose
+v5.8.1 download in all six compose-invoking jobs and extend the workflow contract assertion; edge
+`533 -> 535 -> 518`; verified by 518.
 
 ## Finding dispositions and handoff
 
@@ -1975,6 +2052,37 @@ executable git mode and guard, no task prerequisites), all verified by 518.
   `--chmod=755` if present) without a Docker daemon; existing nginx/edge/TLS/read-only-root
   contracts are preserved. Verified by 518 (`verifies` and `depends_on` amended).
 
+### R533-TL-REVIEW-PLUGIN-DIR-01 disposition (EXTEND 2026-12-22, observed HEAD 9d560145)
+
+- `R533-TL-REVIEW-PLUGIN-DIR-01` → `new task` 535 (citing closed 533 for the workflow/test
+  lineage; closed 533 is not reopened or edited; `reopen 533` is unavailable for a closed record).
+  Tech Lead review of closed 533 at commit `9d5601455895f799b466e005e0b7bc0f56b2a835`
+  (`.ai/tmp/batch-512/finding-533-plugin-dir.md`): the six identical `Install the
+  checksum-verified Docker Compose release` steps compute `plugin_dir` / `plugin` and download
+  `${plugin}.download` with `curl` but never create `${plugin_dir}`; on a fresh hosted
+  `ubuntu-24.04` runner `~/.docker/cli-plugins` is not guaranteed to exist (hosted Compose is a
+  system plugin under `/usr/libexec/docker/cli-plugins`), so the download fails with "No such
+  file or directory", the step exits 1 via the existing fail-closed branch, and all six
+  compose-invoking jobs (`ci-static-and-frontend`, `ci-backend-tests`,
+  `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`,
+  `ci-assurance-performance`) would fail before any test runs on PR #1. The fail-closed
+  behaviour is correct; the missing directory creation is the defect. The contract test
+  `test_compose_invoking_jobs_install_and_verify_the_pinned_release_before_compose` pinned the
+  install body but not the directory creation, so the omission passed the suite. Owner:
+  DeepSeek implementor (535); evidence: the finding record plus `git show 9d560145 --
+  .github/workflows/ci.yml tests/test_ci_assurance_workflow.py`; target: task 535. 535 adds
+  `mkdir -p "${plugin_dir}"` before the `curl` download in all six install steps (failing closed
+  under `set -euo pipefail`), keeps the official v5.8.1 release URL, checksum verification
+  against `${COMPOSE_LINUX_X86_64_SHA256}`
+  (`cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359`), `chmod 0755`/`mv -f`
+  user-plugin install, exact `Docker Compose version v${COMPOSE_VERSION}` assertion and every
+  fail-closed branch unchanged, and extends the workflow contract assertion to require the
+  directory creation before the download in every compose-invoking job with no prior assertion
+  deleted or weakened. Code/test-only fix; `docs/11-guides/docker.md` already states
+  `~/.docker/cli-plugins` (evidenced `no_impact_reason`; no docs change expected). No
+  version/digest/URL/install-path change, no new dependency or workflow, no weakening of any
+  gate. Verified by 518 (`verifies` and `depends_on` amended).
+
 ### Live planning handoff — EXTEND 2026-12-22 (observed HEAD 02923fee, pre-existing hosted CI F1/F2/F3)
 
 - Pending operation: none open. EXTEND created members **532**, **533** and **534**
@@ -2033,3 +2141,62 @@ executable git mode and guard, no task prerequisites), all verified by 518.
   Implementor must re-pin `LIVE_REGION_SHA256` from
   `7c3d571d32b201986caf777b2f2e05dc9e89a77f484a9a4292609479d4416daf` to
   `9b8d9d89830d78195043c860e5f98076f5db170983883aa9b93145f9f07a91a7` in the same commit.
+
+### Live planning handoff — EXTEND 2026-12-22 (observed HEAD 9d560145, R533-TL-REVIEW-PLUGIN-DIR-01)
+
+- Pending operation: none open. EXTEND created member **535**
+  (`.ai/tasks/todo/535-create-the-docker-cli-plugin-directory-before-the-compose-download.yaml`),
+  appended 512 `batch_context.updates`, amended 518 (`verifies` and `depends_on` gain `535`; prior
+  lists verbatim in its `amendments`), updated this plan and rendered `docs/ROADMAP.md`. Closed
+  513/514/515/516/517/525/526/527/528/529/530/531/532/533/534 records, 522 fields, all statuses
+  and milestone state are untouched; no original statement, criterion or list entry was rewritten
+  (the 518 lists keep their originals verbatim in `superseded`).
+- Finding disposition: `R533-TL-REVIEW-PLUGIN-DIR-01` → `new task` 535 (cites closed 533 for the
+  workflow/test lineage without editing it: the six `Install the checksum-verified Docker Compose
+  release` steps never create the user CLI plugin directory `${plugin_dir}`
+  (`~/.docker/cli-plugins`) before `curl --output "${plugin}.download"`, so on a fresh hosted
+  `ubuntu-24.04` runner all six compose-invoking jobs fail closed before any test; remediation is
+  `mkdir -p "${plugin_dir}"` before the download in every step plus the contract assertion in
+  `tests/test_ci_assurance_workflow.py`). Code/test-only fix with an evidenced
+  `no_impact_reason` (no docs change expected). The pinned official v5.8.1 digest, user plugin
+  precedence, fail-closed handling, all six handles/triggers/permissions/action pins/constants,
+  `docker/docker-compose.override.yml` and the batch constraints stand and are not reopened.
+- Pending decisions: `R513-HOSTED-ACTIONS` — owner Product Owner, still the only open ruling or
+  action (candidate push/open PR, branch-protection/ruleset required handle(s), default-branch
+  merge of the reviewed qualification workflow, authorized dispatches and read-only
+  `GH_READ_TOKEN`); unblocks 522 acceptance evidence and 518 hosted verification (including the
+  hosted green re-run of the six compose-invoking jobs with the directory creation in place).
+  The standing 528 re-entry obligation (Tech Lead obtains a reliable baseline at the next agreed
+  hosted load test and prepares the independently reviewed reference reseed, Product Owner
+  authorizes, automatic restoration with no code toggle) remains. No earlier decision is reopened.
+- Blockers: 535 has no dispatch blocker: `depends_on` 533 is closed done (implementation at
+  `9d560145`) and the six install steps plus the contract test already exist there. 522 remains
+  open with `depends_on` 516 and 515 both closed done and `R513-HOSTED-ACTIONS` as its
+  outstanding acceptance prerequisite. 518 waits on 516 (closed), 517 (closed), 522, 525-534
+  (closed) and 535. A pushed branch without a recorded matching run, or an unavailable runner, is
+  an acceptance blocker and never a pass.
+- Next actions: (1) Tech Lead dispatches 535 (DeepSeek implementor) — it is ready now and touches
+  only `.github/workflows/ci.yml` and `tests/test_ci_assurance_workflow.py`, serialized against
+  no other open task (`522` owns `performance-qualification.yml` and its policy tests); (2)
+  continue 522's recorded local implementation lane as appropriate; (3) Product Owner performs
+  `R513-HOSTED-ACTIONS` (push/open PR, branch protection required handle(s), default-branch
+  workflow merge, authorized runs including a hosted re-run confirming the six compose-invoking
+  jobs now pass their install step on a fresh runner, read-only `GH_READ_TOKEN`) so 522
+  acceptance and 518 hosted verification can be evidenced read-only via 521; (4) Tech Lead
+  schedules the next agreed hosted load test and prepares the independently reviewed reference
+  reseed (528 re-entry obligation); (5) after 522 and 535 are terminal, dispatch 518 (Codex
+  validator), which now also verifies 535 and confirms the directory creation precedes the
+  download in all six install steps while the checksum, exact-version and fail-closed contracts
+  are unchanged. No runtime scheduler exists; the trigger is the next dispatch, the recorded
+  Product Owner action and the next agreed hosted load test. Do not release on individual member
+  completion.
+- Render note: `roadmap render` regenerated `docs/ROADMAP.md` (535 added to the PERF-04
+  hierarchy, the batch 512 internal-order graph and the global task graph; 532/533/534 left the
+  open diagrams on closure; batch 512 open entries are now 522, 535, 518 plus the parent; the Now
+  block reads "512 in progress; next member 522 - Wire scheduled and release capacity
+  qualification in Actions" because 522 has the lower id among the ready members and the dispatch
+  order stays the Tech Lead's). `roadmap check` exits 0 with 0 fail and the pre-existing 53
+  warnings. The planner cannot edit `tests/test_roadmap_render.py`; the Implementor must re-pin
+  `LIVE_REGION_SHA256` from
+  `7c3d571d32b201986caf777b2f2e05dc9e89a77f484a9a4292609479d4416daf` to
+  `afa716629ad70ea7849d70963d2e8ae147a6cf2b998b68de34767234292149fb` in the same commit.
