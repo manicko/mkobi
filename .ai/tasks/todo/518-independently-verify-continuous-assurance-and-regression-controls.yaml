@@ -16,6 +16,7 @@ depends_on:
 - '527'
 - '528'
 - '529'
+- '530'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings: []
@@ -68,6 +69,7 @@ verifies:
 - '527'
 - '528'
 - '529'
+- '530'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -237,3 +239,53 @@ amendments:
     cannot run before the PR-lane evidence calibration is terminal (529 itself depends only on closed
     528). The original list stays verbatim in superseded; executor, criteria, steps, evidence,
     tests_to_run and documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-22'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R516-PR-LANE-CALIBRATION-02; observed HEAD 8bea2074): append '530', the
+    Tech Lead design decisions taken under the Product Owner regression-detection requirement and
+    confirmed by the User (Tech Lead owns regression-gate design, statistics and thresholds; the PO
+    owns the requirement) — four calibrated boundaries plus bounded stack-up diagnostics and D5
+    (advisory/non-gating single-observation publication stages on pr_bounded while every other check
+    keeps gating; memory resource counters require BOTH relative > +10% AND absolute > 32 MiB with
+    every other counter boundary unchanged; pr_bounded noise threshold 15% versus the 5%
+    reference/qualification rule; bounded sanitized docker compose ps/status and capped compose logs
+    --tail excerpts attached to a failed stack:up_app check detail with no behavior change on
+    success; bounded one-shot automatic harness retry for the transient stack:up_app runner health
+    failure within the remaining envelope wall budget, never for real failures and with verdict rules
+    unchanged). 518 verifies the Tech Lead-owned calibration values and their corrected attribution
+    (PERF-R19/PERF-R20 Tech Lead design ruling, owner tech-lead), confirms the bounded auto-retry is
+    limited to the transient stack class and does not mask regression/correctness failures, that no
+    active regression check was disabled, and that the scheduled/release publication gating and
+    retry behaviour were not silently changed. The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-22'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R516-PR-LANE-CALIBRATION-02; observed HEAD 8bea2074): add '530' so 518
+    cannot run before the Tech Lead design calibration, bounded stack-up diagnostics and transient
+    harness retry work is terminal (530 itself depends only on closed 529). The original list stays
+    verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and
+    documentation_impact are unchanged.

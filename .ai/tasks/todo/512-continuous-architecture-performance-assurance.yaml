@@ -388,6 +388,80 @@ batch_context:
       still exceed the boundary, so the real read_3x regression remains flagged and its remediation
       is not part of 529. Closed 513/514/515/517/525/526/527/528 records, 516/522 fields, statuses
       and milestone state are not edited; plan 112 records the same EXTEND.
+  - revision: 8bea2074d435af69a590562d6ad8731e6f67657b
+    note: >-
+      EXTEND 2026-12-22 (observed HEAD 8bea2074d435af69a590562d6ad8731e6f67657b; 529 closed done at
+      that revision with its record in done/; 516 local implementation and hosted acceptance
+      R513-HOSTED-ACTIONS still pending; 522 and 518 open): new finding
+      R516-PR-LANE-CALIBRATION-02 — hosted run 51024102254 (head 8bea2074) attempt 1 (artifact
+      assurance-performance-51024102254-1 id 17530524867) and attempt 2 (artifact id 17535082335)
+      failed on the known transient hosted-harness flake (`stack:up_app`, no container logs
+      captured); attempt 3 (artifact assurance-performance-51024102254-3 id 17540146966) completed
+      both arms (correctness/cleanup passed) but returned overall `inconclusive` /
+      `noise_rejected` (exit 2) for three noise-driven reasons: (a) single-observation publication
+      stages gate the baseline_1x cell verdict while read medians were within -4.6%..+0.5%
+      (`fresh_1x.publish_ms` 2996.446 -> 4169.028 ms +39.13%, `fresh_1x.queue_wait_ms` 2996.446 ->
+      4169.027 ms +39.13%, +1.17 s worker scheduling wait; db.peak_cpu_percent 18.35 -> 23.16
+      +4.81 pp correctly below the 5 pp floor not flagged); (b) `resource_peaks.redis.
+      peak_memory_mib` 4.4 -> 5.5 MiB (+1.1 MiB, +25%) flagged because memory counters had no
+      absolute floor; (c) read_3x candidate A/A drift 11.82% exceeded the 10% PR-lane threshold
+      (observed A/A drifts 0.1%..11.82%) so the cell was noise-rejected while medians were flat
+      (+0.47%, -0.10%) and p95 +1.53%/+22.95% (not gating). The 528/PERF-R18 fixed-reference
+      advisory exception and the 529/PERF-R19 calibration values worked as recorded. Attribution
+      (2026-12-22): the Product Owner clarified that regression-gate design, statistics and
+      thresholds are the Tech Lead's responsibility; the Product Owner owns the requirement
+      (detect regressions, do not disable active regression checks, no thresholds from an
+      unreliable baseline). The User confirmed the Tech Lead's recommendations. The answers below
+      are therefore Tech Lead design decisions taken under that Product Owner requirement and
+      confirmed by the User, recorded verbatim in the retitled
+      `.ai/tmp/batch-512/po-decisions-6.md` ("Tech Lead design decisions - pack 6 (second PR-lane
+      calibration + stack diagnostics), 2026-12-22") — NOT Product Owner decisions; the recorded
+      pack-5 calibrations (`PERF-R19`, owner label) are Tech Lead design decisions too, and the
+      `PERF-R19` "Product Owner PR-lane calibration decision" label is corrected by the appended
+      `PERF-R20` row without rewriting any existing register row (append-only) or editing the
+      closed 529 record: (1) single-observation publication stage timings are
+      advisory/non-gating on `pr_bounded` (still reported; multi-observation shape medians,
+      counters, correctness and cleanup keep gating; scheduled/release keeps its gating under
+      separate authorization); (2) memory counters `resource_peaks.*.peak_memory_mib` gate only
+      when BOTH relative > +10% AND absolute delta > 32 MiB (database_bytes/SQL/queue counters
+      unchanged); (3) PR-lane noise threshold 15% (reference/qualification keeps 5%; >15% still
+      rejected/inconclusive/no-pass); (4) bounded sanitized `docker compose ps` + capped
+      `docker compose logs --tail` excerpts for app/rq-worker on `stack:up_app` failure into the
+      cell failure detail/report (no behavior change on success); (D5) a bounded automatic
+      harness retry: when an arm's runner result is `runner_failed` and the attribution /
+      `cell_failures` identifies the transient `stack:up_app` health failure, retry that arm once
+      within the remaining envelope wall budget on `pr_bounded` (900 s unchanged; no retry when
+      the remaining budget is insufficient; no retry for correctness/oracle mismatch,
+      regression-boundary, invalid-reference, missing-evidence or other failures), recorded in
+      the report and failure/verdict path with the verdict rules unchanged. Created member 530
+      (.ai/tasks/todo/530-calibrate-pr-lane-advisory-boundaries-and-stack-up-diagnostics.yaml,
+      implementation, DeepSeek, priority high, risk medium, depends_on 529, batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings R516-PR-LANE-CALIBRATION-02):
+      implements the bounded changes in .ai/tools/performance_regression.py (envelope-aware
+      advisory publication-stage boundary on `pr_bounded`; memory MiB absolute floor of 32 MiB with
+      the CPU-percent 5.0 pp floor and relative-only other counters unchanged; `pr_bounded` noise
+      threshold 0.15 versus the 5% reference/qualification rule; effective thresholds and the
+      Tech Lead design source recorded in noise.rule and the policy block/summary, changing the
+      attribution string from "PERF-R19 / Product Owner PR-lane calibration decision 2026-12-22";
+      D5 bounded automatic harness retry within the remaining envelope wall budget) and
+      tests/dashboard_packages/qualification_first_stage_scenario.py (bounded sanitized stack-up
+      diagnostics attached to the failed `stack:up_app` check detail, surfaced through the cell
+      result and 527 per-cell attribution), tests in tests/test_performance_regression.py and
+      tests/dashboard_packages/test_qualification_first_stage_scenario.py (existing tests
+      deliberately updated under the approved decisions are enumerated in closure evidence), and
+      docs (docs/06-backend/testing.md with the corrected attribution and D5; one appended
+      PERF-R20 decision-register row as a Tech Lead design ruling — owner `tech-lead`, authority:
+      Tech Lead design authority under the Product Owner regression-detection requirement, no
+      Product Owner authorization authority named — with the attribution correction for PERF-R19
+      and rejected alternatives: keep publication stages gating; keep the 10% PR-lane noise
+      threshold; relative-only memory counters; no diagnostics; no bounded retry — evidence run
+      51024102254 attempts 1-3, review/re-entry). Edges: 529 -> 530 added; 518 amended to add 530
+      to verifies and depends_on (original lists kept verbatim in superseded; executor, criteria,
+      steps and evidence unchanged; 518 also verifies the Tech Lead-owned calibration
+      values/attribution and the bounded auto-retry behaviour). No other
+      threshold/pin/limit/reference/manifest change, no new dependency, no code toggle, no
+      qualification_runner.py change. Closed 513/514/515/517/525/526/527/528/529 records, 516/522
+      fields, statuses and milestone state are not edited; plan 112 records the same EXTEND.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:
