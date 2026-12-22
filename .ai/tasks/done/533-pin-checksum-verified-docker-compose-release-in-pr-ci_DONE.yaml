@@ -1,7 +1,7 @@
 id: '533'
 title: Pin a checksum-verified Docker Compose release in PR CI
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -173,3 +173,72 @@ documentation_impact:
       requirement (including `develop.watch.*.initial_sync` used by the dev Compose Watch
       rules) and note that hosted runners' default older Compose is not used by the pinned
       CI jobs.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-22
+  revision: a9cac2fc28f597345a9b569906f3853d0b49f6ab
+  evidence:
+  - >-
+    Read-only official asset/checksum verification (observed 2026-12-22T18:51:18.5594044+03:00,
+    Windows host): Docker Compose release v5.8.1 (GitHub API published_at 2026-11-27T13:24:04Z;
+    https://github.com/docker/compose/releases/tag/v5.8.1) asset `docker-compose-linux-x86_64`
+    (33,692,701 bytes) from
+    https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64 has
+    SHA-256 `cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359`. Corroborated by
+    the official `docker-compose-linux-x86_64.sha256` and `checksums.txt` on the same release
+    (both list the same digest), the GitHub release API asset digest
+    (`sha256:cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359`), and a local
+    download whose `Get-FileHash -Algorithm SHA256` matched exactly. No mirror or invented
+    checksum was used.
+  - >-
+    `.github/workflows/ci.yml` now defines top-level `COMPOSE_VERSION: "5.8.1"` and
+    `COMPOSE_LINUX_X86_64_SHA256:
+    "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359"` beside the existing
+    toolchain pins. Every compose-invoking job (`ci-static-and-frontend`, `ci-backend-tests`,
+    `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`, `ci-assurance-performance`)
+    gained one `Install the checksum-verified Docker Compose release` step immediately after
+    checkout and before its first compose invocation. The step downloads the official release
+    binary, computes `sha256sum`, removes the partial download and `exit 1`s on download
+    failure or checksum mismatch, installs executable mode 0755 at
+    `${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins/docker-compose` (the Docker CLI user plugin
+    directory searched before the hosted runner's system plugin), and asserts `docker compose
+    version` equals `Docker Compose version v5.8.1`, failing closed on a non-zero command or
+    unexpected version. `ci-assurance-static` and `ci-host-contracts` are unchanged (no compose
+    invocation, no install step). No new action, workflow file, `paths:` filter, job `if` skip,
+    trigger, permission, concurrency, handle or timeout change; action SHA pins and all 516
+    assurance logic/verdict/artifact contracts and the 15-minute envelope are preserved.
+  - >-
+    `tests/test_ci_assurance_workflow.py` deliberately updated the five compose-invoking
+    preserved-handle step shape expectations for the new install step (host-contracts shape
+    untouched) and added `test_workflow_pins_the_checksum_verified_compose_release` (version
+    `5.8.1` and 64-hex verified digest constants) and
+    `test_compose_invoking_jobs_install_and_verify_the_pinned_release_before_compose`
+    (discovers exactly the six compose-invoking jobs, asserts one install step per job with no
+    `uses`, official v${COMPOSE_VERSION} URL, sha256sum comparison against
+    `${COMPOSE_LINUX_X86_64_SHA256}`, chmod+mv install into the user CLI plugin directory,
+    >=4 fail-closed `exit 1` paths, exact `Docker Compose version v${COMPOSE_VERSION}`
+    assertion, ordering before every other `docker compose` step, and absence from
+    `ci-assurance-static` and `ci-host-contracts`). No existing assertion was deleted or
+    weakened; six-handle/trigger/permission/action-pin/assurance contracts remain.
+  - >-
+    `docs/11-guides/docker.md`: Prerequisites now require Docker Compose v5.8.1 and explain that
+    `develop.watch.*.initial_sync: true` in the dev Compose Watch requires v5.8.1 (older
+    releases, including the hosted runner's default v2.x plugin, reject it); a CI Compose pin
+    note records the checksum-verified v5.8.1 install/verification in every compose-invoking PR
+    CI job and that the hosted runner's older default plugin is not used there; the Hot Reload
+    note states the `initial_sync` rules require Compose v5.8.1.
+  - >-
+    Local checks at this revision: `uv run --no-sync pytest -q --no-cov
+    tests/test_ci_assurance_workflow.py` -> 21 passed;
+    `.\Makefile.ps1 roadmap-check` -> verdict: 0 fail, 53 warn (exit 0);
+    `.\Makefile.ps1 config-check --offline` -> verdict: clean (exit 0);
+    `uv run --no-sync ruff check tests/test_ci_assurance_workflow.py` -> All checks passed;
+    `uv run --no-sync ruff format --check tests/test_ci_assurance_workflow.py` -> already
+    formatted; workflow YAML `yaml.safe_load` parses. Local Compose v5.8.1 sanity:
+    `docker compose version` -> `Docker Compose version v5.8.1` and `docker compose -p mkobi
+    --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.override.yml config
+    --quiet` exited 0 (existing local `.env`, unchanged). Hosted PR CI green evidence for the
+    remediated jobs is not claimed here: it remains the Product Owner's
+    `R513-HOSTED-ACTIONS` push/PR action and is recorded through 521/518; an absent hosted run
+    is a visible acceptance prerequisite, not a pass.

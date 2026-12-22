@@ -67,6 +67,24 @@ _EXISTING_HANDLES = (
 
 _ASSURANCE_HANDLES = ("ci-assurance-static", "ci-assurance-performance")
 
+# Task 533 (PERF-04): every job that invokes `docker compose` installs this
+# checksum-verified Compose release before its first compose invocation. The
+# digest was verified against the official docker/compose v5.8.1 release assets
+# (`.sha256`, `checksums.txt` and the published asset digest).
+_COMPOSE_INSTALL_STEP = "Install the checksum-verified Docker Compose release"
+_COMPOSE_VERSION = "5.8.1"
+_COMPOSE_LINUX_X86_64_SHA256 = (
+    "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359"
+)
+_COMPOSE_INVOKING_HANDLES = (
+    "ci-static-and-frontend",
+    "ci-backend-tests",
+    "ci-postgresql18-parity",
+    "ci-config",
+    "ci-deployable-images",
+    "ci-assurance-performance",
+)
+
 # Contexts GitHub allows at ``jobs.<job_id>.env``. ``runner`` (and ``steps``,
 # ``job``, ``secrets`` and friends) are step-only: a workflow using one there
 # is rejected as invalid and runs zero jobs (hosted run 50837809894, ci.yml
@@ -83,12 +101,17 @@ _JOB_ENV_EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 _STRING_LITERAL = re.compile(r"'[^']*'")
 _EXPRESSION_IDENTIFIER = re.compile(r"(?<![\w.])([A-Za-z_][A-Za-z0-9_]*)\b(?!\s*\()")
 
+# The six preserved handles keep their job identity, runner, timeout and step
+# order. Task 533 (PERF-04) inserts the pinned Compose install step after the
+# checkout in every compose-invoking job; `ci-host-contracts` does not invoke
+# Compose and keeps its original step list.
 _PRE_516_JOB_SHAPES: dict[str, dict[str, Any]] = {
     "ci-static-and-frontend": {
         "runs-on": "ubuntu-24.04",
         "timeout-minutes": 25,
         "steps": [
             "Check out the repository",
+            _COMPOSE_INSTALL_STEP,
             "Set up uv",
             "Set up Node.js",
             "Verify the toolchain contract",
@@ -109,6 +132,7 @@ _PRE_516_JOB_SHAPES: dict[str, dict[str, Any]] = {
         "timeout-minutes": 60,
         "steps": [
             "Check out the repository",
+            _COMPOSE_INSTALL_STEP,
             "Set up uv",
             "Set up Node.js",
             "Verify the toolchain contract",
@@ -127,6 +151,7 @@ _PRE_516_JOB_SHAPES: dict[str, dict[str, Any]] = {
         "timeout-minutes": 25,
         "steps": [
             "Check out the repository",
+            _COMPOSE_INSTALL_STEP,
             "Verify the Docker toolchain and the parity definition",
             "Pull the pinned production PostgreSQL image",
             "Build the pinned migration carrier",
@@ -142,6 +167,7 @@ _PRE_516_JOB_SHAPES: dict[str, dict[str, Any]] = {
         "timeout-minutes": 25,
         "steps": [
             "Check out the repository",
+            _COMPOSE_INSTALL_STEP,
             "Set up uv",
             "Set up Node.js",
             "Verify the toolchain contract",
@@ -162,6 +188,7 @@ _PRE_516_JOB_SHAPES: dict[str, dict[str, Any]] = {
         "timeout-minutes": 35,
         "steps": [
             "Check out the repository",
+            _COMPOSE_INSTALL_STEP,
             "Verify the toolchain contract",
             "Generate a TEST-ONLY edge certificate",
             "Build the deployable prod target",
@@ -319,6 +346,74 @@ def test_six_existing_handles_keep_their_pre_516_shape(
         )
         assert checkout["with"]["persist-credentials"] is False
         assert checkout["with"]["fetch-depth"] == 1
+
+
+def test_workflow_pins_the_checksum_verified_compose_release(
+    workflow: dict[str, Any],
+) -> None:
+    env = workflow["env"]
+    assert env["COMPOSE_VERSION"] == _COMPOSE_VERSION
+    assert env["COMPOSE_LINUX_X86_64_SHA256"] == _COMPOSE_LINUX_X86_64_SHA256
+    assert _COMPOSE_VERSION == "5.8.1"
+    assert re.fullmatch(r"[0-9a-f]{64}", env["COMPOSE_LINUX_X86_64_SHA256"])
+
+
+def _compose_invoking_handles(workflow: dict[str, Any]) -> set[str]:
+    return {
+        handle
+        for handle, job in _jobs(workflow).items()
+        if any(
+            "docker compose" in str(step.get("run", ""))
+            for step in job.get("steps", [])
+        )
+    }
+
+
+def test_compose_invoking_jobs_install_and_verify_the_pinned_release_before_compose(
+    workflow: dict[str, Any],
+) -> None:
+    jobs = _jobs(workflow)
+    assert _compose_invoking_handles(workflow) == set(_COMPOSE_INVOKING_HANDLES)
+    for handle in ("ci-assurance-static", "ci-host-contracts"):
+        names = [step.get("name") for step in jobs[handle]["steps"]]
+        assert _COMPOSE_INSTALL_STEP not in names, handle
+        assert _COMPOSE_INSTALL_STEP not in _step_texts(jobs[handle]), handle
+
+    for handle in _COMPOSE_INVOKING_HANDLES:
+        steps = jobs[handle]["steps"]
+        install_indices = [
+            index
+            for index, step in enumerate(steps)
+            if step.get("name") == _COMPOSE_INSTALL_STEP
+        ]
+        assert len(install_indices) == 1, handle
+        install_index = install_indices[0]
+        install = steps[install_index]
+        assert set(install) == {"name", "run"}, handle
+        run = str(install["run"])
+        assert "set -euo pipefail" in run, handle
+        assert (
+            "https://github.com/docker/compose/releases/download/"
+            "v${COMPOSE_VERSION}/docker-compose-linux-x86_64" in run
+        ), handle
+        assert 'plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"' in run, (
+            handle
+        )
+        assert 'plugin="${plugin_dir}/docker-compose"' in run, handle
+        assert 'sha256sum "${plugin}.download"' in run, handle
+        assert "${COMPOSE_LINUX_X86_64_SHA256}" in run, handle
+        assert 'chmod 0755 "${plugin}.download"' in run, handle
+        assert 'mv -f "${plugin}.download" "${plugin}"' in run, handle
+        assert run.count("exit 1") >= 4, handle
+        assert '"Docker Compose version v${COMPOSE_VERSION}"' in run, handle
+
+        compose_indices = [
+            index
+            for index, step in enumerate(steps)
+            if index != install_index and "docker compose" in str(step.get("run", ""))
+        ]
+        assert compose_indices, handle
+        assert install_index < min(compose_indices), handle
 
 
 def test_every_action_is_pinned_and_no_job_level_skip_hides_a_gate(

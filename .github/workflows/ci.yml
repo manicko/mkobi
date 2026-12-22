@@ -26,6 +26,12 @@
 # protection or ruleset): the Product Owner must add the new required handles
 # outside this file; this workflow makes no claim of enforced required status
 # before that action.
+#
+# Task 533 (PERF-04) makes every job that invokes `docker compose` install the
+# checksum-verified official Compose v5.8.1 release into the user CLI plugin
+# directory before its first compose call, replacing the hosted runner's older
+# default plugin. `ci-assurance-static` and `ci-host-contracts` never invoke
+# Compose and are unchanged; no new action, workflow or trigger is added.
 name: ci
 
 on:
@@ -43,6 +49,15 @@ env:
   UV_VERSION: "0.11.16"
   NODE_VERSION: "24.23.0"
   NPM_VERSION: "11.21.3"
+  # Task 533 (PERF-04): every PR CI job that invokes `docker compose` installs
+  # this official Linux x86-64 release binary and verifies its pinned SHA-256
+  # before use, because the hosted runner's older default plugin rejects the
+  # documented dev override (`develop.watch.*.initial_sync`). Both constants
+  # change together; the digest was verified against the docker/compose
+  # v5.8.1 release assets (`.sha256`, `checksums.txt` and the published asset
+  # digest). See docs/11-guides/docker.md.
+  COMPOSE_VERSION: "5.8.1"
+  COMPOSE_LINUX_X86_64_SHA256: "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359"
   PYTHON_VERSION: "3.12"
   UV_PYTHON: "3.12"
   PYTHONUNBUFFERED: "1"
@@ -66,6 +81,36 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+
+      - name: Install the checksum-verified Docker Compose release
+        run: |
+          set -euo pipefail
+          plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
+          plugin="${plugin_dir}/docker-compose"
+          asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+          if ! curl --fail --location --silent --show-error --retry 3 \
+            --output "${plugin}.download" "${asset_url}"; then
+            echo "::error::failed to download Docker Compose v${COMPOSE_VERSION} from ${asset_url}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          computed_sha256="$(sha256sum "${plugin}.download" | awk '{print $1}')"
+          if [ "${computed_sha256}" != "${COMPOSE_LINUX_X86_64_SHA256}" ]; then
+            echo "::error::Docker Compose v${COMPOSE_VERSION} SHA-256 mismatch: expected ${COMPOSE_LINUX_X86_64_SHA256}, computed ${computed_sha256}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          chmod 0755 "${plugin}.download"
+          mv -f "${plugin}.download" "${plugin}"
+          if ! resolved_version="$(docker compose version)"; then
+            echo "::error::docker compose version failed after installing the pinned plugin"
+            exit 1
+          fi
+          if [ "${resolved_version}" != "Docker Compose version v${COMPOSE_VERSION}" ]; then
+            echo "::error::docker compose version resolved '${resolved_version}', expected 'Docker Compose version v${COMPOSE_VERSION}'"
+            exit 1
+          fi
+          echo "${resolved_version}"
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
@@ -144,6 +189,36 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+
+      - name: Install the checksum-verified Docker Compose release
+        run: |
+          set -euo pipefail
+          plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
+          plugin="${plugin_dir}/docker-compose"
+          asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+          if ! curl --fail --location --silent --show-error --retry 3 \
+            --output "${plugin}.download" "${asset_url}"; then
+            echo "::error::failed to download Docker Compose v${COMPOSE_VERSION} from ${asset_url}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          computed_sha256="$(sha256sum "${plugin}.download" | awk '{print $1}')"
+          if [ "${computed_sha256}" != "${COMPOSE_LINUX_X86_64_SHA256}" ]; then
+            echo "::error::Docker Compose v${COMPOSE_VERSION} SHA-256 mismatch: expected ${COMPOSE_LINUX_X86_64_SHA256}, computed ${computed_sha256}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          chmod 0755 "${plugin}.download"
+          mv -f "${plugin}.download" "${plugin}"
+          if ! resolved_version="$(docker compose version)"; then
+            echo "::error::docker compose version failed after installing the pinned plugin"
+            exit 1
+          fi
+          if [ "${resolved_version}" != "Docker Compose version v${COMPOSE_VERSION}" ]; then
+            echo "::error::docker compose version resolved '${resolved_version}', expected 'Docker Compose version v${COMPOSE_VERSION}'"
+            exit 1
+          fi
+          echo "${resolved_version}"
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
@@ -229,6 +304,36 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+
+      - name: Install the checksum-verified Docker Compose release
+        run: |
+          set -euo pipefail
+          plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
+          plugin="${plugin_dir}/docker-compose"
+          asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+          if ! curl --fail --location --silent --show-error --retry 3 \
+            --output "${plugin}.download" "${asset_url}"; then
+            echo "::error::failed to download Docker Compose v${COMPOSE_VERSION} from ${asset_url}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          computed_sha256="$(sha256sum "${plugin}.download" | awk '{print $1}')"
+          if [ "${computed_sha256}" != "${COMPOSE_LINUX_X86_64_SHA256}" ]; then
+            echo "::error::Docker Compose v${COMPOSE_VERSION} SHA-256 mismatch: expected ${COMPOSE_LINUX_X86_64_SHA256}, computed ${computed_sha256}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          chmod 0755 "${plugin}.download"
+          mv -f "${plugin}.download" "${plugin}"
+          if ! resolved_version="$(docker compose version)"; then
+            echo "::error::docker compose version failed after installing the pinned plugin"
+            exit 1
+          fi
+          if [ "${resolved_version}" != "Docker Compose version v${COMPOSE_VERSION}" ]; then
+            echo "::error::docker compose version resolved '${resolved_version}', expected 'Docker Compose version v${COMPOSE_VERSION}'"
+            exit 1
+          fi
+          echo "${resolved_version}"
 
       - name: Verify the Docker toolchain and the parity definition
         run: |
@@ -351,6 +456,36 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
+      - name: Install the checksum-verified Docker Compose release
+        run: |
+          set -euo pipefail
+          plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
+          plugin="${plugin_dir}/docker-compose"
+          asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+          if ! curl --fail --location --silent --show-error --retry 3 \
+            --output "${plugin}.download" "${asset_url}"; then
+            echo "::error::failed to download Docker Compose v${COMPOSE_VERSION} from ${asset_url}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          computed_sha256="$(sha256sum "${plugin}.download" | awk '{print $1}')"
+          if [ "${computed_sha256}" != "${COMPOSE_LINUX_X86_64_SHA256}" ]; then
+            echo "::error::Docker Compose v${COMPOSE_VERSION} SHA-256 mismatch: expected ${COMPOSE_LINUX_X86_64_SHA256}, computed ${computed_sha256}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          chmod 0755 "${plugin}.download"
+          mv -f "${plugin}.download" "${plugin}"
+          if ! resolved_version="$(docker compose version)"; then
+            echo "::error::docker compose version failed after installing the pinned plugin"
+            exit 1
+          fi
+          if [ "${resolved_version}" != "Docker Compose version v${COMPOSE_VERSION}" ]; then
+            echo "::error::docker compose version resolved '${resolved_version}', expected 'Docker Compose version v${COMPOSE_VERSION}'"
+            exit 1
+          fi
+          echo "${resolved_version}"
+
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
         with:
@@ -456,6 +591,36 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+
+      - name: Install the checksum-verified Docker Compose release
+        run: |
+          set -euo pipefail
+          plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
+          plugin="${plugin_dir}/docker-compose"
+          asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+          if ! curl --fail --location --silent --show-error --retry 3 \
+            --output "${plugin}.download" "${asset_url}"; then
+            echo "::error::failed to download Docker Compose v${COMPOSE_VERSION} from ${asset_url}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          computed_sha256="$(sha256sum "${plugin}.download" | awk '{print $1}')"
+          if [ "${computed_sha256}" != "${COMPOSE_LINUX_X86_64_SHA256}" ]; then
+            echo "::error::Docker Compose v${COMPOSE_VERSION} SHA-256 mismatch: expected ${COMPOSE_LINUX_X86_64_SHA256}, computed ${computed_sha256}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          chmod 0755 "${plugin}.download"
+          mv -f "${plugin}.download" "${plugin}"
+          if ! resolved_version="$(docker compose version)"; then
+            echo "::error::docker compose version failed after installing the pinned plugin"
+            exit 1
+          fi
+          if [ "${resolved_version}" != "Docker Compose version v${COMPOSE_VERSION}" ]; then
+            echo "::error::docker compose version resolved '${resolved_version}', expected 'Docker Compose version v${COMPOSE_VERSION}'"
+            exit 1
+          fi
+          echo "${resolved_version}"
 
       - name: Verify the toolchain contract
         run: |
@@ -960,6 +1125,36 @@ jobs:
           # origins are disposable worktrees materialized from the PR base and
           # head revisions. The six existing jobs keep fetch-depth 1.
           fetch-depth: 0
+
+      - name: Install the checksum-verified Docker Compose release
+        run: |
+          set -euo pipefail
+          plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
+          plugin="${plugin_dir}/docker-compose"
+          asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+          if ! curl --fail --location --silent --show-error --retry 3 \
+            --output "${plugin}.download" "${asset_url}"; then
+            echo "::error::failed to download Docker Compose v${COMPOSE_VERSION} from ${asset_url}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          computed_sha256="$(sha256sum "${plugin}.download" | awk '{print $1}')"
+          if [ "${computed_sha256}" != "${COMPOSE_LINUX_X86_64_SHA256}" ]; then
+            echo "::error::Docker Compose v${COMPOSE_VERSION} SHA-256 mismatch: expected ${COMPOSE_LINUX_X86_64_SHA256}, computed ${computed_sha256}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          chmod 0755 "${plugin}.download"
+          mv -f "${plugin}.download" "${plugin}"
+          if ! resolved_version="$(docker compose version)"; then
+            echo "::error::docker compose version failed after installing the pinned plugin"
+            exit 1
+          fi
+          if [ "${resolved_version}" != "Docker Compose version v${COMPOSE_VERSION}" ]; then
+            echo "::error::docker compose version resolved '${resolved_version}', expected 'Docker Compose version v${COMPOSE_VERSION}'"
+            exit 1
+          fi
+          echo "${resolved_version}"
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
