@@ -17,6 +17,7 @@ depends_on:
 - '528'
 - '529'
 - '530'
+- '531'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings: []
@@ -70,6 +71,7 @@ verifies:
 - '528'
 - '529'
 - '530'
+- '531'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -289,3 +291,51 @@ amendments:
     harness retry work is terminal (530 itself depends only on closed 529). The original list stays
     verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and
     documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-22'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R516-PR-LANE-EVIDENCE-03; observed HEAD cb453015): append '531', the
+    rework of closed 530 that (1) re-evaluates the raw cell noise components (A/A median drift and
+    host duty-cycle drift) against the declared 15% `pr_bounded` envelope threshold instead of
+    honouring the scenario's recorded 5%-rule rejection status, keeping the reference comparison
+    semantics (`_reference_noise_permitted_by_reference` unchanged; 528/PERF-R18 advisory), the 5%
+    rule for non-PR envelopes and the reference/qualification rule, the fail-closed
+    unavailable/missing handling and >15% still rejected -> inconclusive -> no-pass, and (2)
+    resets the per-arm transient `stack:up_app` retry allowance for each comparison attempt in the
+    bounded PR envelope within the unchanged 900 s wall budget (at most one retry per arm per
+    attempt, transient stack health class only, never other failure classes) with per-attempt/arm
+    retry records instead of one overwritten record, so the integrated verification covers the
+    remediation as well and confirms the reference advisory exception, the no-pass rules and every
+    active regression check are unchanged. The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-22'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R516-PR-LANE-EVIDENCE-03; observed HEAD cb453015): add '531' so 518
+    cannot run before the noise re-evaluation and per-attempt transient retry rework is terminal
+    (531 itself depends only on closed 530). The original list stays verbatim in superseded;
+    executor, criteria, steps, evidence, tests_to_run and documentation_impact are unchanged.

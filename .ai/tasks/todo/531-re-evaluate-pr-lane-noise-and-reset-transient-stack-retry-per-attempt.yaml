@@ -1,0 +1,366 @@
+id: '531'
+title: Re-evaluate PR-lane noise from raw evidence and reset the transient stack retry per comparison attempt
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on:
+- '530'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: Performance regression gate
+source_findings:
+- R516-PR-LANE-EVIDENCE-03
+description: >-
+  Finding R516-PR-LANE-EVIDENCE-03 (observed at HEAD cb45301537635cf2b49a1a4a21c9e77cc5cebb66,
+  working tree clean, 530 closed done at ab2ff3231a15ad9c49e39053b395b9c082987794 with its
+  implementation committed at cb453015): hosted run 51055443359 on PR #1 (head cb453015, event
+  pull_request) exposed two defects in the 530 implementation, plus one documentation-only limitation.
+  Evidence: attempt 1 artifact assurance-performance-51055443359-1 id 17546118530 (exit 1,
+  runner_failed, arm base); attempt 2 artifact assurance-performance-51055443359-2 id 17548504220
+  (exit 2, inconclusive/noise_rejected); reports under `.ai/tmp/run-51055443359/a1/out/report.json`
+  and `a2/out/report.json` (see `.ai/tmp/batch-512/finding-51055443359.md`).
+  (1) Envelope-aware noise re-evaluation defect (primary). On `read_3x` of attempt 2 the matched
+  cell was `inconclusive` / `noise_rejected` although the approved `pr_bounded` envelope threshold
+  is 15% (`PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION = 0.15`, `PERF-R19`/`PERF-R20` Tech Lead design
+  decisions under the Product Owner regression-detection requirement): the base cell's recorded
+  noise status is `rejected` because the 510 scenario computes its A/A probe with the runner's 5%
+  rule (`aa_median_drift_fraction: 0.050634`, busy 0.005; candidate stable, A/A 3.36%), and
+  `performance_regression.re_evaluate_noise` honours a recorded rejection as a rejection before the
+  envelope threshold can take effect — so the approved 15% PR-lane threshold never takes effect on
+  any cell whose scenario-recorded 5%-rule status is `rejected`. Under 15% the comparison is
+  permitted: shape medians +1.36% (`full_dashboard`) / +5.79% (`options_only`) within +10%, p95
+  +1.14% / -5.17% reported only and not gating, no counter exceeded, publication stages advisory,
+  and `baseline_1x` already PASS (medians -1.87% / -0.40%, p95 -4.5% / -6.2%, noise stable base
+  A/A 0.64% / candidate 2.11%). The expected outcome of the fix on attempt-2-like data is
+  baseline_1x pass + read_3x permitted at 15% with medians within +10% => matched PASS, the
+  fixed-reference comparison advisory under 528/`PERF-R18` => overall PASS exit 0.
+  Required fix (one bounded change in `.ai/tools/performance_regression.py`): for the bounded PR
+  envelope (effective threshold != the runner/qualification 5% rule), re-evaluate the raw cell
+  noise components (the A/A median drift and the host duty-cycle drift from
+  `_cell_noise_evidence`) against the declared envelope threshold instead of honouring the
+  scenario's recorded 5%-rule rejection status; keep the reference comparison semantics unchanged
+  (`_reference_noise_permitted_by_reference` stays as it is: the protected reference's recorded
+  status / `comparison_permitted: false` still makes the fixed-reference comparison advisory under
+  528/`PERF-R18`); non-PR envelopes keep the 5% rule (there the recorded rejection equals the rule,
+  so the re-evaluation is consistent and unchanged). A raw A/A median or host/cross-arm duty drift
+  above 15% on `pr_bounded` is still rejected -> inconclusive -> no-pass (exit 2) with the existing
+  bounded confirmation rerun; recorded `unavailable`/missing noise evidence stays fail-closed
+  (never treated as stable, never a pass). The effective threshold and its source stay recorded in
+  `noise.rule` and the policy block/summary, and the report records that the envelope threshold was
+  re-evaluated from the raw components (recorded status and re-evaluation basis visible for
+  auditability). No toggle, flag, argument, environment variable or enable/disable constant.
+  (2) Transient stack retry budget per comparison attempt (secondary). On attempt 1 the base-arm
+  automatic `stack:up_app` retry succeeded (`harness_retry`: allowed true, arm base, attempted
+  true, attempts 1, performed true, outcome "succeeded", remaining_wall_seconds 732.848,
+  transient_reason `transient_stack_up_app_health`), the comparison ran, the bounded confirmation
+  rerun started, and in that second attempt the base arm hit the transient `stack:up_app` flake
+  again — but the retry allowance was already consumed at the job level (`execute_comparison`
+  creates `retried_arms: set[str]` once before the `for attempt in range(1, attempts + 1)` loop and
+  passes `retry_permitted="base" not in retried_arms`), so the second transient was refused
+  (`reason: retry_limit_reached`) and the job ended `runner_failed` (the single `harness_retry` dict
+  also had its earlier reason overwritten). Required fix: reset the per-arm transient retry
+  allowance for each comparison attempt in the bounded PR envelope (`retried_arms` scoped per
+  attempt inside the attempt loop; still at most 1 retry per arm per attempt; the envelope wall
+  budget `max_wall_seconds` 900 s is unchanged and never extended or reset; retry only for the
+  transient `stack:up_app` harness failure class via `TRANSIENT_STACK_HEALTH_FAILURE_MARKER` /
+  `_transient_stack_health_identified`; never retry correctness/regression/invalid-reference/
+  missing-evidence/deterministic-guard/usage/blocked or any other failures; `first_stage_approved`
+  keeps its existing single-invocation-per-arm behaviour). Record the retry attempts per
+  attempt/arm clearly in the report — e.g. a bounded `records` list/count inside the typed
+  `harness_retry` object (one entry per retry event: attempt number, arm, reason/transient reason,
+  attempted, performed/skipped, outcome, remaining budget, unchanged `max_wall_seconds`) rather
+  than a single overwritten record — and surface each event in the printed summary/failure path;
+  the verdict rules and exit mapping are unchanged.
+  (3) Stack-up diagnostics limitation (documentation only, no code change needed): the 530
+  stack-up diagnostics live in the measured origin's scenario
+  (`tests/dashboard_packages/qualification_first_stage_scenario.py`); the base arm runs the base
+  revision, whose scenario predates them, so base-arm stack failures cannot show the new
+  diagnostics until the base includes the scenario change (after merge). The candidate side and the
+  retry cover the lane; mention this limitation honestly in `docs/06-backend/testing.md`.
+  Rework lineage: this new member of batch 512 cites closed 530 (rework of its implementation) and
+  the closed 515/526/527/528/529 comparison-module lineage without editing any closed record;
+  `530 -> 531` is the only prerequisite. These are bug fixes to `PERF-R20`'s implementation, not new
+  policy: no decision-register row is appended, `PERF-R18`/`PERF-R19`/`PERF-R20` stay untouched,
+  and no threshold, approved image pin, resource limit, envelope budget, protected reference,
+  manifest digest pin, exception manifest, tool configuration, dependency, CI wiring or
+  `.ai/tools/qualification_runner.py` (its 5% `NOISE_MAX_DRIFT_FRACTION`/`evaluate_noise` rule) is
+  changed.
+batch_parent: '512'
+files:
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: re_evaluate_noise
+  - type: function
+    name: _cell_noise_evidence
+  - type: function
+    name: _noise_rule
+  - type: function
+    name: _compare_matched_cell
+  - type: function
+    name: _compare_reference_cell
+  - type: function
+    name: _reference_noise_permitted_by_reference
+  - type: function
+    name: execute_comparison
+  - type: function
+    name: _invoke_arm_with_transient_retry
+  - type: function
+    name: _empty_harness_retry
+  - type: function
+    name: _harness_retry_summary_line
+  - type: function
+    name: _runner_failure_report
+  - type: function
+    name: _empty_report
+  - type: function
+    name: _policy_summary_line
+  - type: contract
+    name: Envelope-aware noise re-evaluation for the bounded PR envelope (re-evaluate raw A/A
+      median drift and host duty-cycle drift against the declared 15% envelope threshold instead
+      of honouring the scenario-recorded 5%-rule rejection status; reference comparison semantics,
+      the 5% rule for non-PR envelopes and the fail-closed unavailable/missing handling unchanged;
+      >15% still rejected) and the per-comparison-attempt reset of the transient stack:up_app
+      retry allowance (one retry per arm per attempt, 900 s wall budget unchanged and never
+      extended or reset, transient stack class only) with per-attempt/arm retry records
+- path: tests/test_performance_regression.py
+  targets:
+  - type: contract
+    name: Envelope-aware noise re-evaluation from raw components (attempt-2-like recorded 5%-rule
+      rejection with raw A/A/duty drift <= 15% admitted on pr_bounded yielding matched PASS exit 0,
+      >15% still rejected inconclusive/no-pass exit 2, recorded unavailable/missing noise evidence
+      fail-closed, non-PR 5% rule and reference comparison semantics unchanged) and per-attempt
+      transient stack:up_app retry allowance (second transient on the confirmation rerun retried
+      once per arm per attempt within the unchanged 900 s wall budget, per-attempt/arm records,
+      never for other failure classes on any attempt, first_stage_approved unchanged), with
+      positive and negative controls and the deliberate updates to pre-fix tests
+- path: docs/06-backend/testing.md
+  targets:
+  - type: contract
+    name: Corrected PR-lane noise re-evaluation wording (raw components against the 15% envelope
+      threshold, recorded 5%-rule rejection not honoured on pr_bounded, reference advisory
+      unchanged, non-PR 5% rule unchanged, >15% still no-pass), per-attempt transient stack:up_app
+      retry allowance with per-attempt/arm records, and the honest base-arm stack-up diagnostics
+      limitation
+acceptance_criteria:
+- >-
+  Envelope-aware noise re-evaluation (defect 1, primary): on the bounded PR envelope
+  (`pr_bounded`, effective threshold 15% != the runner/qualification 5% rule) `re_evaluate_noise`
+  re-evaluates the raw cell noise components from `_cell_noise_evidence` (A/A median drift and
+  the host duty-cycle drift probe) against the declared envelope threshold instead of honouring
+  the scenario's recorded 5%-rule rejection status: a cell whose recorded status is `rejected`
+  (e.g. the attempt-2 base cell: `aa_median_drift_fraction` 0.050634, busy 0.005, recorded
+  comparison_permitted false) but whose raw A/A median drift and host duty-cycle drift are <= 0.15
+  is admitted (status stable, comparison_permitted true) and, with shape medians within +10%, the
+  cell verdict is `pass` and the matched overall verdict is PASS (exit 0) with the fixed-reference
+  comparison advisory under 528/`PERF-R18`; attempt-2-like data (baseline_1x PASS: medians -1.87%
+  / -0.40%, p95 -4.5% / -6.2%, noise stable; read_3x medians +1.36% / +5.79% within +10%, p95
+  reported only, no counter exceeded, publication stages advisory) yields overall PASS exit 0.
+  The report records the recorded noise status and that the envelope threshold was re-evaluated
+  from the raw components; the effective threshold and its Tech Lead design source
+  (`PERF-R19`/`PERF-R20`) stay recorded in `noise.rule` and the policy block/printed summary.
+  The state derives only from the declared envelope (no toggle, flag, argument, environment
+  variable or enable/disable constant).
+- >-
+  Noise rejection and fail-closed bounds unchanged: a raw A/A median or host/cross-arm duty drift
+  above 15% on `pr_bounded` (e.g. 0.155) is still rejected -> inconclusive -> no-pass (exit 2)
+  with the existing bounded confirmation rerun (at most one, within budget); recorded `unavailable`
+  or missing noise evidence stays fail-closed (never treated as stable, never a pass); the
+  effective threshold 0.15 on `pr_bounded` and 0.05 on every other envelope are not changed and no
+  other threshold, boundary or floor is touched.
+- >-
+  Reference comparison semantics unchanged: `_reference_noise_permitted_by_reference` stays as it
+  is; the protected reference's recorded status and `comparison_permitted: false` still make the
+  fixed-reference comparison `inconclusive`/advisory and non-gating under 528/`PERF-R18` with its
+  typed status/reason, `gating: false`, owner and re-entry condition; a permitted (reseeded)
+  reference keeps its gating comparison; the recorded reference and its noise state are never
+  rewritten and the `FIXED_REFERENCE_EXCEPTION_*` fields stay unchanged.
+- >-
+  Non-PR envelopes unchanged: the `first_stage_approved` envelope, the reference/qualification
+  rule and `qualification_runner.NOISE_MAX_DRIFT_FRACTION = 0.05` / `evaluate_noise` keep the
+  unchanged 5% rule (there the recorded rejection equals the rule, so the re-evaluation is
+  consistent and unchanged); `qualification_runner.py` is not modified.
+- >-
+  Per-attempt transient retry allowance (defect 2): in the bounded PR envelope `execute_comparison`
+  resets the per-arm transient retry allowance for each comparison attempt (the initial attempt
+  and the bounded confirmation rerun), still at most 1 retry per arm per attempt (at most two
+  invocations of any arm per attempt); on a second transient `stack:up_app` failure in the
+  confirmation rerun that arm is retried once; the envelope wall budget
+  `envelope.max_wall_seconds` (900 s) is unchanged and never extended or reset, so an insufficient
+  remaining budget still skips the retry with the recorded budget-skip marker on whichever attempt;
+  a successful retry continues the normal comparison/verdict evaluation with the verdict rules and
+  exit mapping unchanged; the successful arm's already-read result is kept.
+- >-
+  Retry limited to the transient stack class: a retry happens only when the arm's runner result is
+  a runner failure (`runner_failed` or otherwise unavailable) AND the bounded attribution /
+  `cell_failures` identifies the transient `stack:up_app` health failure
+  (`TRANSIENT_STACK_HEALTH_FAILURE_MARKER` / `_transient_stack_health_identified`); no retry on any
+  attempt (initial or confirmation rerun) for correctness/oracle mismatch, regression-boundary,
+  invalid-reference, missing-evidence, deterministic-guard, usage/blocked exits or any other
+  failure; `first_stage_approved` keeps its existing single-invocation-per-arm behaviour.
+- >-
+  Retry records per attempt/arm: the report records every retry event per attempt and arm clearly
+  (e.g. a bounded `records` list/count inside the typed bounded `harness_retry` object, one entry
+  per retry event naming the attempt, arm, reason/transient reason, `attempted`,
+  performed/skipped, outcome, remaining budget and the unchanged `max_wall_seconds`) instead of a
+  single overwritten record; the printed summary/failure path surfaces each retry event; the
+  report stays bounded and sanitized (`find_sanitization_problems == []`).
+- >-
+  Tests: `tests/test_performance_regression.py` proves both fixes with positive and negative
+  controls — attempt-2-like data (recorded status `rejected` under the 5% rule with raw A/A
+  0.050634 and host duty drift <= 0.15 on `pr_bounded`) admitted with matched PASS exit 0 and the
+  fixed-reference advisory; >15% rejected inconclusive/no-pass exit 2 (bounded confirmation rerun
+  at most once); recorded `unavailable`/missing noise fail-closed; non-PR envelope still rejecting
+  >5% and reference comparison semantics unchanged (initial advisory, permitted reference gating);
+  retry controls — a transient `stack:up_app` failure on attempt 1 retried once and a second
+  transient on the confirmation rerun retried once per arm per attempt with a successful retry
+  yielding the normal report/verdict, a second failure on the same attempt failing typed with the
+  retry recorded, insufficient remaining budget skipping the retry with the marker, and no retry
+  for regression-boundary, correctness/oracle, invalid-reference, missing-evidence, usage/blocked
+  or other non-`stack:up_app` failures on any attempt; per-attempt/arm retry records asserted
+  (e.g. two records for two retry events, not one overwritten record); existing tests that pin
+  the pre-fix behaviour (at minimum `test_noisy_environment_over_five_percent_is_inconclusive_not_regression`,
+  `test_recorded_noise_rejection_is_honoured_even_with_stable_evidence`, and any retry test that
+  pins the job-level one-retry allowance such as
+  `test_transient_stack_up_app_failure_twice_fails_typed_with_retry_recorded` and
+  `test_no_retry_for_non_transient_failures`) are deliberately updated under the approved fix and
+  enumerated in closure evidence with the exact new assertions; no other existing test is deleted
+  or weakened.
+- >-
+  Documentation and scope: `docs/06-backend/testing.md` records the corrected wording —
+  (1) on the bounded PR envelope the raw noise components are re-evaluated against the 15%
+  envelope threshold and the scenario's recorded 5%-rule rejection status is not honoured as a
+  rejection (non-PR envelopes and the reference/qualification rule keep the 5% rule where the
+  recorded rejection equals it; >15% still rejected -> inconclusive -> no-pass; unavailable/missing
+  noise fail-closed; reference comparison semantics unchanged under 528/`PERF-R18`; evidence run
+  51055443359 attempt 2); (2) the transient `stack:up_app` retry allowance is per comparison
+  attempt (at most one retry per arm per attempt, 900 s wall budget unchanged and never extended
+  or reset, transient stack class only, never for other failure classes) with per-attempt/arm
+  retry records in the report and summary (evidence run 51055443359 attempt 1: retry succeeded on
+  attempt 1, `retry_limit_reached` on the confirmation rerun); (3) the honest limitation that the
+  530 stack-up diagnostics live in the measured origin's scenario, so the base arm (which runs the
+  base revision that predates them) cannot show them until the base includes the scenario change
+  (after merge), while the candidate side and the retry cover the lane. No decision-register row
+  is appended (bug fixes to `PERF-R20`'s implementation, not new policy; `PERF-R18`/`PERF-R19`/
+  `PERF-R20` rows untouched). The diff is limited to the three listed files (plus the task move
+  and the re-rendered roadmap); no threshold, pin, limit, protected reference, manifest, tool
+  configuration, workflow, CI wiring or `qualification_runner.py` change; no dependency; no code
+  toggle; `530 -> 531` is the only dependency edge; all listed `tests_to_run` pass.
+acceptance_evidence:
+- >-
+  Finding evidence at the observed revision: HEAD cb45301537635cf2b49a1a4a21c9e77cc5cebb66 (working
+  tree clean, 530 closed done at ab2ff323); hosted run 51055443359 (PR #1, head cb453015) attempt 1
+  artifact assurance-performance-51055443359-1 id 17546118530 (exit 1, runner_failed, arm base:
+  `harness_retry` allowed true, arm base, attempted true, attempts 1, performed true, outcome
+  "succeeded", remaining_wall_seconds 732.848, transient_reason `transient_stack_up_app_health`,
+  reason later overwritten to `retry_limit_reached`; comparison ran, bounded confirmation rerun
+  started, base arm hit the transient `stack:up_app` flake again and the retry was refused because
+  `retried_arms` persists across confirmation attempts) and attempt 2 artifact
+  assurance-performance-51055443359-2 id 17548504220 (exit 2, inconclusive/noise_rejected; cleanup
+  passed; baseline_1x PASS medians -1.87% / -0.40%, p95 -4.5% / -6.2%, A/A 0.64% / 2.11%;
+  read_3x base cell recorded status rejected with `aa_median_drift_fraction` 0.050634, busy 0.005,
+  candidate stable A/A 3.36%; under the 15% envelope threshold medians +1.36% / +5.79% within
+  +10%, p95 +1.14% / -5.17% reported only, no counter exceeded, publication stages advisory);
+  reports `.ai/tmp/run-51055443359/a1/out/report.json` and `a2/out/report.json`, summary
+  `.ai/tmp/batch-512/finding-51055443359.md`.
+- >-
+  Local evidence for defect 1: `uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py`
+  passing with the new test names and counts recorded; report excerpt for attempt-2-like data
+  showing the recorded-rejected base cell re-evaluated from raw components at 15% (stable,
+  comparison_permitted true, re-evaluation basis recorded), read_3x matched `pass`, overall matched
+  verdict `pass`/exit 0 and the fixed-reference section `inconclusive` advisory with
+  `gating: false`; a >15% (e.g. 0.155) raw drift still rejected -> inconclusive -> no-pass exit 2
+  with the bounded confirmation rerun; recorded `unavailable`/missing noise still fail-closed;
+  non-PR envelope still rejecting > 5% with `noise.rule.max_drift_fraction` 0.05;
+  `find_sanitization_problems == []`.
+- >-
+  Local evidence for defect 2: report and printed summary excerpts for a transient `stack:up_app`
+  runner failure on the base arm on attempt 1 retried once (outcome succeeded, normal comparison)
+  followed by a second transient on the bounded confirmation rerun also retried once for that arm
+  in that attempt within the unchanged 900 s `max_wall_seconds`; per-attempt/arm retry records
+  showing both events (not one overwritten record); a second failure on the same attempt failing
+  typed as today with the retry recorded; insufficient remaining budget skipping the retry with
+  the recorded marker; no retry on any attempt for regression-boundary, correctness/oracle,
+  invalid-reference, missing-evidence, usage/blocked or other non-`stack:up_app` failures;
+  `first_stage_approved` unchanged.
+- >-
+  Checks and diff scope: `.\Makefile.ps1 static-quality` passing with the reviewed exception
+  manifest byte-identical; `.\Makefile.ps1 test-fast` passing; scoped `uv run --no-sync ruff check`
+  and `ruff format --check` clean on the changed Python files; `uv run --no-sync mypy
+  .ai/tools/performance_regression.py` clean; `git diff` limited to
+  `.ai/tools/performance_regression.py`, `tests/test_performance_regression.py`,
+  `docs/06-backend/testing.md` plus the task move and re-rendered roadmap (no other threshold,
+  pin, limit, protected reference, manifest, dependency, workflow, CI or
+  `qualification_runner.py` change; no decision-register row).
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py
+- .\Makefile.ps1 static-quality
+- .\Makefile.ps1 test-fast
+- uv run --no-sync ruff check .ai/tools/performance_regression.py tests/test_performance_regression.py
+- uv run --no-sync ruff format --check .ai/tools/performance_regression.py tests/test_performance_regression.py
+- uv run --no-sync mypy .ai/tools/performance_regression.py
+out_of_scope:
+- >-
+  Changing the approved numeric boundaries or budgets: the 15% `pr_bounded` noise threshold, the
+  5% reference/qualification rule and `first_stage_approved` envelope, the +10% regression
+  boundary, the CPU-percent 5.0 percentage-point floor, the memory 32 MiB floor, the
+  publication-stage advisory, the 900 s envelope wall budget (never extended or reset), the
+  one-confirmation-rerun limit, or any approved image pin, resource limit, protected reference,
+  manifest digest pin, exception manifest or tool configuration; editing
+  `.ai/tools/qualification_runner.py` (its 5% `NOISE_MAX_DRIFT_FRACTION` / `evaluate_noise` and the
+  510 first-stage reference semantics stay unchanged); reseeding, rewriting, regenerating or
+  ratcheting the protected reference; deriving any threshold from observed noise.
+- >-
+  Changing the reference comparison semantics (`_reference_noise_permitted_by_reference` stays as
+  it is; the fixed-reference comparison stays advisory/non-gating while the reference does not
+  permit comparison under 528/`PERF-R18` and becomes gating automatically once reseeded with
+  `comparison_permitted: true`); disabling, weakening, skipping or making advisory any active
+  regression/correctness check beyond what is delivered; retrying any failure class other than the
+  transient `stack:up_app` harness health class; more than one retry per arm per attempt;
+  retrying on `first_stage_approved`; general, unbounded or repeated retries; overwriting or
+  discarding an earlier retry event record.
+- >-
+  Appending or editing decision-register rows (`PERF-R18`/`PERF-R19`/`PERF-R20` are append-only
+  history and these are bug fixes to `PERF-R20`'s implementation, not new policy); editing docs
+  other than `docs/06-backend/testing.md`; changing the code or behavior of
+  `tests/dashboard_packages/qualification_first_stage_scenario.py` (the 530 diagnostics are only
+  documented for their base-arm limitation, not changed); any new monitoring, telemetry or
+  alerting mechanism.
+- >-
+  Editing closed 513/514/515/517/525/526/527/528/529/530 records, the open 516 or 522 requirement
+  fields, 518's criteria/steps/evidence, any task status or milestone state, `.ai/roadmap.yaml`,
+  or `tests/test_roadmap_render.py` (re-pinned by the Implementor); implementing open members 516,
+  522 or 518; hosted runs, dispatches, PR pushes or branch protection (`R513-HOSTED-ACTIONS`,
+  Product Owner).
+documentation_impact:
+  affected:
+  - path: docs/06-backend/testing.md
+    action: >-
+      Update the "Matched performance regression gate (task 515)" section — the "Sample policy
+      and thresholds" noise paragraph (which currently states that recorded rejection rejects the
+      comparison), the "Approved PR-lane evidence calibration (task 529 ...)" wording, and items 4
+      and 5 (bounded stack-up diagnostics and D5 bounded automatic harness retry) of the
+      2026-12-22 Tech Lead design decisions — to record: (1) on the bounded PR envelope
+      (`pr_bounded`, effective threshold 15% != the runner/qualification 5% rule) the raw cell
+      noise components (A/A median drift and host duty-cycle drift) are re-evaluated against the
+      envelope threshold and the scenario's recorded 5%-rule rejection status is not honoured as
+      a rejection; non-PR envelopes and the reference/qualification rule keep the 5% rule where
+      the recorded rejection equals it; >15% is still rejected -> inconclusive -> no-pass;
+      unavailable/missing noise evidence stays fail-closed; the reference comparison semantics and
+      the 528/`PERF-R18` fixed-reference advisory are unchanged; cite evidence run 51055443359
+      attempt 2 (read_3x base cell recorded rejection `aa_median_drift_fraction` 0.050634, raw
+      drift <= 15%, medians +1.36% / +5.79% within +10%); (2) the transient `stack:up_app` retry
+      allowance is reset per comparison attempt (at most one retry per arm per attempt, 900 s
+      `max_wall_seconds` unchanged and never extended or reset, transient stack health class only,
+      never for other failure classes) and the report records each retry event per attempt/arm (a
+      records list/count rather than a single overwritten record); cite evidence run 51055443359
+      attempt 1 (retry succeeded on attempt 1, `retry_limit_reached` on the bounded confirmation
+      rerun); (3) the honest limitation that the 530 stack-up diagnostics live in the measured
+      origin's scenario, so the base arm (which runs the base revision that predates them) cannot
+      show them until the base includes the scenario change (after merge), while the candidate
+      side and the retry cover the lane. Existing `PERF-R18`/`PERF-R19`/`PERF-R20` register rows
+      are not edited and no decision-register row is appended (bug fixes to `PERF-R20`'s
+      implementation, not new policy).
