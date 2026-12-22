@@ -1,7 +1,7 @@
 id: '535'
 title: Create the Docker CLI plugin directory before the pinned Compose download
 type: implementation
-status: pending
+status: done
 priority: high
 risk: low
 roadmap_milestone: PERF-04
@@ -168,3 +168,45 @@ documentation_impact:
     test. `docs/11-guides/docker.md` already records the checksum-verified CI Compose pin and
     the user CLI plugin directory (`~/.docker/cli-plugins`), and no command, configuration,
     operator procedure or documented behavior changes.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-22
+  revision: 0f3ee66958bb42442277179d50fe27c480c97b26
+  evidence:
+  - >-
+    Finding R533-TL-REVIEW-PLUGIN-DIR-01 from `.ai/tmp/batch-512/finding-533-plugin-dir.md`
+    (Tech Lead review on closed 533 at committed 9d5601455895f799b466e005e0b7bc0f56b2a835):
+    the six `Install the checksum-verified Docker Compose release` steps in
+    `.github/workflows/ci.yml` computed `plugin_dir` and `plugin` but never created the
+    user CLI plugin directory before `curl --output "${plugin}.download"`, so a fresh
+    `ubuntu-24.04` runner without `~/.docker/cli-plugins` failed closed before any test ran.
+  - >-
+    `.github/workflows/ci.yml`: added `mkdir -p "${plugin_dir}"` after
+    `plugin="${plugin_dir}/docker-compose"` and before `asset_url=`/`curl` in all six
+    identical install steps (ci-static-and-frontend, ci-backend-tests,
+    ci-postgresql18-parity, ci-config, ci-deployable-images, ci-assurance-performance).
+    Checksum verification (`sha256sum "${plugin}.download"` against
+    `${COMPOSE_LINUX_X86_64_SHA256}`), `chmod 0755`/`mv -f`, the exact
+    `Docker Compose version v${COMPOSE_VERSION}` assertion, fail-closed `exit 1` branches,
+    `COMPOSE_VERSION: "5.8.1"`, `COMPOSE_LINUX_X86_64_SHA256` digest, handles, triggers,
+    permissions, concurrency, action pins and `docker/docker-compose.override.yml` are
+    unchanged; `git diff -- .github/workflows/ci.yml` shows only the six added lines.
+  - >-
+    `tests/test_ci_assurance_workflow.py`:
+    `test_compose_invoking_jobs_install_and_verify_the_pinned_release_before_compose`
+    now asserts `mkdir -p "${plugin_dir}"` is present in the install step run body, the
+    `curl --fail --location --silent --show-error --retry 3` download command is present,
+    and the `mkdir` index precedes the `curl` index for every one of the six
+    compose-invoking handles; all prior handle/trigger/permission/action-pin/checksum/
+    version/fail-closed assertions remain.
+  - >-
+    Checks at this revision: `uv run --no-sync pytest -q --no-cov
+    tests/test_ci_assurance_workflow.py` -> 21 passed; `.\Makefile.ps1 roadmap-check` ->
+    verdict: 0 fail, 53 warn (exit 0); `.\Makefile.ps1 config-check --offline` -> verdict:
+    clean (exit 0); `uv run --no-sync ruff check tests/test_ci_assurance_workflow.py` ->
+    All checks passed; `uv run --no-sync ruff format --check
+    tests/test_ci_assurance_workflow.py` -> 1 file already formatted; workflow YAML
+    `yaml.safe_load` parses. Hosted green evidence for the six remediated jobs remains the
+    Product Owner's `R513-HOSTED-ACTIONS` push/PR action, recorded through 521/518, and is
+    never assumed locally.

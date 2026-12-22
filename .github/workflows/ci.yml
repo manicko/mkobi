@@ -87,6 +87,7 @@ jobs:
           set -euo pipefail
           plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
           plugin="${plugin_dir}/docker-compose"
+          mkdir -p "${plugin_dir}"
           asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
           if ! curl --fail --location --silent --show-error --retry 3 \
             --output "${plugin}.download" "${asset_url}"; then
@@ -195,6 +196,7 @@ jobs:
           set -euo pipefail
           plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
           plugin="${plugin_dir}/docker-compose"
+          mkdir -p "${plugin_dir}"
           asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
           if ! curl --fail --location --silent --show-error --retry 3 \
             --output "${plugin}.download" "${asset_url}"; then
@@ -310,6 +312,7 @@ jobs:
           set -euo pipefail
           plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
           plugin="${plugin_dir}/docker-compose"
+          mkdir -p "${plugin_dir}"
           asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
           if ! curl --fail --location --silent --show-error --retry 3 \
             --output "${plugin}.download" "${asset_url}"; then
@@ -461,6 +464,7 @@ jobs:
           set -euo pipefail
           plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
           plugin="${plugin_dir}/docker-compose"
+          mkdir -p "${plugin_dir}"
           asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
           if ! curl --fail --location --silent --show-error --retry 3 \
             --output "${plugin}.download" "${asset_url}"; then
@@ -597,6 +601,7 @@ jobs:
           set -euo pipefail
           plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
           plugin="${plugin_dir}/docker-compose"
+          mkdir -p "${plugin_dir}"
           asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
           if ! curl --fail --location --silent --show-error --retry 3 \
             --output "${plugin}.download" "${asset_url}"; then
@@ -1131,6 +1136,7 @@ jobs:
           set -euo pipefail
           plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
           plugin="${plugin_dir}/docker-compose"
+          mkdir -p "${plugin_dir}"
           asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
           if ! curl --fail --location --silent --show-error --retry 3 \
             --output "${plugin}.download" "${asset_url}"; then

@@ -400,6 +400,11 @@ def test_compose_invoking_jobs_install_and_verify_the_pinned_release_before_comp
             handle
         )
         assert 'plugin="${plugin_dir}/docker-compose"' in run, handle
+        mkdir_command = 'mkdir -p "${plugin_dir}"'
+        download_command = "curl --fail --location --silent --show-error --retry 3"
+        assert mkdir_command in run, handle
+        assert download_command in run, handle
+        assert run.index(mkdir_command) < run.index(download_command), handle
         assert 'sha256sum "${plugin}.download"' in run, handle
         assert "${COMPOSE_LINUX_X86_64_SHA256}" in run, handle
         assert 'chmod 0755 "${plugin}.download"' in run, handle
