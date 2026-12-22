@@ -337,6 +337,57 @@ batch_context:
       reopened. Closed 513/514/515/517/525/526/527 records, 516/522 fields, statuses and milestone
       state are not edited; plan 112 records the same EXTEND and the re-entry obligation owner
       (Tech Lead, PO authorization).
+  - revision: 1ab5b02c338a4d63532a5488af09f3572dac1b2c
+    note: >-
+      EXTEND 2026-12-22 (observed HEAD 1ab5b02c338a4d63532a5488af09f3572dac1b2c; 528 closed done at
+      1ab5b02c with its record in done/; 516 local implementation and hosted acceptance
+      R513-HOSTED-ACTIONS still pending; 522 and 518 open): new finding
+      R516-PR-LANE-CALIBRATION-01 — hosted attempt 2 of run 50866171266 (head 1ab5b02c, attempt 2,
+      artifact assurance-performance-50866171266-2 id 17518870288) completed both arms (cleanup
+      passed) but returned overall `inconclusive` / `noise_rejected` (exit 2): on baseline_1x
+      `resource_peaks.app.peak_cpu_percent` 2.68% -> 3.13% (+0.45 pp, +16.79%) was the sole
+      `regression_boundary_exceeded` flag while medians were +0.9%/+1.5% and p95 +0.7%/-7.4%, and on
+      read_3x the candidate A/A drift 8.2761% exceeded the approved 5% noise rule (comparison not
+      permitted) while medians were +1.5%/+1.1% and p95 -1.1%/+13.3% at n=30 on a shared runner
+      (CPU-percent app 18.88 -> 23.91 +5.03 pp, db 36.67 -> 42.2 +5.53 pp, redis 4.33 -> 6.45
+      +2.12 pp); observed A/A drift across arms 2.6-8.3%; attempt 3 (artifact
+      assurance-performance-50866171266-3 id 17519373524) failed on the known transient hosted
+      stack flake (read_3x stack:up_app); the 528/PERF-R18 fixed-reference bounded exception worked
+      as approved (advisory, non-gating). Product Owner decision of 2026-12-22 recorded verbatim in
+      `.ai/tmp/batch-512/po-decisions-5.md` (selected option "Evidence-calibrated PR lane
+      (Recommended)"): three bounded calibrations — (1) CPU-percent resource counters stay gating
+      but require BOTH relative >+10% AND absolute delta >5 percentage points while
+      memory/storage/SQL/queue/bytes counters are unchanged; (2) the timing regression verdict uses
+      the robust MEDIAN delta with the +10% boundary while p95 remains reported and the absolute
+      200 ms p95 target stays separate and unchanged (p95 no longer gates regression at n=30 on
+      shared runners); (3) bounded PR-lane noise rejection threshold 10% A/A or host-drift on the
+      pr_bounded envelope only (>10% still rejected/inconclusive/no-pass; the first-stage reference
+      and qualification rule keeps 5%). Conditions retained: all active correctness/regression
+      checks stay enabled; the 528 fixed-reference bounded exception and no-pass rules remain;
+      decision row records evidence, owner (Tech Lead), authorization authority (Product Owner) and
+      review/re-entry. Created member 529
+      (.ai/tasks/todo/529-calibrate-pr-lane-evidence-boundaries.yaml, implementation, DeepSeek,
+      priority high, risk medium, depends_on 528, batch_parent 512, objective OBJ-033,
+      roadmap_milestone PERF-04, source_findings R516-PR-LANE-CALIBRATION-01): implements the three
+      calibrations in .ai/tools/performance_regression.py (CPU-percent counters require relative
+      and absolute bounds, every other counter keeps the relative-only boundary; shape regression
+      verdict derived from the median delta with p95 reported/supporting and the absolute target
+      verdict still computed from p95; envelope-aware noise threshold 10% on pr_bounded versus 5%
+      on other envelopes and in the runner/reference qualification rule, with the effective
+      threshold/source recorded in noise.rule and the report policy block), tests in
+      tests/test_performance_regression.py with positive and negative controls (existing tests
+      deliberately updated under the PO calibration are enumerated in closure evidence), and docs
+      (docs/06-backend/testing.md calibration section; one appended PERF-R19 decision-register row
+      with the rejected alternatives: keep the 5% rule + p95 gating + relative-only CPU counters,
+      or a docs-only passing control; evidence run 50866171268/50866171266 attempt 2, owner Tech
+      Lead, authorization authority Product Owner, review/re-entry). Edges: 528 -> 529 added; 518
+      amended to add 529 to verifies and depends_on (original lists kept verbatim in superseded;
+      executor, criteria, steps and evidence unchanged). No other threshold/pin/limit/reference/
+      manifest change, no new dependency, no code toggle. Note: under the calibrated CPU-percent
+      rule the observed read_3x counters (app +5.03 pp, db +5.53 pp, both also > +10% relative)
+      still exceed the boundary, so the real read_3x regression remains flagged and its remediation
+      is not part of 529. Closed 513/514/515/517/525/526/527/528 records, 516/522 fields, statuses
+      and milestone state are not edited; plan 112 records the same EXTEND.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

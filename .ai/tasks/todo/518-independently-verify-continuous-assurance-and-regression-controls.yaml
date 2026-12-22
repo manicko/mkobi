@@ -15,6 +15,7 @@ depends_on:
 - '526'
 - '527'
 - '528'
+- '529'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings: []
@@ -66,6 +67,7 @@ verifies:
 - '526'
 - '527'
 - '528'
+- '529'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -198,3 +200,40 @@ amendments:
     run before the reference-gating bounded exception is terminal (528 itself depends only on closed 527).
     The original list stays verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and
     documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-22'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R516-PR-LANE-CALIBRATION-01; observed HEAD 1ab5b02c): append '529', the
+    Product-Owner-approved PR-lane evidence calibration (CPU-percent absolute floor with every other
+    counter unchanged; median-gated timing regression verdict with p95 reported and the absolute
+    200 ms p95 target separate; envelope-aware noise threshold 10% on pr_bounded versus the 5%
+    reference/qualification rule), so the integrated verification covers the calibration as well and
+    confirms no active regression check was disabled. The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-22'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R516-PR-LANE-CALIBRATION-01; observed HEAD 1ab5b02c): add '529' so 518
+    cannot run before the PR-lane evidence calibration is terminal (529 itself depends only on closed
+    528). The original list stays verbatim in superseded; executor, criteria, steps, evidence,
+    tests_to_run and documentation_impact are unchanged.
