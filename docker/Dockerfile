@@ -253,6 +253,10 @@ FROM nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f666
 # carrier in production. The build fails loudly if the frontend never produced
 # an index.html, so an empty bundle cannot ship as a green image.
 COPY --from=frontend-builder /app/frontend/dist /usr/share/nginx/html
+# Defense in depth: the tracked git mode 100755 is the primary executable-mode
+# contract because Compose bind-mounts the host file over this path; baking the
+# script ensures the image layer is also executable on its own.
+COPY --chmod=755 docker/nginx/entrypoint-render.sh /etc/nginx/entrypoint-render.sh
 RUN test -f /usr/share/nginx/html/index.html || \
     (echo "frontend-builder produced no index.html; refusing to ship an empty bundle" >&2 && exit 1)
 

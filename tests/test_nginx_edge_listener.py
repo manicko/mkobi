@@ -748,6 +748,37 @@ def test_entrypoint_fails_fast_on_a_missing_certificate() -> None:
     assert "BEGIN CERTIFICATE" not in script
 
 
+def _tracked_entrypoint_mode() -> str:
+    """Return the git index mode recorded for the render entrypoint."""
+    result = subprocess.run(
+        ["git", "ls-files", "-s", "--", "docker/nginx/entrypoint-render.sh"],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=_LIVE_TIMEOUT_SECONDS,
+    )
+    fields = result.stdout.split()
+    assert len(fields) >= 4, (
+        f"expected one tracked index entry for the entrypoint; got {result.stdout!r}"
+    )
+    return fields[0]
+
+
+def test_tracked_entrypoint_mode_is_executable_in_git() -> None:
+    """The entrypoint must carry git mode 100755, never host permissions."""
+    assert _tracked_entrypoint_mode() == "100755"
+
+
+def test_edge_stage_bakes_the_entrypoint_executable() -> None:
+    """The edge image bakes the render entrypoint with --chmod=755."""
+    dockerfile = _DOCKERFILE.read_text(encoding="utf-8")
+    assert (
+        "COPY --chmod=755 docker/nginx/entrypoint-render.sh "
+        "/etc/nginx/entrypoint-render.sh" in dockerfile
+    )
+
+
 def test_entrypoint_substitutes_only_the_declared_placeholders() -> None:
     """The envsubst list names exactly the template placeholders."""
     script = _ENTRYPOINT_TEMPLATE.read_text(encoding="utf-8")
