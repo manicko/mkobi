@@ -74,6 +74,7 @@ import re
 import shutil
 import socket
 import ssl
+import stat
 import subprocess
 import tempfile
 import time
@@ -765,9 +766,33 @@ def _tracked_entrypoint_mode() -> str:
     return fields[0]
 
 
+def _entrypoint_execute_bits() -> int:
+    """Return the execute permission bits of the checkout/mounted entrypoint."""
+    return stat.S_IMODE(_ENTRYPOINT_TEMPLATE.stat().st_mode) & 0o111
+
+
 def test_tracked_entrypoint_mode_is_executable_in_git() -> None:
-    """The entrypoint must carry git mode 100755, never host permissions."""
-    assert _tracked_entrypoint_mode() == "100755"
+    """The entrypoint must be executable in git and in a POSIX checkout.
+
+    The containerized POSIX lane has no ``.git`` inside ``/app``, so POSIX
+    reads the execute permission bits of the checkout or bind-mounted
+    ``docker/nginx/entrypoint-render.sh`` instead of calling git. Windows host
+    permissions are unreliable with ``core.filemode=false``, so Windows checks
+    the git index mode instead.
+    """
+    if os.name == "nt":
+        mode = _tracked_entrypoint_mode()
+        assert mode == "100755", (
+            "expected the git index mode of docker/nginx/entrypoint-render.sh "
+            f"to be 100755 on Windows, got {mode!r}"
+        )
+        return
+    execute_bits = _entrypoint_execute_bits()
+    assert execute_bits == 0o111, (
+        "expected docker/nginx/entrypoint-render.sh to be executable for user, "
+        f"group and other on POSIX; got execute bits {execute_bits:#o} from "
+        f"{_ENTRYPOINT_TEMPLATE}"
+    )
 
 
 def test_edge_stage_bakes_the_entrypoint_executable() -> None:

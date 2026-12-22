@@ -1,7 +1,7 @@
 id: '536'
 title: Make the nginx entrypoint executable-mode guard platform-aware
 type: implementation
-status: pending
+status: done
 priority: low
 risk: medium
 roadmap_milestone: PERF-04
@@ -156,3 +156,50 @@ documentation_impact:
     Test-only platform-awareness fix to an existing guard; the executable-mode contract and its
     documentation stay as currently recorded, and no command, configuration, documented behavior
     or operator procedure changes.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-22
+  revision: bbb21f910d8ea4b5ac63f9aa436446a48ed71ee2
+  evidence:
+  - >-
+    Hosted failure evidence (finding R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01, run 51108263066
+    at head 9529416e): `ci-backend-tests` job 157821397916 failed in
+    `test_tracked_entrypoint_mode_is_executable_in_git` with `git ls-files -s -- ...` exit
+    status 128 at `cwd=PosixPath('/app')` because `test-app` has no `.git` mount and
+    `.dockerignore` excludes `.git/`; the Windows host passed only because the worktree has
+    `.git`.
+  - >-
+    `tests/test_nginx_edge_listener.py` only (plus task move and re-rendered roadmap): added
+    `import stat` and `_entrypoint_execute_bits()` reading
+    `stat.S_IMODE(_ENTRYPOINT_TEMPLATE.stat().st_mode) & 0o111`.
+    `test_tracked_entrypoint_mode_is_executable_in_git` now branches: on Windows
+    (`os.name == "nt"`) it asserts `_tracked_entrypoint_mode() == "100755"` from
+    `git ls-files -s -- docker/nginx/entrypoint-render.sh`; on POSIX (`os.name != "nt"`,
+    including the hosted `test-app` container) it asserts the execute bits equal `0o111` at
+    the checkout/mounted path (`<repo>/docker/nginx/entrypoint-render.sh`, which compose
+    bind-mounts as `/app/docker/nginx/entrypoint-render.sh` via `../docker:/app/docker`) and
+    never invokes git. Clear failure messages name the expected mode/bits and observed value.
+    `test_edge_stage_bakes_the_entrypoint_executable` and the Dockerfile `COPY --chmod=755`
+    assertion are unchanged. `.git` is not mounted; `docker/docker-compose.test.yml`,
+    `.dockerignore`, `docker/nginx/entrypoint-render.sh` (content and mode 100755) and
+    `docker/Dockerfile` are unchanged.
+  - >-
+    Checks at this revision: `uv run --no-sync pytest -q --no-cov
+    tests/test_nginx_edge_listener.py` -> 42 passed, 5 skipped (3 openssl CLI skips, 2
+    operator-local CSP evidence skips); `uv run --no-sync pytest -q --no-cov
+    tests/test_docker_build_efficiency.py` -> 24 passed; `.\Makefile.ps1 static-quality` ->
+    19 passed, verdict 0 fail (knip unused_files=1 unused_dependencies=0, jscpd clone_pairs=3
+    matched_manifest_entries=4); `uv run --no-sync ruff check tests/test_nginx_edge_listener.py`
+    -> All checks passed; `uv run --no-sync ruff format --check
+    tests/test_nginx_edge_listener.py` -> 1 file already formatted.
+  - >-
+    Local container evidence (not a hosted Actions run): ran the existing image
+    `mkobi-test-hidden-lagoon-9db58550-test-app:latest` with the worktree `tests/`, `docker/`
+    and `pyproject.toml` mounted at `/app`, confirming `/app` has no `.git`, the mounted
+    `/app/docker/nginx/entrypoint-render.sh` carries execute bits, and
+    `/app/.venv/bin/python -m pytest -q --no-cov
+    tests/test_nginx_edge_listener.py::test_tracked_entrypoint_mode_is_executable_in_git` ->
+    `1 passed in 0.47s`. Hosted `ci-backend-tests` green evidence for this test remains
+    through 521/518 after the Product Owner's `R513-HOSTED-ACTIONS` push/PR action and is
+    never assumed.
