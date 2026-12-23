@@ -602,6 +602,57 @@ class TestArchitectureHygieneRepository:
         assert entries
         assert all(isinstance(entry, dict) for entry in entries)
 
+    def test_reviewed_jscpd_clone_identities_are_distinct_and_fingerprinted(
+        self, tmp_path: Path
+    ) -> None:
+        document = _load_manifest(_REPOSITORY_ROOT)
+        entries = _manifest_entries(document)
+        clones = [
+            entry
+            for entry in entries
+            if isinstance(entry, dict)
+            and entry.get("gate") == _FRONTEND_GATE
+            and entry.get("rule") == "jscpd-clone-pair"
+        ]
+        assert len(clones) == 3
+        identities = {
+            (entry["fingerprint"], tuple(sorted(entry["paths"]))) for entry in clones
+        }
+        assert len(identities) == 3
+        assert {tuple(sorted(entry["paths"])) for entry in clones} == {
+            (
+                "frontend/src/features/admin/ui/RegistrationRequests.tsx",
+                "frontend/src/features/admin/ui/UserManagement.tsx",
+            ),
+            ("src/mkobi/core/security.py",),
+            ("src/mkobi/db/repositories/ingestion_batch_repo.py",),
+        }
+        assert all(_FINGERPRINT.fullmatch(entry["fingerprint"]) for entry in clones)
+
+        # Two distinct reviewed fragments in the same pair are separate
+        # identities; replaying the exact fingerprint/paths is a duplicate.
+        first = _owned_entry(
+            _FRONTEND_GATE,
+            "jscpd-clone-pair",
+            fingerprint="0123456789abcdef",
+            paths=["src/mkobi/core/security.py"],
+        )
+        second = _owned_entry(
+            _FRONTEND_GATE,
+            "jscpd-clone-pair",
+            fingerprint="fedcba9876543210",
+            paths=["src/mkobi/core/security.py"],
+        )
+        today = date(2026, 12, 21)
+        assert _manifest_schema_problems([first, second], _REPOSITORY_ROOT, today) == []
+        duplicate = dict(first)
+        assert any(
+            "duplicate manifest entry" in problem
+            for problem in _manifest_schema_problems(
+                [first, duplicate], _REPOSITORY_ROOT, today
+            )
+        )
+
     def test_repository_hygiene_census_is_clean_under_the_manifest(self) -> None:
         document = _load_manifest(_REPOSITORY_ROOT)
         problems = _census_manifest_problems(

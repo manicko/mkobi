@@ -1,0 +1,127 @@
+id: '542'
+title: Preserve a permitted fixed-reference regression across PR confirmation
+type: bugfix
+status: done
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+batch_parent: '512'
+depends_on:
+- '513'
+- '539'
+- '541'
+source_reference: .ai/tasks/validation/512-continuous-assurance.md
+source_section: Blocking findings
+source_findings:
+- VI-512-perf-02
+description: Observed at d525b9118922ff8e147dbcacf7689d82b10306c4. 539 rescinded a fixed regression along
+  with matched-base exceedances when attempt two improved. Preserve the independent veto after 541 validates
+  arm evidence and before 543 edits the same performance_regression.py and tests.
+files:
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: _regression_confirmation_trigger_reason
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: execute_comparison
+- path: tests/test_performance_regression.py
+  targets:
+  - type: contract
+    name: Fixed-reference veto controls
+acceptance_criteria:
+- PERF-R22 adjudicates matched-base only. A permitted fixed-reference regression remains a regression on
+  either attempt. Do not retry a fixed failure to clear it. Preserve all hard checks, typed non-pass handling
+  and the PERF-R18 advisory only where authorized.
+- Use a synthetic permitted reference without reseeding. Reproduce base/reference p95 100, candidate 125
+  then 90, median 0.8 times p95 and prove the fixed veto survives. Cover second-only fixed failure, cumulative
+  drift, matched-only rescission, genuine confirmation and current advisory positive. Preserve budgets, arm
+  order, floors and noise.
+acceptance_evidence:
+- Record revision, exact commands, outputs and positive and negative evidence in the closure for independent
+  replay by 518. Preserve PERF-R12 through PERF-R22 and all existing bounds.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py
+documentation_impact:
+  no_impact_reason: Restores the existing PERF-R18 and PERF-R22 boundary without changing the report contract.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-23
+  revision: 1bb26a0096b235061d8a2fde9a14af199e1649c8
+  evidence:
+  - >-
+    Independent finding VI-512-perf-02 / VI-512-R3 repaired at
+    1bb26a0096b235061d8a2fde9a14af199e1649c8. `_regression_confirmation_trigger_reason`
+    now treats a gating permitted fixed-reference (cumulative-drift) regression as an
+    independent veto: before any matched-base confirmation trigger it returns no trigger
+    with reason `fixed_reference_regression`, so attempt 1 stays a regression and no
+    attempt 2 is started to clear it. Trigger eligibility otherwise still requires the
+    noise-stable matched boundary regression on the bounded PR envelope and a fixed
+    reference that is either PASS or the PERF-R18 advisory INCONCLUSIVE exception
+    (`reference_comparison_not_permitted` with `advisory_exception`); initial/non-permitted
+    reference advisory remains non-gating. PERF-R22 adjudication still rescinds matched-only
+    exceedances and still confirms genuine matched regressions, while `execute_comparison`
+    keeps attempt 2's fixed-reference regression as `confirmed_regression`
+    (`reason: fixed_reference_regression`) and never `rescinded_pass`. Report policy
+    trigger/adjudication descriptions were updated to record the fixed veto; no report
+    schema field, threshold, noise rule, floor, budget, arm order or PERF-R12-R22
+    semantics changed and no dependency was added.
+  - >-
+    Exact commands and outputs at this revision: `uv run --no-sync pytest -q --no-cov
+    tests/test_performance_regression.py` -> 289 passed in 9.51s; `uv run --no-sync
+    pytest -q --no-cov tests/test_qualification_runner.py` -> 242 passed in 34.62s;
+    `.\Makefile.ps1 roadmap-check` -> verdict 0 fail, 57 warn (exit 0);
+    `.\Makefile.ps1 config-check --offline` -> verdict clean (exit 0); `uv run --no-sync
+    ruff check .ai/tools/performance_regression.py tests/test_performance_regression.py`
+    -> All checks passed!; `uv run --no-sync ruff format --check
+    .ai/tools/performance_regression.py tests/test_performance_regression.py` -> 2 files
+    already formatted. Post-closure `uv run --no-sync python .ai/tools/roadmap.py check`
+    and `uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py` are recorded in
+    the commit set.
+  - >-
+    R3 reproduction negative control (`test_permitted_fixed_reference_regression_on_attempt_1_is_not_retried_or_rescinded`):
+    synthetic permitted reference/base p95 100 with median 0.8 x p95 (full median 80),
+    candidate p95 125 then 90 (full median 100 then 72). Attempt 1 has both matched_base
+    and fixed_reference regression with `fixed_reference.gating true` and no advisory;
+    the report stays `regression` / `regression_boundary_exceeded` exit 1, calls are only
+    2 in `[BASE, CANDIDATE]` order, `confirmation_rerun.attempted` is false and
+    `regression_confirmation` is `triggered false`, `attempted false`,
+    `outcome: not_triggered`, `reason: fixed_reference_regression`, one attempt with
+    `[base, candidate]` order. The reversal can no longer rescind the fixed veto.
+  - >-
+    Second-only fixed failure negative control (`test_permitted_fixed_reference_regression_on_attempt_2_confirms_regression`):
+    permitted reference 100; attempt 1 base 90 / candidate 105 gives matched +16.667 % and
+    fixed +5 % pass; attempt 2 reversed order base 110 / candidate 112 gives matched
+    +1.818 % (rescinded shape combined ratio under +10 %) but fixed +12 % regression.
+    Result is `regression` / `regression_boundary_exceeded` exit 1 after 4 calls
+    `[BASE, CANDIDATE, CANDIDATE, BASE]`, report matched_base `pass` with
+    `within_regression_boundary` while fixed_reference remains `regression` gating,
+    confirmation `confirmed_regression` / `reason: fixed_reference_regression`,
+    `confirmed_shapes []`, `confirmed_counters []`, attempt_1 exceedances rescinded true
+    and attempt_2_valid true. A first-attempt fixed-only veto also proves no retry
+    (`test_permitted_fixed_reference_only_regression_is_not_retried`: matched pass +4.17 %
+    at base 120 / candidate 125, fixed +25 % regression -> exit 1, 2 calls,
+    `outcome: not_triggered`, `reason: fixed_reference_regression`).
+  - >-
+    Additional positive/negative controls: `test_permitted_reference_detects_cumulative_drift_across_comparisons`
+    with permitted reference 100 and matched-equal successive p95 100, 104, 108, 112.1
+    reports statuses/exits `[("pass",0),("pass",0),("pass",0),("regression",1)]`, fixed
+    gating true and the last reason naming `fixed_reference`; cumulative 112.1 exceeds the
+    unchanged strict +10 % boundary. `test_matched_only_regression_is_rescinded_by_reversed_counterbalanced_confirmation`
+    (permitted reference 140 so fixed passes) keeps a matched-only +25 % -> -10 % reversal
+    as `rescinded_pass` exit 0 with 4 calls `[BASE, CANDIDATE, CANDIDATE, BASE]`,
+    combined ratio 1.06066 and sanitizer clean. `test_non_permitted_initial_reference_stays_advisory_across_confirmation`
+    uses the real protected initial reference (comparison_permitted false, never reseeded)
+    with the same 125 -> 90 reversal: fixed_reference is inconclusive
+    `reference_comparison_not_permitted` with `advisory_exception.gating false`, and the
+    matched regression is rescinded to `pass` / `rescinded_pass` exit 0 with 4 calls.
+    Existing `test_true_regression_persists_in_both_orders_through_confirmation` and
+    `test_combined_shape_ratio_boundary_is_strictly_above_ten_percent` still prove genuine
+    matched confirmation fails (`confirmed_regression` exit 1) and strict boundary
+    behavior is unchanged. Existing confirmation fixtures were updated to a permitted
+    reference with fixed pass where they intentionally tested matched-only confirmation
+    paths; all 289 tests pass and reports sanitize cleanly.

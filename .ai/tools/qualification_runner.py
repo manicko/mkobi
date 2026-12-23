@@ -187,6 +187,7 @@ EXIT_USAGE = 3
 EXIT_BLOCKED = 4
 
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _RUN_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 _INVOCATION_TOKEN_RE = re.compile(r"^[0-9a-f]{64}$")
 _MANIFEST_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -404,6 +405,24 @@ class LaneIdentity:
 
 
 @dataclass(frozen=True)
+class ReferenceBinding:
+    """Authorized base-arm binding to the verified protected reference."""
+
+    base_sha: str
+    reference_sha256: str
+    manifest_path: str
+    manifest_sha256: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "base_sha": self.base_sha,
+            "reference_sha256": self.reference_sha256,
+            "manifest_path": self.manifest_path,
+            "manifest_sha256": self.manifest_sha256,
+        }
+
+
+@dataclass(frozen=True)
 class QualificationRequest:
     """Validated invocation of the approved single-revision lane."""
 
@@ -423,6 +442,7 @@ class QualificationRequest:
         )
     )
     scenario_group: str = SCENARIO_GROUP_ALL
+    reference_binding: ReferenceBinding | None = None
 
 
 @dataclass(frozen=True)
@@ -648,6 +668,102 @@ def _validate_optional_lane_sha(value: object, label: str) -> str | None:
     if value is None:
         return None
     return _validate_sha(value, label)
+
+
+def _validate_reference_sha256(value: object, label: str) -> str:
+    if not isinstance(value, str) or len(value) > RAW_SHA_INPUT_MAX_CHARS:
+        raise UsageError(
+            f"{label} must be an exact 64-character lowercase hexadecimal digest "
+            f"within the {RAW_SHA_INPUT_MAX_CHARS}-character raw input bound"
+        )
+    normalized = value.strip().lower()
+    if not _SHA256_RE.fullmatch(normalized):
+        raise UsageError(
+            f"{label} must be an exact 64-character lowercase hexadecimal digest"
+        )
+    return normalized
+
+
+def _verify_reference_binding(
+    repo_root: Path,
+    *,
+    base_sha: str,
+    reference_sha256: str,
+    manifest_path: Path | None,
+) -> ReferenceBinding:
+    """Validate the authorized base arm against the protected reference."""
+    tools_dir = Path(__file__).resolve().parent
+    if str(tools_dir) not in sys.path:
+        sys.path.insert(0, str(tools_dir))
+    import performance_regression as reference_module
+
+    reference = reference_module.load_protected_reference(repo_root)
+    identity = reference.identity if reference.verified else None
+    if identity is None:
+        raise UsageError(
+            "reference-bound comparison requires the verified protected reference "
+            "identity"
+        )
+    if reference_sha256 != identity.content_sha256:
+        raise UsageError(
+            "--reference-sha256 does not match the verified protected reference digest"
+        )
+    if base_sha != identity.recorded_revision:
+        raise UsageError(
+            "--reference-base-sha does not match the protected reference recorded "
+            "baseline revision"
+        )
+    if manifest_path is None or manifest_path.as_posix() != identity.manifest_path:
+        raise UsageError(
+            "--manifest does not match the protected reference manifest binding"
+        )
+    return ReferenceBinding(
+        base_sha=base_sha,
+        reference_sha256=reference_sha256,
+        manifest_path=manifest_path.as_posix(),
+        manifest_sha256=identity.manifest_sha256,
+    )
+
+
+def _reference_binding_record(
+    request: QualificationRequest,
+    result: Mapping[str, Any] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any] | None:
+    binding = request.reference_binding
+    if binding is None:
+        return None
+    document = result if isinstance(result, Mapping) else {}
+    github = document.get("github")
+    github_map = github if isinstance(github, Mapping) else {}
+    active_env = env if isinstance(env, Mapping) else {}
+    run_id = active_env.get("GITHUB_RUN_ID") or github_map.get("run_id")
+    run_attempt = active_env.get("GITHUB_RUN_ATTEMPT") or github_map.get("run_attempt")
+    manifest_path = document.get("manifest_path")
+    manifest_sha256 = document.get("manifest_sha256")
+    return {
+        "schema_version": "mkobi.qualification-reference-binding/v1",
+        "base_sha": binding.base_sha,
+        "candidate_sha": request.workflow_sha,
+        "workflow_sha": request.workflow_sha,
+        "reference_sha256": binding.reference_sha256,
+        "manifest_path": (
+            manifest_path
+            if isinstance(manifest_path, str) and manifest_path
+            else binding.manifest_path
+        ),
+        "manifest_sha256": (
+            manifest_sha256
+            if isinstance(manifest_sha256, str) and manifest_sha256
+            else binding.manifest_sha256
+        ),
+        "lane": request.lane.lane,
+        "event_name": request.lane.event_name,
+        "lane_ref": request.lane.lane_ref,
+        "run_id": str(run_id) if run_id is not None else None,
+        "run_attempt": str(run_attempt) if run_attempt is not None else None,
+        "capacity_claim": "none",
+    }
 
 
 def _validate_lane_identity(argv: argparse.Namespace) -> LaneIdentity:
@@ -879,6 +995,42 @@ def validate_request(
     invocation_token = _resolve_invocation_token(
         getattr(argv, "invocation_token", None), env
     )
+    reference_base_raw = getattr(argv, "reference_base_sha", None)
+    reference_sha_raw = getattr(argv, "reference_sha256", None)
+    reference_binding: ReferenceBinding | None = None
+    if reference_base_raw is not None or reference_sha_raw is not None:
+        if reference_base_raw is None or reference_sha_raw is None:
+            raise UsageError(
+                "--reference-base-sha and --reference-sha256 must be supplied together"
+            )
+        reference_base_sha = _validate_optional_lane_sha(
+            reference_base_raw, "--reference-base-sha"
+        )
+        reference_sha256 = _validate_reference_sha256(
+            reference_sha_raw, "--reference-sha256"
+        )
+        if mode != "first-stage":
+            raise UsageError(
+                "reference-bound base is only valid for --mode first-stage"
+            )
+        if lane_identity.lane not in (
+            LANE_SCHEDULE,
+            LANE_MANUAL_DISPATCH,
+            LANE_RELEASE,
+        ):
+            raise UsageError(
+                "reference-bound base is only valid on the schedule, "
+                "manual_dispatch or release lanes"
+            )
+        if manifest is None:
+            raise UsageError("reference-bound base requires --manifest")
+        assert reference_base_sha is not None
+        reference_binding = _verify_reference_binding(
+            repo_root,
+            base_sha=reference_base_sha,
+            reference_sha256=reference_sha256,
+            manifest_path=manifest,
+        )
     return QualificationRequest(
         mode=mode,
         revision_sha=revision_sha,
@@ -892,6 +1044,7 @@ def validate_request(
         invocation_token=invocation_token,
         lane=lane_identity,
         scenario_group=scenario_group,
+        reference_binding=reference_binding,
     )
 
 
@@ -1734,9 +1887,24 @@ def _identity_verification(
                 "--revision-sha must be the declared PR base, head or merge SHA",
             )
     elif env_sha_norm is not None:
+        allowed_revision = request.revision_sha == env_sha_norm
+        if (
+            not allowed_revision
+            and request.reference_binding is not None
+            and request.mode == "first-stage"
+            and request.lane.lane
+            in (
+                LANE_SCHEDULE,
+                LANE_MANUAL_DISPATCH,
+                LANE_RELEASE,
+            )
+        ):
+            allowed_revision = (
+                request.revision_sha == request.reference_binding.base_sha
+            )
         check(
             "revision_matches_dispatch_sha",
-            request.revision_sha == env_sha_norm,
+            allowed_revision,
             "--revision-sha does not match the dispatched GITHUB_SHA",
         )
     elif request.runner_policy == "hosted":
@@ -5062,6 +5230,10 @@ def _result_for_unavailable(
         document["runner"] = suitability.get("runner")
         document["github"] = suitability.get("github")
         document["revisions"] = suitability.get("revisions")
+    if request is not None and request.reference_binding is not None:
+        binding_record = _reference_binding_record(request, document, None)
+        if binding_record is not None:
+            document["reference_binding"] = binding_record
     return document
 
 
@@ -6150,10 +6322,42 @@ def _handle_run_inner(
                 exit_code=EXIT_USAGE,
                 stdout_document={"status": "invalid", "error": str(error)},
             )
+        if (
+            request.reference_binding is not None
+            and manifest.sha256 != request.reference_binding.manifest_sha256
+        ):
+            result = _result_for_unavailable(
+                request,
+                suitability,
+                "first-stage manifest digest does not match the protected "
+                "reference binding",
+            )
+            result["status"] = "invalid"
+            result["exit_code"] = EXIT_USAGE
+            result["manifest_path"] = manifest.path
+            result["manifest_sha256"] = manifest.sha256
+            if reverified_identity is not None:
+                result["suitability_identity"] = reverified_identity
+            return _complete_artifact(
+                output,
+                result,
+                exit_code=EXIT_USAGE,
+                stdout_document={
+                    "status": "invalid",
+                    "error": (
+                        "first-stage manifest digest does not match the "
+                        "protected reference binding"
+                    ),
+                },
+            )
         exit_code, result = _run_first_stage(request, deps, suitability, manifest)
 
     if reverified_identity is not None:
         result["suitability_identity"] = reverified_identity
+    if request.reference_binding is not None:
+        binding_record = _reference_binding_record(request, result, deps.env)
+        if binding_record is not None:
+            result["reference_binding"] = binding_record
     if not _dump_result(output, result):
         _print_structured({
             "status": "failed",
@@ -6425,6 +6629,19 @@ def _build_parser() -> _Parser:
     run = subparsers.add_parser("run")
     _add_common(run)
     run.add_argument("--suitability", default=None)
+    run.add_argument(
+        "--reference-base-sha",
+        default=None,
+        help=(
+            "Authorized base-arm revision bound to the verified protected "
+            "reference baseline (first-stage non-PR comparison only)"
+        ),
+    )
+    run.add_argument(
+        "--reference-sha256",
+        default=None,
+        help="Verified protected reference content SHA-256 for the base binding",
+    )
     cleanup = subparsers.add_parser("cleanup")
     cleanup.add_argument(
         "--repo-root", default=str(Path(__file__).resolve().parents[2])

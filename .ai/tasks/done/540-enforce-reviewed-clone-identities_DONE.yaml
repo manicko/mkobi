@@ -1,0 +1,122 @@
+id: '540'
+title: Reject added or replaced clones within reviewed file pairs
+type: bugfix
+status: done
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+batch_parent: '512'
+depends_on:
+- '513'
+- '514'
+source_reference: .ai/tasks/validation/512-continuous-assurance.md
+source_section: Blocking findings
+source_findings:
+- VI-512-static-01
+description: Observed at d525b9118922ff8e147dbcacf7689d82b10306c4. 514 and its 516 integration collapse clones
+  to path sets. A fourth 200-line, 1200-token clone in a reviewed pair passed. Repair identity and multiplicity
+  in the existing static gate only.
+files:
+- path: .ai/tools/static_quality_gate.py
+  targets:
+  - type: function
+    name: evaluate_frontend_static_quality
+- path: tests/fixtures/static_quality_exceptions.json
+  targets:
+  - type: contract
+    name: Reviewed jscpd fingerprints
+- path: tests/test_ci_assurance_workflow.py
+  targets:
+  - type: contract
+    name: Frontend clone controls
+- path: tests/test_architecture_hygiene.py
+  targets:
+  - type: contract
+    name: Exception manifest validation
+acceptance_criteria:
+- Match each report occurrence at most once against a reviewed content identity and pair. Preserve all three
+  reviewed exceptions and allow genuine reduction. Keep the 20-line and 100-token policy, path normalization,
+  ownership and knip behavior.
+- Prove clean and reduced sets pass. Reject a fourth occurrence in a reviewed pair, a duplicate, a changed
+  fragment at constant count, a new pair and an unreviewed same-file clone. Run the actual static-quality
+  gate with real tool output.
+acceptance_evidence:
+- Record revision, exact commands, outputs and positive and negative evidence in the closure for independent
+  replay by 518. Preserve PERF-R12 through PERF-R22 and all existing bounds.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_ci_assurance_workflow.py tests/test_architecture_hygiene.py
+- .\Makefile.ps1 static-quality
+documentation_impact:
+  no_impact_reason: Restores the existing no-growth policy with the same CLI and thresholds. The versioned
+    exception manifest carries the reviewed identities.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-23
+  revision: b482d3e19ad743c5131a913321f4dd5ef1943bcf
+  evidence:
+  - >-
+    Independent verification finding VI-512-static-01 (VI-512-R1) at d525b911: the gate
+    collapsed jscpd occurrences to normalized path sets, discarding fragment identity and
+    multiplicity; a fourth 200-line/1200-token clone with a different fragment at starts
+    500/900 in the reviewed admin pair returned zero problems, while changing one path to an
+    unreviewed file failed. Repair implemented in `.ai/tools/static_quality_gate.py` only:
+    each occurrence carries a reviewed content fingerprint
+    `_jscpd_clone_fingerprint(format_name, fragment, lines, tokens, kind)` (SHA-256 first 16
+    hex over canonical JSON with CRLF/CR normalized to LF; absolute line positions excluded
+    so ordinary line drift stays stable) plus its normalized path pair. Each reviewed
+    `(fingerprint, paths)` identity matches at most one report occurrence; extra occurrences
+    in a reviewed pair, replayed duplicates, changed fragment/length/token/format at constant
+    count, new pairs and unreviewed same-file clones are rejected; genuine reductions (fewer
+    observed occurrences/pairs) pass without making reviewed entries stale. The reviewed
+    clone matching replaces the old set-based stale ratchet for jscpd only; knip behavior
+    (including stale knip entries), 20-line/100-token policy, path normalization, manifest
+    schema/ownership/expiry checks and the CLI/exit contract are unchanged.
+  - >-
+    `tests/fixtures/static_quality_exceptions.json` preserves all three reviewed jscpd
+    exceptions (same paths, owner, rationale and reentry); only their fingerprints were
+    updated to carry the reviewed content identities computed from the actual 5.4.4 report:
+    `e99085d1b4ede144` (RegistrationRequests.tsx <-> UserManagement.tsx, 39 lines/163 tokens),
+    `dfddccf471a6a1b4` (core/security.py, 24/114) and `45d3088ada02286c`
+    (db/repositories/ingestion_batch_repo.py, 21/105). No new exception or policy relaxation
+    was added.
+  - >-
+    Positive controls: clean fixture and real jscpd output match the reviewed identities
+    (`matched_manifest_entries == 2` synthetic and 1 for real jscpd-only; real
+    `.\Makefile.ps1 static-quality` reports knip unused_files=1 unused_dependencies=0
+    advisory_exports=180 advisory_types=276; jscpd clone_pairs=3 matched_manifest_entries=4;
+    verdict: 0 fail); genuine reduction passes (empty or reduced observed clone sets without
+    stale jscpd failure; multi-identity reviewed baseline reduced from 2 to 1 observed clone
+    passes with matched 3 -> 2); reviewed same-file clone identity passes once. Negative
+    controls in `tests/test_ci_assurance_workflow.py` exercise `evaluate_frontend_static_quality`
+    and the CLI: fourth occurrence with different fragment/200 lines/1200 tokens fails
+    `unlisted jscpd clone fragment in reviewed pair: frontend/src/a.ts <->
+    frontend/src/b.ts (200 lines, 1200 tokens)`; replayed reviewed duplicate fails
+    `duplicate jscpd clone occurrence of reviewed baseline`;
+    fragment/lines/tokens/format changes at constant count fail `unlisted jscpd clone
+    fragment in reviewed pair`; new pair fails `unlisted jscpd clone pair: frontend/src/a.ts
+    <-> frontend/src/c.ts (21 lines, 105 tokens)`; unreviewed same-file clone fails
+    `unlisted jscpd clone pair: frontend/src/a.ts (intra-file) (22 lines, 110 tokens)`;
+    same-file replay and replacement fail analogously. Real tool output controls confirm
+    clean reviewed pass, replayed occurrence failure and changed-fragment failure.
+  - >-
+    `tests/test_architecture_hygiene.py` adds manifest validation coverage confirming the
+    three reviewed jscpd identities/paths remain distinct and 16-hex fingerprinted, that two
+    distinct fragments on one pair are separate valid identities, and that a duplicated
+    fingerprint+paths identity is rejected. Preservation: PERF-R12 through PERF-R22, all
+    thresholds/bounds, ownership metadata, reference, workflows/dependencies and all other
+    gates unchanged; `git diff` limited to the four task-listed files plus task move,
+    re-rendered docs/ROADMAP.md and re-pinned tests/test_roadmap_render.py.
+  - >-
+    Exact commands and outputs at this revision: `uv run --no-sync pytest -q --no-cov
+    tests/test_ci_assurance_workflow.py tests/test_architecture_hygiene.py` -> 35 passed in
+    19.94s; `.\Makefile.ps1 static-quality` -> static-quality passed, 20 passed (api layering
+    11 + architecture hygiene 9), frontend knip unused_files=1 unused_dependencies=0
+    advisory_exports=180 advisory_types=276; jscpd clone_pairs=3 matched_manifest_entries=4;
+    verdict: 0 fail; `.\Makefile.ps1 roadmap-check` -> verdict 0 fail, 57 warn (exit 0);
+    `.\Makefile.ps1 config-check --offline` -> verdict clean (exit 0); `uv run --no-sync ruff
+    check .ai/tools/static_quality_gate.py tests/test_ci_assurance_workflow.py
+    tests/test_architecture_hygiene.py` -> All checks passed!; `uv run --no-sync ruff format
+    --check` on the same three files -> 3 files already formatted.

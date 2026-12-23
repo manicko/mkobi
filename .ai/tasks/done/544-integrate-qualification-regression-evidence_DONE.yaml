@@ -1,0 +1,220 @@
+id: '544'
+title: Bind scheduled and release qualification to the protected comparison
+type: implementation
+status: done
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+batch_parent: '512'
+depends_on:
+- '513'
+- '522'
+- '543'
+source_reference: .ai/tasks/validation/512-continuous-assurance.md
+source_section: Blocking findings
+source_findings:
+- VI-512-hosted-01
+description: Observed at d525b9118922ff8e147dbcacf7689d82b10306c4. 522 run 51264122793 emitted single-revision
+  results and cell metrics.targets, without 515 protected comparison or separate top-level verdicts. Reuse
+  515 after 543 in the existing workflow. Preserve measurement provenance and serialize shared report code,
+  tests and testing.md.
+files:
+- path: .github/workflows/performance-qualification.yml
+  targets:
+  - type: contract
+    name: Run approved qualification mode
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: execute_comparison
+- path: .ai/tools/qualification_runner.py
+  targets:
+  - type: contract
+    name: Qualification lane identity and cleanup
+- path: tests/test_performance_qualification_workflow.py
+  targets:
+  - type: contract
+    name: Scheduled and release checks
+- path: tests/test_performance_regression.py
+  targets:
+  - type: contract
+    name: First-stage comparison evidence
+acceptance_criteria:
+- Use the shared 515 first_stage_approved comparison for schedule and approved manual first-stage. Bind authorized
+  base, candidate, immutable reference and manifest, event, SHA and attempt. Retain per-cell metrics.targets,
+  exact oracles, uncertainty and cleanup alongside distinct regression and target verdicts. Preserve smoke
+  mode.
+- Enforce all five cells only, Monday 06:17 UTC, ubuntu-24.04, serialized 120-minute job and 5400 s total
+  measurement ceiling, 30-day small and 7-day bulky retention. No automatic reseed, deployment, extra authority,
+  PR calibration, qualification noise-threshold change or extra budget. Missing authority, insufficient budget,
+  failed cleanup, missing evidence or inconclusive mandatory comparisons cannot pass. Record PERF-R18 separately.
+- Test both triggers, positive and negative through the existing callable and workflow policy. Obtain PO-authorized
+  hosted threshold failure and success via 521 with matching identities, logs, digest, verdicts and cleanup.
+  A smoke failure alone does not demonstrate a first-stage regression. If the approved envelope or base authority
+  cannot support the comparison, stop and return the exact gap to the PO.
+acceptance_evidence:
+- Record revision, exact commands, outputs and positive and negative evidence in the closure for independent
+  replay by 518. Preserve PERF-R12 through PERF-R22 and all existing bounds.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_performance_qualification_workflow.py tests/test_performance_regression.py
+  tests/test_qualification_runner.py
+- .\Makefile.ps1 config-check --offline
+documentation_impact:
+  affected:
+  - path: docs/06-backend/testing.md
+    action: Align qualification comparison, target and non-pass guidance with actual artifacts.
+  - path: docs/10-deployment/deployment.md
+    action: Describe operator identity checks, limits, outcomes and re-entry for both triggers.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-23
+  revision: f2374d3934a95ae7346e472bc072465fa18852ca
+  evidence:
+  - >-
+    Independent finding VI-512-hosted-01 / VI-512-R4 integrated at
+    f2374d3934a95ae7346e472bc072465fa18852ca. `.github/workflows/performance-qualification.yml`
+    now retains all approved triggers/inputs/limits (manual `workflow_dispatch`
+    mode/revision_sha/manifest_path and Monday 06:17 UTC schedule `17 6 * * 1`;
+    ubuntu-24.04; 120-minute job; 5400 s measurement ceiling; serialized
+    concurrency; `contents: read`; SHA-pinned actions with
+    `persist-credentials: false`; 30-day small / 7-day bulky retention) with no
+    base input. For first-stage only, a new post-install
+    `Resolve protected qualification baseline` step runs the shared
+    `performance_regression.py reference-binding` command against the verified
+    protected reference and emits its recorded baseline SHA; a new
+    `Check out the disposable protected baseline origin` step pins
+    `qualification-base-origin` to that SHA. `Run approved qualification mode`
+    branches: first-stage calls shared 515 `performance_regression.py run` with
+    `--envelope first_stage_approved`, candidate=`revision_sha`=`GITHUB_SHA`,
+    base=reference baseline, both disposable origins, the validated manifest,
+    lane/event/optional lane-ref and workflow SHA; smoke keeps the unchanged
+    single-revision `qualification_runner.py run` path and no comparison.
+    Cleanup now loops every possible arm/attempt namespace
+    (`QUALIFICATION_RUN_KEY` plus `-base`, `-candidate`, `-r2-base`,
+    `-r2-candidate`) on every exit path, and the always-uploaded artifact retains
+    `dispatch.json`, `reference-binding.json`, `suitability.json`, `result.json`
+    and `cleanup*.json` under the unchanged 30-day small-report retention.
+  - >-
+    `.ai/tools/performance_regression.py`: `reference-binding` verifies and emits
+    the protected reference baseline
+    (`20d87c24c1514b983c980ddde2b84096f77176e6`), content digest
+    `d9167f4d6ab18179b9eba9d705036ba2eb593b6fcb64b962233e7069b14865b5`,
+    recorded provenance and linked manifest path
+    `tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml` /
+    digest `780cab456193016d1084627ff6e116cf24db6fb099616da36d18fc99eaaac91b`.
+    `execute_comparison` enforces the verified reference binding only for
+    `first_stage_approved` on `schedule`, `manual_dispatch` and `release`:
+    base must equal the reference baseline, candidate must be exact 40-hex,
+    workflow SHA must equal candidate, manifest path/digest must match, and a
+    missing/unverifiable reference yields typed `reference_binding_unavailable`
+    while mismatches yield `reference_binding_mismatch` (FAIL exit 1) before any
+    runner invocation. After both arms it validates each arm result's revision,
+    workflow SHA, lane identity, manifest path/digest and `manifest_binding`,
+    event, observed ref, numeric run/attempt equality and optional reference
+    binding; mismatches fail closed with `arm_binding_mismatch` evidence and
+    never pass. Valid reports carry additive `reference_binding` (base,
+    candidate, workflow, reference digest, manifest path/digest, lane/event/ref,
+    run/attempt, recorded provenance) and bounded `qualification_evidence`
+    (both arms' per-cell `metrics.targets`, exact `oracles`,
+    `noise`/uncertainty, `cleanup`, failures/blockers, manifest binding and
+    `capacity_claim: none`) beside separate `regression_verdict` and
+    `target_verdict`. PERF-R18 initial-reference advisory vs permitted
+    fixed-reference gating, PERF-R12-R22 thresholds/noise/floors/budgets,
+    per-read target outcomes and non-pass semantics are unchanged.
+  - >-
+    `.ai/tools/qualification_runner.py`: added narrow `ReferenceBinding`
+    validation for `run --mode first-stage` on schedule/manual_dispatch/release
+    only. `--reference-base-sha` and `--reference-sha256` are accepted only
+    together, only for first-stage non-PR lanes with `--manifest`, and are
+    cross-checked against the independently loaded/verified protected reference
+    identity/digest/baseline/manifest. The existing `--base-sha` lane field
+    continues to be rejected on those lanes and remains only for
+    `pull_request`; arbitrary, malformed, mismatched, smoke or PR-bound base
+    requests fail closed before any process. A validated base arm is allowed in
+    `_identity_verification` only when the live `GITHUB_SHA`/workflow checks
+    still match the candidate/workflow revision and origin HEAD matches the
+    bound base; the result records `reference_binding` and checks the origin
+    manifest digest against the bound manifest digest.
+  - >-
+    Positive/local evidence: `tests/test_performance_qualification_workflow.py`
+    43 tests cover both approved triggers, unchanged inputs/authority,
+    baseline-resolve command/output, protected baseline checkout, first-stage
+    shared-comparison invocation ordering/arguments, smoke branch without
+    comparison, per-arm cleanup namespace loop, artifact names and retention.
+    `tests/test_performance_regression.py` 321 tests include
+    `test_cli_reference_binding_reports_verified_protected_baseline`,
+    `test_first_stage_schedule_comparison_binds_protected_reference_and_retains_evidence`
+    (real initial reference, advisory non-gating, exit 0, report binding
+    valid/run attempt `123456/2`/observed ref, both arms' metrics.targets,
+    oracles, noise and cleanup, per-read target met, sanitizer clean),
+    manual/release bound lanes, CLI run bound success,
+    `test_bound_comparison_preserves_permitted_fixed_reference_gating`
+    (synthetic permitted reference: matched pass but gating fixed regression ->
+    regression exit 1). `tests/test_qualification_runner.py` 253 tests include
+    positive schedule/manual/release validation of the reference binding,
+    base-arm identity accepted only with binding while unbound base still fails
+    `revision_matches_dispatch_sha`, and binding record contents.
+  - >-
+    Negative controls: bound first-stage rejects arbitrary base SHA, missing or
+    mismatched workflow SHA, wrong manifest path, broken/missing reference
+    provenance (`reference_binding_unavailable`) with zero invocations;
+    arm-result mutations (base manifest digest, candidate workflow SHA, run_id,
+    event, lane identity, observed ref) fail closed as `arm_binding_mismatch`
+    with exit 1; budget exhaustion (`wall_budget_exhausted`) and failed cleanup
+    (`cleanup_failed`) remain non-pass with binding retained; runner binding
+    rejects partial args, wrong base/digest/manifest, smoke mode and PR lane;
+    workflow negative controls retain exact schedule/manual input validation and
+    reject unapproved events/shapes. All changed Python files pass ruff check
+    and format check; workflow YAML parses.
+  - >-
+    Exact commands and outputs at this revision (host-only):
+    `uv run --no-sync pytest -q --no-cov tests/test_performance_qualification_workflow.py
+    tests/test_performance_regression.py tests/test_qualification_runner.py` ->
+    617 passed in 50.48s; `.\Makefile.ps1 config-check --offline` -> verdict clean
+    (exit 0); `.\Makefile.ps1 roadmap-check` -> verdict 0 fail, 57 warn (exit 0);
+    `uv run --no-sync ruff check .ai/tools/performance_regression.py
+    .ai/tools/qualification_runner.py tests/test_performance_regression.py
+    tests/test_qualification_runner.py tests/test_performance_qualification_workflow.py`
+    -> All checks passed!; `ruff format --check` on those 5 files -> 5 files
+    already formatted; YAML parse of `.github/workflows/performance-qualification.yml`
+    -> yaml_ok True, 13 steps. Post-closure `uv run --no-sync python
+    .ai/tools/roadmap.py check` -> verdict 0 fail, 57 warn (exit 0); `uv run
+    --no-sync pytest -q --no-cov tests/test_roadmap_render.py` -> 41 passed in
+    9.54s. Docs updated:
+    `docs/06-backend/testing.md` and `docs/10-deployment/deployment.md` describe
+    the accepted triggers/inputs, protected-reference binding identity checks,
+    limits, combined report/artifacts, PERF-R18 state, non-pass outcomes and
+    re-entry for both triggers.
+  - >-
+    Outstanding hosted proof (acceptance evidence for 518/PO, not claimed):
+    Product Owner-authorized hosted runs are required after the reviewed
+    workflow is merged to the default branch, via read-only protocol 521 with
+    matching repository/workflow/event/exact SHA/run ID/attempt/artifact digest.
+    Requirements for PO: (1) a passing `mode=first-stage` run on an approved
+    revision with `revision_sha` equal to dispatched `GITHUB_SHA` and
+    `manifest_path=tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml`
+    (for example the reviewed main SHA via GitHub UI/API `workflow_dispatch` if
+    acting as PO: `gh workflow run performance-qualification.yml --ref main -f
+    mode=first-stage -f revision_sha=<reviewed-40-hex-main-SHA> -f
+    manifest_path=tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml`;
+    agents never push, dispatch or rerun), and the Monday 06:17 UTC scheduled
+    first-stage run; (2) a bounded threshold-failure proof run on the same
+    approved lane showing `regression_verdict` regression and nonzero exit for a
+    controlled candidate regression, without weakening thresholds or using
+    smoke alone. Retrieve `dispatch.json`, `reference-binding.json`,
+    `suitability.json`, `result.json` and `cleanup*.json` from the artifact
+    `performance-qualification-<mode>-<run_id>-<run_attempt>` under
+    the 30-day retention using read-only 521 credentials, verify
+    `reference_binding` matches the immutable protected reference baseline
+    `20d87c24c1514b983c980ddde2b84096f77176e6`, reference digest
+    `d9167f4d6ab18179b9eba9d705036ba2eb593b6fcb64b962233e7069b14865b5` and
+    manifest digest `780cab456193016d1084627ff6e116cf24db6fb099616da36d18fc99eaaac91b`,
+    matching candidate/workflow/lane/event/run/attempt, both arms' cleanup
+    passed, separate regression/target verdicts and `capacity_claim: none`.
+    Until those two hosted runs are supplied, hosted proof remains an explicit
+    acceptance blocker for 518; local tests are not submitted as hosted success.
+unblocked: Local work follows sibling dependencies. Hosted proof requires Product Owner action on the reviewed
+  default branch and read-only 521 access. No agent push, dispatch, rerun or settings change.

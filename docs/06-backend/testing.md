@@ -1200,20 +1200,38 @@ The workflow is [performance-qualification.yml](../../.github/workflows/performa
   group with no cancellation (serialized heavyweight measurements) and a
   120-minute job timeout with the measurement itself at most 90 minutes
   (5400 s manifest budget) plus setup and cleanup overhead.
-- **Revision identity:** separate checkouts provide the workflow runner and a
-  disposable origin pinned to `revision_sha`. The origin HEAD is verified
-  against the requested SHA before any service starts. No previous revision is
-  checked out or compared. A first-stage manifest path is resolved in that
-  exact checkout; the manifest does **not** embed its own commit SHA, and run
+- **Revision identity:** separate checkouts provide the workflow runner, a
+  disposable candidate origin pinned to the validated `revision_sha`, and (on
+  first-stage) a disposable base origin pinned to the immutable baseline
+  revision recorded in the verified protected reference provenance
+  (`measured_reference.candidate_revision`; currently
+  `20d87c24c1514b983c980ddde2b84096f77176e6`). No operator input selects or
+  guesses the base. Each origin HEAD is verified against its requested SHA
+  before any process starts, and the first-stage run invokes the shared 515
+  comparison with `first_stage_approved` rather than a single-revision check.
+  The protected reference identity, content digest, recorded provenance and
+  linked manifest digest are verified; the binding records base/candidate/
+  workflow SHAs, lane/event/ref, manifest path+digest and run/attempt. Missing,
+  mismatched or unverifiable provenance/base/manifest/arm binding fails closed
+  before a pass. A first-stage manifest path is resolved in each exact
+  checkout; the manifest does **not** embed its own commit SHA, and run
   evidence binds the checked-out revision SHA, `manifest_path` and the
-  manifest file's SHA-256 digest. No deploy side effect or production mutation
-  exists.
-- **Artifacts:** a single always-uploaded artifact holds only the sanitized
-  small reports `dispatch.json`, `suitability.json`, `result.json` and
-  `cleanup.json`, retained **30 days** on this scheduled/release lane; bulky
-  artifacts (none produced by the approved lane today) stay within the
-  **7-day** cap. No credential, raw response body, private dataset or `.env`
-  file enters an artifact. A failed cleanup proof fails the run.
+  manifest file's SHA-256 digest. `mode=smoke` keeps its existing
+  single-revision suitability smoke with no comparison. No deploy side effect
+  or production mutation exists.
+- **Artifacts and outcomes:** a single always-uploaded artifact holds only the
+  sanitized small reports `dispatch.json`, `reference-binding.json` (first-stage),
+  `suitability.json`, `result.json` and per-namespace `cleanup*.json`, retained
+  **30 days** on this scheduled/release lane; bulky artifacts (none produced by
+  the approved lane today) stay within the **7-day** cap. First-stage
+  `result.json` is the combined `mkobi.performance-regression-report/v1` with
+  distinct top-level `regression_verdict` and `target_verdict`, the bound
+  `reference_binding`, and `qualification_evidence` retaining each arm's
+  per-cell `metrics.targets`, exact oracles, noise/uncertainty and cleanup
+  proof; the shared runner-result schema remains for smoke. No credential, raw
+  response body, private dataset or `.env` file enters an artifact. Every arm
+  namespace is cleaned on every exit path and a failed cleanup proof or
+  unproved evidence fails the run.
 
 ### Canonical runner and exit contract
 
@@ -1650,11 +1668,20 @@ rebuilds the same exact expected responses with the run-scoped dashboard id.
   unverified.
 - **DIA 200 ms p95** is computed only from a 30-sample isolated options-only
   read in the read cells (`baseline_1x`, `read_3x`) using nearest-rank
-  `values[ceil(0.95*n)-1]`; it is reported as `met`/`miss` **on this bounded
-  fixture only**, is not comparable to the documented 269,892-row shape and is
-  never a capacity claim. Other cells report `not_applicable` (single
-  observation or concurrency window) and never invent a percentile when
-  `n < 15`.
+  `values[ceil(0.95*n)-1]`; each selected read cell keeps its own absolute
+  observation, sample eligibility (`n`, method, `p95_valid`), scope and
+  `met`/`miss`/`unmeasured` outcome in
+  `target_verdict.dia_200ms_p95.per_read`. Non-read cells report
+  `not_applicable` (single observation or concurrency window) and never invent
+  a percentile when `n < 15`. The summary `dia_200ms_p95` is the worst read
+  outcome: any eligible miss is `miss` regardless of cell order, `met` only
+  when every selected read cell is measured and within the unchanged 200 ms
+  target, and `unmeasured` when a selected read cell is missing, insufficient
+  or ineligible (such observations stay explicit and are never silently
+  `met`). The summary `observed_p95_ms`/`source_cell` names the worst eligible
+  read observation. The target is reported **on this bounded fixture only**,
+  is not comparable to the documented 269,892-row shape, is never a capacity
+  claim, and keeps `affects_gate: false`.
 - **OBJ-011/C1 10x/30 s** is `unmeasured`, **task 362** stays `blocked`, and
   every cell records the unmeasured axes explicitly.
 - **Live SQL statement counts are unavailable** (the HTTP path exposes no
@@ -1853,21 +1880,35 @@ does not fork a parallel benchmark framework. The comparison module is
 ```powershell
 uv run --no-sync python .ai/tools/performance_regression.py route --base-sha <40-hex> --head-sha <40-hex> --changed-paths <path>...
 uv run --no-sync python .ai/tools/performance_regression.py compare --candidate-result <json> --base-result <json> --candidate-sha <40-hex> --base-sha <40-hex> [--output <json>]
-uv run --no-sync python .ai/tools/performance_regression.py run --candidate-sha <40-hex> --base-sha <40-hex> --origin-base <origin> --origin-candidate <origin> --scratch-root <dir> --run-key <key> --invocation-token <64-hex> --lane <lane> ... [--output <json>]
+uv run --no-sync python .ai/tools/performance_regression.py run --candidate-sha <40-hex> --base-sha <40-hex> --origin-base <origin> --origin-candidate <origin> --scratch-root <dir> --run-key <key> --invocation-token <64-hex> --lane <lane> [--manifest <path>] ... [--output <json>]
+uv run --no-sync python .ai/tools/performance_regression.py reference-binding --manifest <path> [--output <json>]
 ```
 
 `compare` evaluates existing runner results offline; `run` invokes the
 qualification runner once for the base revision and once for the candidate
-revision and then evaluates. The typed report is
-`mkobi.performance-regression-report/v1`; a routing decision is
+revision and then evaluates. For the approved first-stage lanes (`schedule`,
+`manual_dispatch`, `release` with `--envelope first_stage_approved`) the base
+arm, candidate arm, workflow SHA, lane/event/ref and manifest must match the
+verified protected reference provenance; `reference-binding` emits the
+verified baseline revision, reference content digest, recorded provenance and
+linked manifest path/digest for the workflow's base checkout. An arbitrary or
+unbound base SHA, mismatched workflow/candidate/manifest or missing/unverifiable
+reference provenance fails closed with a typed `reference_binding_*` reason and
+no runner invocation; a mismatched arm result (revision, workflow, lane,
+manifest, event, ref or run/attempt) fails closed after reading both arms. The
+typed report is `mkobi.performance-regression-report/v1`; a routing decision is
 `mkobi.impact-routing/v1`. Exit codes reuse the qualification-runner vocabulary
 shape: `0` pass, `1` fail (regression, bad correctness, missing required
 evidence, invalid reference, invalid routing, resource/cleanup failure,
-timeout/budget overrun), `2` inconclusive/unavailable after the bounded
-confirmation rerun (never a pass), `3` usage/validation error. A serialized
-report is bounded (<= 16 MiB), sanitized (no credentials, no raw samples, no
-absolute host paths), written atomically and never written over the protected
-reference or manifest.
+timeout/budget overrun, binding mismatch), `2` inconclusive/unavailable after
+the bounded confirmation rerun (never a pass), `3` usage/validation error. A
+serialized report is bounded (<= 16 MiB), sanitized (no credentials, no raw
+samples, no absolute host paths), written atomically and never written over the
+protected reference or manifest. On the bound first-stage comparison the report
+also carries `reference_binding` and `qualification_evidence`: per-arm,
+per-cell `metrics.targets`, exact `oracles`, `noise`/uncertainty and `cleanup`
+proofs retained beside the separate verdicts, always with `capacity_claim:
+none`.
 
 `run` validates the declared lane identity with the qualification runner's own
 validator before any runner arm starts; invalid lane input is a usage error
@@ -1914,8 +1955,10 @@ class are unchanged.
   cold/warm (warm-ups vs measured samples), environment drift and typed missing
   measurements (for example `sql.statement_counts` and `queue.oldest_wait_ms`
   are recorded typed unavailable, never zero).
-- `target_verdict`: `dia_200ms_p95` (`met`/`miss`/`unmeasured` with
-  `bounded_fixture_only: true` and the 269,892-row caveat), `obj_011_c1_10x_30s`
+- `target_verdict`: `dia_200ms_p95` (`met`/`miss`/`unmeasured` summary plus
+  each selected read's independent `per_read` entry with scope, sample
+  eligibility, observation and outcome, `bounded_fixture_only: true` and the
+  269,892-row caveat), `obj_011_c1_10x_30s`
   (`unmeasured`), `obj_011_c2_refusal` (`unmeasured`, caps unchanged) and
   `task_362` (`blocked`), with `affects_gate: false`. A known baseline target
   miss stays a miss in its owning requirement; it is never converted into a
@@ -1978,15 +2021,19 @@ call the same runner without a second harness:
 | --- | --- | --- |
 | `manual_dispatch` (default) | none | Unchanged original manual lane: `workflow_dispatch`, workflow `performance-qualification`, numeric run/attempt, repository and ref present. Every existing check and pin is preserved. |
 | `pull_request` | `--head-sha`, `--base-sha`, `--lane-ref refs/pull/<n>/merge`, optional `--merge-sha` | Event `pull_request`, `GITHUB_REF` equals the declared merge ref, `GITHUB_SHA` equals the declared merge SHA when present, and `--revision-sha` is one of the declared base/head/merge SHAs. |
-| `schedule` | `--lane-ref refs/heads/<branch>` | Event `schedule`, `GITHUB_REF` equals the declared scheduled ref, `--revision-sha` equals `GITHUB_SHA`. |
-| `release` | `--lane-ref refs/tags/<name>` or `refs/heads/<name>` | Event `release` (or manual `workflow_dispatch` on an approved release ref), `GITHUB_REF` equals the declared release ref. |
+| `schedule` | `--lane-ref refs/heads/<branch>` | Event `schedule`, `GITHUB_REF` equals the declared scheduled ref, `--revision-sha` equals `GITHUB_SHA` for the candidate arm (or the verified protected-reference baseline for a reference-bound base arm). |
+| `release` | `--lane-ref refs/tags/<name>` or `refs/heads/<name>` | Event `release` (or manual `workflow_dispatch` on an approved release ref), `GITHUB_REF` equals the declared release ref, with the same candidate/reference-bound-base revision rule. |
 
 Invalid lane identities or identity fields supplied to the wrong lane are
 refused with exit `3` before any process runs. The comparison CLI builds and
 validates this identity per lane: only `pull_request` carries
 `--base-sha`/`--head-sha`/`--merge-sha`; `schedule` and `release` carry only
-the declared ref/event; `manual_dispatch` carries no identity fields. The lane
-identity is recorded in
+the declared ref/event; `manual_dispatch` carries no identity fields. The
+narrow first-stage base-arm exception is not a lane identity field and does not
+accept an arbitrary SHA: `--reference-base-sha` and `--reference-sha256` must
+exactly match the verified protected reference identity and its recorded
+baseline revision, and both are rejected for smoke mode, the PR lane or any
+mismatched manifest. The lane identity is recorded in
 `suitability.json`/`result.json` (`revisions.lane_identity`) and a reused
 suitability report is bound to the same lane (`report_lane_identity`).
 `--scenario-group read_options` selects the bounded read/options cells
@@ -2060,8 +2107,9 @@ before any process.
   delta at the unchanged +10 % boundary, while `p95_delta`, `p95_valid` and
   `p95_regression` remain reported as supporting evidence and no longer gate
   the regression verdict (n=30 on shared runners). The absolute
-  `dia_200ms_p95` target verdict keeps computing from the candidate p95,
-  unchanged and separate (`affects_gate: false`).
+  `dia_200ms_p95` target verdict keeps computing from each selected read
+  cell's candidate p95 (reported independently in `per_read` and summarized
+  without hiding a miss), unchanged and separate (`affects_gate: false`).
   The same approved +10 % relative boundary applies to required work/resource
   counters (SQL `pg_delta`, storage scratch peak, resource peaks, queue depth,
   database bytes), to noise-stable single-observation medians and to
@@ -2174,7 +2222,7 @@ bounded boundaries from that evidence:
 2. **Median-gated timing verdict:** the shape regression verdict follows the
    median delta at the unchanged +10 % boundary; p95 stays reported and
    supporting; the absolute `dia_200ms_p95` target verdict stays computed from
-   p95 and separate (`affects_gate: false`).
+   each read cell's p95 independently and separate (`affects_gate: false`).
 3. **Envelope-aware noise threshold (superseded for `pr_bounded` by 15 %
    below):** originally 10 % A/A median and host duty-cycle drift on
    `pr_bounded`, 5 % on every other envelope and for the reference/qualification

@@ -18,8 +18,11 @@ from rq.worker_registration import get_keys
 from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
 from mkobi.core.operational_metrics import (
+    StageObservationTransport,
     configure_process_metrics,
     start_process_metrics_thread,
+    start_stage_transport,
+    stop_stage_transport,
 )
 from mkobi.core.rq_registry import (
     WORKER_LIVENESS_MAX_AGE,
@@ -222,7 +225,8 @@ def start_rq_worker(redis_url: str | None = None) -> None:
         file_backup_count=config.logging.file_backup_count,
     )
     configure_process_metrics(config.app.revision)
-    if config.environment != EnvironmentEnum.TEST:
+    metrics_enabled = config.environment != EnvironmentEnum.TEST
+    if metrics_enabled:
         # Internal process-metrics listener (container network only). It is the
         # same bounded stdlib listener the API process runs from its lifespan;
         # the test tier never binds a port.
@@ -249,7 +253,17 @@ def start_rq_worker(redis_url: str | None = None) -> None:
     # the probe in addition to being prevented by the shared constant.
     queue = rq.Queue(DEFAULT_QUEUE_NAME, connection=redis.Redis.from_url(redis_url))
     worker = rq.Worker([queue])
-    worker.work()
+    stage_transport: StageObservationTransport | None = None
+    try:
+        if metrics_enabled:
+            # POSIX-only inherited pipe carrying fixed 9-byte stage records from
+            # forked RQ work horses to this parent process; disabled unchanged
+            # when the metrics listener is disabled or on Windows/no-fork.
+            stage_transport = start_stage_transport()
+        worker.work()
+    finally:
+        if metrics_enabled:
+            stop_stage_transport(stage_transport)
 
 
 if __name__ == "__main__":

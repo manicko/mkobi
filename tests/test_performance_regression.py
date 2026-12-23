@@ -14,6 +14,7 @@ import json
 import subprocess
 import sys
 import types
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -326,6 +327,12 @@ def _make_cell(
         "cell": cell,
         "cell_kind": kind,
         "status": status,
+        "command": {
+            "returncode": 0 if status == "passed" else 1,
+            "duration_ms": 1.0,
+            "stdout_bytes": 0,
+            "stderr_bytes": 0,
+        },
         "metrics": metrics,
         "oracles": {
             "correctness": {"passed": correctness, "checks": []},
@@ -368,6 +375,7 @@ def _make_cell(
         },
         "cleanup": {"passed": cleanup},
         "failures": [] if status == "passed" else ["cell_failed"],
+        "blockers": [],
         "notes": [],
     }
 
@@ -424,6 +432,11 @@ def _make_run(
         "revisions": {
             "revision_sha": revision_sha,
             "workflow_sha": MERGE,
+            "origin": {
+                "requested_sha": revision_sha,
+                "head": revision_sha,
+                "verified": True,
+            },
             "lane_identity": {
                 "lane": "pull_request",
                 "event_name": "pull_request",
@@ -438,8 +451,23 @@ def _make_run(
         "cleanup": {
             "passed": cleanup_passed,
             "failures": [] if cleanup_passed else ["compose_cleanup_unproved"],
+            "absent": {
+                "containers": cleanup_passed,
+                "networks": cleanup_passed,
+                "volumes": cleanup_passed,
+            },
+            "down": "removed" if cleanup_passed else "failed",
+            "filesystem": {
+                "scratch_removed": cleanup_passed,
+                "secret_dir_removed": cleanup_passed,
+                "ownership_conflicts": [],
+                "kept_paths": [],
+                "ownership_marker_present": False,
+                "preserved_for_cleanup_retry": False,
+            },
         },
         "failures": [] if cleanup_passed else ["cleanup_failed"],
+        "blockers": [],
     }
 
 
@@ -1823,7 +1851,7 @@ def test_still_inconclusive_after_one_rerun_is_no_pass_and_never_three_attempts(
 def test_confirmation_rerun_is_not_attempted_after_regression_or_past_budget(
     pr: types.ModuleType, tmp_path: Path
 ) -> None:
-    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
 
     def regression_factory(*, role: str, attempt: int) -> dict[str, Any]:
         revision = BASE if role == "base" else CANDIDATE
@@ -1939,10 +1967,12 @@ def test_execute_comparison_passes_single_revision_calls_without_rerun_on_pass(
     assert confirmation["diagnostics"]["report_only"] is True
 
 
-def test_false_regression_is_rescinded_by_reversed_counterbalanced_confirmation(
+def test_matched_only_regression_is_rescinded_by_reversed_counterbalanced_confirmation(
     pr: types.ModuleType, tmp_path: Path
 ) -> None:
-    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    # The synthetic reference at 140 keeps the fixed-reference comparison
+    # passing, so only the matched-base exceedance is under confirmation.
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
 
     def factory(*, role: str, attempt: int) -> dict[str, Any]:
         revision = BASE if role == "base" else CANDIDATE
@@ -2324,7 +2354,7 @@ def test_invalid_confirmation_attempt_is_no_pass_never_rescued(
     attempt_two_kind: str,
     expected_invalid_reason: str,
 ) -> None:
-    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
 
     def factory(*, role: str, attempt: int) -> dict[str, Any]:
         revision = BASE if role == "base" else CANDIDATE
@@ -2415,7 +2445,7 @@ def test_invalid_confirmation_attempt_is_no_pass_never_rescued(
 def test_confirmation_attempt_2_runner_failure_is_no_pass(
     pr: types.ModuleType, tmp_path: Path
 ) -> None:
-    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
     calls: list[list[str]] = []
 
     def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
@@ -2463,7 +2493,7 @@ def test_confirmation_attempt_2_runner_failure_is_no_pass(
 def test_confirmation_budget_insufficient_fails_closed_no_pass(
     pr: types.ModuleType, tmp_path: Path
 ) -> None:
-    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
 
     def factory(*, role: str, attempt: int) -> dict[str, Any]:
         revision = BASE if role == "base" else CANDIDATE
@@ -2525,6 +2555,739 @@ def test_non_pr_envelope_keeps_no_regression_confirmation(
     assert confirmation["attempted"] is False
     assert confirmation["outcome"] == "not_triggered"
     assert confirmation["reason"] == "envelope_not_eligible"
+
+
+# --- Arm evidence completeness and consistency controls ----------------------
+
+
+def _owner_shaped_runs(
+    pr: types.ModuleType, reference: Any
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    return (
+        _stable_run(pr, revision=BASE, p95=100.0, reference=reference),
+        _stable_run(pr, revision=CANDIDATE, p95=100.0, reference=reference),
+    )
+
+
+def _required_cell(run: dict[str, Any], name: str = "baseline_1x") -> dict[str, Any]:
+    return next(cell for cell in run["cells"] if cell.get("cell") == name)
+
+
+_REVISION_MUTATIONS = frozenset({
+    "missing_revisions",
+    "missing_revision_sha",
+    "wrong_revision_sha",
+    "missing_origin",
+    "unverified_origin",
+    "wrong_origin_requested",
+    "wrong_origin_head",
+    "missing_origin_head",
+})
+_CLEANUP_FAILURE_MUTATIONS = frozenset({
+    "failed_run_cleanup",
+    "failed_cell_cleanup",
+    "failed_cell_oracle_cleanup",
+    "inconsistent_cell_cleanup",
+})
+_FAILED_EVIDENCE_MUTATIONS = frozenset({
+    "failed_status",
+    "failed_exit_code",
+    "present_failures",
+    "present_blockers",
+    "failed_cell_status",
+    "failed_cell_command",
+    "present_cell_failures",
+    "present_cell_blockers",
+})
+_ARM_EVIDENCE_MUTATIONS = sorted(
+    _REVISION_MUTATIONS
+    | _CLEANUP_FAILURE_MUTATIONS
+    | _FAILED_EVIDENCE_MUTATIONS
+    | {
+        "missing_status",
+        "missing_exit_code",
+        "bool_exit_code",
+        "missing_mode",
+        "wrong_mode",
+        "missing_failures",
+        "missing_blockers",
+        "missing_cleanup",
+        "malformed_cleanup_passed",
+        "missing_cleanup_passed",
+        "missing_cleanup_absent",
+        "cleanup_absent_false",
+        "cleanup_down_failed",
+        "present_cleanup_failures",
+        "missing_cleanup_filesystem",
+        "cleanup_scratch_not_removed",
+        "cleanup_secret_not_removed",
+        "cleanup_ownership_conflicts",
+        "cleanup_kept_paths",
+        "cleanup_retry_retained",
+        "missing_cell_status",
+        "missing_cell_command",
+        "invalid_cell_command_duration",
+        "malformed_cell_command_returncode",
+        "missing_cell_failures",
+        "missing_cell_blockers",
+        "missing_cell_cleanup",
+        "missing_cell_cleanup_passed",
+        "missing_cell_oracle_cleanup",
+    }
+)
+
+
+def _expected_arm_evidence_reason(mutation: str, arm: str) -> str:
+    if mutation in _CLEANUP_FAILURE_MUTATIONS:
+        return "cleanup_failed"
+    if mutation in _REVISION_MUTATIONS:
+        return f"{arm}_revision_mismatch"
+    if mutation in _FAILED_EVIDENCE_MUTATIONS:
+        return "arm_evidence_failed"
+    return "invalid_arm_evidence"
+
+
+def _apply_arm_evidence_mutation(run: dict[str, Any], mutation: str) -> None:
+    protocol = run["revisions"]["origin"]
+    cleanup = run.get("cleanup")
+    cell = _required_cell(run)
+    if mutation == "missing_status":
+        run.pop("status")
+    elif mutation == "failed_status":
+        run["status"] = "failed"
+    elif mutation == "missing_exit_code":
+        run.pop("exit_code")
+    elif mutation == "failed_exit_code":
+        run["exit_code"] = 1
+    elif mutation == "bool_exit_code":
+        run["exit_code"] = True
+    elif mutation == "missing_mode":
+        run.pop("mode")
+    elif mutation == "wrong_mode":
+        run["mode"] = "smoke"
+    elif mutation == "missing_failures":
+        run.pop("failures")
+    elif mutation == "present_failures":
+        run["failures"] = ["arm_failed"]
+    elif mutation == "missing_blockers":
+        run.pop("blockers")
+    elif mutation == "present_blockers":
+        run["blockers"] = ["blocked"]
+    elif mutation == "missing_revisions":
+        run.pop("revisions")
+    elif mutation == "missing_revision_sha":
+        run["revisions"].pop("revision_sha")
+    elif mutation == "wrong_revision_sha":
+        run["revisions"]["revision_sha"] = "f" * 40
+    elif mutation == "missing_origin":
+        run["revisions"].pop("origin")
+    elif mutation == "unverified_origin":
+        protocol["verified"] = False
+    elif mutation == "wrong_origin_requested":
+        protocol["requested_sha"] = "f" * 40
+    elif mutation == "wrong_origin_head":
+        protocol["head"] = "f" * 40
+    elif mutation == "missing_origin_head":
+        protocol.pop("head")
+    elif mutation == "missing_cleanup":
+        run.pop("cleanup")
+    elif mutation == "malformed_cleanup_passed":
+        cleanup["passed"] = "true"
+    elif mutation == "missing_cleanup_passed":
+        cleanup.pop("passed")
+    elif mutation == "failed_run_cleanup":
+        cleanup["passed"] = False
+    elif mutation == "missing_cleanup_absent":
+        cleanup.pop("absent")
+    elif mutation == "cleanup_absent_false":
+        cleanup["absent"]["volumes"] = False
+    elif mutation == "cleanup_down_failed":
+        cleanup["down"] = "failed"
+    elif mutation == "present_cleanup_failures":
+        cleanup["failures"] = ["compose_cleanup_unproved"]
+    elif mutation == "missing_cleanup_filesystem":
+        cleanup.pop("filesystem")
+    elif mutation == "cleanup_scratch_not_removed":
+        cleanup["filesystem"]["scratch_removed"] = False
+    elif mutation == "cleanup_secret_not_removed":
+        cleanup["filesystem"]["secret_dir_removed"] = False
+    elif mutation == "cleanup_ownership_conflicts":
+        cleanup["filesystem"]["ownership_conflicts"] = ["conflict"]
+    elif mutation == "cleanup_kept_paths":
+        cleanup["filesystem"]["kept_paths"] = ["retained"]
+    elif mutation == "cleanup_retry_retained":
+        cleanup["filesystem"]["preserved_for_cleanup_retry"] = True
+    elif mutation == "missing_cell_status":
+        cell.pop("status")
+    elif mutation == "failed_cell_status":
+        cell["status"] = "failed"
+    elif mutation == "missing_cell_command":
+        cell.pop("command")
+    elif mutation == "failed_cell_command":
+        cell["command"]["returncode"] = 1
+    elif mutation == "invalid_cell_command_duration":
+        cell["command"]["duration_ms"] = -1.0
+    elif mutation == "malformed_cell_command_returncode":
+        cell["command"]["returncode"] = True
+    elif mutation == "missing_cell_failures":
+        cell.pop("failures")
+    elif mutation == "present_cell_failures":
+        cell["failures"] = ["scenario_exit:1"]
+    elif mutation == "missing_cell_blockers":
+        cell.pop("blockers")
+    elif mutation == "present_cell_blockers":
+        cell["blockers"] = ["blocked"]
+    elif mutation == "missing_cell_cleanup":
+        cell.pop("cleanup")
+    elif mutation == "missing_cell_cleanup_passed":
+        cell["cleanup"].pop("passed")
+    elif mutation == "failed_cell_cleanup":
+        cell["cleanup"]["passed"] = False
+    elif mutation == "missing_cell_oracle_cleanup":
+        cell["oracles"].pop("cleanup")
+    elif mutation == "failed_cell_oracle_cleanup":
+        cell["oracles"]["cleanup"]["passed"] = False
+    elif mutation == "inconsistent_cell_cleanup":
+        cell["oracles"]["cleanup"]["passed"] = False
+    else:  # pragma: no cover - guards the parametrization itself
+        raise AssertionError(f"unknown mutation {mutation}")
+
+
+def _evaluate_owner_runs(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    base_run: dict[str, Any],
+    candidate_run: dict[str, Any],
+    reference: Any,
+) -> dict[str, Any]:
+    return pr.evaluate_comparison(
+        candidate_run=candidate_run,
+        base_run=base_run,
+        reference=reference,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        envelope=pr.BOUNDED_PR_ENVELOPE,
+        lane_identity=_pull_request_lane(),
+        selected_cells=("baseline_1x", "read_3x"),
+    )
+
+
+def test_owner_shaped_arm_evidence_passes_with_complete_proof(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    base_run, candidate_run = _owner_shaped_runs(pr, reference)
+    report = _evaluate_owner_runs(pr, tmp_path, base_run, candidate_run, reference)
+    assert _verdict(report)["status"] == "pass"
+    assert report["exit_code"] == 0
+    assert report["arm_evidence"] == {"valid": True, "problems": []}
+
+
+@pytest.mark.parametrize("arm", ["base", "candidate"])
+@pytest.mark.parametrize("mutation", _ARM_EVIDENCE_MUTATIONS)
+def test_incomplete_inconsistent_or_failed_arm_evidence_is_rejected_independently(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    arm: str,
+    mutation: str,
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    base_run, candidate_run = _owner_shaped_runs(pr, reference)
+    target = base_run if arm == "base" else candidate_run
+    _apply_arm_evidence_mutation(target, mutation)
+    report = _evaluate_owner_runs(pr, tmp_path, base_run, candidate_run, reference)
+    verdict = _verdict(report)
+    expected_reason = _expected_arm_evidence_reason(mutation, arm)
+    assert verdict["status"] == "fail", (arm, mutation, verdict)
+    assert verdict["reason_code"] == expected_reason, (arm, mutation, verdict)
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    evidence = report["arm_evidence"]
+    assert evidence["valid"] is False
+    assert evidence["problems"], (arm, mutation)
+    assert all(problem["arm"] == arm for problem in evidence["problems"])
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize("arm", ["base", "candidate"])
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "failed_status",
+        "missing_exit_code",
+        "wrong_revision_sha",
+        "failed_run_cleanup",
+        "cleanup_absent_false",
+        "missing_cell_command",
+    ],
+)
+def test_cli_compare_rejects_invalid_arm_evidence_with_reason_and_exit_code(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    arm: str,
+    mutation: str,
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    base_run, candidate_run = _owner_shaped_runs(pr, reference)
+    target = base_run if arm == "base" else candidate_run
+    _apply_arm_evidence_mutation(target, mutation)
+    base_path = tmp_path / f"base-{arm}-{mutation}.json"
+    candidate_path = tmp_path / f"candidate-{arm}-{mutation}.json"
+    output = tmp_path / "comparison.json"
+    base_path.write_text(json.dumps(base_run), encoding="utf-8")
+    candidate_path.write_text(json.dumps(candidate_run), encoding="utf-8")
+    code = pr.main([
+        "compare",
+        "--candidate-result",
+        str(candidate_path),
+        "--base-result",
+        str(base_path),
+        "--candidate-sha",
+        CANDIDATE,
+        "--base-sha",
+        BASE,
+        "--output",
+        str(output),
+    ])
+    assert code == 1
+    report = json.loads(output.read_text(encoding="utf-8"))
+    expected_reason = _expected_arm_evidence_reason(mutation, arm)
+    assert report["regression_verdict"]["status"] == "fail"
+    assert report["regression_verdict"]["reason_code"] == expected_reason
+    assert report["regression_verdict"]["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert report["arm_evidence"]["valid"] is False
+    assert pr.find_sanitization_problems(report) == []
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("arm", ["base", "candidate"])
+def test_invalid_attempt_two_evidence_is_not_rescinded_by_confirmation(
+    pr: types.ModuleType, tmp_path: Path, arm: str
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        if attempt == 1:
+            p95 = 100.0 if role == "base" else 125.0
+        else:
+            p95 = 100.0 if role == "base" else 90.0
+        document = _stable_run(pr, revision=revision, p95=p95, reference=reference)
+        if attempt == 2 and role == arm:
+            document["status"] = "failed"
+            document["exit_code"] = 1
+        return document
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key=f"ci-invalid-attempt2-{arm}",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "inconclusive"
+    assert verdict["reason_code"] == "confirmation_attempt_invalid"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 2
+    assert len(calls) == 4
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        BASE,
+        CANDIDATE,
+        CANDIDATE,
+        BASE,
+    ]
+    confirmation = report["regression_confirmation"]
+    assert confirmation["outcome"] == "no_pass"
+    assert confirmation["reason"] == "confirmation_attempt_invalid"
+    assert confirmation["no_pass_reason"] == "arm_evidence_failed"
+    assert confirmation["adjudication"]["attempt_2_valid"] is False
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize("arm", ["base", "candidate"])
+@pytest.mark.parametrize("invalid_attempt", [1, 2])
+def test_invalid_arm_evidence_on_noise_retry_path_is_no_pass(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    arm: str,
+    invalid_attempt: int,
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        if attempt == 1:
+            cells = {
+                name: _make_cell(
+                    name,
+                    p95_full=100.0,
+                    duty_drift=0.16,
+                    duty_busy=(0.10, 0.26),
+                    noise_status="rejected",
+                    noise_rejected=True,
+                )
+                for name in ("baseline_1x", "read_3x")
+            }
+            document = _make_run(
+                cells,
+                revision_sha=revision,
+                reference_measured=reference.document["measured_reference"],
+            )
+        else:
+            document = _stable_run(
+                pr, revision=revision, p95=100.0, reference=reference
+            )
+        if attempt == invalid_attempt and role == arm:
+            document["status"] = "failed"
+            document["exit_code"] = 1
+        return document
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key=f"ci-invalid-noise-{arm}-{invalid_attempt}",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "arm_evidence_failed"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert len(calls) == (2 if invalid_attempt == 1 else 4)
+    assert report["arm_evidence"]["valid"] is False
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize("arm", ["base", "candidate"])
+def test_invalid_arm_evidence_is_not_hidden_by_fixed_reference_advisory(
+    pr: types.ModuleType, tmp_path: Path, arm: str
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    assert reference.comparison_permitted is False
+    base_run, candidate_run = _owner_shaped_runs(pr, reference)
+    target = base_run if arm == "base" else candidate_run
+    target["status"] = "failed"
+    target["exit_code"] = 1
+    report = _evaluate_owner_runs(pr, tmp_path, base_run, candidate_run, reference)
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "arm_evidence_failed"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert report["comparisons"] == {}
+    assert report["arm_evidence"]["valid"] is False
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_invalid_first_attempt_evidence_is_not_retried(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        document = _stable_run(pr, revision=revision, p95=100.0, reference=reference)
+        if role == "candidate":
+            document["cleanup"]["filesystem"]["scratch_removed"] = False
+        return document
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-invalid-first",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "invalid_arm_evidence"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert len(calls) == 2
+    assert report["confirmation_rerun"]["attempted"] is False
+    assert report["arm_evidence"]["valid"] is False
+
+
+def test_missing_required_arm_cell_remains_typed_unavailable_no_pass(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    base_run, candidate_run = _owner_shaped_runs(pr, reference)
+    candidate_run["cells"] = [
+        cell for cell in candidate_run["cells"] if cell.get("cell") != "baseline_1x"
+    ]
+    report = _evaluate_owner_runs(pr, tmp_path, base_run, candidate_run, reference)
+    verdict = _verdict(report)
+    assert verdict["status"] == "unavailable"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 2
+    assert verdict["reason_code"] == "missing_required_measurement"
+
+
+# --- Task 542: fixed-reference veto across PR confirmation -----------------
+#
+# PERF-R22 counterbalanced confirmation adjudicates the matched-base
+# comparison only. A gating fixed-reference (cumulative-drift) regression is an
+# independent veto on either attempt: it is never retried to clear it and
+# never rescinded. The PERF-R18 advisory exception applies only while the
+# protected reference has comparison_permitted false.
+
+
+def test_permitted_fixed_reference_regression_on_attempt_1_is_not_retried_or_rescinded(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    """VI-512-perf-02 / R3: the reversal cannot erase a fixed reference veto."""
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        if attempt == 1:
+            p95 = 100.0 if role == "base" else 125.0
+        else:
+            p95 = 100.0 if role == "base" else 90.0
+        return _stable_run(pr, revision=revision, p95=p95, reference=reference)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-fixed-veto-attempt1",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    # No reversal attempt may start to clear the gating fixed regression.
+    assert len(calls) == 2
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        BASE,
+        CANDIDATE,
+    ]
+    matched = report["comparisons"]["matched_base"]
+    fixed = report["comparisons"]["fixed_reference"]
+    assert matched["verdict"] == "regression"
+    assert fixed["verdict"] == "regression"
+    assert fixed["gating"] is True
+    assert fixed.get("advisory_exception") is None
+    cell = matched["cells"]["baseline_1x"]
+    full = next(entry for entry in cell["shapes"] if entry["shape"] == "full_dashboard")
+    assert full["median_delta"]["base"] == 80.0
+    assert full["median_delta"]["candidate"] == 100.0
+    assert full["median_delta"]["relative_delta_fraction"] == 0.25
+    confirmation = report["regression_confirmation"]
+    assert confirmation["allowed"] is True
+    assert confirmation["trigger"] is None
+    assert confirmation["triggered"] is False
+    assert confirmation["attempted"] is False
+    assert confirmation["outcome"] == "not_triggered"
+    assert confirmation["reason"] == "fixed_reference_regression"
+    assert len(confirmation["attempts"]) == 1
+    assert confirmation["attempts"][0]["arm_order"] == ["base", "candidate"]
+    assert report["confirmation_rerun"]["attempted"] is False
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_permitted_fixed_reference_regression_on_attempt_2_confirms_regression(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    """A second-attempt-only fixed regression is never rescued as a pass."""
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        if attempt == 1:
+            p95 = 90.0 if role == "base" else 105.0
+        else:
+            p95 = 110.0 if role == "base" else 112.0
+        return _stable_run(pr, revision=revision, p95=p95, reference=reference)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-fixed-veto-attempt2",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert len(calls) == 4
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        BASE,
+        CANDIDATE,
+        CANDIDATE,
+        BASE,
+    ]
+    matched = report["comparisons"]["matched_base"]
+    fixed = report["comparisons"]["fixed_reference"]
+    # Attempt 2's matched-base comparison was within boundary and rescinded,
+    # but the fixed-reference regression remains gating and confirms failure.
+    assert matched["verdict"] == "pass"
+    assert matched["reason_code"] == "within_regression_boundary"
+    assert fixed["verdict"] == "regression"
+    assert fixed["gating"] is True
+    confirmation = report["regression_confirmation"]
+    assert confirmation["trigger"] == "matched_boundary_regression"
+    assert confirmation["triggered"] is True
+    assert confirmation["attempted"] is True
+    assert confirmation["outcome"] == "confirmed_regression"
+    assert confirmation["reason"] == "fixed_reference_regression"
+    adjudication = confirmation["adjudication"]
+    assert adjudication["confirmed_shapes"] == []
+    assert adjudication["confirmed_counters"] == []
+    assert adjudication["attempt_1_exceedances_rescinded"] is True
+    assert adjudication["attempt_2_valid"] is True
+    assert adjudication["invalid_reason"] is None
+    shape = next(
+        entry
+        for entry in confirmation["shapes"]
+        if entry["cell"] == "baseline_1x" and entry["shape"] == "full_dashboard"
+    )
+    assert shape["attempts"][0]["relative_delta_fraction"] == pytest.approx(
+        0.166667, abs=1e-5
+    )
+    assert shape["attempts"][0]["boundary_exceeded"] is True
+    assert shape["attempts"][1]["relative_delta_fraction"] == pytest.approx(
+        0.018182, abs=1e-5
+    )
+    assert shape["attempts"][1]["boundary_exceeded"] is False
+    assert shape["combined_boundary_exceeded"] is False
+    assert shape["disposition"] == "rescinded"
+    assert len(confirmation["attempts"]) == 2
+    assert confirmation["attempts"][0]["arm_order"] == ["base", "candidate"]
+    assert confirmation["attempts"][1]["arm_order"] == ["candidate", "base"]
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_permitted_fixed_reference_only_regression_is_not_retried(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    """A fixed-only regression is already a veto with no matched confirmation."""
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        p95 = 120.0 if role == "base" else 125.0
+        return _stable_run(pr, revision=revision, p95=p95, reference=reference)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-fixed-veto-only",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert "fixed_reference" in verdict["reason"]
+    assert report["exit_code"] == 1
+    assert len(calls) == 2
+    matched = report["comparisons"]["matched_base"]
+    fixed = report["comparisons"]["fixed_reference"]
+    assert matched["verdict"] == "pass"
+    assert fixed["verdict"] == "regression"
+    confirmation = report["regression_confirmation"]
+    assert confirmation["triggered"] is False
+    assert confirmation["attempted"] is False
+    assert confirmation["outcome"] == "not_triggered"
+    assert confirmation["reason"] == "fixed_reference_regression"
+    assert len(confirmation["attempts"]) == 1
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_permitted_reference_detects_cumulative_drift_across_comparisons(
+    pr: types.ModuleType,
+) -> None:
+    """Cumulative drift above the unchanged +10 % boundary is gating."""
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    observed: list[tuple[str, int]] = []
+    for p95 in (100.0, 104.0, 108.0, 112.1):
+        report = _evaluate_pair(
+            pr,
+            base_kwargs={"p95_full": p95},
+            candidate_kwargs={"p95_full": p95},
+            reference=reference,
+        )
+        verdict = _verdict(report)
+        observed.append((verdict["status"], report["exit_code"]))
+        assert report["comparisons"]["matched_base"]["verdict"] == "pass"
+        fixed = report["comparisons"]["fixed_reference"]
+        assert fixed["gating"] is True
+        if p95 <= 110.0:
+            assert verdict["status"] == "pass"
+            assert fixed["verdict"] == "pass"
+            assert report["exit_code"] == 0
+        else:
+            assert verdict["status"] == "regression"
+            assert verdict["reason_code"] == "regression_boundary_exceeded"
+            assert "fixed_reference" in verdict["reason"]
+            assert fixed["verdict"] == "regression"
+            assert report["exit_code"] == 1
+        assert pr.find_sanitization_problems(report) == []
+    assert observed == [
+        ("pass", 0),
+        ("pass", 0),
+        ("pass", 0),
+        ("regression", 1),
+    ]
+
+
+def test_non_permitted_initial_reference_stays_advisory_across_confirmation(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    """PERF-R18 advisory remains non-gating while the reference is not permitted."""
+    reference = _initial_reference(pr)
+    assert reference.comparison_permitted is False
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        if attempt == 1:
+            p95 = 100.0 if role == "base" else 125.0
+        else:
+            p95 = 100.0 if role == "base" else 90.0
+        return _stable_run(pr, revision=revision, p95=p95, reference=reference)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-fixed-advisory-confirm",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "pass"
+    assert verdict["reason_code"] == "within_regression_boundary"
+    assert verdict["gate_passed"] is True
+    assert report["exit_code"] == 0
+    assert len(calls) == 4
+    fixed = report["comparisons"]["fixed_reference"]
+    assert fixed["verdict"] == "inconclusive"
+    assert fixed["reason_code"] == "reference_comparison_not_permitted"
+    assert fixed["gating"] is False
+    assert fixed["advisory_exception"]["gating"] is False
+    assert (
+        fixed["advisory_exception"]["reason_code"]
+        == "reference_comparison_not_permitted"
+    )
+    confirmation = report["regression_confirmation"]
+    assert confirmation["trigger"] == "matched_boundary_regression"
+    assert confirmation["triggered"] is True
+    assert confirmation["attempted"] is True
+    assert confirmation["outcome"] == "rescinded_pass"
+    assert confirmation["reason"] == "attempt_1_exceedances_rescinded"
+    assert confirmation["adjudication"]["attempt_1_exceedances_rescinded"] is True
+    assert confirmation["adjudication"]["attempt_2_valid"] is True
+    assert report["confirmation_rerun"]["attempted"] is False
+    assert pr.find_sanitization_problems(report) == []
 
 
 # --- CLI contracts -----------------------------------------------------------
@@ -5129,6 +5892,258 @@ def test_absolute_target_verdict_still_comes_from_p95_under_median_gating(
     assert options["p95_valid"] is True
 
 
+# --- Task 543: per-read absolute target visibility -------------------------
+
+
+@pytest.mark.parametrize(
+    (
+        "baseline_options",
+        "read_options",
+        "expected_status",
+        "expected_source",
+        "expected_missed",
+    ),
+    [
+        (40.0, 40.0, "met", "baseline_1x", []),
+        (250.0, 250.0, "miss", "baseline_1x", ["baseline_1x", "read_3x"]),
+        (40.0, 250.0, "miss", "read_3x", ["read_3x"]),
+        (250.0, 40.0, "miss", "baseline_1x", ["baseline_1x"]),
+    ],
+)
+def test_each_selected_read_target_is_reported_independently_of_order(
+    pr: types.ModuleType,
+    baseline_options: float,
+    read_options: float,
+    expected_status: str,
+    expected_source: str,
+    expected_missed: list[str],
+) -> None:
+    options = {"baseline_1x": baseline_options, "read_3x": read_options}
+    base_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=value)
+        for name, value in options.items()
+    }
+    candidate_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=value)
+        for name, value in options.items()
+    }
+    reference = _permitted_reference(
+        pr, cell_overrides={"p95_full": 100.0, "p95_options": 250.0}
+    )
+    report = _evaluate_cell_pair(pr, base_cells, candidate_cells, reference=reference)
+    verdict = _verdict(report)
+    # Flat matched arms keep their regression outcome; the absolute target is
+    # reported separately and never affects the gate.
+    assert verdict["status"] == "pass"
+    assert verdict["gate_passed"] is True
+    assert report["exit_code"] == 0
+    target_section = report["target_verdict"]
+    assert target_section["affects_gate"] is False
+    target = target_section["dia_200ms_p95"]
+    assert target["status"] == expected_status
+    assert target["target_ms"] == 200.0
+    assert target["observed_p95_ms"] == max(baseline_options, read_options)
+    assert target["source_cell"] == expected_source
+    assert target["scope"] == "selected_read_cells_options_only"
+    assert target["measured_cells"] == ["baseline_1x", "read_3x"]
+    assert target["missed_cells"] == expected_missed
+    assert target["unavailable_cells"] == []
+    assert target["bounded_fixture_only"] is True
+    assert list(target["per_read"]) == ["baseline_1x", "read_3x"]
+    for name, value in options.items():
+        entry = target["per_read"][name]
+        assert entry["cell"] == name
+        assert entry["shape"] == "options_only"
+        assert entry["scope"] == "read_cell_options_only"
+        assert entry["status"] == ("miss" if value > 200.0 else "met")
+        assert entry["target_ms"] == 200.0
+        assert entry["observed_p95_ms"] == value
+        assert entry["recorded_p95_ms"] == value
+        assert entry["p95_valid"] is True
+        assert entry["p95_method"] == pr.P95_METHOD
+        assert entry["p95_unavailable_reason"] is None
+        assert entry["n"] == 30
+        assert entry["warmups"] == 3
+        assert entry["bounded_fixture_only"] is True
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize(
+    ("candidate_full", "expected_status", "expected_exit"),
+    [(100.0, "pass", 0), (130.0, "regression", 1)],
+)
+def test_flat_250_ms_options_target_miss_keeps_regression_outcome_visible(
+    pr: types.ModuleType,
+    candidate_full: float,
+    expected_status: str,
+    expected_exit: int,
+) -> None:
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "p95_options": 250.0},
+        candidate_kwargs={"p95_full": candidate_full, "p95_options": 250.0},
+        reference_cell_overrides={"p95_full": 100.0, "p95_options": 250.0},
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == expected_status
+    assert report["exit_code"] == expected_exit
+    assert verdict["gate_passed"] is (expected_status == "pass")
+    target_section = report["target_verdict"]
+    assert target_section["affects_gate"] is False
+    target = target_section["dia_200ms_p95"]
+    assert target["status"] == "miss"
+    assert target["observed_p95_ms"] == 250.0
+    assert target["missed_cells"] == ["baseline_1x", "read_3x"]
+    assert target["unavailable_cells"] == []
+    for name in ("baseline_1x", "read_3x"):
+        entry = target["per_read"][name]
+        assert entry["status"] == "miss"
+        assert entry["observed_p95_ms"] == 250.0
+        assert entry["p95_valid"] is True
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize(
+    ("unavailable_kind", "expected_reason", "expected_recorded", "expected_n"),
+    [
+        ("insufficient", "insufficient_samples", None, 10),
+        ("wrong_method", "p95_method_not_nearest_rank", 250.0, 30),
+        ("missing_shape", "options_only_missing", None, None),
+        ("missing_cell", "cell_missing", None, None),
+    ],
+)
+def test_unavailable_read_target_observation_stays_explicit_never_met(
+    pr: types.ModuleType,
+    unavailable_kind: str,
+    expected_reason: str,
+    expected_recorded: float | None,
+    expected_n: int | None,
+) -> None:
+    base_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=40.0)
+        for name in ("baseline_1x", "read_3x")
+    }
+    candidate_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=40.0)
+        for name in ("baseline_1x", "read_3x")
+    }
+    if unavailable_kind == "insufficient":
+        candidate_cells["read_3x"] = _make_cell(
+            "read_3x", p95_full=100.0, p95_options=250.0, n=10
+        )
+    elif unavailable_kind == "wrong_method":
+        candidate_cells["read_3x"] = _make_cell(
+            "read_3x",
+            p95_full=100.0,
+            p95_options=250.0,
+            p95_method="linear_interpolation",
+        )
+    elif unavailable_kind == "missing_shape":
+        candidate_cells["read_3x"]["timings"]["shapes"].pop("options_only")
+    elif unavailable_kind == "missing_cell":
+        candidate_cells.pop("read_3x")
+    reference = _permitted_reference(
+        pr, cell_overrides={"p95_full": 100.0, "p95_options": 40.0}
+    )
+    report = _evaluate_cell_pair(pr, base_cells, candidate_cells, reference=reference)
+    target_section = report["target_verdict"]
+    assert target_section["affects_gate"] is False
+    target = target_section["dia_200ms_p95"]
+    assert target["status"] == "unmeasured"
+    assert target["measured_cells"] == ["baseline_1x"]
+    assert target["missed_cells"] == []
+    assert target["unavailable_cells"] == ["read_3x"]
+    assert target["observed_p95_ms"] == 40.0
+    assert target["source_cell"] == "baseline_1x"
+    baseline_entry = target["per_read"]["baseline_1x"]
+    assert baseline_entry["status"] == "met"
+    assert baseline_entry["observed_p95_ms"] == 40.0
+    read_entry = target["per_read"]["read_3x"]
+    assert read_entry["cell"] == "read_3x"
+    assert read_entry["scope"] == "read_cell_options_only"
+    assert read_entry["status"] == "unmeasured"
+    assert read_entry["observed_p95_ms"] is None
+    assert read_entry["recorded_p95_ms"] == expected_recorded
+    assert read_entry["p95_valid"] is False
+    assert read_entry["p95_unavailable_reason"] == expected_reason
+    assert read_entry["n"] == expected_n
+    assert read_entry["bounded_fixture_only"] is True
+    assert "unmeasured" in target["note"]
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_all_read_target_observations_insufficient_stay_unmeasured(
+    pr: types.ModuleType,
+) -> None:
+    base_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=40.0, n=10)
+        for name in ("baseline_1x", "read_3x")
+    }
+    candidate_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=40.0, n=10)
+        for name in ("baseline_1x", "read_3x")
+    }
+    reference = _permitted_reference(
+        pr, cell_overrides={"p95_full": 100.0, "p95_options": 40.0}
+    )
+    report = _evaluate_cell_pair(pr, base_cells, candidate_cells, reference=reference)
+    target = report["target_verdict"]["dia_200ms_p95"]
+    assert target["status"] == "unmeasured"
+    assert target["observed_p95_ms"] is None
+    assert target["source_cell"] is None
+    assert target["measured_cells"] == []
+    assert target["missed_cells"] == []
+    assert target["unavailable_cells"] == ["baseline_1x", "read_3x"]
+    for name in ("baseline_1x", "read_3x"):
+        entry = target["per_read"][name]
+        assert entry["status"] == "unmeasured"
+        assert entry["p95_valid"] is False
+        assert entry["p95_unavailable_reason"] == "insufficient_samples"
+        assert entry["observed_p95_ms"] is None
+        assert entry["recorded_p95_ms"] is None
+        assert entry["n"] == 10
+
+
+def test_target_scope_marks_non_read_cells_not_applicable(
+    pr: types.ModuleType,
+) -> None:
+    reference = _permitted_reference(
+        pr,
+        cell_overrides={"p95_full": 100.0, "p95_options": 250.0},
+        cell_names=ALL_CELLS,
+    )
+    base_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=250.0) for name in ALL_CELLS
+    }
+    candidate_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=250.0) for name in ALL_CELLS
+    }
+    report = _evaluate_cell_pair(
+        pr,
+        base_cells,
+        candidate_cells,
+        reference=reference,
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+        cell_names=ALL_CELLS,
+    )
+    target = report["target_verdict"]["dia_200ms_p95"]
+    assert target["status"] == "miss"
+    assert target["measured_cells"] == ["baseline_1x", "read_3x"]
+    assert target["missed_cells"] == ["baseline_1x", "read_3x"]
+    assert target["unavailable_cells"] == []
+    assert list(target["per_read"]) == list(ALL_CELLS)
+    for name in SINGLE_OBSERVATION_CELLS:
+        entry = target["per_read"][name]
+        assert entry["cell"] == name
+        assert entry["scope"] == "outside_read_scope"
+        assert entry["status"] == "not_applicable"
+        assert entry["p95_valid"] is False
+        assert entry["p95_unavailable_reason"] == "not_a_read_cell"
+        assert entry["observed_p95_ms"] is None
+    assert report["target_verdict"]["affects_gate"] is False
+    assert pr.find_sanitization_problems(report) == []
+
+
 def test_pr_lane_noise_threshold_admits_observed_eight_percent_drift(
     pr: types.ModuleType,
 ) -> None:
@@ -6223,7 +7238,7 @@ def test_transient_stack_up_app_unavailable_runner_is_retried_once(
 def test_no_retry_for_regression_boundary_failure(
     pr: types.ModuleType, tmp_path: Path
 ) -> None:
-    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
     calls: list[list[str]] = []
 
     def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
@@ -6480,3 +7495,627 @@ def test_cli_run_gate_output_surfaces_bounded_harness_retry(
     report = json.loads(output.read_text(encoding="utf-8"))
     assert report["harness_retry"]["outcome"] == "failed"
     assert pr.find_sanitization_problems(report) == []
+
+
+# --- Task 544: first-stage qualification comparison integration -----------
+
+
+def _bound_lane_identity(
+    lane: str = "schedule",
+) -> dict[str, Any]:
+    if lane == "schedule":
+        return {
+            "lane": "schedule",
+            "event_name": "schedule",
+            "ref": "refs/heads/main",
+        }
+    if lane == "manual_dispatch":
+        return {"lane": "manual_dispatch", "event_name": "workflow_dispatch"}
+    return {
+        "lane": "release",
+        "event_name": "release",
+        "ref": "refs/tags/v1.0.0",
+    }
+
+
+def _bound_reference_binding(
+    pr: types.ModuleType,
+    lane_identity: dict[str, Any],
+    *,
+    workflow_sha: str = CANDIDATE,
+    manifest_path: str | None = None,
+    manifest_sha256: str | None = None,
+    run_id: str = "123456",
+    run_attempt: str = "2",
+) -> dict[str, Any]:
+    lane = pr.normalize_lane_identity(lane_identity)
+    path = manifest_path or pr.MANIFEST_REL_PATH
+    digest = manifest_sha256 or pr.REFERENCE_IDENTITY_PIN["manifest_sha256"]
+    return {
+        "schema_version": "mkobi.qualification-reference-binding/v1",
+        "base_sha": pr.RECORDED_REFERENCE_REVISION,
+        "candidate_sha": workflow_sha,
+        "workflow_sha": workflow_sha,
+        "reference_sha256": pr.REFERENCE_IDENTITY_PIN["reference_content_sha256"],
+        "manifest_path": path,
+        "manifest_sha256": digest,
+        "lane": lane["lane"],
+        "event_name": lane["event_name"],
+        "lane_ref": lane.get("ref"),
+        "lane_identity": lane,
+        "run_id": run_id,
+        "run_attempt": run_attempt,
+        "capacity_claim": "none",
+    }
+
+
+def _bound_run_document(
+    pr: types.ModuleType,
+    reference: Any,
+    *,
+    revision: str,
+    lane_identity: dict[str, Any],
+    workflow_sha: str = CANDIDATE,
+    p95_full: float = 100.0,
+    p95_options: float = 40.0,
+    manifest_path: str | None = None,
+    manifest_sha256: str | None = None,
+    run_id: str = "123456",
+    run_attempt: str = "2",
+    github_ref: str | None = None,
+) -> dict[str, Any]:
+    lane = pr.normalize_lane_identity(lane_identity)
+    cells = {
+        name: _make_cell(name, p95_full=p95_full, p95_options=p95_options)
+        for name in ALL_CELLS
+    }
+    document = _make_run(
+        cells,
+        revision_sha=revision,
+        reference_measured=reference.document["measured_reference"],
+        scenario_group="all",
+    )
+    for cell in document["cells"]:
+        cell["metrics"]["targets"] = {
+            "dia_200ms_p95": {
+                "status": "met",
+                "target_ms": 200.0,
+                "observed_p95_ms": p95_options,
+                "bounded_fixture_only": True,
+            },
+            "task_362": "blocked",
+        }
+    document["revisions"]["workflow_sha"] = workflow_sha
+    document["revisions"]["lane_identity"] = lane
+    path = manifest_path or pr.MANIFEST_REL_PATH
+    digest = manifest_sha256 or pr.REFERENCE_IDENTITY_PIN["manifest_sha256"]
+    document["manifest_path"] = path
+    document["manifest_sha256"] = digest
+    document["manifest_binding"] = {
+        "checked_out_revision_sha": revision,
+        "origin_head": revision,
+        "workflow_sha": workflow_sha,
+        "manifest_path": path,
+        "manifest_sha256": digest,
+        "binding": "manifest file hashed from the exact checked-out revision",
+    }
+    observed_ref = github_ref or lane.get("ref") or "refs/heads/main"
+    document["github"] = {
+        "workflow": "performance-qualification",
+        "run_id": run_id,
+        "run_attempt": run_attempt,
+        "event_name": lane["event_name"],
+        "ref": observed_ref,
+        "ref_name": "main",
+        "sha": workflow_sha,
+        "repository": "manicko/mkobi",
+    }
+    document["reference_binding"] = _bound_reference_binding(
+        pr,
+        lane_identity,
+        workflow_sha=workflow_sha,
+        manifest_path=path,
+        manifest_sha256=digest,
+        run_id=run_id,
+        run_attempt=run_attempt,
+    )
+    return document
+
+
+def _bound_invoker(
+    pr: types.ModuleType,
+    reference: Any,
+    lane_identity: dict[str, Any],
+    *,
+    workflow_sha: str = CANDIDATE,
+    p95_full: float = 100.0,
+    p95_options: float = 40.0,
+    mutate: Any = None,
+) -> tuple[Any, list[list[str]]]:
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        revision = cli[cli.index("--revision-sha") + 1]
+        output = Path(cli[cli.index("--output") + 1])
+        role = "base" if revision == pr.RECORDED_REFERENCE_REVISION else "candidate"
+        document = _bound_run_document(
+            pr,
+            reference,
+            revision=revision,
+            lane_identity=lane_identity,
+            workflow_sha=workflow_sha,
+            p95_full=p95_full,
+            p95_options=p95_options,
+        )
+        if mutate is not None:
+            replacement = mutate(role, document)
+            if isinstance(replacement, Mapping):
+                document = replacement
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(document), encoding="utf-8")
+        return 0, "", ""
+
+    return invoker, calls
+
+
+def _execute_bound(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    reference: Any,
+    lane_identity: dict[str, Any] | None = None,
+    *,
+    workflow_sha: str | None = CANDIDATE,
+    base_sha: str | None = None,
+    manifest_path: str | None = None,
+    p95_full: float = 100.0,
+    p95_options: float = 40.0,
+    mutate: Any = None,
+    monotonic: Any = None,
+    run_key: str = "ci-qual-bound",
+) -> tuple[dict[str, Any], list[list[str]]]:
+    lane = lane_identity or _bound_lane_identity()
+    invoker, calls = _bound_invoker(
+        pr,
+        reference,
+        lane,
+        workflow_sha=workflow_sha if workflow_sha is not None else CANDIDATE,
+        p95_full=p95_full,
+        p95_options=p95_options,
+        mutate=mutate,
+    )
+    kwargs: dict[str, Any] = {
+        "repo_root": _REPO_ROOT,
+        "candidate_sha": CANDIDATE,
+        "base_sha": base_sha or pr.RECORDED_REFERENCE_REVISION,
+        "workflow_sha": workflow_sha,
+        "lane_identity": lane,
+        "scratch_root": tmp_path / "scratch",
+        "origin_base": tmp_path / "qualification-base-origin",
+        "origin_candidate": tmp_path / "qualification-origin",
+        "run_key": run_key,
+        "invocation_token": "a" * 64,
+        "envelope": pr.APPROVED_FIRST_STAGE_ENVELOPE,
+        "invoker": invoker,
+        "reference": reference,
+        "manifest_path": manifest_path or pr.MANIFEST_REL_PATH,
+    }
+    if monotonic is not None:
+        kwargs["monotonic"] = monotonic
+    return pr.execute_comparison(**kwargs), calls
+
+
+def test_cli_reference_binding_reports_verified_protected_baseline(
+    pr: types.ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = tmp_path / "reference-binding.json"
+    code = pr.main([
+        "reference-binding",
+        "--manifest",
+        pr.MANIFEST_REL_PATH,
+        "--output",
+        str(output),
+    ])
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["schema_version"] == "mkobi.qualification-reference-binding/v1"
+    assert document["status"] == "valid"
+    assert document["base_sha"] == pr.RECORDED_REFERENCE_REVISION
+    assert document["reference_path"] == pr.REFERENCE_REL_PATH
+    assert (
+        document["reference_sha256"]
+        == pr.REFERENCE_IDENTITY_PIN["reference_content_sha256"]
+    )
+    assert document["manifest_path"] == pr.MANIFEST_REL_PATH
+    assert document["manifest_sha256"] == pr.REFERENCE_IDENTITY_PIN["manifest_sha256"]
+    assert document["recorded_provenance"]["candidate_revision"] == (
+        pr.RECORDED_REFERENCE_REVISION
+    )
+    assert document["problems"] == []
+    assert document["capacity_claim"] == "none"
+    assert capsys.readouterr().out.strip()
+    assert pr.find_sanitization_problems(document) == []
+
+
+def test_cli_reference_binding_rejects_unbound_manifest(
+    pr: types.ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = tmp_path / "reference-binding-invalid.json"
+    code = pr.main([
+        "reference-binding",
+        "--manifest",
+        "manifests/not-the-approved-manifest.json",
+        "--output",
+        str(output),
+    ])
+    assert code == 1
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "invalid"
+    assert document["base_sha"] == pr.RECORDED_REFERENCE_REVISION
+    assert any(
+        problem["code"] == "manifest_binding_mismatch"
+        for problem in document["problems"]
+    )
+    assert capsys.readouterr().out.strip()
+
+
+def test_first_stage_schedule_comparison_binds_protected_reference_and_retains_evidence(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    assert reference.verified is True
+    assert reference.comparison_permitted is False
+    report, calls = _execute_bound(pr, tmp_path, reference)
+    verdict = _verdict(report)
+    assert verdict["status"] == "pass"
+    assert verdict["gate_passed"] is True
+    assert report["exit_code"] == 0
+    assert len(calls) == 2
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        pr.RECORDED_REFERENCE_REVISION,
+        CANDIDATE,
+    ]
+    assert [call[call.index("--origin") + 1] for call in calls] == [
+        str(tmp_path / "qualification-base-origin"),
+        str(tmp_path / "qualification-origin"),
+    ]
+    for call in calls:
+        assert call[call.index("--lane") + 1] == "schedule"
+        assert call[call.index("--event-name") + 1] == "schedule"
+        assert call[call.index("--lane-ref") + 1] == "refs/heads/main"
+        assert call[call.index("--manifest") + 1] == pr.MANIFEST_REL_PATH
+        assert call[call.index("--workflow-sha") + 1] == CANDIDATE
+        assert (
+            call[call.index("--reference-base-sha") + 1]
+            == pr.RECORDED_REFERENCE_REVISION
+        )
+        assert (
+            call[call.index("--reference-sha256") + 1]
+            == (pr.REFERENCE_IDENTITY_PIN["reference_content_sha256"])
+        )
+    binding = report["reference_binding"]
+    assert binding["status"] == "valid"
+    assert binding["base_sha"] == pr.RECORDED_REFERENCE_REVISION
+    assert binding["candidate_sha"] == CANDIDATE
+    assert binding["workflow_sha"] == CANDIDATE
+    assert (
+        binding["reference_sha256"]
+        == (pr.REFERENCE_IDENTITY_PIN["reference_content_sha256"])
+    )
+    assert binding["manifest_path"] == pr.MANIFEST_REL_PATH
+    assert binding["manifest_sha256"] == pr.REFERENCE_IDENTITY_PIN["manifest_sha256"]
+    assert binding["lane"] == "schedule"
+    assert binding["event_name"] == "schedule"
+    assert binding["lane_ref"] == "refs/heads/main"
+    assert binding["run"] == {"run_id": "123456", "run_attempt": "2"}
+    assert binding["observed_ref"] == "refs/heads/main"
+    evidence = report["qualification_evidence"]
+    assert evidence["schema_version"] == "mkobi.qualification-comparison-evidence/v1"
+    assert evidence["capacity_claim"] == "none"
+    assert (
+        evidence["reference_sha256"]
+        == (pr.REFERENCE_IDENTITY_PIN["reference_content_sha256"])
+    )
+    assert set(evidence["arms"]) == {"base", "candidate"}
+    for arm in ("base", "candidate"):
+        arm_evidence = evidence["arms"][arm]
+        assert arm_evidence["available"] is True
+        assert arm_evidence["manifest_path"] == pr.MANIFEST_REL_PATH
+        assert (
+            arm_evidence["manifest_sha256"]
+            == (pr.REFERENCE_IDENTITY_PIN["manifest_sha256"])
+        )
+        assert set(arm_evidence["cells"]) == set(ALL_CELLS)
+        cell = arm_evidence["cells"]["baseline_1x"]
+        assert cell["metrics"]["targets"]["dia_200ms_p95"]["status"] == "met"
+        assert cell["oracles"]["correctness"]["passed"] is True
+        assert cell["oracles"]["cleanup"]["passed"] is True
+        assert cell["noise"]["status"] == "stable"
+        assert cell["cleanup"]["passed"] is True
+    fixed = report["comparisons"]["fixed_reference"]
+    assert fixed["verdict"] == "inconclusive"
+    assert fixed["gating"] is False
+    assert fixed["advisory_exception"]["reason_code"] == (
+        "reference_comparison_not_permitted"
+    )
+    assert report["target_verdict"]["affects_gate"] is False
+    assert report["target_verdict"]["dia_200ms_p95"]["status"] == "met"
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize("lane_name", ["manual_dispatch", "release"])
+def test_first_stage_manual_and_release_lanes_bind_reference(
+    pr: types.ModuleType, tmp_path: Path, lane_name: str
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    lane = _bound_lane_identity(lane_name)
+    report, calls = _execute_bound(
+        pr, tmp_path, reference, lane, run_key=f"ci-{lane_name}"
+    )
+    assert len(calls) == 2
+    binding = report["reference_binding"]
+    assert binding["status"] == "valid"
+    assert binding["lane"] == lane_name
+    assert binding["event_name"] == lane["event_name"]
+    assert binding["lane_ref"] == (lane.get("ref") or "refs/heads/main")
+    assert report["exit_code"] == 0
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_code"),
+    [
+        ({"base_sha": "1" * 40}, "base_revision_mismatch"),
+        ({"workflow_sha": None}, "reference_binding_mismatch"),
+        ({"workflow_sha": MERGE}, "reference_binding_mismatch"),
+        (
+            {"manifest_path": "manifests/not-approved.json"},
+            "manifest_binding_mismatch",
+        ),
+    ],
+)
+def test_bound_first_stage_comparison_fails_closed_before_invocation(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    overrides: dict[str, Any],
+    expected_code: str,
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    report, calls = _execute_bound(pr, tmp_path, reference, **overrides)
+    assert calls == []
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["gate_passed"] is False
+    assert verdict["reason_code"] in (
+        "reference_binding_mismatch",
+        "reference_binding_unavailable",
+    )
+    assert report["exit_code"] == 1
+    binding = report["reference_binding"]
+    assert binding["status"] == "invalid"
+    assert any(problem["code"] == expected_code for problem in binding["problems"])
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_bound_comparison_fails_closed_on_unverifiable_reference_provenance(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    broken = pr.ProtectedReference(
+        identity=None,
+        identity_problems=(pr.ReferenceIdentityProblem("reference_missing", "absent"),),
+        document=None,
+    )
+    report, calls = _execute_bound(pr, tmp_path, broken)
+    assert calls == []
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "reference_binding_unavailable"
+    assert report["exit_code"] == 1
+    assert report["reference_binding"]["status"] == "invalid"
+    assert any(
+        problem["code"] == "reference_unverified"
+        for problem in report["reference_binding"]["problems"]
+    )
+
+    real = pr.load_protected_reference(_REPO_ROOT)
+    mutated_document = copy.deepcopy(dict(real.document))
+    mutated_document["measured_reference"].pop("candidate_revision")
+    mutated = pr.ProtectedReference(
+        identity=real.identity,
+        identity_problems=(),
+        document=mutated_document,
+    )
+    report_missing, calls_missing = _execute_bound(pr, tmp_path, mutated)
+    assert calls_missing == []
+    missing_verdict = _verdict(report_missing)
+    assert missing_verdict["status"] == "fail"
+    assert missing_verdict["reason_code"] == "reference_binding_unavailable"
+    assert any(
+        problem["code"] == "reference_provenance_missing"
+        for problem in report_missing["reference_binding"]["problems"]
+    )
+    assert pr.find_sanitization_problems(report) == []
+    assert pr.find_sanitization_problems(report_missing) == []
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_detail"),
+    [
+        ("base_manifest_digest", "manifest digest"),
+        ("candidate_workflow_sha", "workflow revision"),
+        ("candidate_run_id", "run/attempt"),
+        ("candidate_event", "event name"),
+        ("candidate_lane_identity", "lane identity"),
+        ("candidate_ref", "observed ref"),
+    ],
+)
+def test_bound_comparison_rejects_mismatched_arm_result_binding(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    mutation: str,
+    expected_detail: str,
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+
+    def mutate(role: str, document: dict[str, Any]) -> dict[str, Any]:
+        if mutation == "base_manifest_digest" and role == "base":
+            document["manifest_sha256"] = "f" * 64
+        elif mutation == "candidate_workflow_sha" and role == "candidate":
+            document["revisions"]["workflow_sha"] = MERGE
+        elif mutation == "candidate_run_id" and role == "candidate":
+            document["github"]["run_id"] = "999999"
+        elif mutation == "candidate_event" and role == "candidate":
+            document["github"]["event_name"] = "workflow_dispatch"
+        elif mutation == "candidate_lane_identity" and role == "candidate":
+            document["revisions"]["lane_identity"] = {
+                "lane": "schedule",
+                "event_name": "schedule",
+                "ref": "refs/heads/other",
+            }
+        elif mutation == "candidate_ref" and role == "candidate":
+            document["github"]["ref"] = "refs/heads/other"
+        return document
+
+    report, calls = _execute_bound(pr, tmp_path, reference, mutate=mutate)
+    assert len(calls) == 2
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "reference_binding_mismatch"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    problems = report["reference_binding"]["problems"]
+    assert problems
+    assert all(problem["code"] == "arm_binding_mismatch" for problem in problems)
+    assert any(expected_detail in problem["detail"] for problem in problems)
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_bound_comparison_preserves_permitted_fixed_reference_gating(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(
+        pr, cell_overrides={"p95_full": 100.0}, cell_names=ALL_CELLS
+    )
+    assert reference.comparison_permitted is True
+    report, calls = _execute_bound(
+        pr, tmp_path, reference, p95_full=125.0, p95_options=40.0
+    )
+    assert len(calls) == 2
+    verdict = _verdict(report)
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert report["exit_code"] == 1
+    matched = report["comparisons"]["matched_base"]
+    fixed = report["comparisons"]["fixed_reference"]
+    assert matched["verdict"] == "pass"
+    assert fixed["verdict"] == "regression"
+    assert fixed["gating"] is True
+    assert fixed.get("advisory_exception") is None
+    assert "fixed_reference" in verdict["reason"]
+    assert report["reference_binding"]["status"] == "valid"
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_bound_comparison_budget_and_cleanup_failures_cannot_pass(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    clock = iter([0.0, 9001.0])
+    report, calls = _execute_bound(
+        pr, tmp_path, reference, monotonic=lambda: next(clock)
+    )
+    assert calls == []
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "wall_budget_exhausted"
+    assert report["exit_code"] == 1
+    assert report["reference_binding"]["status"] == "valid"
+
+    def mutate_cleanup(role: str, document: dict[str, Any]) -> dict[str, Any]:
+        if role == "candidate":
+            document["cleanup"]["passed"] = False
+        return document
+
+    cleanup_report, cleanup_calls = _execute_bound(
+        pr, tmp_path / "cleanup", reference, mutate=mutate_cleanup
+    )
+    assert len(cleanup_calls) == 2
+    cleanup_verdict = _verdict(cleanup_report)
+    assert cleanup_verdict["status"] == "fail"
+    assert cleanup_verdict["reason_code"] == "cleanup_failed"
+    assert cleanup_report["exit_code"] == 1
+    assert cleanup_report["reference_binding"]["status"] == "valid"
+    assert pr.find_sanitization_problems(report) == []
+    assert pr.find_sanitization_problems(cleanup_report) == []
+
+
+def test_bound_comparison_keeps_manual_lane_observed_ref_and_run_attempt(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    lane = _bound_lane_identity("manual_dispatch")
+    report, calls = _execute_bound(pr, tmp_path, reference, lane)
+    assert len(calls) == 2
+    binding = report["reference_binding"]
+    assert binding["status"] == "valid"
+    assert binding["lane"] == "manual_dispatch"
+    assert binding["event_name"] == "workflow_dispatch"
+    assert binding["lane_ref"] == "refs/heads/main"
+    assert binding["observed_ref"] == "refs/heads/main"
+    assert binding["run"] == {"run_id": "123456", "run_attempt": "2"}
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_cli_run_first_stage_schedule_uses_bound_comparison(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    lane = _bound_lane_identity("schedule")
+    invoker, calls = _bound_invoker(pr, reference, lane)
+    monkeypatch.setattr(pr, "_default_invoke_runner", invoker)
+    monkeypatch.setattr(pr, "load_protected_reference", lambda _root: reference)
+    output = tmp_path / "comparison.json"
+    code = pr.main([
+        "run",
+        "--candidate-sha",
+        CANDIDATE,
+        "--base-sha",
+        pr.RECORDED_REFERENCE_REVISION,
+        "--workflow-sha",
+        CANDIDATE,
+        "--origin-base",
+        str(tmp_path / "qualification-base-origin"),
+        "--origin-candidate",
+        str(tmp_path / "qualification-origin"),
+        "--scratch-root",
+        str(tmp_path / "scratch"),
+        "--run-key",
+        "ci-cli-qual-bound",
+        "--invocation-token",
+        "a" * 64,
+        "--lane",
+        "schedule",
+        "--event-name",
+        "schedule",
+        "--lane-ref",
+        "refs/heads/main",
+        "--envelope",
+        "first_stage_approved",
+        "--manifest",
+        pr.MANIFEST_REL_PATH,
+        "--output",
+        str(output),
+    ])
+    assert code == 0
+    assert len(calls) == 2
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["reference_binding"]["status"] == "valid"
+    assert report["qualification_evidence"]["arms"]["base"]["available"] is True
+    assert report["regression_verdict"]["status"] == "pass"
+    assert report["target_verdict"]["dia_200ms_p95"]["status"] == "met"
+    assert pr.find_sanitization_problems(report) == []
+    capsys.readouterr()

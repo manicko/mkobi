@@ -39,12 +39,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import math
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Final
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+logger = logging.getLogger(__name__)
 
 # --- Approved thresholds (Product Owner, 2026-12-21) -------------------------
 
@@ -79,6 +84,14 @@ HEALTH_FAILED_STATUSES: Final[frozenset[str]] = frozenset({
     "failed",
     "error",
 })
+HEALTH_HEALTHY_STATUSES: Final[frozenset[str]] = frozenset({
+    "healthy",
+    "ok",
+    "connected",
+})
+_ALLOWED_HEALTH_STATUSES: Final[frozenset[str]] = (
+    HEALTH_HEALTHY_STATUSES | HEALTH_MISSING_STATUSES | HEALTH_FAILED_STATUSES
+)
 SEVERITY_CRITICAL: Final[str] = "critical"
 SEVERITY_WARNING: Final[str] = "warning"
 
@@ -149,37 +162,70 @@ def classify_health_status(status: str | None) -> AlertClass | None:
     return None
 
 
-@dataclass(frozen=True)
-class OperationalSnapshot:
+class OperationalSnapshot(BaseModel):
     """One bounded evaluation-window summary over metric samples and events.
 
     ``None`` readings mean absent or typed unavailable, never zero. Optional
     series that did not exist in the window stay ``None`` unless the adapter
     names them in :attr:`required_series_absent` or :attr:`typed_unavailable`.
+    The snapshot boundary is a strict finite Pydantic v2 contract: field types
+    are not coerced, booleans stay booleans, measurement domains are bounded
+    and the evaluation window is the declared 300 seconds.
     """
 
-    window_seconds: float = WINDOW_SECONDS
-    scrape_up: int | None = None
+    model_config = ConfigDict(
+        frozen=True,
+        strict=True,
+        extra="forbid",
+        allow_inf_nan=False,
+    )
+
+    window_seconds: float = Field(
+        default=WINDOW_SECONDS, ge=WINDOW_SECONDS, le=WINDOW_SECONDS
+    )
+    scrape_up: int | None = Field(default=None, ge=0, le=1)
     health_status: str | None = None
     required_series_absent: tuple[str, ...] = ()
-    required_series_absent_seconds: float = 0.0
+    required_series_absent_seconds: float = Field(default=0.0, ge=0.0)
     typed_unavailable: tuple[str, ...] = ()
-    capacity_refusals: int | None = None
-    non_refusal_5xx: int | None = None
-    failed_settled_batches: int | None = None
+    capacity_refusals: int | None = Field(default=None, ge=0)
+    non_refusal_5xx: int | None = Field(default=None, ge=0)
+    failed_settled_batches: int | None = Field(default=None, ge=0)
     telemetry_healthy: bool = True
-    options_filter_p95_ms: float | None = None
-    queue_depth: int | None = None
-    queue_admission_limit: int | None = None
-    queue_at_limit_seconds: float | None = None
-    oldest_job_age_seconds: float | None = None
-    admission_refusals_delta: int | None = None
-    storage_free_bytes: int | None = None
-    storage_budget_refusals: int | None = None
-    memory_utilization_ratio: float | None = None
-    memory_above_threshold_seconds: float | None = None
-    cpu_throttling_ratio: float | None = None
-    cpu_above_threshold_seconds: float | None = None
+    options_filter_p95_ms: float | None = Field(default=None, ge=0.0)
+    queue_depth: int | None = Field(default=None, ge=0)
+    queue_admission_limit: int | None = Field(default=None, ge=1)
+    queue_at_limit_seconds: float | None = Field(default=None, ge=0.0)
+    oldest_job_age_seconds: float | None = Field(default=None, ge=0.0)
+    admission_refusals_delta: int | None = Field(default=None, ge=0)
+    storage_free_bytes: int | None = Field(default=None, ge=0)
+    storage_budget_refusals: int | None = Field(default=None, ge=0)
+    memory_utilization_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
+    memory_above_threshold_seconds: float | None = Field(default=None, ge=0.0)
+    cpu_throttling_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
+    cpu_above_threshold_seconds: float | None = Field(default=None, ge=0.0)
+
+    @field_validator("health_status")
+    @classmethod
+    def _validate_health_status(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if not normalized or normalized not in _ALLOWED_HEALTH_STATUSES:
+            raise ValueError("health_status is not an approved health status")
+        return normalized
+
+    @field_validator("required_series_absent", "typed_unavailable", mode="before")
+    @classmethod
+    def _validate_string_sequence(cls, value: Any, info: Any) -> tuple[str, ...]:
+        field_name = getattr(info, "field_name", "snapshot field")
+        if value is None:
+            return ()
+        if not isinstance(value, (list, tuple)) or not all(
+            isinstance(item, str) and item.strip() for item in value
+        ):
+            raise ValueError(f"{field_name} must be a list of strings")
+        return tuple(value)
 
 
 @dataclass(frozen=True)
@@ -247,15 +293,23 @@ def _primary_class(
     return None
 
 
-def evaluate_alerts(snapshot: OperationalSnapshot) -> AlertEvaluation:
+def evaluate_alerts(
+    snapshot: OperationalSnapshot | Mapping[str, Any],
+) -> AlertEvaluation:
     """Evaluate the approved alert rules over one window snapshot.
 
     The result is deterministic and provider-neutral. A missing signal never
     becomes zero and never yields ``passed``; correctness failure suppresses
     SLO-regression attribution; measured-signal thresholds (queue, storage
     headroom, resources, latency) are evaluated only while telemetry is
-    reported healthy and no missing signal precedes them.
+    reported healthy and no missing signal precedes them. A mapping is validated
+    through the strict snapshot boundary before any rule runs.
     """
+    if isinstance(snapshot, Mapping):
+        snapshot = snapshot_from_mapping(snapshot)
+    elif not isinstance(snapshot, OperationalSnapshot):
+        raise ValueError("snapshot must be an object")
+
     alerts: list[Alert] = []
     missing: list[str] = []
 
@@ -536,41 +590,70 @@ def _evaluate_measured_thresholds(
         )
 
 
-_SNAPSHOT_FIELDS: Final[frozenset[str]] = frozenset(
-    field.name for field in fields(OperationalSnapshot)
-)
-_TUPLE_FIELDS: Final[frozenset[str]] = frozenset({
-    "required_series_absent",
-    "typed_unavailable",
-})
+_SNAPSHOT_FIELDS: Final[frozenset[str]] = frozenset(OperationalSnapshot.model_fields)
+
+
+def _validation_message(error: ValidationError) -> str:
+    """Return a bounded, payload-free validation summary."""
+    parts: list[str] = []
+    for detail in error.errors(
+        include_url=False,
+        include_context=False,
+        include_input=False,
+    )[:8]:
+        location = detail.get("loc") or ()
+        field_name = ".".join(
+            str(part)
+            for part in location
+            if isinstance(part, (str, int)) and not isinstance(part, bool)
+        )
+        message = detail.get("msg")
+        if not isinstance(message, str) or not message:
+            message = "invalid value"
+        parts.append(f"{field_name}: {message}" if field_name else message)
+    summary = "; ".join(parts)
+    if len(summary) > 320:
+        summary = summary[:317].rstrip() + "..."
+    return (
+        f"invalid operational snapshot: {summary}"
+        if summary
+        else "invalid operational snapshot"
+    )
 
 
 def snapshot_from_mapping(data: Mapping[str, Any]) -> OperationalSnapshot:
-    """Build a snapshot from a mapping, rejecting unknown or malformed keys."""
-    unknown = sorted(set(data) - _SNAPSHOT_FIELDS)
-    if unknown:
-        raise ValueError(f"unknown snapshot field(s): {', '.join(unknown)}")
-    prepared: dict[str, Any] = {}
-    for key, value in data.items():
-        if key in _TUPLE_FIELDS:
-            if value is None:
-                prepared[key] = ()
-            elif isinstance(value, list):
-                if not all(isinstance(item, str) for item in value):
-                    raise ValueError(f"{key} must be a list of strings")
-                prepared[key] = tuple(value)
-            else:
-                raise ValueError(f"{key} must be a list of strings")
-        else:
-            prepared[key] = value
-    return OperationalSnapshot(**prepared)
+    """Build a strict finite snapshot from a mapping, rejecting malformed data."""
+    if not isinstance(data, Mapping):
+        raise ValueError("snapshot document must be a JSON object")
+    if any(not isinstance(key, str) or key not in _SNAPSHOT_FIELDS for key in data):
+        raise ValueError("unknown snapshot field(s) are not allowed")
+    try:
+        return OperationalSnapshot(**dict(data))
+    except ValidationError as error:
+        raise ValueError(_validation_message(error)) from None
+
+
+def _write_stdout_json(document: Mapping[str, Any]) -> None:
+    sys.stdout.write(json.dumps(document, sort_keys=True, allow_nan=False) + "\n")
+
+
+def _reject_snapshot(reason_code: str) -> int:
+    logger.error("operational alert snapshot rejected: %s", reason_code)
+    _write_stdout_json({
+        "status": "invalid",
+        "error_code": reason_code,
+        "exit_code": 3,
+    })
+    return 3
 
 
 def main(argv: list[str] | None = None) -> int:
     """Evaluate a snapshot JSON document and print the typed result.
 
     Exit codes: ``0`` passed/normal, ``1`` firing or missing telemetry (never
-    read as zero or pass), ``3`` usage or invalid input.
+    read as zero or pass), ``3`` usage or invalid input. Diagnostics are a
+    bounded machine-readable JSON stdout document plus fixed sanitized logging;
+    raw snapshot values or rejection payloads are never printed.
     """
     parser = argparse.ArgumentParser(
         prog="mkobi.core.operational_alerts",
@@ -596,14 +679,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             with open(source, encoding="utf-8") as handle:
                 raw = json.load(handle)
-        if not isinstance(raw, Mapping):
-            raise ValueError("snapshot document must be a JSON object")
         snapshot = snapshot_from_mapping(raw)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        print(f"invalid snapshot: {exc}", file=sys.stderr)
-        return 3
+    except json.JSONDecodeError:
+        return _reject_snapshot("snapshot_invalid_json")
+    except OSError:
+        return _reject_snapshot("snapshot_unreadable")
+    except (ValueError, RecursionError):
+        return _reject_snapshot("snapshot_invalid_contract")
     evaluation = evaluate_alerts(snapshot)
-    print(json.dumps(evaluation.to_dict(), sort_keys=True))
+    _write_stdout_json(evaluation.to_dict())
     return 0 if evaluation.passed else 1
 
 

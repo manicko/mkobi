@@ -84,6 +84,7 @@ missing required evidence, invalid routing, resource/cleanup failure);
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import importlib.util
 import json
@@ -237,6 +238,9 @@ BOUNDED_PR_SCENARIOS: tuple[str, ...] = tuple(
 # the comparison is noise-stable, not a p95 distribution.
 SINGLE_OBSERVATION_CELLS: frozenset[str] = frozenset(
     name for name, kind in _runner.FIRST_STAGE_CELL_KINDS.items() if kind != "read"
+)
+DIA_OPTIONS_READ_CELLS: frozenset[str] = frozenset(
+    name for name, kind in _runner.FIRST_STAGE_CELL_KINDS.items() if kind == "read"
 )
 REQUIRED_SHAPES: tuple[str, ...] = ("full_dashboard", "options_only")
 PUBLICATION_STAGE_KEYS: tuple[str, ...] = (
@@ -1080,6 +1084,28 @@ class RunSnapshot:
     suitability: Mapping[str, Any]
     cleanup: Mapping[str, Any]
     scenario_group: str | None
+    mode: str | None = None
+    status: str | None = None
+    exit_code: int | None = None
+    failures: tuple[Any, ...] | None = None
+    blockers: tuple[Any, ...] | None = None
+    origin: Mapping[str, Any] = field(default_factory=dict)
+
+
+def _optional_run_text(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _optional_run_exit_code(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def _optional_run_sequence(value: Any) -> tuple[Any, ...] | None:
+    if isinstance(value, (list, tuple)):
+        return tuple(value)
+    return None
 
 
 def _is_number(value: Any) -> TypeGuard[int | float]:
@@ -1144,6 +1170,12 @@ def normalize_run(document: Mapping[str, Any] | None) -> RunSnapshot | None:
             suitability=suitability,
             cleanup=cleanup,
             scenario_group=scenario_group,
+            mode=_optional_run_text(document.get("mode")),
+            status=_optional_run_text(document.get("status")),
+            exit_code=_optional_run_exit_code(document.get("exit_code")),
+            failures=_optional_run_sequence(document.get("failures")),
+            blockers=_optional_run_sequence(document.get("blockers")),
+            origin=_mapping(revisions.get("origin")),
         )
     if schema in (
         _runner.CELL_RESULT_SCHEMA_VERSION,
@@ -1162,8 +1194,299 @@ def normalize_run(document: Mapping[str, Any] | None) -> RunSnapshot | None:
             suitability={},
             cleanup=_mapping(document.get("cleanup")),
             scenario_group=None,
+            mode=_optional_run_text(document.get("mode")),
+            status=_optional_run_text(document.get("status")),
+            exit_code=_optional_run_exit_code(document.get("exit_code")),
+            failures=_optional_run_sequence(document.get("failures")),
+            blockers=_optional_run_sequence(document.get("blockers")),
+            origin={},
         )
     raise RunDocumentError("unsupported run document schema_version")
+
+
+_CLEANUP_ABSENCE_FIELDS = ("containers", "networks", "volumes")
+_ARM_REVISION_PROBLEM_CODES = frozenset({
+    "revision_identity_missing",
+    "revision_mismatch",
+    "origin_identity_missing",
+    "origin_unverified",
+    "origin_requested_sha_invalid",
+    "origin_requested_sha_mismatch",
+    "origin_head_invalid",
+    "origin_head_mismatch",
+})
+_ARM_FAILED_PROBLEM_CODES = frozenset({
+    "document_status_failed",
+    "document_exit_code_failed",
+    "document_failures_present",
+    "document_blockers_present",
+    "cell_status_failed",
+    "cell_command_failed",
+    "cell_failures_present",
+    "cell_blockers_present",
+})
+
+
+def _arm_evidence_problems(
+    snapshot: RunSnapshot,
+    *,
+    arm: str,
+    expected_revision: str,
+    required_cells: Sequence[str],
+) -> list[dict[str, str]]:
+    """Return bounded typed problems for one arm's stored evidence."""
+    problems: list[dict[str, str]] = []
+
+    def add(code: str, detail: str) -> None:
+        problems.append({"arm": arm, "code": code, "detail": detail})
+
+    if snapshot.mode is None:
+        add("document_mode_missing", "document mode is missing or not a string")
+    elif snapshot.mode != "first-stage":
+        add("document_mode_invalid", "document mode is not first-stage")
+    if snapshot.status is None:
+        add("document_status_missing", "document status is missing or not a string")
+    elif snapshot.status != "passed":
+        add("document_status_failed", "document status is not passed")
+    if snapshot.exit_code is None:
+        add(
+            "document_exit_code_missing",
+            "document exit_code is missing or not an integer",
+        )
+    elif snapshot.exit_code != 0:
+        add("document_exit_code_failed", "document exit_code is not zero")
+    if snapshot.failures is None:
+        add("document_failures_malformed", "document failures is missing or not a list")
+    elif snapshot.failures:
+        add("document_failures_present", "document failures is not empty")
+    if snapshot.blockers is None:
+        add("document_blockers_malformed", "document blockers is missing or not a list")
+    elif snapshot.blockers:
+        add("document_blockers_present", "document blockers is not empty")
+
+    revision = snapshot.revisions.get("revision_sha")
+    if not isinstance(revision, str) or not _REVISION_RE.fullmatch(revision):
+        add("revision_identity_missing", "revision_sha is missing or malformed")
+    elif revision != expected_revision:
+        add("revision_mismatch", "revision_sha does not match the pinned revision")
+    origin = snapshot.origin
+    if not isinstance(origin, Mapping) or not origin:
+        add("origin_identity_missing", "origin identity is missing")
+    else:
+        if origin.get("verified") is not True:
+            add("origin_unverified", "origin.verified is not true")
+        for field in ("requested_sha", "head"):
+            value = origin.get(field)
+            if not isinstance(value, str) or not _REVISION_RE.fullmatch(value):
+                add(
+                    f"origin_{field}_invalid",
+                    f"origin.{field} is missing or malformed",
+                )
+            elif value != expected_revision:
+                add(
+                    f"origin_{field}_mismatch",
+                    f"origin.{field} does not match the pinned revision",
+                )
+
+    cleanup = snapshot.cleanup
+    if not isinstance(cleanup, Mapping) or not cleanup:
+        add("cleanup_missing", "run cleanup proof is missing")
+    else:
+        passed = cleanup.get("passed")
+        if passed is False:
+            add("cleanup_failed", "run cleanup.passed is false")
+        elif passed is not True:
+            add(
+                "cleanup_passed_invalid",
+                "run cleanup.passed is missing or not a boolean",
+            )
+        else:
+            cleanup_failures = cleanup.get("failures")
+            if not isinstance(cleanup_failures, (list, tuple)) or cleanup_failures:
+                add(
+                    "cleanup_failures_inconsistent",
+                    "run cleanup.failures contradicts a passed cleanup",
+                )
+            absent = cleanup.get("absent")
+            if not isinstance(absent, Mapping) or any(
+                absent.get(field) is not True for field in _CLEANUP_ABSENCE_FIELDS
+            ):
+                add(
+                    "cleanup_absence_unproved",
+                    "run cleanup.absent does not prove containers, networks and volumes absent",
+                )
+            if cleanup.get("down") != "removed":
+                add(
+                    "cleanup_down_inconsistent",
+                    "run cleanup.down does not record removed",
+                )
+            filesystem = cleanup.get("filesystem")
+            if not isinstance(filesystem, Mapping):
+                add(
+                    "cleanup_filesystem_missing",
+                    "run cleanup.filesystem proof is missing",
+                )
+            else:
+                for field in ("scratch_removed", "secret_dir_removed"):
+                    if filesystem.get(field) is not True:
+                        add(
+                            f"cleanup_{field}_unproved",
+                            f"run cleanup.filesystem.{field} is not true",
+                        )
+                conflicts = filesystem.get("ownership_conflicts")
+                if not isinstance(conflicts, (list, tuple)) or conflicts:
+                    add(
+                        "cleanup_ownership_conflicts",
+                        "run cleanup ownership conflicts are present or malformed",
+                    )
+                kept = filesystem.get("kept_paths")
+                if not isinstance(kept, (list, tuple)):
+                    add(
+                        "cleanup_kept_paths_malformed",
+                        "run cleanup kept_paths is missing or not a list",
+                    )
+                elif kept:
+                    add(
+                        "cleanup_kept_paths_present",
+                        "run cleanup retained paths instead of removing them",
+                    )
+                if filesystem.get("preserved_for_cleanup_retry") is True:
+                    add(
+                        "cleanup_preserved_for_retry",
+                        "run cleanup was not completed (retained for fallback retry)",
+                    )
+
+    for cell_name in required_cells:
+        cell = snapshot.cells.get(cell_name)
+        if cell is None:
+            # Existing comparison path retains the typed unavailable/missing
+            # evidence no-pass result for a wholly absent required cell.
+            continue
+        if not isinstance(cell, Mapping):
+            add("cell_malformed", f"cell {cell_name} evidence is malformed")
+            continue
+        if cell.get("cell") != cell_name:
+            add("cell_identity_mismatch", f"cell {cell_name} identity does not match")
+        status = cell.get("status")
+        if status == "not_selected":
+            continue
+        if not isinstance(status, str) or not status:
+            add(
+                "cell_status_missing",
+                f"cell {cell_name} status is missing or malformed",
+            )
+        elif status != "passed":
+            add("cell_status_failed", f"cell {cell_name} status is not passed")
+        command = cell.get("command")
+        if not isinstance(command, Mapping):
+            add("cell_command_missing", f"cell {cell_name} command evidence is missing")
+        else:
+            returncode = command.get("returncode")
+            if not isinstance(returncode, int) or isinstance(returncode, bool):
+                add(
+                    "cell_command_returncode_invalid",
+                    f"cell {cell_name} command returncode is missing or malformed",
+                )
+            elif returncode != 0:
+                add(
+                    "cell_command_failed",
+                    f"cell {cell_name} command returncode is not zero",
+                )
+            duration_ms = command.get("duration_ms")
+            if not _is_number(duration_ms) or float(duration_ms) < 0:
+                add(
+                    "cell_command_duration_invalid",
+                    f"cell {cell_name} command duration_ms is missing or invalid",
+                )
+        cell_failures = cell.get("failures")
+        if not isinstance(cell_failures, (list, tuple)):
+            add("cell_failures_malformed", f"cell {cell_name} failures is malformed")
+        elif cell_failures:
+            add("cell_failures_present", f"cell {cell_name} failures is not empty")
+        cell_blockers = cell.get("blockers")
+        if not isinstance(cell_blockers, (list, tuple)):
+            add("cell_blockers_malformed", f"cell {cell_name} blockers is malformed")
+        elif cell_blockers:
+            add("cell_blockers_present", f"cell {cell_name} blockers is not empty")
+        cell_cleanup = cell.get("cleanup")
+        oracle_cleanup = _mapping(_mapping(cell.get("oracles")).get("cleanup"))
+        cleanup_values: list[bool | None] = []
+        if not isinstance(cell_cleanup, Mapping):
+            add("cell_cleanup_missing", f"cell {cell_name} cleanup proof is missing")
+        else:
+            value = cell_cleanup.get("passed")
+            if value is False:
+                add("cleanup_failed", f"cell {cell_name} cleanup.passed is false")
+            elif value is not True:
+                add(
+                    "cell_cleanup_passed_invalid",
+                    f"cell {cell_name} cleanup.passed is missing or not a boolean",
+                )
+            cleanup_values.append(value if isinstance(value, bool) else None)
+        if not oracle_cleanup:
+            add(
+                "cell_oracle_cleanup_missing",
+                f"cell {cell_name} oracle cleanup proof is missing",
+            )
+        else:
+            value = oracle_cleanup.get("passed")
+            if value is False:
+                add(
+                    "cleanup_failed", f"cell {cell_name} oracle cleanup.passed is false"
+                )
+            elif value is not True:
+                add(
+                    "cell_oracle_cleanup_passed_invalid",
+                    f"cell {cell_name} oracle cleanup.passed is missing or not a boolean",
+                )
+            cleanup_values.append(value if isinstance(value, bool) else None)
+        if (
+            all(value is not None for value in cleanup_values)
+            and len(set(cleanup_values)) > 1
+        ):
+            add(
+                "cleanup_evidence_inconsistent",
+                f"cell {cell_name} cleanup proofs disagree",
+            )
+    return problems
+
+
+def _arm_evidence_reason(
+    problems: Sequence[Mapping[str, str]],
+) -> tuple[str, str]:
+    """Map arm evidence problems to the existing typed fail-closed reasons."""
+    codes = [str(problem.get("code") or "") for problem in problems]
+    candidate_codes = {
+        str(problem.get("code") or "")
+        for problem in problems
+        if problem.get("arm") == "candidate"
+    }
+    base_codes = {
+        str(problem.get("code") or "")
+        for problem in problems
+        if problem.get("arm") == "base"
+    }
+    if "cleanup_failed" in codes:
+        return "cleanup_failed", "resource cleanup proof failed for a required arm"
+    if candidate_codes & _ARM_REVISION_PROBLEM_CODES:
+        return (
+            "candidate_revision_mismatch",
+            "candidate run revision or origin does not match the pinned candidate SHA",
+        )
+    if base_codes & _ARM_REVISION_PROBLEM_CODES:
+        return (
+            "base_revision_mismatch",
+            "base run revision or origin does not match the pinned base SHA",
+        )
+    if any(code in _ARM_FAILED_PROBLEM_CODES for code in codes):
+        return (
+            "arm_evidence_failed",
+            "stored arm evidence reports a failed execution; invalid evidence is never a pass",
+        )
+    return (
+        "invalid_arm_evidence",
+        "stored arm evidence is incomplete or internally inconsistent; missing or invalid evidence is never a pass",
+    )
 
 
 # --- Cell measurement extraction --------------------------------------------
@@ -2720,6 +3043,66 @@ def validate_routing_document(
 # --- Verdicts and target status ---------------------------------------------
 
 
+def _target_read_entry(
+    cell_name: str,
+    cell_doc: Mapping[str, Any] | None,
+    *,
+    reference_valid: bool,
+) -> dict[str, Any]:
+    """Return one selected read cell's absolute target outcome and eligibility."""
+    in_scope = cell_name in DIA_OPTIONS_READ_CELLS
+    entry: dict[str, Any] = {
+        "cell": cell_name,
+        "shape": "options_only",
+        "scope": "read_cell_options_only" if in_scope else "outside_read_scope",
+        "status": (
+            TargetStatus.UNMEASURED.value
+            if in_scope
+            else TargetStatus.NOT_APPLICABLE.value
+        ),
+        "target_ms": DIA_OPTIONS_TARGET_MS,
+        "observed_p95_ms": None,
+        "recorded_p95_ms": None,
+        "p95_valid": False,
+        "p95_method": None,
+        "p95_unavailable_reason": None if in_scope else "not_a_read_cell",
+        "n": None,
+        "warmups": None,
+        "bounded_fixture_only": True,
+    }
+    if not in_scope:
+        return entry
+    if not reference_valid:
+        entry["p95_unavailable_reason"] = "reference_invalid"
+        return entry
+    if cell_doc is None:
+        entry["p95_unavailable_reason"] = "cell_missing"
+        return entry
+    if cell_doc.get("status") == "not_selected":
+        entry["p95_unavailable_reason"] = "cell_not_selected"
+        return entry
+    options = _shapes_from_cell(cell_doc).get("options_only")
+    if not isinstance(options, Mapping):
+        entry["p95_unavailable_reason"] = "options_only_missing"
+        return entry
+    timing = _shape_timing("options_only", options)
+    entry["recorded_p95_ms"] = timing.p95_ms
+    entry["p95_valid"] = timing.p95_valid
+    entry["p95_method"] = timing.p95_method
+    entry["p95_unavailable_reason"] = timing.p95_unavailable_reason
+    entry["n"] = timing.n
+    entry["warmups"] = timing.warmups
+    if not timing.p95_valid or timing.p95_ms is None:
+        return entry
+    entry["observed_p95_ms"] = timing.p95_ms
+    entry["status"] = (
+        TargetStatus.MET.value
+        if timing.p95_ms <= DIA_OPTIONS_TARGET_MS
+        else TargetStatus.MISS.value
+    )
+    return entry
+
+
 def _target_verdict(
     reference: ProtectedReference,
     candidate_run: RunSnapshot | None,
@@ -2727,37 +3110,93 @@ def _target_verdict(
     *,
     reference_valid: bool,
 ) -> dict[str, Any]:
-    """Emit the absolute product target verdict independently of regression."""
+    """Emit each selected read's absolute target outcome independently.
+
+    Every selected read cell keeps its own observation, sample eligibility and
+    outcome under ``per_read``. The overall ``status`` is the worst read
+    outcome (any eligible miss -> miss; met only when every selected read is
+    measured and within target; otherwise unmeasured). The absolute target
+    verdict stays independent of the regression verdict and capacity claims.
+    """
     provenance = reference.target_provenance
     dia_ref = _mapping(provenance.get("dia_200ms_p95"))
-    dia_status = TargetStatus.UNMEASURED.value
+    selected = list(dict.fromkeys(selected_cells))
+    per_read: dict[str, dict[str, Any]] = {}
+    for cell_name in selected:
+        cell_doc: Mapping[str, Any] | None = None
+        if candidate_run is not None:
+            raw_cell = candidate_run.cells.get(cell_name)
+            if isinstance(raw_cell, Mapping):
+                cell_doc = raw_cell
+        per_read[cell_name] = _target_read_entry(
+            cell_name, cell_doc, reference_valid=reference_valid
+        )
+    read_cells = [name for name in selected if name in DIA_OPTIONS_READ_CELLS]
+    measured_cells = [
+        name
+        for name in read_cells
+        if per_read[name]["status"] in (TargetStatus.MET.value, TargetStatus.MISS.value)
+    ]
+    missed_cells = [
+        name
+        for name in read_cells
+        if per_read[name]["status"] == TargetStatus.MISS.value
+    ]
+    unavailable_cells = [
+        name
+        for name in read_cells
+        if per_read[name]["status"] == TargetStatus.UNMEASURED.value
+    ]
     observed: float | None = None
-    detail = "no measured 30-sample options-only read in the selected cells"
     source_cell: str | None = None
+    for name in measured_cells:
+        value = per_read[name]["observed_p95_ms"]
+        if _is_number(value) and (observed is None or float(value) > observed):
+            observed = float(value)
+            source_cell = name
+    if missed_cells:
+        dia_status = TargetStatus.MISS.value
+    elif read_cells and not unavailable_cells and measured_cells:
+        dia_status = TargetStatus.MET.value
+    else:
+        dia_status = TargetStatus.UNMEASURED.value
     if not reference_valid:
         detail = "reference identity is invalid; target status is not asserted"
-    elif candidate_run is not None:
-        for cell_name in selected_cells:
-            cell = candidate_run.cells.get(cell_name)
-            if cell is None:
-                continue
-            options = _shapes_from_cell(cell).get("options_only")
-            if options is None:
-                continue
-            timing = _shape_timing("options_only", options)
-            if timing.p95_valid and timing.p95_ms is not None:
-                observed = timing.p95_ms
-                source_cell = cell_name
-                dia_status = (
-                    TargetStatus.MET.value
-                    if timing.p95_ms <= DIA_OPTIONS_TARGET_MS
-                    else TargetStatus.MISS.value
-                )
-                detail = (
-                    "bounded first-stage fixture only; not comparable to the "
-                    "269,892-row documented shape and never a capacity claim"
-                )
-                break
+    elif not read_cells:
+        detail = (
+            "no selected read cells are in the options-only target scope; "
+            "non-read cells report not_applicable"
+        )
+    elif dia_status == TargetStatus.MISS.value:
+        detail = (
+            "at least one selected read cell exceeded the "
+            f"{DIA_OPTIONS_TARGET_MS:g} ms options-only p95 target "
+            f"({', '.join(missed_cells)}); bounded first-stage fixture only; "
+            "not comparable to the 269,892-row documented shape and never a "
+            "capacity claim"
+        )
+        if unavailable_cells:
+            detail += (
+                f"; unavailable read cells remain unmeasured: "
+                f"{', '.join(unavailable_cells)}"
+            )
+    elif dia_status == TargetStatus.UNMEASURED.value:
+        detail = (
+            "one or more selected read cells have no eligible 30-sample "
+            "options-only p95 observation "
+            f"({', '.join(unavailable_cells) or 'read cells missing'}); "
+            "missing or insufficient observations remain explicit unmeasured "
+            "and are never reported as met; bounded first-stage fixture only; "
+            "not comparable to the 269,892-row documented shape and never a "
+            "capacity claim"
+        )
+    else:
+        detail = (
+            "all selected read cells met the "
+            f"{DIA_OPTIONS_TARGET_MS:g} ms options-only p95 target on the "
+            "bounded first-stage fixture only; not comparable to the "
+            "269,892-row documented shape and never a capacity claim"
+        )
     obj_c1 = _mapping(provenance.get("obj_011_c1_10x_30s"))
     obj_c2 = _mapping(provenance.get("obj_011_c2_refusal"))
     task_362 = provenance.get("task_362")
@@ -2767,6 +3206,11 @@ def _target_verdict(
             "target_ms": DIA_OPTIONS_TARGET_MS,
             "observed_p95_ms": observed,
             "source_cell": source_cell,
+            "scope": "selected_read_cells_options_only",
+            "per_read": per_read,
+            "measured_cells": measured_cells,
+            "missed_cells": missed_cells,
+            "unavailable_cells": unavailable_cells,
             "bounded_fixture_only": True,
             "baseline_recorded_status": dia_ref.get("status"),
             "baseline_observed_p95_ms": dia_ref.get("observed_p95_ms"),
@@ -3692,8 +4136,11 @@ def _regression_confirmation_trigger_reason(
 
     Trigger only on the bounded PR envelope when the overall matched-base
     verdict is a noise-stable boundary regression with all hard checks passing
-    and a shape median and/or gated counter exceedance; the fixed-reference
-    comparison remains governed by its existing rules.
+    and a shape median and/or gated counter exceedance. PERF-R22 adjudicates
+    the matched-base comparison only: a gating fixed-reference regression is an
+    independent veto, so it neither triggers a confirmation retry nor becomes
+    rescuable; only the PERF-R18 advisory exception (while the reference is not
+    comparison-permitted) remains non-gating.
     """
     if not _regression_confirmation_allowed(envelope):
         return None, "envelope_not_eligible"
@@ -3703,6 +4150,14 @@ def _regression_confirmation_trigger_reason(
     if verdict.get("reason_code") != "regression_boundary_exceeded":
         return None, "not_boundary_regression"
     comparisons = _mapping(report.get("comparisons"))
+    fixed = _mapping(comparisons.get("fixed_reference"))
+    fixed_verdict = fixed.get("verdict")
+    if fixed_verdict == CellVerdict.REGRESSION.value:
+        # PERF-R22 adjudicates the matched-base comparison only. A gating
+        # fixed-reference (cumulative-drift) regression is an independent veto
+        # that must never be retried to clear it or rescinded by a second
+        # attempt.
+        return None, "fixed_reference_regression"
     matched = _mapping(comparisons.get("matched_base"))
     if matched.get("verdict") != CellVerdict.REGRESSION.value:
         return None, "matched_not_regression"
@@ -3735,13 +4190,8 @@ def _regression_confirmation_trigger_reason(
                 exceedance = True
     if not exceedance:
         return None, "no_matched_boundary_exceedance"
-    fixed = _mapping(comparisons.get("fixed_reference"))
-    fixed_verdict = fixed.get("verdict")
     fixed_advisory = fixed.get("advisory_exception")
-    fixed_ok = fixed_verdict in (
-        CellVerdict.PASS.value,
-        CellVerdict.REGRESSION.value,
-    ) or (
+    fixed_ok = fixed_verdict == CellVerdict.PASS.value or (
         fixed_verdict == CellVerdict.INCONCLUSIVE.value
         and isinstance(fixed_advisory, Mapping)
     )
@@ -4041,6 +4491,451 @@ def _confirmation_diagnostics(attempts: Sequence[Mapping[str, Any]]) -> dict[str
     }
 
 
+REFERENCE_BINDING_SCHEMA_VERSION = "mkobi.qualification-reference-binding/v1"
+QUALIFICATION_EVIDENCE_SCHEMA_VERSION = "mkobi.qualification-comparison-evidence/v1"
+QUALIFICATION_FIRST_STAGE_LANES: tuple[str, ...] = (
+    _runner.LANE_SCHEDULE,
+    _runner.LANE_MANUAL_DISPATCH,
+    _runner.LANE_RELEASE,
+)
+
+
+def _reference_binding_document(
+    reference: ProtectedReference,
+    manifest_path: str,
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Build the protected-reference baseline binding document (fail-closed)."""
+    problems: list[dict[str, str]] = []
+
+    def add(code: str, detail: str) -> None:
+        problems.append({"code": code, "detail": detail})
+
+    identity = reference.identity if reference.verified else None
+    if identity is None:
+        add(
+            "reference_unverified",
+            "the protected reference identity is unavailable or unverified",
+        )
+    measured = reference.measured
+    measured_revision = measured.get("candidate_revision")
+    base_revision: str | None = None
+    if isinstance(measured_revision, str) and _REVISION_RE.fullmatch(measured_revision):
+        base_revision = measured_revision
+    else:
+        add(
+            "reference_provenance_missing",
+            "the protected reference has no valid recorded baseline revision",
+        )
+    if identity is not None:
+        recorded_revision = identity.recorded_revision
+        if not isinstance(recorded_revision, str) or not _REVISION_RE.fullmatch(
+            recorded_revision
+        ):
+            add(
+                "reference_provenance_missing",
+                "the protected reference recorded provenance revision is invalid",
+            )
+        elif base_revision is not None and recorded_revision != base_revision:
+            add(
+                "base_revision_mismatch",
+                "the protected reference recorded provenance disagrees with the "
+                "measured baseline revision",
+            )
+        if (
+            not isinstance(identity.content_sha256, str)
+            or not _SHA256_RE.fullmatch(identity.content_sha256)
+            or identity.content_sha256
+            != REFERENCE_IDENTITY_PIN["reference_content_sha256"]
+        ):
+            add(
+                "reference_digest_invalid",
+                "the protected reference content digest is not the verified pin",
+            )
+        if identity.manifest_sha256 != REFERENCE_IDENTITY_PIN["manifest_sha256"]:
+            add(
+                "manifest_binding_mismatch",
+                "the protected reference manifest digest is not the pinned digest",
+            )
+    hosted_run = _mapping(measured.get("hosted_run"))
+    hosted_revision = hosted_run.get("revision_sha")
+    if (
+        isinstance(hosted_revision, str)
+        and base_revision is not None
+        and hosted_revision != base_revision
+    ):
+        add(
+            "base_revision_mismatch",
+            "the protected reference hosted provenance revision disagrees with "
+            "the measured baseline revision",
+        )
+    manifest_posix = str(manifest_path)
+    try:
+        normalized_manifest = _runner._validate_manifest_path(
+            manifest_posix, "first-stage"
+        )
+    except _runner.UsageError:
+        normalized_manifest = None
+        add(
+            "manifest_binding_mismatch",
+            "the manifest path is not a valid approved first-stage manifest path",
+        )
+    if normalized_manifest is not None:
+        manifest_posix = normalized_manifest.as_posix()
+        if identity is not None and manifest_posix != identity.manifest_path:
+            add(
+                "manifest_binding_mismatch",
+                "the manifest path does not match the protected reference "
+                "manifest binding",
+            )
+    recorded_provenance = (
+        identity.to_dict().get("recorded_provenance") if identity is not None else None
+    )
+    document: dict[str, Any] = {
+        "schema_version": REFERENCE_BINDING_SCHEMA_VERSION,
+        "status": "invalid" if problems else "valid",
+        "base_sha": base_revision,
+        "reference_path": REFERENCE_REL_PATH,
+        "reference_sha256": (identity.content_sha256 if identity is not None else None),
+        "manifest_path": manifest_posix,
+        "manifest_sha256": (identity.manifest_sha256 if identity is not None else None),
+        "recorded_provenance": copy.deepcopy(recorded_provenance),
+        "problems": problems,
+        "capacity_claim": "none",
+    }
+    return document, problems
+
+
+def _build_reference_binding(
+    reference: ProtectedReference,
+    *,
+    base_sha: str,
+    candidate_sha: str,
+    workflow_sha: str | None,
+    manifest_path: str,
+    lane_identity: Mapping[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Bind both revisions, lane and manifest to the protected reference."""
+    document, problems = _reference_binding_document(reference, manifest_path)
+
+    def add(code: str, detail: str) -> None:
+        problems.append({"code": code, "detail": detail})
+
+    base_reference = document.get("base_sha")
+    if not isinstance(base_reference, str) or base_sha != base_reference:
+        add(
+            "base_revision_mismatch",
+            "base_sha does not match the protected reference baseline revision",
+        )
+    if not isinstance(candidate_sha, str) or not _REVISION_RE.fullmatch(candidate_sha):
+        add(
+            "reference_binding_mismatch",
+            "candidate_sha is not an exact 40-hex revision",
+        )
+    if not isinstance(workflow_sha, str) or not _REVISION_RE.fullmatch(workflow_sha):
+        add(
+            "reference_binding_mismatch",
+            "workflow_sha is missing or not an exact 40-hex revision",
+        )
+    elif isinstance(candidate_sha, str) and workflow_sha != candidate_sha:
+        add(
+            "reference_binding_mismatch",
+            "workflow_sha does not match the dispatched candidate revision",
+        )
+    lane = _mapping(lane_identity)
+    if lane.get("lane") not in QUALIFICATION_FIRST_STAGE_LANES:
+        add(
+            "lane_not_authorized",
+            "reference-bound comparison is only authorized on the schedule, "
+            "manual_dispatch or release first-stage lanes",
+        )
+    document.update({
+        "candidate_sha": candidate_sha,
+        "workflow_sha": workflow_sha,
+        "lane": lane.get("lane"),
+        "event_name": lane.get("event_name"),
+        "lane_ref": lane.get("ref"),
+        "lane_identity": dict(lane),
+        "status": "invalid" if problems else "valid",
+        "problems": problems,
+    })
+    return document, problems
+
+
+def _binding_reason(
+    problems: Sequence[Mapping[str, Any]],
+) -> tuple[str, str]:
+    codes = {str(problem.get("code") or "") for problem in problems}
+    unavailable_codes = {
+        "reference_unverified",
+        "reference_provenance_missing",
+        "reference_digest_invalid",
+    }
+    if codes & unavailable_codes:
+        return (
+            "reference_binding_unavailable",
+            "the protected reference baseline provenance is unavailable or "
+            "unverifiable; the bound comparison cannot pass",
+        )
+    return (
+        "reference_binding_mismatch",
+        "the comparison revision, lane, manifest, reference or arm evidence "
+        "does not match the protected reference binding",
+    )
+
+
+def _qualification_cell_evidence(
+    cell_doc: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return bounded per-cell runner evidence retained beside the comparison."""
+    metrics = _mapping(cell_doc.get("metrics"))
+    timings = _mapping(cell_doc.get("timings"))
+    targets = metrics.get("targets")
+    oracles = cell_doc.get("oracles")
+    noise = cell_doc.get("noise")
+    uncertainty = timings.get("uncertainty")
+    cleanup = cell_doc.get("cleanup")
+    failures = cell_doc.get("failures")
+    blockers = cell_doc.get("blockers")
+    return {
+        "status": cell_doc.get("status")
+        if isinstance(cell_doc.get("status"), str)
+        else None,
+        "cell_kind": (
+            cell_doc.get("cell_kind")
+            if isinstance(cell_doc.get("cell_kind"), str)
+            else None
+        ),
+        "metrics": {
+            "targets": copy.deepcopy(targets) if isinstance(targets, Mapping) else {}
+        },
+        "oracles": copy.deepcopy(oracles) if isinstance(oracles, Mapping) else {},
+        "noise": copy.deepcopy(noise) if isinstance(noise, Mapping) else {},
+        "uncertainty": (
+            copy.deepcopy(uncertainty) if isinstance(uncertainty, Mapping) else {}
+        ),
+        "cleanup": copy.deepcopy(cleanup) if isinstance(cleanup, Mapping) else {},
+        "failures": (
+            copy.deepcopy(list(failures)) if isinstance(failures, (list, tuple)) else []
+        ),
+        "blockers": (
+            copy.deepcopy(list(blockers)) if isinstance(blockers, (list, tuple)) else []
+        ),
+    }
+
+
+def _qualification_evidence(
+    base_run: Mapping[str, Any] | None,
+    candidate_run: Mapping[str, Any] | None,
+    reference_binding: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Retain per-cell runner targets, oracles, uncertainty and cleanup proof."""
+    if not isinstance(base_run, Mapping) and not isinstance(candidate_run, Mapping):
+        return None
+    arms: dict[str, dict[str, Any]] = {}
+    for label, document in (("base", base_run), ("candidate", candidate_run)):
+        if not isinstance(document, Mapping):
+            arms[label] = {
+                "available": False,
+                "revision_sha": None,
+                "cells": {},
+                "cleanup": {},
+            }
+            continue
+        cells: dict[str, Any] = {}
+        raw_cells = document.get("cells")
+        if isinstance(raw_cells, list):
+            for cell in raw_cells:
+                if isinstance(cell, Mapping) and isinstance(cell.get("cell"), str):
+                    cells[cell["cell"]] = _qualification_cell_evidence(cell)
+        cleanup = document.get("cleanup")
+        arms[label] = {
+            "available": True,
+            "revision_sha": _mapping(document.get("revisions")).get("revision_sha"),
+            "manifest_path": (
+                document.get("manifest_path")
+                if isinstance(document.get("manifest_path"), str)
+                else None
+            ),
+            "manifest_sha256": (
+                document.get("manifest_sha256")
+                if isinstance(document.get("manifest_sha256"), str)
+                else None
+            ),
+            "cells": cells,
+            "cleanup": copy.deepcopy(cleanup) if isinstance(cleanup, Mapping) else {},
+        }
+    evidence: dict[str, Any] = {
+        "schema_version": QUALIFICATION_EVIDENCE_SCHEMA_VERSION,
+        "arms": arms,
+        "capacity_claim": "none",
+    }
+    if reference_binding is not None:
+        evidence["reference_sha256"] = reference_binding.get("reference_sha256")
+        evidence["base_sha"] = reference_binding.get("base_sha")
+        evidence["candidate_sha"] = reference_binding.get("candidate_sha")
+        evidence["workflow_sha"] = reference_binding.get("workflow_sha")
+        evidence["manifest"] = {
+            "path": reference_binding.get("manifest_path"),
+            "sha256": reference_binding.get("manifest_sha256"),
+        }
+    return evidence
+
+
+def _arm_binding_problems(
+    base_doc: Mapping[str, Any] | None,
+    candidate_doc: Mapping[str, Any] | None,
+    binding: Mapping[str, Any],
+) -> tuple[list[dict[str, str]], dict[str, str]]:
+    """Validate both arm result documents against the reference binding."""
+    problems: list[dict[str, str]] = []
+    run_context: dict[str, str] = {}
+
+    def add(detail: str) -> None:
+        problems.append({"code": "arm_binding_mismatch", "detail": detail})
+
+    def numeric(value: Any) -> str | None:
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return str(value)
+        if isinstance(value, str) and value.isdigit() and value:
+            return value
+        return None
+
+    expected_arms = (
+        ("base", base_doc, binding.get("base_sha")),
+        ("candidate", candidate_doc, binding.get("candidate_sha")),
+    )
+    for label, document, expected_revision in expected_arms:
+        if not isinstance(document, Mapping):
+            add(f"{label} arm result document is missing")
+            continue
+        if document.get("mode") != "first-stage":
+            add(f"{label} arm result mode is not first-stage")
+        revisions = _mapping(document.get("revisions"))
+        if revisions.get("revision_sha") != expected_revision:
+            add(f"{label} arm revision does not match the bound revision")
+        if revisions.get("workflow_sha") != binding.get("workflow_sha"):
+            add(f"{label} arm workflow revision does not match the workflow SHA")
+        if _mapping(revisions.get("lane_identity")) != _mapping(
+            binding.get("lane_identity")
+        ):
+            add(f"{label} arm lane identity does not match the bound lane")
+        if document.get("manifest_path") != binding.get("manifest_path"):
+            add(f"{label} arm manifest path does not match the bound manifest")
+        if document.get("manifest_sha256") != binding.get("manifest_sha256"):
+            add(f"{label} arm manifest digest does not match the bound manifest")
+        manifest_binding = _mapping(document.get("manifest_binding"))
+        if not manifest_binding:
+            add(f"{label} arm result lacks manifest binding evidence")
+        else:
+            if manifest_binding.get("checked_out_revision_sha") != expected_revision:
+                add(
+                    f"{label} arm manifest binding revision does not match the "
+                    "bound revision"
+                )
+            if manifest_binding.get("workflow_sha") != binding.get("workflow_sha"):
+                add(
+                    f"{label} arm manifest binding workflow revision does not "
+                    "match the workflow SHA"
+                )
+            if manifest_binding.get("manifest_path") != binding.get("manifest_path"):
+                add(f"{label} arm manifest binding path does not match")
+            if manifest_binding.get("manifest_sha256") != binding.get(
+                "manifest_sha256"
+            ):
+                add(f"{label} arm manifest binding digest does not match")
+        arm_reference = _mapping(document.get("reference_binding"))
+        if arm_reference:
+            if arm_reference.get("base_sha") != binding.get("base_sha"):
+                add(f"{label} arm reference binding base revision does not match")
+            if arm_reference.get("reference_sha256") != binding.get("reference_sha256"):
+                add(f"{label} arm reference digest does not match")
+        github = _mapping(document.get("github"))
+        run_id = numeric(github.get("run_id"))
+        run_attempt = numeric(github.get("run_attempt"))
+        if run_id is None or run_attempt is None:
+            add(f"{label} arm result lacks numeric run/attempt identity")
+        if github.get("event_name") != binding.get("event_name"):
+            add(f"{label} arm event name does not match the bound event")
+        if github.get("sha") != binding.get("workflow_sha"):
+            add(f"{label} arm dispatched SHA does not match the workflow SHA")
+        observed_ref = github.get("ref")
+        if not isinstance(observed_ref, str) or not observed_ref.strip():
+            add(f"{label} arm result lacks the observed lane ref")
+        bound_ref = binding.get("lane_ref")
+        if isinstance(bound_ref, str) and bound_ref and observed_ref != bound_ref:
+            add(f"{label} arm observed ref does not match the bound lane ref")
+        if run_id is not None and run_attempt is not None:
+            if not run_context:
+                run_context = {
+                    "run_id": run_id,
+                    "run_attempt": run_attempt,
+                    "ref": str(observed_ref or ""),
+                }
+            elif (
+                run_context["run_id"] != run_id
+                or run_context["run_attempt"] != run_attempt
+                or run_context["ref"] != str(observed_ref or "")
+            ):
+                add("base and candidate arm run/attempt/ref identities differ")
+    return problems, run_context
+
+
+def _binding_failure_report(
+    *,
+    reference: ProtectedReference,
+    candidate_sha: str,
+    base_sha: str,
+    lane_identity: Mapping[str, Any],
+    envelope: Envelope,
+    binding: Mapping[str, Any] | None,
+    problems: Sequence[Mapping[str, Any]],
+    reason_code: str,
+    reason: str,
+    base_doc: Mapping[str, Any] | None = None,
+    candidate_doc: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    report = _empty_report(
+        workload_id=FIXTURE_ID,
+        candidate_sha=candidate_sha,
+        base_sha=base_sha,
+        lane_identity=lane_identity,
+        envelope=envelope,
+        reference=reference,
+    )
+    report["coverage"] = _coverage_report(())
+    report["target_verdict"] = _target_verdict(
+        reference, None, (), reference_valid=reference.verified
+    )
+    binding_document = (
+        dict(binding)
+        if isinstance(binding, Mapping)
+        else {"schema_version": REFERENCE_BINDING_SCHEMA_VERSION}
+    )
+    binding_document["status"] = "invalid"
+    binding_document["problems"] = [dict(problem) for problem in problems]
+    report["reference_binding"] = binding_document
+    if envelope.name == APPROVED_FIRST_STAGE_ENVELOPE.name:
+        evidence = _qualification_evidence(base_doc, candidate_doc, binding_document)
+        if evidence is not None:
+            report["qualification_evidence"] = evidence
+    return _finalize_report(
+        report,
+        verdict=RegressionVerdict.FAIL,
+        reason_code=reason_code,
+        reason=reason,
+        noise_status="unavailable",
+    )
+
+
+def _requires_reference_bound_comparison(
+    envelope: Envelope, lane: Mapping[str, Any]
+) -> bool:
+    return (
+        envelope.name == APPROVED_FIRST_STAGE_ENVELOPE.name
+        and lane.get("lane") in QUALIFICATION_FIRST_STAGE_LANES
+    )
+
+
 def _empty_report(
     *,
     workload_id: str,
@@ -4120,8 +5015,10 @@ def _empty_report(
                     "boundary regression with all hard checks passing and "
                     "remaining wall budget covering attempt-1 elapsed plus "
                     f"{REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS:.0f}s "
-                    "safety margin; never more than two attempts total and "
-                    "only one rerun kind per run"
+                    "safety margin; a gating fixed-reference regression on "
+                    "attempt 1 is an independent veto and is never retried; "
+                    "never more than two attempts total and only one rerun "
+                    "kind per run"
                 ),
                 "arm_order": {
                     "attempt_1": ["base", "candidate"],
@@ -4134,8 +5031,11 @@ def _empty_report(
                     "counter exceeds its unchanged boundary (including the CPU "
                     "5.0 pp and memory 32.0 MiB floors where applicable) in "
                     "both attempts; any confirmed shape/counter -> regression, "
-                    "all rescinded with both attempts valid -> pass, any "
-                    "invalid/noise-rejected/unavailable/missing/environment/"
+                    "all rescinded with both attempts valid and no gating "
+                    "fixed-reference regression on attempt 2 -> pass (a "
+                    "gating fixed-reference regression on attempt 2 confirms "
+                    "regression and is never rescinded under PERF-R18/R22), "
+                    "any invalid/noise-rejected/unavailable/missing/environment/"
                     "routing/budget/hard-check failure -> typed no-pass, never "
                     "a pass"
                 ),
@@ -4174,6 +5074,7 @@ def _empty_report(
         "comparisons": {},
         "environment": {},
         "cleanup": {},
+        "arm_evidence": {"valid": None, "problems": []},
         "regression_confirmation": _empty_regression_confirmation(envelope),
         "confirmation_rerun": {
             "attempted": False,
@@ -4244,12 +5145,15 @@ def evaluate_comparison(
     selected_cells: Sequence[str] | None = None,
     confirmation_rerun: Mapping[str, Any] | None = None,
     deterministic_checks_passed: bool = True,
+    reference_binding: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Evaluate matched base/candidate and fixed-reference comparisons.
 
     Emits two independent verdict objects: ``regression_verdict`` and absolute
     ``target_verdict``. The reference identity is checked first and fails
-    closed as ``invalid_reference``.
+    closed as ``invalid_reference``. On the bound first-stage lanes the
+    protected-reference binding and the retained per-cell runner evidence are
+    carried beside the comparison verdicts.
     """
     if not candidate_sha or not _REVISION_RE.fullmatch(candidate_sha):
         raise UsageError("candidate_sha must be an exact 40-hex revision SHA")
@@ -4270,6 +5174,12 @@ def evaluate_comparison(
         envelope=envelope,
         reference=reference,
     )
+    if reference_binding is not None:
+        report["reference_binding"] = copy.deepcopy(dict(reference_binding))
+    if envelope.name == APPROVED_FIRST_STAGE_ENVELOPE.name:
+        evidence = _qualification_evidence(base_run, candidate_run, reference_binding)
+        if evidence is not None:
+            report["qualification_evidence"] = evidence
     if confirmation_rerun is not None:
         report["confirmation_rerun"] = dict(confirmation_rerun)
 
@@ -4374,20 +5284,6 @@ def evaluate_comparison(
             ),
             noise_status="unavailable",
         )
-    if candidate_snapshot.revisions:
-        recorded_candidate = candidate_snapshot.revisions.get("revision_sha")
-        if isinstance(recorded_candidate, str) and recorded_candidate != candidate_sha:
-            report["coverage"] = _coverage_report(required_cells)
-            report["target_verdict"] = _target_verdict(
-                reference, None, required_cells, reference_valid=True
-            )
-            return _finalize_report(
-                report,
-                verdict=RegressionVerdict.FAIL,
-                reason_code="candidate_revision_mismatch",
-                reason="candidate run revision does not match the pinned candidate SHA",
-                noise_status="unavailable",
-            )
     if base_snapshot is None:
         report["coverage"] = _coverage_report(required_cells)
         report["target_verdict"] = _target_verdict(
@@ -4403,22 +5299,44 @@ def evaluate_comparison(
             ),
             noise_status="unavailable",
         )
-    if base_snapshot.revisions:
-        recorded_base = base_snapshot.revisions.get("revision_sha")
-        if base_sha is None or (
-            isinstance(recorded_base, str) and recorded_base != base_sha
-        ):
-            report["coverage"] = _coverage_report(required_cells)
-            report["target_verdict"] = _target_verdict(
-                reference, candidate_snapshot, required_cells, reference_valid=True
-            )
-            return _finalize_report(
-                report,
-                verdict=RegressionVerdict.FAIL,
-                reason_code="base_revision_mismatch",
-                reason="base run revision does not match the pinned base SHA",
-                noise_status="unavailable",
-            )
+    arm_problems = [
+        *_arm_evidence_problems(
+            candidate_snapshot,
+            arm="candidate",
+            expected_revision=candidate_sha,
+            required_cells=required_cells,
+        ),
+        *_arm_evidence_problems(
+            base_snapshot,
+            arm="base",
+            expected_revision=base_sha or "",
+            required_cells=required_cells,
+        ),
+    ]
+    if arm_problems:
+        reason_code, reason = _arm_evidence_reason(arm_problems)
+        report["coverage"] = _coverage_report(required_cells)
+        report["target_verdict"] = _target_verdict(
+            reference, None, required_cells, reference_valid=True
+        )
+        report["cleanup"] = {
+            "base_passed": base_snapshot.cleanup.get("passed"),
+            "candidate_passed": candidate_snapshot.cleanup.get("passed"),
+            "cell_cleanup_proved": all(
+                _cell_cleanup_passed(candidate_snapshot.cells.get(cell, {})) is True
+                for cell in required_cells
+                if cell in candidate_snapshot.cells
+            ),
+        }
+        report["arm_evidence"] = {"valid": False, "problems": arm_problems}
+        return _finalize_report(
+            report,
+            verdict=RegressionVerdict.FAIL,
+            reason_code=reason_code,
+            reason=reason,
+            noise_status="unavailable",
+        )
+    report["arm_evidence"] = {"valid": True, "problems": []}
 
     matched_outcomes: list[_CellOutcome] = []
     reference_outcomes: list[_CellOutcome] = []
@@ -4923,6 +5841,8 @@ def _invoke_arm_with_transient_retry(
     envelope: Envelope,
     workflow_sha: str | None,
     runner_policy: str,
+    manifest_path: str = MANIFEST_REL_PATH,
+    reference_binding: Mapping[str, Any] | None = None,
     invoke: RunnerInvoker,
     read_result: ResultReader,
     timeout: float,
@@ -4952,8 +5872,10 @@ def _invoke_arm_with_transient_retry(
         invocation_token=invocation_token,
         lane_identity=lane_identity,
         envelope=envelope,
+        manifest_path=manifest_path,
         workflow_sha=workflow_sha,
         runner_policy=runner_policy,
+        reference_binding=reference_binding,
     )
     code, stdout, stderr = _call_invoker(invoke, argv, repo_root, max(1.0, timeout))
     document = read_result(output_path)
@@ -5016,8 +5938,10 @@ def _invoke_arm_with_transient_retry(
         invocation_token=invocation_token,
         lane_identity=lane_identity,
         envelope=envelope,
+        manifest_path=manifest_path,
         workflow_sha=workflow_sha,
         runner_policy=runner_policy,
+        reference_binding=reference_binding,
     )
     record["attempted"] = True
     record["attempts"] = 1
@@ -5274,6 +6198,7 @@ def _runner_failure_report(
     runner_stderr: str = "",
     confirmation_rerun: Mapping[str, Any] | None = None,
     harness_retry: Mapping[str, Any] | None = None,
+    reference_binding: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     report = _empty_report(
         workload_id=FIXTURE_ID,
@@ -5283,6 +6208,12 @@ def _runner_failure_report(
         envelope=envelope,
         reference=reference,
     )
+    if reference_binding is not None:
+        report["reference_binding"] = copy.deepcopy(dict(reference_binding))
+    if envelope.name == APPROVED_FIRST_STAGE_ENVELOPE.name:
+        evidence = _qualification_evidence(base_doc, candidate_doc, reference_binding)
+        if evidence is not None:
+            report["qualification_evidence"] = evidence
     if confirmation_rerun is not None:
         report["confirmation_rerun"] = dict(confirmation_rerun)
     if harness_retry is not None:
@@ -5413,6 +6344,7 @@ def build_runner_argv(
     manifest_path: str = MANIFEST_REL_PATH,
     workflow_sha: str | None = None,
     runner_policy: str = "hosted",
+    reference_binding: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """Build the single-revision runner invocation for one revision (one call)."""
     if not _REVISION_RE.fullmatch(revision_sha):
@@ -5468,6 +6400,25 @@ def build_runner_argv(
         lane_ref = lane.get("ref")
         if isinstance(lane_ref, str) and lane_ref:
             argv.extend(["--lane-ref", lane_ref])
+    if reference_binding is not None:
+        bound_base = reference_binding.get("base_sha")
+        bound_reference = reference_binding.get("reference_sha256")
+        if (
+            not isinstance(bound_base, str)
+            or not _REVISION_RE.fullmatch(bound_base)
+            or not isinstance(bound_reference, str)
+            or not _SHA256_RE.fullmatch(bound_reference)
+        ):
+            raise UsageError(
+                "reference binding requires a valid bound base SHA and "
+                "reference content digest"
+            )
+        argv.extend([
+            "--reference-base-sha",
+            bound_base,
+            "--reference-sha256",
+            bound_reference,
+        ])
     return argv
 
 
@@ -5521,6 +6472,7 @@ def execute_comparison(
     monotonic: Callable[[], float] = time.monotonic,
     reference: ProtectedReference | None = None,
     runner_policy: str = "hosted",
+    manifest_path: str = MANIFEST_REL_PATH,
 ) -> dict[str, Any]:
     """Run matched base/candidate arms once each and return the typed report.
 
@@ -5539,12 +6491,40 @@ def execute_comparison(
     allowance is reset for each comparison attempt while the wall budget is
     never extended or reset. No other failure is retried and the verdict
     rules are unchanged.
+
+    On the approved first-stage schedule/manual_dispatch/release lanes the base
+    arm, candidate arm, workflow revision, manifest and lane are bound to the
+    verified protected reference baseline; any missing or mismatched binding
+    or arm evidence fails closed before a verdict can pass.
     """
     normalized_lane = normalize_lane_identity(lane_identity)
     policy = _normalize_runner_policy(runner_policy)
     active_reference = reference or load_protected_reference(repo_root)
     invoke = invoker or _default_invoke_runner
     read_result = result_reader or _default_read_result
+    binding: dict[str, Any] | None = None
+    if _requires_reference_bound_comparison(envelope, normalized_lane):
+        binding, binding_problems = _build_reference_binding(
+            active_reference,
+            base_sha=base_sha,
+            candidate_sha=candidate_sha,
+            workflow_sha=workflow_sha,
+            manifest_path=manifest_path,
+            lane_identity=normalized_lane,
+        )
+        if binding_problems:
+            reason_code, reason = _binding_reason(binding_problems)
+            return _binding_failure_report(
+                reference=active_reference,
+                candidate_sha=candidate_sha,
+                base_sha=base_sha,
+                lane_identity=normalized_lane,
+                envelope=envelope,
+                binding=binding,
+                problems=binding_problems,
+                reason_code=reason_code,
+                reason=reason,
+            )
     if not active_reference.verified:
         # Verify at run start and fail closed before any process runs.
         return evaluate_comparison(
@@ -5557,6 +6537,7 @@ def execute_comparison(
             lane_identity=normalized_lane,
             routing=routing,
             selected_cells=selected_cells,
+            reference_binding=binding,
         )
     if routing is not None and routing.decision is not RouteDecision.RUNTIME_REQUIRED:
         return evaluate_comparison(
@@ -5569,6 +6550,7 @@ def execute_comparison(
             lane_identity=normalized_lane,
             routing=routing,
             selected_cells=selected_cells,
+            reference_binding=binding,
         )
     allowed_reruns = min(
         max(0, envelope.max_confirmation_reruns),
@@ -5736,6 +6718,7 @@ def execute_comparison(
                     candidate_doc=candidate_doc,
                     confirmation_rerun=confirmation,
                     harness_retry=harness_retry,
+                    reference_binding=binding,
                 )
                 if attempt_kind == "regression_confirmation":
                     now = monotonic()
@@ -5775,6 +6758,8 @@ def execute_comparison(
                 envelope=envelope,
                 workflow_sha=workflow_sha,
                 runner_policy=policy,
+                manifest_path=manifest_path,
+                reference_binding=binding,
                 invoke=invoke,
                 read_result=read_result,
                 timeout=arm_remaining,
@@ -5812,6 +6797,7 @@ def execute_comparison(
                     runner_stderr=stderr,
                     confirmation_rerun=confirmation,
                     harness_retry=harness_retry,
+                    reference_binding=binding,
                 )
                 if attempt_kind == "regression_confirmation":
                     now = monotonic()
@@ -5840,6 +6826,33 @@ def execute_comparison(
         if attempt_budget_stopped:
             break
         assert base_doc is not None and candidate_doc is not None
+        if binding is not None:
+            arm_problems, run_context = _arm_binding_problems(
+                base_doc, candidate_doc, binding
+            )
+            if arm_problems:
+                reason_code, reason = _binding_reason(arm_problems)
+                return _binding_failure_report(
+                    reference=active_reference,
+                    candidate_sha=candidate_sha,
+                    base_sha=base_sha,
+                    lane_identity=normalized_lane,
+                    envelope=envelope,
+                    binding=binding,
+                    problems=arm_problems,
+                    reason_code=reason_code,
+                    reason=reason,
+                    base_doc=base_doc,
+                    candidate_doc=candidate_doc,
+                )
+            if run_context:
+                binding["run"] = {
+                    "run_id": run_context["run_id"],
+                    "run_attempt": run_context["run_attempt"],
+                }
+                binding["observed_ref"] = run_context["ref"]
+                if not binding.get("lane_ref"):
+                    binding["lane_ref"] = run_context["ref"]
         if attempt_kind != "regression_confirmation":
             confirmation["attempts"] = attempt
             if attempt > 1:
@@ -5855,6 +6868,7 @@ def execute_comparison(
             routing=routing,
             selected_cells=selected,
             confirmation_rerun=confirmation,
+            reference_binding=binding,
         )
         last_report["harness_retry"] = dict(harness_retry)
         attempt_end_at = monotonic()
@@ -5937,6 +6951,7 @@ def execute_comparison(
             returncode=None,
             confirmation_rerun=confirmation,
             harness_retry=harness_retry,
+            reference_binding=binding,
         )
     regression_confirmation["attempts"] = [dict(meta) for meta in attempt_metas]
     regression_confirmation["diagnostics"] = _confirmation_diagnostics(attempt_metas)
@@ -6351,9 +7366,17 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument("--merge-sha", default=None)
     run.add_argument("--runner-policy", default="hosted")
     run.add_argument("--envelope", default=BOUNDED_PR_ENVELOPE.name)
+    run.add_argument("--manifest", default=None)
     run.add_argument("--changed-paths", nargs="*", default=None)
     run.add_argument("--changed-paths-file", default=None)
     run.add_argument("--output", default=None)
+
+    reference_binding = sub.add_parser(
+        "reference-binding",
+        help="Verify and emit the protected-reference baseline binding",
+    )
+    reference_binding.add_argument("--manifest", default=MANIFEST_REL_PATH)
+    reference_binding.add_argument("--output", default=None)
     return parser
 
 
@@ -6394,6 +7417,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SystemExit as error:  # argparse usage
         return EXIT_USAGE if error.code else EXIT_OK
     try:
+        if args.command == "reference-binding":
+            document, problems = _reference_binding_document(
+                load_protected_reference(_REPO_ROOT), args.manifest
+            )
+            if args.output:
+                write_report(Path(args.output), document)
+            _print({
+                "schema_version": document["schema_version"],
+                "status": document["status"],
+                "base_sha": document["base_sha"],
+                "reference_sha256": document["reference_sha256"],
+                "manifest_path": document["manifest_path"],
+                "manifest_sha256": document["manifest_sha256"],
+                "problems": document["problems"],
+                "exit_code": EXIT_OK if not problems else EXIT_FAILED,
+            })
+            return EXIT_OK if not problems else EXIT_FAILED
+
         if args.command == "route":
             envelope = ENVELOPES.get(args.envelope)
             if envelope is None:
@@ -6514,6 +7555,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     routing=routing,
                     selected_cells=selected_cells,
                     runner_policy=args.runner_policy,
+                    manifest_path=args.manifest or MANIFEST_REL_PATH,
                 )
             if args.output:
                 write_report(Path(args.output), report)

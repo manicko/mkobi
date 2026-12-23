@@ -30,6 +30,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import os
+import select
+import struct
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -95,6 +98,15 @@ MANAGED_BATCH_STAGE_EVENTS: Final[tuple[str, ...]] = (
     "settled",
 )
 _BOUNDED_STAGES: Final[frozenset[str]] = frozenset(MANAGED_BATCH_STAGE_EVENTS)
+
+#: Fixed 9-byte child->parent stage observation record: one byte bounded stage
+#: index plus an IEEE-754 double duration in milliseconds. The record is smaller
+#: than ``PIPE_BUF`` so a non-blocking pipe write is atomic.
+STAGE_RECORD_STRUCT: Final[struct.Struct] = struct.Struct("<Bd")
+STAGE_RECORD_SIZE: Final[int] = STAGE_RECORD_STRUCT.size
+STAGE_READ_CHUNK_BYTES: Final[int] = 4096
+STAGE_RELAY_JOIN_TIMEOUT_SECONDS: Final[float] = 1.0
+STAGE_RELAY_POLL_SECONDS: Final[float] = 0.05
 
 # Internal container-network listener. No host port is published and nginx has
 # no route to it; the queue exporter keeps its existing 9101 listener.
@@ -583,6 +595,325 @@ def _render_stage_lines(
     return lines
 
 
+def _valid_stage_duration(
+    stage: object, duration_ms: object
+) -> tuple[str, float] | None:
+    if not isinstance(stage, str) or stage not in _BOUNDED_STAGES:
+        return None
+    if not isinstance(duration_ms, (int, float)) or isinstance(duration_ms, bool):
+        return None
+    try:
+        value = float(duration_ms)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return stage, value
+
+
+def encode_stage_record(*, stage: object, duration_ms: object) -> bytes | None:
+    """Encode one bounded stage observation into its fixed 9-byte record."""
+    validated = _valid_stage_duration(stage, duration_ms)
+    if validated is None:
+        return None
+    stage_name, value = validated
+    index = MANAGED_BATCH_STAGE_EVENTS.index(stage_name)
+    try:
+        return STAGE_RECORD_STRUCT.pack(index, value)
+    except (struct.error, ValueError, OverflowError):
+        return None
+
+
+def decode_stage_record(record: object) -> tuple[str, float] | None:
+    """Decode and re-validate one fixed 9-byte stage observation record."""
+    if not isinstance(record, (bytes, bytearray, memoryview)):
+        return None
+    if len(record) != STAGE_RECORD_SIZE:
+        return None
+    try:
+        index, duration_ms = STAGE_RECORD_STRUCT.unpack(bytes(record))
+    except struct.error:
+        return None
+    if index >= len(MANAGED_BATCH_STAGE_EVENTS):
+        return None
+    if not math.isfinite(duration_ms) or duration_ms < 0:
+        return None
+    return MANAGED_BATCH_STAGE_EVENTS[index], duration_ms
+
+
+class StageObservationRelay:
+    """Bounded 9-byte frame buffer merging child observations into a registry."""
+
+    def __init__(self, registry: OperationalMetrics | None = None) -> None:
+        self._registry = registry
+        self._lock = threading.Lock()
+        self._buffer = bytearray()
+
+    def _target_registry(self) -> OperationalMetrics:
+        return self._registry if self._registry is not None else PROCESS_METRICS
+
+    def _apply_frame(self, frame: bytes) -> bool:
+        decoded = decode_stage_record(frame)
+        if decoded is None:
+            return False
+        stage, duration_ms = decoded
+        self._target_registry().observe_stage(stage=stage, duration_ms=duration_ms)
+        return True
+
+    def _ingest_locked(self, data: bytes) -> int:
+        applied = 0
+        view = memoryview(data)
+        for offset in range(0, len(view), STAGE_READ_CHUNK_BYTES):
+            chunk = bytes(view[offset : offset + STAGE_READ_CHUNK_BYTES])
+            self._buffer.extend(chunk)
+            while len(self._buffer) >= STAGE_RECORD_SIZE:
+                frame = bytes(self._buffer[:STAGE_RECORD_SIZE])
+                del self._buffer[:STAGE_RECORD_SIZE]
+                if self._apply_frame(frame):
+                    applied += 1
+        return applied
+
+    def ingest(self, data: bytes) -> int:
+        """Consume bytes, apply complete valid frames and retain a short tail."""
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            return 0
+        with self._lock:
+            return self._ingest_locked(data)
+
+    def drain_fd(self, fd: int, *, read_size: int = STAGE_READ_CHUNK_BYTES) -> int:
+        """Read all currently available non-blocking bytes and apply frames."""
+        applied = 0
+        with self._lock:
+            while True:
+                try:
+                    chunk = os.read(fd, read_size)
+                except BlockingIOError:
+                    break
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                applied += self._ingest_locked(chunk)
+        return applied
+
+    def discard_pending(self) -> None:
+        """Drop any trailing partial frame (used when the transport stops)."""
+        with self._lock:
+            self._buffer.clear()
+
+    @property
+    def pending_bytes(self) -> int:
+        with self._lock:
+            return len(self._buffer)
+
+
+class StageObservationTransport:
+    """Inherited non-blocking pipe relay from forked RQ children to the parent."""
+
+    def __init__(
+        self,
+        *,
+        reader_fd: int,
+        writer_fd: int,
+        registry: OperationalMetrics | None = None,
+    ) -> None:
+        self.reader_fd = reader_fd
+        self.writer_fd = writer_fd
+        self.relay = StageObservationRelay(registry)
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._closed = False
+
+    def start(self) -> None:
+        if self._closed or self._thread is not None:
+            return
+        thread = threading.Thread(
+            target=self._run,
+            name="mkobi-stage-relay",
+            daemon=True,
+        )
+        self._thread = thread
+        thread.start()
+
+    def _run(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                readable, _, _ = select.select(
+                    [self.reader_fd], [], [], STAGE_RELAY_POLL_SECONDS
+                )
+            except (OSError, ValueError):
+                break
+            if readable:
+                try:
+                    self.relay.drain_fd(self.reader_fd)
+                except Exception as exc:  # noqa: BLE001 - telemetry isolation
+                    logger.warning(
+                        "Stage observation relay failed: %s",
+                        type(exc).__name__,
+                    )
+
+    def flush_pending(self) -> int:
+        if self._closed:
+            return 0
+        try:
+            return self.relay.drain_fd(self.reader_fd)
+        except Exception as exc:  # noqa: BLE001 - telemetry isolation
+            logger.warning(
+                "Stage observation relay flush failed: %s",
+                type(exc).__name__,
+            )
+            return 0
+
+    def stop(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._stop_event.set()
+        try:
+            self.relay.drain_fd(self.reader_fd)
+        except Exception:  # noqa: BLE001 - best effort drain on stop
+            pass
+        self.relay.discard_pending()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=STAGE_RELAY_JOIN_TIMEOUT_SECONDS)
+        for descriptor in (self.reader_fd, self.writer_fd):
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        if (
+            thread is not None
+            and thread is not threading.current_thread()
+            and thread.is_alive()
+        ):
+            thread.join(timeout=0.2)
+
+    @property
+    def thread_alive(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+
+_ACTIVE_STAGE_TRANSPORT: StageObservationTransport | None = None
+_STAGE_CHILD_MODE: bool = False
+_STAGE_CHILD_WRITER_FD: int | None = None
+_STAGE_FORK_HOOK_REGISTERED: bool = False
+
+
+def _stage_after_fork_in_child() -> None:
+    """Lock-free after-fork child hook: capture writer, close inherited reader."""
+    global _STAGE_CHILD_MODE, _STAGE_CHILD_WRITER_FD
+    if _STAGE_CHILD_MODE:
+        writer_fd = _STAGE_CHILD_WRITER_FD
+        _STAGE_CHILD_WRITER_FD = None
+        if writer_fd is not None:
+            try:
+                os.close(writer_fd)
+            except OSError:
+                pass
+        return
+    transport = _ACTIVE_STAGE_TRANSPORT
+    if transport is None:
+        return
+    _STAGE_CHILD_MODE = True
+    _STAGE_CHILD_WRITER_FD = transport.writer_fd
+    try:
+        os.close(transport.reader_fd)
+    except OSError:
+        pass
+
+
+def _ensure_stage_fork_hook() -> None:
+    global _STAGE_FORK_HOOK_REGISTERED
+    if _STAGE_FORK_HOOK_REGISTERED:
+        return
+    register = getattr(os, "register_at_fork", None)
+    if register is None:
+        raise RuntimeError("os.register_at_fork is unavailable")
+    register(after_in_child=_stage_after_fork_in_child)
+    _STAGE_FORK_HOOK_REGISTERED = True
+
+
+def start_stage_transport(
+    *, registry: OperationalMetrics | None = None
+) -> StageObservationTransport | None:
+    """Start the POSIX inherited-pipe child->parent stage observation transport.
+
+    Returns ``None`` unchanged when the process cannot fork or register an
+    after-fork hook (Windows or no ``os.register_at_fork``). A transport failure
+    never breaks the worker.
+    """
+    global _ACTIVE_STAGE_TRANSPORT, _STAGE_CHILD_MODE, _STAGE_CHILD_WRITER_FD
+    if (
+        getattr(os, "fork", None) is None
+        or getattr(os, "register_at_fork", None) is None
+    ):
+        return None
+    if _ACTIVE_STAGE_TRANSPORT is not None:
+        stop_stage_transport()
+    try:
+        reader_fd, writer_fd = os.pipe()
+    except OSError:
+        return None
+    try:
+        os.set_blocking(reader_fd, False)
+        os.set_blocking(writer_fd, False)
+    except OSError:
+        for descriptor in (reader_fd, writer_fd):
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        return None
+    transport = StageObservationTransport(
+        reader_fd=reader_fd,
+        writer_fd=writer_fd,
+        registry=registry,
+    )
+    try:
+        _ensure_stage_fork_hook()
+        _ACTIVE_STAGE_TRANSPORT = transport
+        _STAGE_CHILD_MODE = False
+        _STAGE_CHILD_WRITER_FD = None
+        transport.start()
+    except Exception as exc:  # noqa: BLE001 - worker startup must not break
+        _ACTIVE_STAGE_TRANSPORT = None
+        _STAGE_CHILD_MODE = False
+        _STAGE_CHILD_WRITER_FD = None
+        transport.stop()
+        logger.warning(
+            "Stage observation transport unavailable: %s",
+            type(exc).__name__,
+        )
+        return None
+    return transport
+
+
+def stop_stage_transport(
+    transport: StageObservationTransport | None = None,
+) -> None:
+    """Stop the relay, drain best-effort, close fds and clear global state."""
+    global _ACTIVE_STAGE_TRANSPORT, _STAGE_CHILD_MODE, _STAGE_CHILD_WRITER_FD
+    active = _ACTIVE_STAGE_TRANSPORT
+    target = transport if transport is not None else active
+    if target is not None:
+        target.stop()
+    if transport is None or active is target:
+        _ACTIVE_STAGE_TRANSPORT = None
+    _STAGE_CHILD_MODE = False
+    _STAGE_CHILD_WRITER_FD = None
+
+
+def flush_pending() -> int:
+    """Drain all currently available child records through the active relay."""
+    if _STAGE_CHILD_MODE:
+        return 0
+    transport = _ACTIVE_STAGE_TRANSPORT
+    if transport is None:
+        return 0
+    return transport.flush_pending()
+
+
 PROCESS_METRICS: Final[OperationalMetrics] = OperationalMetrics()
 
 
@@ -606,7 +937,22 @@ def record_request_duration(
 
 
 def observe_stage_duration(*, stage: object, duration_ms: object) -> None:
-    """Observe one managed-batch stage duration on the process registry."""
+    """Observe one managed-batch stage duration on the process registry.
+
+    In a forked RQ work horse the observation is encoded as one bounded 9-byte
+    record and written once to the inherited non-blocking pipe; the child never
+    touches ``PROCESS_METRICS`` or its lock. A full/broken pipe drops silently.
+    In the parent/API process the observation goes directly to the registry.
+    """
+    if _STAGE_CHILD_MODE:
+        record = encode_stage_record(stage=stage, duration_ms=duration_ms)
+        writer_fd = _STAGE_CHILD_WRITER_FD
+        if record is not None and writer_fd is not None:
+            try:
+                os.write(writer_fd, record)
+            except OSError:
+                pass
+        return
     PROCESS_METRICS.observe_stage(stage=stage, duration_ms=duration_ms)
 
 
@@ -615,7 +961,13 @@ def render_process_metrics(
     revision: str | None = None,
     resources: ContainerResourceSnapshot | None = None,
 ) -> str:
-    """Render the process registry; a fresh cgroup sample is read per call."""
+    """Render the process registry; a fresh cgroup sample is read per call.
+
+    Pending forked-child stage records are synchronously drained and merged
+    before rendering, so a scrape immediately after a work-horse exit includes
+    every record already written to the pipe.
+    """
+    flush_pending()
     snapshot = resources if resources is not None else sample_container_resources()
     return PROCESS_METRICS.render(revision=revision, resources=snapshot)
 

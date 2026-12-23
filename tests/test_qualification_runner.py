@@ -7496,3 +7496,269 @@ def test_cross_revision_pull_request_suitability_passes_with_benign_difference(
     assert (
         parity["compose_sha256"]["origin"] != parity["compose_sha256"]["workflow_root"]
     )
+
+
+# --- Task 544: protected-reference-bound base arm --------------------------
+
+_REFERENCE_BASE_SHA = "20d87c24c1514b983c980ddde2b84096f77176e6"
+_REFERENCE_DIGEST = "d9167f4d6ab18179b9eba9d705036ba2eb593b6fcb64b962233e7069b14865b5"
+_REFERENCE_MANIFEST_PATH = (
+    "tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml"
+)
+_REFERENCE_MANIFEST_DIGEST = (
+    "780cab456193016d1084627ff6e116cf24db6fb099616da36d18fc99eaaac91b"
+)
+
+
+def _install_reference_files(layout: Layout) -> None:
+    for relative in (
+        "tests/dashboard_packages/fixtures/qualification-first-stage.reference.json",
+        _REFERENCE_MANIFEST_PATH,
+        "tests/dashboard_packages/qualification_first_stage_fixture.py",
+    ):
+        destination = layout.repo / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(_REPO_ROOT / relative, destination)
+
+
+def _bound_request_argv(
+    layout: Layout,
+    *,
+    lane: str = "schedule",
+    event_name: str = "schedule",
+    lane_ref: str | None = "refs/heads/main",
+    mode: str = "first-stage",
+    revision: str = _REFERENCE_BASE_SHA,
+    workflow_sha: str = "2" * 40,
+    manifest: str | None = _REFERENCE_MANIFEST_PATH,
+    reference_base_sha: str | None = _REFERENCE_BASE_SHA,
+    reference_sha256: str | None = _REFERENCE_DIGEST,
+    lane_base: str | None = None,
+    lane_head: str | None = None,
+) -> list[str]:
+    args = [
+        "run",
+        "--mode",
+        mode,
+        "--revision-sha",
+        revision,
+        "--workflow-sha",
+        workflow_sha,
+        "--origin",
+        str(layout.origin),
+        "--runner-policy",
+        "hosted",
+        "--repo-root",
+        str(layout.repo),
+        "--scratch-root",
+        str(layout.scratch),
+        "--run-key",
+        "123456-2",
+        "--invocation-token",
+        _INVOCATION_TOKEN,
+        "--lane",
+        lane,
+        "--event-name",
+        event_name,
+    ]
+    if lane_ref is not None:
+        args.extend(["--lane-ref", lane_ref])
+    if manifest is not None:
+        args.extend(["--manifest", manifest])
+    if reference_base_sha is not None:
+        args.extend(["--reference-base-sha", reference_base_sha])
+    if reference_sha256 is not None:
+        args.extend(["--reference-sha256", reference_sha256])
+    if lane_base is not None:
+        args.extend(["--base-sha", lane_base])
+    if lane_head is not None:
+        args.extend(["--head-sha", lane_head])
+    return args
+
+
+@pytest.mark.parametrize(
+    ("lane", "event_name", "lane_ref", "github_event", "github_ref"),
+    [
+        ("schedule", "schedule", "refs/heads/main", "schedule", "refs/heads/main"),
+        (
+            "manual_dispatch",
+            "workflow_dispatch",
+            None,
+            "workflow_dispatch",
+            "refs/heads/main",
+        ),
+        ("release", "release", "refs/tags/v1.0.0", "release", "refs/tags/v1.0.0"),
+    ],
+)
+def test_reference_bound_first_stage_request_accepts_approved_lanes(
+    runner: types.ModuleType,
+    layout: Layout,
+    lane: str,
+    event_name: str,
+    lane_ref: str | None,
+    github_event: str,
+    github_ref: str,
+) -> None:
+    _install_reference_files(layout)
+    candidate = "2" * 40
+    parser = runner._build_parser()
+    args = parser.parse_args(
+        _bound_request_argv(
+            layout,
+            lane=lane,
+            event_name=event_name,
+            lane_ref=lane_ref,
+            workflow_sha=candidate,
+        )
+    )
+    env = _hosted_env(
+        candidate,
+        GITHUB_EVENT_NAME=github_event,
+        GITHUB_WORKFLOW="performance-qualification",
+        GITHUB_REF=github_ref,
+        GITHUB_REF_NAME="main",
+    )
+    request = runner.validate_request(args, env=env, secret_factory=SecretFactory())
+    assert request.mode == "first-stage"
+    assert request.revision_sha == _REFERENCE_BASE_SHA
+    assert request.workflow_sha == candidate
+    assert request.reference_binding == runner.ReferenceBinding(
+        base_sha=_REFERENCE_BASE_SHA,
+        reference_sha256=_REFERENCE_DIGEST,
+        manifest_path=_REFERENCE_MANIFEST_PATH,
+        manifest_sha256=_REFERENCE_MANIFEST_DIGEST,
+    )
+    assert request.lane.lane == lane
+    assert request.lane.event_name == event_name
+    assert request.lane.lane_ref == lane_ref
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_fragment"),
+    [
+        ({"reference_base_sha": None}, "supplied together"),
+        ({"reference_sha256": None}, "supplied together"),
+        ({"reference_base_sha": "1" * 40}, "does not match"),
+        ({"reference_sha256": "f" * 64}, "does not match"),
+        ({"manifest": "manifests/not-approved.json"}, "manifest binding"),
+        ({"mode": "smoke", "manifest": None}, "only valid for --mode first-stage"),
+        (
+            {
+                "lane": "pull_request",
+                "event_name": "pull_request",
+                "lane_ref": "refs/pull/42/merge",
+                "revision": "b" * 40,
+                "lane_base": "a" * 40,
+                "lane_head": "b" * 40,
+            },
+            "only valid on the schedule",
+        ),
+    ],
+)
+def test_reference_bound_request_rejects_invalid_authority(
+    runner: types.ModuleType,
+    layout: Layout,
+    overrides: dict[str, Any],
+    expected_fragment: str,
+) -> None:
+    _install_reference_files(layout)
+    candidate = "2" * 40
+    parser = runner._build_parser()
+    args = parser.parse_args(
+        _bound_request_argv(layout, workflow_sha=candidate, **overrides)
+    )
+    env = _hosted_env(
+        candidate,
+        GITHUB_EVENT_NAME="schedule",
+        GITHUB_WORKFLOW="performance-qualification",
+        GITHUB_REF="refs/heads/main",
+        GITHUB_REF_NAME="main",
+    )
+    with pytest.raises(runner.UsageError, match=expected_fragment):
+        runner.validate_request(args, env=env, secret_factory=SecretFactory())
+
+
+def test_reference_bound_base_arm_passes_identity_check_while_unbound_fails(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    candidate = "2" * 40
+    host = FakeHost(layout, origin_head=_REFERENCE_BASE_SHA, workflow_head=candidate)
+    env = _hosted_env(
+        candidate,
+        GITHUB_EVENT_NAME="schedule",
+        GITHUB_WORKFLOW="performance-qualification",
+        GITHUB_REF="refs/heads/main",
+        GITHUB_REF_NAME="main",
+    )
+    deps, _ = _deps(runner, host, env=env)
+    lane = runner.LaneIdentity(
+        lane="schedule", event_name="schedule", lane_ref="refs/heads/main"
+    )
+    request = runner.QualificationRequest(
+        mode="first-stage",
+        revision_sha=_REFERENCE_BASE_SHA,
+        workflow_sha=candidate,
+        origin=layout.origin,
+        manifest=Path(_REFERENCE_MANIFEST_PATH),
+        runner_policy="hosted",
+        repo_root=layout.repo,
+        scratch_root=layout.scratch,
+        run_key="123456-2",
+        invocation_token=_INVOCATION_TOKEN,
+        lane=lane,
+    )
+    _revisions, _checks, failures = runner._identity_verification(request, deps)
+    assert any(
+        failure.startswith("revision_matches_dispatch_sha") for failure in failures
+    )
+    bound = runner.QualificationRequest(
+        mode="first-stage",
+        revision_sha=_REFERENCE_BASE_SHA,
+        workflow_sha=candidate,
+        origin=layout.origin,
+        manifest=Path(_REFERENCE_MANIFEST_PATH),
+        runner_policy="hosted",
+        repo_root=layout.repo,
+        scratch_root=layout.scratch,
+        run_key="123456-2",
+        invocation_token=_INVOCATION_TOKEN,
+        lane=lane,
+        reference_binding=runner.ReferenceBinding(
+            base_sha=_REFERENCE_BASE_SHA,
+            reference_sha256=_REFERENCE_DIGEST,
+            manifest_path=_REFERENCE_MANIFEST_PATH,
+            manifest_sha256=_REFERENCE_MANIFEST_DIGEST,
+        ),
+    )
+    revisions, checks, bound_failures = runner._identity_verification(bound, deps)
+    assert bound_failures == []
+    assert revisions["revision_sha"] == _REFERENCE_BASE_SHA
+    assert revisions["workflow_sha"] == candidate
+    assert any(
+        check["name"] == "revision_matches_dispatch_sha" and check["passed"]
+        for check in checks
+    )
+    record = runner._reference_binding_record(
+        bound,
+        {
+            "github": {"run_id": "123456", "run_attempt": "2"},
+            "manifest_path": _REFERENCE_MANIFEST_PATH,
+            "manifest_sha256": _REFERENCE_MANIFEST_DIGEST,
+        },
+        env,
+    )
+    assert record == {
+        "schema_version": "mkobi.qualification-reference-binding/v1",
+        "base_sha": _REFERENCE_BASE_SHA,
+        "candidate_sha": candidate,
+        "workflow_sha": candidate,
+        "reference_sha256": _REFERENCE_DIGEST,
+        "manifest_path": _REFERENCE_MANIFEST_PATH,
+        "manifest_sha256": _REFERENCE_MANIFEST_DIGEST,
+        "lane": "schedule",
+        "event_name": "schedule",
+        "lane_ref": "refs/heads/main",
+        "run_id": "123456",
+        "run_attempt": "2",
+        "capacity_claim": "none",
+    }

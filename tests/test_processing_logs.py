@@ -1,7 +1,11 @@
 """Tests for processing logs functionality."""
 
+import io
 import json
 import logging
+import os
+import struct
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -1502,6 +1506,331 @@ class TestOperationalAlertDiagnosticCli:
         assert main(["--snapshot", str(invalid)]) == 3
 
 
+class TestOperationalSnapshotAndCliControls:
+    """Strict operational snapshot validation and machine-readable CLI contract."""
+
+    @staticmethod
+    def _healthy_payload(**overrides: object) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "window_seconds": 300.0,
+            "scrape_up": 1,
+            "health_status": "healthy",
+            "telemetry_healthy": True,
+            "options_filter_p95_ms": 40.0,
+        }
+        payload.update(overrides)
+        return payload
+
+    def _run_cli(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        payload: object,
+    ):
+        from mkobi.core.operational_alerts import main
+
+        if isinstance(payload, str):
+            raw = payload
+        else:
+            raw = json.dumps(payload)
+        monkeypatch.setattr(sys, "stdin", io.StringIO(raw))
+        code = main(["--snapshot", "-"])
+        captured = capsys.readouterr()
+        return code, captured
+
+    def test_cli_stdin_healthy_snapshot_returns_machine_json_exit_zero(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, captured = self._run_cli(monkeypatch, capsys, self._healthy_payload())
+
+        assert code == 0
+        document = json.loads(captured.out)
+        assert document["passed"] is True
+        assert document["firing"] is False
+        assert document["telemetry_healthy"] is True
+        assert isinstance(document["passed"], bool)
+        assert isinstance(document["firing"], bool)
+        assert document["alerts"] == []
+        assert document["missing_signals"] == []
+        assert captured.err == ""
+
+        snapshot = snapshot_from_mapping(self._healthy_payload(window_seconds=300))
+        evaluation = evaluate_alerts(snapshot)
+        assert evaluation.passed is True
+        assert evaluation.to_dict() == document
+        assert evaluate_alerts(self._healthy_payload()).passed is True
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"scrape_up": 1, "health_status": "healthy", "telemetry_healthy": "false"},
+            {"scrape_up": 1, "health_status": "healthy", "telemetry_healthy": 1},
+            {"scrape_up": 1, "health_status": "healthy", "telemetry_healthy": None},
+            '{"scrape_up": 1, "health_status": "healthy", "options_filter_p95_ms": 1e309}',
+            '{"scrape_up": 1, "health_status": "healthy", "options_filter_p95_ms": NaN}',
+            {"scrape_up": 1, "health_status": "healthy", "options_filter_p95_ms": -1.0},
+            {
+                "scrape_up": 1,
+                "health_status": "healthy",
+                "options_filter_p95_ms": "201",
+            },
+            {"scrape_up": 1, "health_status": "healthy", "window_seconds": 0},
+            {"scrape_up": 1, "health_status": "healthy", "window_seconds": -300},
+            {"scrape_up": 1, "health_status": "healthy", "window_seconds": 299.9},
+            {"scrape_up": 1, "health_status": "healthy", "window_seconds": 301.0},
+            {"scrape_up": 1, "health_status": "healthy", "window_seconds": "300"},
+            {"scrape_up": 2, "health_status": "healthy"},
+            {"scrape_up": True, "health_status": "healthy"},
+            {"scrape_up": -1, "health_status": "healthy"},
+            {"scrape_up": 1, "health_status": "banana"},
+            {"scrape_up": 1, "health_status": 123},
+            {"scrape_up": 1, "health_status": ""},
+            {"scrape_up": 1, "health_status": "healthy", "capacity_refusals": -1},
+            {"scrape_up": 1, "health_status": "healthy", "capacity_refusals": 1.5},
+            {"scrape_up": 1, "health_status": "healthy", "queue_depth": True},
+            {"scrape_up": 1, "health_status": "healthy", "queue_admission_limit": 0},
+            {
+                "scrape_up": 1,
+                "health_status": "healthy",
+                "required_series_absent": [1],
+            },
+            {
+                "scrape_up": 1,
+                "health_status": "healthy",
+                "typed_unavailable": [""],
+            },
+            {
+                "scrape_up": 1,
+                "health_status": "healthy",
+                "required_series_absent": "series-name",
+            },
+            {
+                "scrape_up": 1,
+                "health_status": "healthy",
+                "memory_utilization_ratio": 1.01,
+            },
+            {
+                "scrape_up": 1,
+                "health_status": "healthy",
+                "cpu_throttling_ratio": -0.1,
+            },
+            {
+                "scrape_up": 1,
+                "health_status": "healthy",
+                "admission_refusals_delta": -1,
+            },
+            {
+                "scrape_up": 1,
+                "health_status": "healthy",
+                "storage_free_bytes": -1,
+            },
+            {
+                "scrape_up": 1,
+                "health_status": "healthy",
+                "options_filter_p95_ms": 40.0,
+                "unknown_payload_field": "RAW_UNKNOWN_SENTINEL",
+            },
+            [],
+            "{not valid json RAW_INVALID_JSON_SENTINEL",
+        ],
+    )
+    def test_cli_rejects_invalid_snapshot_contract_with_exit_three_without_leak(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        payload: object,
+    ) -> None:
+        from mkobi.core import operational_alerts as alerts_module
+
+        logged: list[str] = []
+
+        def capture_error(message: object, *args: object) -> None:
+            logged.append(str(message % args if args else message))
+
+        monkeypatch.setattr(alerts_module.logger, "error", capture_error)
+        code, captured = self._run_cli(monkeypatch, capsys, payload)
+
+        assert code == 3
+        document = json.loads(captured.out)
+        assert document["status"] == "invalid"
+        assert document["exit_code"] == 3
+        assert document["error_code"].startswith("snapshot_")
+        combined = captured.out + captured.err + "\n".join(logged)
+        assert "RAW_UNKNOWN_SENTINEL" not in combined
+        assert "RAW_INVALID_JSON_SENTINEL" not in combined
+        assert "false" not in combined  # rejected telemetry string is not echoed
+        assert "1e309" not in combined
+        assert logged and "snapshot rejected" in logged[0]
+        assert "payload" not in logged[0].lower()
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"telemetry_healthy": "false"},
+            {"options_filter_p95_ms": float("inf")},
+            {"options_filter_p95_ms": float("-inf")},
+            {"options_filter_p95_ms": float("nan")},
+            {"options_filter_p95_ms": -1.0},
+            {"window_seconds": 0.0},
+            {"window_seconds": 301.0},
+            {"window_seconds": "300"},
+            {"scrape_up": True},
+            {"scrape_up": 2},
+            {"capacity_refusals": -1},
+            {"queue_admission_limit": 0},
+            {"health_status": "unknown-vocabulary"},
+            {"health_status": 1},
+            {"required_series_absent": [1]},
+            {"typed_unavailable": "not-a-list"},
+            {"memory_utilization_ratio": 1.2},
+            {"cpu_throttling_ratio": -0.01},
+            {"unknown_field": 1},
+        ],
+    )
+    def test_callable_snapshot_boundary_rejects_invalid_payloads(
+        self, payload: dict[str, object]
+    ) -> None:
+        with pytest.raises(ValueError):
+            snapshot_from_mapping(payload)
+        with pytest.raises(ValueError):
+            evaluate_alerts(payload)
+        with pytest.raises(ValueError):
+            OperationalSnapshot(**payload)
+
+    def test_callable_snapshot_boundary_messages_are_payload_safe(self) -> None:
+        with pytest.raises(ValueError) as raised:
+            snapshot_from_mapping({
+                "scrape_up": 1,
+                "health_status": "healthy",
+                "telemetry_healthy": "PAYLOAD_SENTINEL_VALUE",
+            })
+        assert "PAYLOAD_SENTINEL_VALUE" not in str(raised.value)
+        assert "telemetry_healthy" in str(raised.value)
+
+        with pytest.raises(ValueError) as unknown:
+            snapshot_from_mapping({"PAYLOAD_KEY_SENTINEL": "x"})
+        assert "PAYLOAD_KEY_SENTINEL" not in str(unknown.value)
+        assert "unknown snapshot field" in str(unknown.value)
+
+        with pytest.raises(ValueError) as malformed:
+            snapshot_from_mapping({"required_series_absent": [1]})
+        assert "list of strings" in str(malformed.value)
+        assert "1" not in str(malformed.value)
+
+    def test_cli_and_callable_201ms_over_valid_window_alert_then_recover(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        firing = self._healthy_payload(
+            window_seconds=300.0, options_filter_p95_ms=201.0
+        )
+        code, captured = self._run_cli(monkeypatch, capsys, firing)
+        assert code == 1
+        document = json.loads(captured.out)
+        assert document["passed"] is False
+        assert document["firing"] is True
+        assert document["primary_class"] == "slo_regression"
+        assert document["telemetry_healthy"] is True
+        assert document["alerts"][0]["rule"] == "slo_regression.options_filter_p95"
+        assert "options_filter_p95_ms=201.000" in document["alerts"][0]["detail"]
+
+        evaluation = evaluate_alerts(firing)
+        assert evaluation.firing is True
+        assert evaluation.passed is False
+        assert evaluation.to_dict() == document
+
+        recovery = self._healthy_payload(
+            window_seconds=300.0, options_filter_p95_ms=40.0
+        )
+        recovered_code, recovered_capture = self._run_cli(monkeypatch, capsys, recovery)
+        assert recovered_code == 0
+        recovered = json.loads(recovered_capture.out)
+        assert recovered["passed"] is True
+        assert recovered["alerts"] == []
+        assert evaluate_alerts(recovery).passed is True
+
+    def test_cli_and_callable_boundary_200ms_is_within_threshold(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        payload = self._healthy_payload(options_filter_p95_ms=200.0)
+        code, captured = self._run_cli(monkeypatch, capsys, payload)
+        assert code == 0
+        assert json.loads(captured.out)["passed"] is True
+        assert evaluate_alerts(payload).passed is True
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {},
+            {"scrape_up": None, "health_status": None},
+            {"scrape_up": 1, "health_status": "unavailable"},
+            {"scrape_up": 0, "health_status": "healthy"},
+            {"scrape_up": 1, "health_status": "unhealthy"},
+            {"scrape_up": 1, "health_status": "healthy", "telemetry_healthy": False},
+            {
+                "scrape_up": 1,
+                "health_status": "healthy",
+                "capacity_refusals": 1,
+            },
+            {
+                "scrape_up": 1,
+                "health_status": "healthy",
+                "required_series_absent": ["mkobi_rq_queue_depth"],
+            },
+            {
+                "scrape_up": 1,
+                "health_status": "healthy",
+                "typed_unavailable": ["mkobi_rq_queue_oldest_job_age_seconds"],
+            },
+        ],
+    )
+    def test_missing_or_failed_required_telemetry_never_passes(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        payload: dict[str, object],
+    ) -> None:
+        code, captured = self._run_cli(monkeypatch, capsys, payload)
+        assert code == 1
+        document = json.loads(captured.out)
+        assert document["passed"] is False
+        assert isinstance(document["passed"], bool)
+        assert isinstance(document["telemetry_healthy"], bool)
+        if "telemetry_healthy" not in payload:
+            assert document["telemetry_healthy"] is True
+        evaluation = evaluate_alerts(payload)
+        assert evaluation.passed is False
+        assert evaluation.to_dict() == document
+
+    def test_both_prints_replaced_by_json_stdout_and_sanitized_logger(self) -> None:
+        source = Path("src/mkobi/core/operational_alerts.py").read_text(
+            encoding="utf-8"
+        )
+        assert "print(" not in source
+        assert "logger = logging.getLogger(__name__)" in source
+        assert "_write_stdout_json" in source
+        assert "logger.error(" in source
+
+    def test_staged_recovery_exercise_repeats_under_strict_snapshot(self) -> None:
+        from tests.operational_alert_recovery_exercise import (
+            run_staged_alert_recovery_exercise,
+        )
+
+        report = run_staged_alert_recovery_exercise()
+        assert report["staged_synthetic"] is True
+        assert report["production_telemetry_claim"] is False
+        assert report["steps"][0]["evaluation"]["passed"] is True
+        assert report["steps"][0]["evaluation"]["telemetry_healthy"] is True
+        assert report["steps"][-1]["evaluation"]["passed"] is True
+        assert any(
+            step["evaluation"]["primary_class"] == "slo_regression"
+            for step in report["steps"]
+        )
+        assert any(
+            step["evaluation"]["primary_class"] == "missing_data"
+            for step in report["steps"]
+        )
+
+
 class TestStagedAlertRecoveryExercise:
     """The staged/synthetic exercise fires and recovers all four classes."""
 
@@ -1562,3 +1891,440 @@ class TestStructuredLogDeploymentRevision:
             log_level="INFO", json_logging=True, revision="sha-log-1"
         )
         assert logging_config["formatters"]["json"]["revision"] == "sha-log-1"
+
+
+class TestForkedStageObservationTransport:
+    """Task 546: bounded 9-byte pipe relay and child-mode observation routing."""
+
+    def test_stage_record_encoding_round_trip_and_domain_rejections(self) -> None:
+        from mkobi.core import operational_metrics as om
+
+        assert om.STAGE_RECORD_SIZE == 9
+        for index, stage in enumerate(om.MANAGED_BATCH_STAGE_EVENTS):
+            record = om.encode_stage_record(stage=stage, duration_ms=25.5)
+            assert isinstance(record, bytes)
+            assert len(record) == 9
+            assert record[0] == index
+            assert om.decode_stage_record(record) == (stage, 25.5)
+
+        for duration in (
+            True,
+            False,
+            None,
+            "10.0",
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            -0.1,
+            complex(1.0, 2.0),
+        ):
+            assert om.encode_stage_record(stage="settled", duration_ms=duration) is None
+        assert om.encode_stage_record(stage="unknown-stage", duration_ms=1.0) is None
+        assert om.encode_stage_record(stage=1, duration_ms=1.0) is None
+
+        assert om.decode_stage_record(b"") is None
+        assert om.decode_stage_record(b"\x00" * 8) is None
+        assert om.decode_stage_record(b"\x00" * 10) is None
+        assert om.decode_stage_record("not-bytes") is None
+        assert om.decode_stage_record(struct.pack("<Bd", 255, 1.0)) is None
+        assert (
+            om.decode_stage_record(
+                struct.pack("<Bd", len(om.MANAGED_BATCH_STAGE_EVENTS), 1.0)
+            )
+            is None
+        )
+        for bad_duration in (float("nan"), float("inf"), float("-inf"), -1.0):
+            assert om.decode_stage_record(struct.pack("<Bd", 0, bad_duration)) is None
+
+    def test_stage_relay_merges_in_order_without_duplicates_or_baseline_copy(
+        self,
+    ) -> None:
+        from mkobi.core import operational_metrics as om
+
+        registry = om.OperationalMetrics(revision="relay-test")
+        registry.observe_stage(stage="preparation_completed", duration_ms=50.0)
+        direct = om.OperationalMetrics(revision="relay-test")
+        direct.observe_stage(stage="preparation_completed", duration_ms=50.0)
+        events = [
+            ("preparation_completed", 125.0),
+            ("member_prepared", 15.5),
+            ("preparation_completed", 225.5),
+            ("settled", 0.0),
+        ]
+        for stage, duration_ms in events:
+            direct.observe_stage(stage=stage, duration_ms=duration_ms)
+        encoded = b"".join(
+            om.encode_stage_record(stage=stage, duration_ms=duration_ms) or b""
+            for stage, duration_ms in events
+        )
+        assert len(encoded) == len(events) * 9
+
+        relay = om.StageObservationRelay(registry=registry)
+        assert relay.ingest(encoded[:4]) == 0
+        assert relay.pending_bytes == 4
+        assert relay.ingest(encoded[4:]) == len(events)
+        assert relay.pending_bytes == 0
+        assert relay.ingest(b"") == 0
+        assert registry.render() == direct.render()
+        text = registry.render()
+        assert (
+            "mkobi_batch_stage_duration_seconds_count"
+            '{stage="preparation_completed"} 3' in text
+        )
+        assert (
+            "mkobi_batch_stage_duration_seconds_sum"
+            '{stage="preparation_completed"} 0.400500' in text
+        )
+        assert (
+            "mkobi_batch_stage_duration_seconds_bucket"
+            '{stage="preparation_completed",le="0.1"} 1' in text
+        )
+        assert (
+            "mkobi_batch_stage_duration_seconds_bucket"
+            '{stage="preparation_completed",le="0.25"} 3' in text
+        )
+        assert (
+            "mkobi_batch_stage_duration_seconds_count"
+            '{stage="member_prepared"} 1' in text
+        )
+        assert (
+            "mkobi_batch_stage_duration_seconds_sum"
+            '{stage="member_prepared"} 0.015500' in text
+        )
+        assert (
+            "mkobi_batch_stage_duration_seconds_bucket"
+            '{stage="member_prepared",le="0.025"} 1' in text
+        )
+        # Feeding already-consumed bytes is the only way to duplicate; a repeat
+        # ingest of no data or a repeated relay flush never re-delivers.
+        assert relay.ingest(b"") == 0
+        assert registry.render() == direct.render()
+
+    def test_stage_relay_buffer_is_bounded_to_chunk_plus_partial_tail(self) -> None:
+        from mkobi.core import operational_metrics as om
+
+        registry = om.OperationalMetrics(revision="relay-bounded")
+        relay = om.StageObservationRelay(registry=registry)
+        chunk = om.STAGE_READ_CHUNK_BYTES
+        oversized = b"\xff" * (chunk * 4 + 8)
+        assert relay.ingest(oversized) == 0
+        assert relay.pending_bytes == 3
+        assert relay.pending_bytes <= chunk + om.STAGE_RECORD_SIZE - 1
+        assert "mkobi_batch_stage_duration_seconds" not in registry.render()
+
+    def test_stage_relay_drops_garbage_invalid_and_short_or_partial_frames(
+        self,
+    ) -> None:
+        from mkobi.core import operational_metrics as om
+
+        registry = om.OperationalMetrics(revision="relay-invalid")
+        relay = om.StageObservationRelay(registry=registry)
+        valid = om.encode_stage_record(stage="preparation_completed", duration_ms=250.0)
+        assert valid is not None
+        garbage = b"\xff\x01\x02\x03\x04\x05\x06\x07\x08"
+        bad_nan = struct.pack("<Bd", 0, float("nan"))
+        bad_negative = struct.pack("<Bd", 1, -2.0)
+        bad_inf = struct.pack("<Bd", 2, float("inf"))
+        trailing = b"\x00\x01\x02"
+        assert relay.ingest(garbage + bad_nan + bad_negative + bad_inf) == 0
+        assert relay.ingest(valid + trailing) == 1
+        assert relay.pending_bytes == len(trailing)
+        text = registry.render()
+        assert (
+            "mkobi_batch_stage_duration_seconds_count"
+            '{stage="preparation_completed"} 1' in text
+        )
+        assert "member_prepared" not in text
+        assert "settled" not in text
+        assert (
+            "mkobi_batch_stage_duration_seconds_sum"
+            '{stage="preparation_completed"} 0.250000' in text
+        )
+
+        relay.discard_pending()
+        assert relay.pending_bytes == 0
+        valid_two = om.encode_stage_record(stage="settled", duration_ms=5.0)
+        assert valid_two is not None
+        assert relay.ingest(valid_two[:4]) == 0
+        assert relay.pending_bytes == 4
+        assert relay.ingest(valid_two[4:]) == 1
+        assert relay.pending_bytes == 0
+        text = registry.render()
+        assert 'mkobi_batch_stage_duration_seconds_count{stage="settled"} 1' in text
+        assert (
+            'mkobi_batch_stage_duration_seconds_sum{stage="settled"} 0.005000' in text
+        )
+
+    def test_transport_flush_from_nonblocking_pipe_and_stop_closes_handles(
+        self,
+    ) -> None:
+        from mkobi.core import operational_metrics as om
+
+        registry = om.OperationalMetrics(revision="pipe-test")
+        read_fd, write_fd = os.pipe()
+        try:
+            os.set_blocking(read_fd, False)
+            os.set_blocking(write_fd, False)
+            transport = om.StageObservationTransport(
+                reader_fd=read_fd,
+                writer_fd=write_fd,
+                registry=registry,
+            )
+            first = om.encode_stage_record(
+                stage="preparation_completed", duration_ms=125.0
+            )
+            second = om.encode_stage_record(stage="member_prepared", duration_ms=15.5)
+            assert first is not None and second is not None
+            os.write(write_fd, first + second)
+            assert transport.flush_pending() == 2
+            assert transport.flush_pending() == 0
+            partial = second[:4]
+            os.write(write_fd, partial)
+            assert transport.flush_pending() == 0
+            assert transport.relay.pending_bytes == 4
+            transport.start()
+            transport.start()
+            transport.stop()
+            transport.stop()
+            assert not transport.thread_alive
+            assert transport.relay.pending_bytes == 0
+            with pytest.raises(OSError):
+                os.fstat(read_fd)
+            with pytest.raises(OSError):
+                os.fstat(write_fd)
+            text = registry.render()
+            assert (
+                "mkobi_batch_stage_duration_seconds_count"
+                '{stage="preparation_completed"} 1' in text
+            )
+            assert (
+                "mkobi_batch_stage_duration_seconds_count"
+                '{stage="member_prepared"} 1' in text
+            )
+        finally:
+            for descriptor in (read_fd, write_fd):
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+
+    def test_transport_thread_drains_pipe_and_stop_joins_cleanly(self) -> None:
+        from mkobi.core import operational_metrics as om
+
+        registry = om.OperationalMetrics(revision="thread-test")
+        read_fd, write_fd = os.pipe()
+        os.set_blocking(read_fd, False)
+        os.set_blocking(write_fd, False)
+        transport = om.StageObservationTransport(
+            reader_fd=read_fd,
+            writer_fd=write_fd,
+            registry=registry,
+        )
+        valid = om.encode_stage_record(stage="settled", duration_ms=42.25)
+        assert valid is not None
+        transport.start()
+        try:
+            os.write(write_fd, valid)
+        finally:
+            transport.stop()
+        assert not transport.thread_alive
+        text = registry.render()
+        assert 'mkobi_batch_stage_duration_seconds_count{stage="settled"} 1' in text
+        for descriptor in (read_fd, write_fd):
+            with pytest.raises(OSError):
+                os.fstat(descriptor)
+
+    def test_render_process_metrics_flushes_pending_records_once(
+        self, monkeypatch
+    ) -> None:
+        from mkobi.core import operational_metrics as om
+
+        registry = get_process_metrics()
+        registry.reset()
+        read_fd, write_fd = os.pipe()
+        os.set_blocking(read_fd, False)
+        os.set_blocking(write_fd, False)
+        transport = om.StageObservationTransport(reader_fd=read_fd, writer_fd=write_fd)
+        monkeypatch.setattr(om, "_ACTIVE_STAGE_TRANSPORT", transport)
+        monkeypatch.setattr(om, "_STAGE_CHILD_MODE", False)
+        try:
+            registry.observe_stage(stage="preparation_completed", duration_ms=50.0)
+            records = b"".join(
+                om.encode_stage_record(stage=stage, duration_ms=duration_ms) or b""
+                for stage, duration_ms in (
+                    ("preparation_completed", 125.0),
+                    ("preparation_completed", 225.0),
+                )
+            )
+            os.write(write_fd, records)
+            first = om.render_process_metrics(resources=om.ContainerResourceSnapshot())
+            second = om.render_process_metrics(resources=om.ContainerResourceSnapshot())
+            assert first == second
+            assert (
+                "mkobi_batch_stage_duration_seconds_count"
+                '{stage="preparation_completed"} 3' in first
+            )
+            assert (
+                "mkobi_batch_stage_duration_seconds_sum"
+                '{stage="preparation_completed"} 0.400000' in first
+            )
+        finally:
+            transport.stop()
+            registry.reset()
+
+    def test_child_mode_observation_writes_one_record_without_registry_mutation(
+        self, monkeypatch
+    ) -> None:
+        from mkobi.core import operational_metrics as om
+
+        registry = get_process_metrics()
+        registry.reset()
+        read_fd, write_fd = os.pipe()
+        os.set_blocking(read_fd, False)
+        os.set_blocking(write_fd, False)
+        monkeypatch.setattr(om, "_STAGE_CHILD_MODE", True)
+        monkeypatch.setattr(om, "_STAGE_CHILD_WRITER_FD", write_fd)
+        try:
+            om.observe_stage_duration(stage="preparation_completed", duration_ms=12.5)
+            om.observe_stage_duration(
+                stage="preparation_completed", duration_ms=float("nan")
+            )
+            om.observe_stage_duration(stage="unbounded-stage", duration_ms=5.0)
+            payload = os.read(read_fd, 64)
+            assert len(payload) == om.STAGE_RECORD_SIZE
+            assert om.decode_stage_record(payload) == (
+                "preparation_completed",
+                12.5,
+            )
+            assert "mkobi_batch_stage_duration_seconds" not in registry.render()
+        finally:
+            for descriptor in (read_fd, write_fd):
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+
+    def test_child_mode_write_oserror_is_swallowed_and_job_flow_survives(
+        self, monkeypatch
+    ) -> None:
+        from mkobi.core import operational_metrics as om
+
+        registry = get_process_metrics()
+        registry.reset()
+        writes: list[tuple[int, bytes]] = []
+
+        def failing_write(fd: int, data: bytes) -> int:
+            writes.append((fd, data))
+            raise BrokenPipeError("EPIPE")
+
+        monkeypatch.setattr(om, "_STAGE_CHILD_MODE", True)
+        monkeypatch.setattr(om, "_STAGE_CHILD_WRITER_FD", 987654)
+        monkeypatch.setattr(om.os, "write", failing_write)
+        om.observe_stage_duration(stage="preparation_completed", duration_ms=99.0)
+        assert len(writes) == 1
+        assert len(writes[0][1]) == om.STAGE_RECORD_SIZE
+        assert "mkobi_batch_stage_duration_seconds" not in registry.render()
+
+    def test_fork_hook_child_and_nested_fork_disable_writer(self, monkeypatch) -> None:
+        from mkobi.core import operational_metrics as om
+
+        read_fd, write_fd = os.pipe()
+        transport = om.StageObservationTransport(reader_fd=read_fd, writer_fd=write_fd)
+        monkeypatch.setattr(om, "_ACTIVE_STAGE_TRANSPORT", transport)
+        monkeypatch.setattr(om, "_STAGE_CHILD_MODE", False)
+        monkeypatch.setattr(om, "_STAGE_CHILD_WRITER_FD", None)
+        try:
+            om._stage_after_fork_in_child()
+            assert om._STAGE_CHILD_MODE is True
+            assert om._STAGE_CHILD_WRITER_FD == write_fd
+            with pytest.raises(OSError):
+                os.fstat(read_fd)
+            om._stage_after_fork_in_child()
+            assert om._STAGE_CHILD_MODE is True
+            assert om._STAGE_CHILD_WRITER_FD is None
+            with pytest.raises(OSError):
+                os.fstat(write_fd)
+            registry = get_process_metrics()
+            registry.reset()
+            calls: list[tuple[int, bytes]] = []
+            monkeypatch.setattr(
+                om.os,
+                "write",
+                lambda fd, data: calls.append((fd, data)) or len(data),
+            )
+            om.observe_stage_duration(stage="settled", duration_ms=10.0)
+            assert calls == []
+            assert "mkobi_batch_stage_duration_seconds" not in registry.render()
+        finally:
+            for descriptor in (read_fd, write_fd):
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+
+    def test_stop_stage_transport_closes_handles_and_neutralizes_globals(
+        self, monkeypatch
+    ) -> None:
+        from mkobi.core import operational_metrics as om
+
+        registry = om.OperationalMetrics(revision="stop-test")
+        read_fd, write_fd = os.pipe()
+        os.set_blocking(read_fd, False)
+        os.set_blocking(write_fd, False)
+        transport = om.StageObservationTransport(
+            reader_fd=read_fd,
+            writer_fd=write_fd,
+            registry=registry,
+        )
+        monkeypatch.setattr(om, "_ACTIVE_STAGE_TRANSPORT", transport)
+        monkeypatch.setattr(om, "_STAGE_CHILD_MODE", True)
+        monkeypatch.setattr(om, "_STAGE_CHILD_WRITER_FD", write_fd)
+        transport.start()
+        assert transport.thread_alive
+        try:
+            record = om.encode_stage_record(stage="settled", duration_ms=12.5)
+            assert record is not None
+            os.write(write_fd, record)
+            om.stop_stage_transport(transport)
+            assert om._ACTIVE_STAGE_TRANSPORT is None
+            assert om._STAGE_CHILD_MODE is False
+            assert om._STAGE_CHILD_WRITER_FD is None
+            assert not transport.thread_alive
+            for descriptor in (read_fd, write_fd):
+                with pytest.raises(OSError):
+                    os.fstat(descriptor)
+            assert (
+                'mkobi_batch_stage_duration_seconds_count{stage="settled"} 1'
+                in registry.render()
+            )
+        finally:
+            for descriptor in (read_fd, write_fd):
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+
+    def test_no_fork_or_register_at_fork_leaves_direct_behavior_unchanged(
+        self, monkeypatch
+    ) -> None:
+        from mkobi.core import operational_metrics as om
+
+        monkeypatch.setattr(om, "_ACTIVE_STAGE_TRANSPORT", None)
+        monkeypatch.setattr(om, "_STAGE_CHILD_MODE", False)
+        monkeypatch.setattr(om, "_STAGE_CHILD_WRITER_FD", None)
+        monkeypatch.setattr(om, "_STAGE_FORK_HOOK_REGISTERED", False)
+        if hasattr(os, "fork"):
+            monkeypatch.delattr(os, "fork")
+        if hasattr(os, "register_at_fork"):
+            monkeypatch.delattr(os, "register_at_fork")
+        assert om.start_stage_transport() is None
+        registry = get_process_metrics()
+        registry.reset()
+        try:
+            om.observe_stage_duration(stage="settled", duration_ms=12.5)
+            assert (
+                'mkobi_batch_stage_duration_seconds_count{stage="settled"} 1'
+                in registry.render()
+            )
+        finally:
+            registry.reset()

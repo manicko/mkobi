@@ -1,7 +1,7 @@
 id: '522'
 title: Wire scheduled and release capacity qualification in Actions
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: PERF-04
@@ -472,3 +472,66 @@ amendments:
     REPLAN 2026-12-21: add the separate periodic-testing framework, matrix expansion beyond the five approved
     first-stage scenarios and automatic baseline updates to the excluded scope now fixed by the PO decision.
     Original entry stays in superseded.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-23
+  revision: 26253dbf3e3999ec1e08fc74d1a5e565058389b4
+  evidence:
+  - >-
+    Hosted authorized pre-release run evidence (read-only 521 collection): repository
+    `manicko/mkobi`, workflow `performance-qualification.yml`, event `workflow_dispatch`,
+    ref `refs/heads/main`, head `26253dbf3e3999ec1e08fc74d1a5e565058389b4`, run id
+    `51264122793`, run attempt `1`, created 2026-12-23T06:16:23Z, conclusion `success`, run
+    URL `https://github.com/manicko/mkobi/actions/runs/51264122793`. Job
+    `performance-qualification` id `158352980864` ran 2026-12-23T06:16:27Z to 06:24:53Z
+    (8m 26s); every step succeeded: Validate dispatch inputs, Check out disposable revision
+    origin, Suitability and boot check, Run approved qualification mode, Clean up
+    qualification resources, Upload sanitized qualification artifacts.
+  - >-
+    Artifact `performance-qualification-first-stage-51264122793-1` id `17633538412`, size
+    37637 bytes, expires 2027-01-22T06:24:50Z, confirming the approved 30-day small-report
+    retention for this scheduled/release lane; saved read-only at
+    `.ai/tmp/run-51264122793/attempt1/out/` (`dispatch.json`, `result.json`,
+    `suitability.json`). `result.json`: schema `mkobi.qualification-result/v1`, mode
+    `first-stage`, status `passed`, exit_code 0, failures `[]`, blockers `[]`,
+    capacity_claim `none`; `revisions.revision_sha = origin.requested_sha = origin.head =
+    workflow_sha = 26253dbf3e3999ec1e08fc74d1a5e565058389b4`, `origin.verified: true`,
+    `lane_identity {lane: manual_dispatch, event_name: workflow_dispatch}`; manifest
+    `tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml` sha256
+    `780cab456193016d1084627ff6e116cf24db6fb099616da36d18fc99eaaac91b`; cleanup passed true
+    (down removed, containers/networks/volumes absent, scratch_removed true,
+    secret_dir_removed true, ownership_conflicts []), project
+    `mkobi-qual-51264122793-1`. Cells are exactly the five approved first-stage scenarios,
+    all `status: passed`: `baseline_1x`, `read_3x`, `fresh`, `append`, `concurrent_load`.
+  - >-
+    Honest noise note: the scenario's per-cell 5% A/A noise rule recorded
+    `noise_status: rejected` for `baseline_1x`, `read_3x`, `fresh`, `append` (recorded as
+    uncertainty with `cell_status_affected: false`, `comparison_permitted: false`,
+    `capacity_claim: none`) and `stable` for `concurrent_load`; qualification top-level
+    `noise.status: not_evaluated` because first-stage cells supply their own noise evidence.
+    The run passes per the documented contract and makes no comparison/capacity claim
+    (`capacity_claim: none`). This 5% hosted noise calibration is a separate follow-up
+    finding owned by the Tech Lead/planner, not a 522 failure.
+  - >-
+    Earlier same-day smoke dispatch evidence recorded honestly: mode `smoke` run `51261882462`
+    failed with `failures: ["noise_rule_rejected"]` because its tiny synthetic smoke had
+    `aa_probe.drift_fraction = 0.068452 > 0.05` (host duty drift 0.0198 passed); this is the
+    same pre-existing smoke-mode 5% hosted noise rule, not a wiring failure. The approved
+    `first-stage` manual dispatch above is the authorized pre-release run and passed. The
+    weekly `schedule` event has not fired yet (next Monday 06:17 UTC); the qualified
+    authority allows the manual `workflow_dispatch` on an approved revision as the
+    pre-release check in addition to the schedule.
+  - >-
+    Local implementation and contract evidence: workflow/policy implementation previously
+    committed at `9529416ebb86caee5562278a7dcc1b7c98f93456` and merged to main in
+    `26253dbf`; policy tests `uv run --no-sync pytest -q --no-cov
+    tests/test_performance_qualification_workflow.py` -> 41 passed; `.\Makefile.ps1
+    config-check --offline` -> verdict clean (exit 0); `.\Makefile.ps1 roadmap-check` ->
+    verdict 0 fail (exit 0); `tests/test_qualification_runner.py` green at the merged
+    implementation. The weekly Monday 06:17 UTC schedule, manual workflow_dispatch on an
+    approved revision, five approved first-stage scenarios only, ubuntu-24.04 hosted runner,
+    120-minute workflow/at-most-90-minute measurement, 30-day/7-day retention, Maintainer
+    owner with notification verification, protected reference and no new framework/trigger
+    remain as recorded; the task record lifecycle move and re-rendered roadmap/
+    `LIVE_REGION_SHA256` pin land in the same commit.

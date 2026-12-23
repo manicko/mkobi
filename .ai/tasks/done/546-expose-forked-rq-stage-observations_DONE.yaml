@@ -1,0 +1,154 @@
+id: '546'
+title: Expose forked RQ job stage observations on the parent metrics endpoint
+type: bugfix
+status: done
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+batch_parent: '512'
+depends_on:
+- '513'
+- '517'
+- '525'
+source_reference: .ai/tasks/validation/512-continuous-assurance.md
+source_section: Blocking findings
+source_findings:
+- VI-512-signals-02
+description: Observed at d525b9118922ff8e147dbcacf7689d82b10306c4. 517 and the 525 HTTP helper expose a parent
+  registry. Linux RQ 3.0.1 children write preparation_completed only to their private copy. The child and
+  direct parent control each reported one event while the parent after child exit reported none. This is
+  observation transport, independent of 545 alert snapshot validation.
+files:
+- path: src/mkobi/rq_worker_wrapper.py
+  targets:
+  - type: function
+    name: start_rq_worker
+- path: src/mkobi/workers/ingestion_batch_worker.py
+  targets:
+  - type: function
+    name: run_ingestion_batch
+- path: src/mkobi/core/operational_metrics.py
+  targets:
+  - type: function
+    name: observe_stage_duration
+- path: tests/test_rq_worker.py
+  targets:
+  - type: contract
+    name: Linux RQ job and parent HTTP scrape
+acceptance_criteria:
+- Retain the production RQ fork model and internal parent endpoint. Carry only bounded stage observations
+  across that boundary using existing infrastructure. Compare available mechanisms first and document lifecycle
+  and overhead. Keep the existing histogram, labels and privacy limits. No unbounded buffering, new service,
+  business-state writes, job identifiers in labels, or changes to cancellation and publication semantics.
+- Run real Linux RQ jobs through the worker in the isolated test stack. Scrape the parent endpoint before
+  and after job exit. Verify preparation_completed and other applicable worker stages contribute once per
+  observed event with correct count, sum and buckets. Test successive jobs, absence of duplicate or inherited
+  samples, failed jobs, cleanup and telemetry failure isolation. A direct same-process observation or bare
+  fork alone is insufficient.
+acceptance_evidence:
+- Record revision, exact commands, outputs and positive and negative evidence in the closure for independent
+  replay by 518. Preserve PERF-R12 through PERF-R22 and all existing bounds.
+tests_to_run:
+- .\Makefile.ps1 test-up
+- .\Makefile.ps1 test-select tests/test_rq_worker.py tests/test_processing_logs.py tests/test_queue_exporter.py
+- .\Makefile.ps1 test-all
+documentation_impact:
+  affected:
+  - path: docs/05-health/health-api.md
+    action: Describe the RQ observation boundary, aggregation lifetime and parent scrape proof.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-23
+  revision: 7110a39ebc7a31fc35667ddb8ae846bf6018c379
+  evidence:
+  - >-
+    Independent finding VI-512-signals-02 repaired at
+    7110a39ebc7a31fc35667ddb8ae846bf6018c379. `src/mkobi/core/operational_metrics.py`
+    adds a POSIX inherited non-blocking pipe transport: fixed 9-byte `<Bd`
+    records (bounded `MANAGED_BATCH_STAGE_EVENTS` index 0..9 plus a finite
+    non-negative millisecond duration; unknown stages, bool/string/NaN/Inf/negative
+    observations rejected), bounded relay buffer (read chunk plus at most eight
+    trailing bytes), parent daemon relay thread (`mkobi-stage-relay`), synchronous
+    `flush_pending()` in `render_process_metrics`, and `observe_stage_duration`
+    child routing that performs one atomic `os.write` and never touches
+    `PROCESS_METRICS` or parent locks; EAGAIN/EPIPE/EBADF drop silently. A
+    lock-free `os.register_at_fork` child hook captures the writer, closes the
+    child's reader copy, and a nested fork disables the writer so grandchildren do
+    not write. `start_rq_worker` starts the transport only under the existing
+    non-`ENV=test` listener gate just before `worker.work()` and stops it in
+    `finally` (flag, best-effort drain, fd close, bounded join, neutralized
+    state); Windows/no-`os.fork`/no-`register_at_fork` keeps direct behavior
+    unchanged. No new dependency, no print, no labels/job ids/free text cross the
+    pipe, no shared parent registry mutation in children, and SpawnWorker is not
+    claimed. `src/mkobi/workers/ingestion_batch_worker.py` and its repository seam
+    needed no change: `run_ingestion_batch` and `_stage_event` already emit
+    duration-bearing stages through `observe_stage_duration`, which now routes
+    forked observations. Histogram buckets, thresholds, stage vocabulary, alert
+    classification, receiver and deployment are unchanged. `docs/05-health/health-api.md`
+    documents the boundary, bounded drop policy, parent-process cumulative
+    lifetime, rejected alternatives and parent scrape proof.
+  - >-
+    Positive Linux proof through the real stack: `.\Makefile.ps1 test-select
+    tests/test_rq_worker.py -k ForkedRQStageObservationIntegration -s
+    --log-cli-level=INFO` ran actual `start_rq_worker()` in a subprocess with the
+    test-stack environment plus only `ENV=development`, consuming
+    `DEFAULT_QUEUE_NAME`. Worker parent pid=10 (worker key
+    `rq:worker:cf2df012f0964a4bbfbf792350527911`), drained 0 residual default
+    jobs; pre-job scrape had no `mkobi_batch_stage_duration_seconds` family.
+    First job `f5d6e365-3df9-45a6-bfc3-1f9f2ceebabd`, work-horse pid=17, returned
+    "first": `preparation_completed` count 1 sum 0.125000 buckets le=0.1:0,
+    le=0.25:1, +Inf:1; `member_prepared` count 1 sum 0.015500 buckets le=0.01:0,
+    le=0.025:1, +Inf:1; immediate repeated scrape produced identical stage lines.
+    Second job `2a4bd034-ad3a-4ac9-8019-730665bcee8e`, pid=18, returned "second":
+    `preparation_completed` count 2 sum 0.350500 buckets le=0.1:0, le=0.25:2,
+    +Inf:2; `member_uploaded` count 1 sum 0.007250 buckets le=0.005:0,
+    le=0.01:1; `member_prepared` stayed count 1 (successive accumulation without
+    inheritance or duplication). Failed job `0c4e5016-c4cf-4a87-804a-43ecc5b9e443`,
+    pid=19, status `JobStatus.FAILED`: its pre-failure `confirmed` stage arrived
+    once, count 1 sum 0.042250 buckets le=0.025:0, le=0.05:1; prior counts stayed
+    `preparation_completed` 2. Isolation job `a1851952-257c-45a8-9715-d4a375f6e39f`,
+    pid=20, status `JobStatus.FINISHED` with return "isolated": injected invalid
+    writer fd dropped `publication_committed` (no such series), invalid
+    unknown/negative/NaN/boolean observations were ignored, and valid
+    `finalizing_started` arrived once count 1 sum 0.033500 bucket le=0.05:1;
+    repeated scrape had identical stage lines and `preparation_completed` stayed
+    count 2. SIGTERM stop returned code 0, metrics port 9102 was released and all
+    work-horse pids [17, 18, 19, 20] exited; owned jobs and worker registration
+    were cleaned.
+  - >-
+    Negative and host controls: the Linux integration negative control disabled
+    only `start_stage_transport` in the worker process (listener active, ENV
+    `development`): worker parent pid=21, job
+    `351d7a2e-8e1f-4263-a5aa-dc984191e149`, horse pid=27, status
+    `JobStatus.FINISHED`, return "negative", post-job scrape stage lines `[]`
+    (both immediate and repeated scrapes lacked `mkobi_batch_stage_duration_seconds`
+    and `stage="settled"`), stop code 0, port released. Host wiring control proves
+    `ENV=test` starts neither listener nor transport and does not call stop;
+    Windows/no-fork/no-`register_at_fork` unit control proves `start_stage_transport`
+    returns None and direct observation remains unchanged. Windows-safe pure host
+    controls (15 passed) cover encode/decode round-trip, invalid/unknown/bool/NaN/
+    Inf/negative rejection, split/partial/garbage/short frame behavior, bounded
+    buffer, exact count/sum/buckets from relayed events, pre-seeded baseline plus
+    deltas, no re-delivery, stop closing fds/thread and neutralizing state, child
+    routing with injected writer leaving the registry untouched, failing writer
+    OSError swallowed, nested-fork writer disable, and no-fork fallback.
+  - >-
+    Exact checks at this revision: `.\Makefile.ps1 test-select
+    tests/test_rq_worker.py tests/test_processing_logs.py tests/test_queue_exporter.py`
+    -> 192 passed in 18.08s (Linux test stack, includes both real worker integration
+    controls, ENV=test wiring controls and all stage/alert/queue-exporter suites);
+    `uv run --no-sync pytest -q --no-cov tests/test_processing_logs.py
+    tests/test_rq_worker.py -k "ForkedStageObservationTransport or
+    StartRQWorkerStageTransportWiring"` -> 15 passed in 0.45s on Windows host;
+    `uv run --no-sync pytest -q --no-cov tests/test_processing_logs.py` -> 138
+    passed in 4.88s; `ruff format --check` on all four changed Python files -> 4
+    files already formatted; `ruff check` on the same -> All checks passed!;
+    `.\Makefile.ps1 roadmap-check` -> verdict 0 fail, 57 warn (exit 0, all warn
+    lines pre-existing outside 546); `.\Makefile.ps1 config-check --offline` ->
+    verdict clean (exit 0); docs audit/link/frontmatter contracts run via
+    roadmap check with no 546 findings. No new dependency, no print statement, no
+    production flag, and no changes to existing thresholds, labels, receiver or
+    deployment.

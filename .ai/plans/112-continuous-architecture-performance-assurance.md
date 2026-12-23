@@ -2585,3 +2585,80 @@ counterbalanced PR-lane confirmation, `515 -> 539 -> 518`); all verified by 518.
   Implementor must re-pin `LIVE_REGION_SHA256` from
   `7c3d571d32b201986caf777b2f2e05dc9e89a77f484a9a4292609479d4416daf` to
   `e44f4d3b624e09daf70ec7ba76178350cc09c792d14476773bd1930c2fa3374f` in the same commit.
+
+## REPLAN 2026-12-23 after independent verification
+
+[Blocking findings](../tasks/validation/512-continuous-assurance.md#blocking-findings)
+at `d525b9118922ff8e147dbcacf7689d82b10306c4` invalidate integrated acceptance. Keep the approved
+513 design and PERF-R12 through PERF-R22. Preserve the existing five cells, envelopes, authority,
+noise rules and thresholds. No automatic reseed, new framework or extra hosted spend.
+
+| Finding | Member | Split rationale and evidence |
+|---|---|---|
+| VI-512-static-01 | 540 after 513 and 514 | Parallel execution. The static gate must reject new and replaced clones within a reviewed pair. |
+| VI-512-perf-01 | 541 after 513, 515 and 539 | Risk containment. Invalid arm evidence must fail before comparison on every attempt. |
+| VI-512-perf-02 | 542 after 513, 539 and 541 | Independent review. A permitted reference veto survives any matched confirmation. |
+| VI-512-perf-03 | 543 after 513, 515 and 542 | Independent review. Reordering measured reads cannot hide an absolute miss. |
+| VI-512-hosted-01 | 544 after 513, 522 and 543 | Dependency isolation. Prove the existing qualification workflow actually consumes the protected comparison. |
+| VI-512-signals-01 | 545 after 513 and 517 | Parallel execution. Invalid snapshots cannot yield healthy alerts or a zero exit. |
+| VI-512-signals-02 | 546 after 513, 517 and 525 | Risk containment. Prove real RQ child observations reach the parent scrape after job exit. |
+| VI-512-hosted-02 | 518 | Existing operator evidence gate. Obtain Maintainer receipt for 51261882462 or equivalent failure and recovery. |
+| VI-512-hosted-03 | 518 | Existing enforcement gate. Require independent protection proof for check code, pins and workflows from the Product Owner. |
+
+Serialize 541 through 544 across the shared comparison module, tests and testing guidance.
+515 owns evidence validation and verdicts. The workflow supplies trusted event and revision identity
+and uploads the report. Reusing the callable for both triggers avoids a second policy implementation
+but requires the complete comparison to fit the approved budget. Preserve existing manual smoke,
+per-cell targets and artifact consumers. Verify both triggers and fail closed on missing identities,
+insufficient budget or unavailable mandatory evidence. The PO owns any missing base authorization,
+hosted runs and protection changes. Agents collect evidence only through 521.
+
+The RQ worker retains the parent listener and forked jobs. Use bounded parent-visible stage
+aggregation to preserve the scrape contract without a separate service. Verify successive real
+jobs for missing or duplicate observations and record transport overhead and cleanup.
+
+For OBJ-033, align Health API with worker observation lifetime, Backend Testing with per-read targets and scheduled comparisons and Deployment
+with operator re-entry. 540 through 542 and 545 restore documented behavior. On completion of 540 through
+546 and delivery of both external proofs, Codex repeats 518 against a fresh pin and records AC1-AC5.
+No task closure substitutes for independent acceptance.
+
+### Live planning handoff — REPLAN 2026-12-23 (observed HEAD d525b9118922ff8e147dbcacf7689d82b10306c4)
+
+- Pending operation: none open. REPLAN created 540-546 (DeepSeek members of batch 512),
+  amended 512 (`batch_context.updates`), amended 518 (`depends_on` and `verifies` gain
+  540-546; prior lists kept verbatim in `amendments`; `source_findings` records the two
+  external evidence gates), updated this plan and rendered `docs/ROADMAP.md`. Closed 513-539
+  records, 522, statuses, milestone state and acceptance criteria are untouched; no
+  acceptance or status transition was performed.
+- Pending decisions and external gates (owner named; no decision is invented here):
+  VI-512-hosted-02 / R5 — Maintainer confirms actual failure notification receipt for run
+  51261882462 or documents equivalent controlled failure and recovery, unblocking 518
+  AC3-AC4 evidence; VI-512-hosted-03 / R6 — Product Owner demonstrates independent
+  protection of check code, pins and workflows or authorizes a remedy (ruleset 30135882
+  alone is insufficient; the classic branch-protection HTTP 403 is unknown), unblocking
+  518 AC5 evidence; and Product Owner-authorized hosted controls, required before 544's
+  scheduled/release comparison acceptance and 518's retest (request only, no authorization
+  recorded here). No qualification noise-threshold relaxation is requested or approved.
+- Blockers: 540, 541, 545 and 546 have no dispatch blocker (all prerequisites are closed
+  done and belong to batch 512); 542 waits on 541; 543 on 542; 544 on 543; 518 waits on
+  540-546 and the external evidence gates above.
+- Next actions: (1) Tech Lead dispatches 540, 541, 545 and 546 inside batch 512 in parallel
+  (disjoint files: static quality gate/tests; performance_regression arm evidence;
+  operational_alerts snapshot boundary; RQ worker stage observation transport); (2)
+  dispatch 542, then 543, then 544 in that order (shared
+  `.ai/tools/performance_regression.py`, `tests/test_performance_regression.py` and
+  `docs/06-backend/testing.md`); (3) Maintainer and Product Owner supply VI-512-hosted-02
+  and VI-512-hosted-03 evidence; (4) Product Owner supplies the authorized hosted controls
+  for 544 and 518; (5) after 540-546 are terminal and both external proofs exist, dispatch
+  518 (Codex) against a fresh integrated pin. No runtime scheduler exists; dispatch and the
+  recorded owner actions are the triggers. Do not release on individual member completion.
+- Validation and render note: `uv run --no-sync python .ai/tools/roadmap.py render` updated
+  `docs/ROADMAP.md`; `uv run --no-sync python .ai/tools/roadmap.py check` exits 0 with 0
+  fail and 57 warnings (the pre-existing baseline). `uv run --no-sync pytest -q --no-cov
+  tests/test_planning_graph.py -k "live_graph_findings or cannot_tolerate"` and
+  `uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py -k
+  "live_region_is_current_and_idempotent or live_check_reports_no_tree_failure"` pass (2
+  tests each). The new `LIVE_REGION_SHA256` is
+  `672fda0b345314e122484601763150a3bda8a6dc7fefa3559d946a22004bda07`; the outer Implementor
+  must re-pin it in `tests/test_roadmap_render.py` in the same commit (the planner does not
+  edit tests).

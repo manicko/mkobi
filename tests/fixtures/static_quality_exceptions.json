@@ -372,7 +372,7 @@
     {
       "gate": "frontend-static-quality",
       "rule": "jscpd-clone-pair",
-      "fingerprint": "b23ba100e9dd1cef",
+      "fingerprint": "e99085d1b4ede144",
       "paths": [
         "frontend/src/features/admin/ui/RegistrationRequests.tsx",
         "frontend/src/features/admin/ui/UserManagement.tsx"
@@ -387,7 +387,7 @@
     {
       "gate": "frontend-static-quality",
       "rule": "jscpd-clone-pair",
-      "fingerprint": "2a25d68f78c3ce39",
+      "fingerprint": "dfddccf471a6a1b4",
       "paths": [
         "src/mkobi/core/security.py"
       ],
@@ -401,7 +401,7 @@
     {
       "gate": "frontend-static-quality",
       "rule": "jscpd-clone-pair",
-      "fingerprint": "2817af8b5786c089",
+      "fingerprint": "45d3088ada02286c",
       "paths": [
         "src/mkobi/db/repositories/ingestion_batch_repo.py"
       ],

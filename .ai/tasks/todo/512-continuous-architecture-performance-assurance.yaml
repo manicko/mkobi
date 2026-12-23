@@ -717,6 +717,23 @@ batch_context:
       remains the Product Owner action via 521; agents never push/dispatch); the Tech Lead
       rulings above; closed 513-535 records and open 522/518 requirement fields are not edited;
       no status or milestone state changed; nothing reopened; plan 112 records the same EXTEND.
+  - revision: d525b9118922ff8e147dbcacf7689d82b10306c4
+    note: >-
+      REPLAN 2026-12-23: 518 (.ai/tasks/validation/512-continuous-assurance.md, Blocking
+      findings) returned REQUIRES REWORK at d525b9118922ff8e147dbcacf7689d82b10306c4.
+      Rework members: 540 reworks 514/516 for VI-512-static-01; 541 reworks 515 for
+      VI-512-perf-01; 542 reworks 539 for VI-512-perf-02; 543 reworks 515 for
+      VI-512-perf-03; 544 reworks 522 for VI-512-hosted-01; 545 and 546 rework 517 for
+      VI-512-signals-01 and VI-512-signals-02. Serialize 541, 542, 543 and 544; retain 518
+      as the independent verifier after all seven repairs. External evidence gates remain
+      open with their owners: VI-512-hosted-02/R5 Maintainer confirmation of actual failure
+      notification receipt for run 51261882462 or equivalent controlled failure and
+      recovery; VI-512-hosted-03/R6 Product Owner evidence of independent protection
+      against gate, check or reference changes or a Product Owner-authorized remedy; and
+      the Product Owner-authorized hosted controls required before 544's hosted acceptance
+      and 518's retest. Preserve all original criteria, PERF-R12 through PERF-R22,
+      thresholds, noise rules, floors, budgets, protected reference and authority; no
+      qualification noise-threshold relaxation, reseed, acceptance or status transition.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

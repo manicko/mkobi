@@ -16,10 +16,15 @@ exception manifest ``tests/fixtures/static_quality_exceptions.json``:
   ``devDependencies``. ``exports`` and ``types`` stay advisory (counted, never
   failing). The reviewed baseline is 1 unused file and 0 unused dependencies;
   a new unused file or dependency is an unlisted violation.
-* jscpd clone pairs are matched to the reviewed baseline by the normalized
-  sorted set of involved repository-relative paths (stable under line drift).
-  A new clone pair is an unlisted violation; a baseline pair that no longer
-  appears is stale and fails the shrink-only ratchet.
+* jscpd clone pairs are matched to the reviewed baseline by a content
+  fingerprint (format, exact normalized fragment, line/token lengths and kind)
+  together with the normalized pair of involved repository-relative paths.
+  Each reviewed identity may match at most one report occurrence, so a fourth
+  occurrence in a reviewed pair, a replayed duplicate, a changed fragment at
+  constant count, an unreviewed same-file clone and a new pair all fail. A
+  genuine reduction (fewer occurrences or fewer reviewed pairs) passes; the
+  reviewed entries themselves are preserved and may only be reduced through a
+  reviewed manifest change.
 
 Manifest schema, metadata, expiry and path validation reuse the existing 514
 logic in ``tests/test_architecture_hygiene.py`` instead of duplicating it.
@@ -31,8 +36,10 @@ entry), ``2`` unavailable/invalid tool report, ``3`` usage error.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -53,6 +60,7 @@ MAX_REPORT_BYTES = 8 * 1024 * 1024
 _FRONTEND_GATE = "frontend-static-quality"
 _KNIP_FILE_RULE = "knip-unused-file"
 _JSCPD_CLONE_RULE = "jscpd-clone-pair"
+_CLONE_FINGERPRINT_RE = re.compile(r"^[0-9a-f]{16}$")
 
 #: knip issue categories that are blocking per the approved 2026-12-21 scope.
 _BLOCKING_DEPENDENCY_CATEGORIES = ("dependencies", "devDependencies")
@@ -97,6 +105,47 @@ class FrontendStaticQualityResult:
     @property
     def passed(self) -> bool:
         return not self.problems
+
+
+@dataclass(frozen=True)
+class _CloneOccurrence:
+    """One observed jscpd clone occurrence with its reviewed content identity."""
+
+    paths: tuple[str, ...]
+    fingerprint: str
+    lines: int
+    tokens: int
+
+
+def _jscpd_clone_fingerprint(
+    *,
+    format_name: str,
+    fragment: str,
+    lines: int,
+    tokens: int,
+    kind: str | None = None,
+) -> str:
+    """Return the reviewed content fingerprint of one jscpd clone occurrence.
+
+    The fragment identity excludes absolute line positions so normal line drift
+    does not invalidate a reviewed clone; it includes the language format,
+    normalized fragment text, line/token lengths and clone kind. The reviewed
+    path pair is matched separately and each identity matches at most once.
+    """
+    normalized_fragment = fragment.replace("\r\n", "\n").replace("\r", "\n")
+    payload = json.dumps(
+        {
+            "format": format_name,
+            "fragment": normalized_fragment,
+            "kind": kind,
+            "lines": lines,
+            "tokens": tokens,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:16]
 
 
 def _normalise_path(value: object, prefix: str) -> str | None:
@@ -247,20 +296,68 @@ def _manifest_path_identities(
     return identities
 
 
+def _manifest_clone_identities(
+    entries: Sequence[Any],
+    *,
+    problems: list[str],
+) -> list[tuple[str, tuple[str, ...]]]:
+    """Return ``(fingerprint, paths)`` reviewed clone identities."""
+    identities: list[tuple[str, tuple[str, ...]]] = []
+    for index, raw_entry in enumerate(entries):
+        if not isinstance(raw_entry, Mapping):
+            continue
+        if (
+            raw_entry.get("gate") != _FRONTEND_GATE
+            or raw_entry.get("rule") != _JSCPD_CLONE_RULE
+        ):
+            continue
+        fingerprint = raw_entry.get("fingerprint")
+        if not isinstance(fingerprint, str) or not _CLONE_FINGERPRINT_RE.fullmatch(
+            fingerprint
+        ):
+            problems.append(
+                f"malformed {_FRONTEND_GATE}/{_JSCPD_CLONE_RULE} "
+                f"entry[{index}] fingerprint"
+            )
+            continue
+        paths = raw_entry.get("paths")
+        if not isinstance(paths, list) or not 1 <= len(paths) <= 2:
+            problems.append(
+                f"malformed {_FRONTEND_GATE}/{_JSCPD_CLONE_RULE} entry[{index}] paths"
+            )
+            continue
+        normalized_paths = [_normalise_path(item, "") for item in paths]
+        if any(item is None for item in normalized_paths):
+            problems.append(
+                f"malformed {_FRONTEND_GATE}/{_JSCPD_CLONE_RULE} entry[{index}] paths"
+            )
+            continue
+        normalized = tuple(
+            sorted({item for item in normalized_paths if item is not None})
+        )
+        if not normalized:
+            problems.append(
+                f"malformed {_FRONTEND_GATE}/{_JSCPD_CLONE_RULE} entry[{index}] paths"
+            )
+            continue
+        identities.append((fingerprint, normalized))
+    return identities
+
+
 def _jscpd_pairs(
     report: object,
     *,
     prefix: str,
     problems: list[str],
-) -> list[tuple[tuple[str, ...], int | None, int | None]]:
-    """Return ``(path_identity, lines, tokens)`` for each observed clone pair."""
+) -> list[_CloneOccurrence]:
+    """Return the reviewed-identity occurrence for each observed clone pair."""
     document = _json_mapping(report, "jscpd report", problems)
     if document is None:
         return []
     duplicates = _json_list(
         document.get("duplicates"), "jscpd report.duplicates", problems
     )
-    pairs: list[tuple[tuple[str, ...], int | None, int | None]] = []
+    occurrences: list[_CloneOccurrence] = []
     for index, raw_duplicate in enumerate(duplicates):
         duplicate = _json_mapping(raw_duplicate, f"jscpd duplicate[{index}]", problems)
         if duplicate is None:
@@ -279,17 +376,40 @@ def _jscpd_pairs(
             names.append(path)
         if len(names) != 2:
             continue
-        identity = tuple(sorted(set(names)))
+        format_value = duplicate.get("format")
+        if not isinstance(format_value, str) or not format_value.strip():
+            problems.append(f"malformed jscpd duplicate[{index}].format")
+            continue
+        fragment = duplicate.get("fragment")
+        if not isinstance(fragment, str) or not fragment:
+            problems.append(f"malformed jscpd duplicate[{index}].fragment")
+            continue
         lines = duplicate.get("lines")
+        if not isinstance(lines, int) or isinstance(lines, bool) or lines < 0:
+            problems.append(f"malformed jscpd duplicate[{index}].lines")
+            continue
         tokens = duplicate.get("tokens")
-        pairs.append((
-            identity,
-            lines if isinstance(lines, int) and not isinstance(lines, bool) else None,
-            tokens
-            if isinstance(tokens, int) and not isinstance(tokens, bool)
-            else None,
-        ))
-    return pairs
+        if not isinstance(tokens, int) or isinstance(tokens, bool) or tokens < 0:
+            problems.append(f"malformed jscpd duplicate[{index}].tokens")
+            continue
+        kind_value = duplicate.get("kind")
+        kind = kind_value if isinstance(kind_value, str) else None
+        fingerprint = _jscpd_clone_fingerprint(
+            format_name=format_value.strip(),
+            fragment=fragment,
+            lines=lines,
+            tokens=tokens,
+            kind=kind,
+        )
+        occurrences.append(
+            _CloneOccurrence(
+                paths=tuple(sorted(set(names))),
+                fingerprint=fingerprint,
+                lines=lines,
+                tokens=tokens,
+            )
+        )
+    return occurrences
 
 
 def _clone_description(
@@ -366,30 +486,45 @@ def evaluate_frontend_static_quality(
     observed_clone_records = _jscpd_pairs(
         jscpd_report, prefix=clone_path_prefix, problems=problems
     )
-    clone_manifest_list = _manifest_path_identities(
-        entries, rule=_JSCPD_CLONE_RULE, problems=problems
-    )
-    clone_manifest: set[tuple[str, ...]] = set()
-    for identity in clone_manifest_list:
-        if identity in clone_manifest:
+    clone_manifest_records = _manifest_clone_identities(entries, problems=problems)
+    clone_manifest_counts: dict[tuple[str, tuple[str, ...]], int] = {}
+    for fingerprint, paths in clone_manifest_records:
+        identity = (fingerprint, paths)
+        if identity in clone_manifest_counts:
             problems.append(
                 "duplicate jscpd-clone-pair manifest baseline: "
-                + " <-> ".join(identity)
+                f"{fingerprint} " + " <-> ".join(paths)
             )
-        clone_manifest.add(identity)
-    observed_clone_identities = {identity for identity, _, _ in observed_clone_records}
-    for identity, lines, tokens in observed_clone_records:
-        if identity not in clone_manifest:
+        clone_manifest_counts[identity] = 1
+    manifest_path_pairs = {paths for _fingerprint, paths in clone_manifest_counts}
+    remaining_clone_identities = dict(clone_manifest_counts)
+    matched_clone_occurrences = 0
+    for occurrence in observed_clone_records:
+        identity = (occurrence.fingerprint, occurrence.paths)
+        if remaining_clone_identities.get(identity, 0) > 0:
+            remaining_clone_identities[identity] -= 1
+            matched_clone_occurrences += 1
+            continue
+        description = _clone_description(
+            occurrence.paths, occurrence.lines, occurrence.tokens
+        )
+        if identity in clone_manifest_counts:
             problems.append(
-                "unlisted jscpd clone pair: "
-                + _clone_description(identity, lines, tokens)
+                "duplicate jscpd clone occurrence of reviewed baseline: "
+                f"{description} (fingerprint {occurrence.fingerprint})"
             )
-    for identity in sorted(clone_manifest - observed_clone_identities):
-        problems.append("stale jscpd-clone-pair exception: " + " <-> ".join(identity))
-
-    matched = len(observed_knip & expected_knip) + len(
-        observed_clone_identities & clone_manifest
+        elif occurrence.paths in manifest_path_pairs:
+            problems.append(
+                "unlisted jscpd clone fragment in reviewed pair: "
+                f"{description} (fingerprint {occurrence.fingerprint})"
+            )
+        else:
+            problems.append("unlisted jscpd clone pair: " + description)
+    observed_clone_pairs = tuple(
+        sorted({occurrence.paths for occurrence in observed_clone_records})
     )
+
+    matched = len(observed_knip & expected_knip) + matched_clone_occurrences
     return FrontendStaticQualityResult(
         problems=tuple(dict.fromkeys(problems)),
         observed_knip_files=tuple(
@@ -398,7 +533,7 @@ def evaluate_frontend_static_quality(
         observed_knip_dependencies=tuple(unused_dependencies),
         advisory_exports=exports,
         advisory_types=types,
-        observed_clone_pairs=tuple(sorted(observed_clone_identities)),
+        observed_clone_pairs=observed_clone_pairs,
         matched_manifest_entries=matched,
     )
 
