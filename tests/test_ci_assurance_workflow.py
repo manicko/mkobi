@@ -914,11 +914,21 @@ def _manifest_entry(gate: str, rule: str, **fields: Any) -> dict[str, Any]:
     }
 
 
-def _frontend_fixture(tmp_path: Path) -> tuple[Path, dict[str, Any], dict[str, Any]]:
+def _frontend_fixture(
+    tmp_path: Path, static_gate: types.ModuleType
+) -> tuple[Path, dict[str, Any], dict[str, Any]]:
     root = tmp_path / "repo"
     _write(root / "frontend/src/unused.ts", "export const unused = 1\n")
     _write(root / "frontend/src/a.ts", "export const a = 1\n")
     _write(root / "frontend/src/b.ts", "export const b = 1\n")
+    fragment = "export const shared = 1;\nexport const helper = 2;\n"
+    fingerprint = static_gate._jscpd_clone_fingerprint(
+        format_name="typescript",
+        fragment=fragment,
+        lines=25,
+        tokens=120,
+        kind="exact",
+    )
     manifest = {
         "schema_version": 1,
         "entries": [
@@ -930,7 +940,7 @@ def _frontend_fixture(tmp_path: Path) -> tuple[Path, dict[str, Any], dict[str, A
             _manifest_entry(
                 "frontend-static-quality",
                 "jscpd-clone-pair",
-                fingerprint="0123456789abcdef",
+                fingerprint=fingerprint,
                 paths=["frontend/src/a.ts", "frontend/src/b.ts"],
             ),
         ],
@@ -954,6 +964,9 @@ def _frontend_fixture(tmp_path: Path) -> tuple[Path, dict[str, Any], dict[str, A
             {
                 "firstFile": {"name": "frontend\\src\\a.ts"},
                 "secondFile": {"name": "frontend\\src\\b.ts"},
+                "format": "typescript",
+                "fragment": fragment,
+                "kind": "exact",
                 "lines": 25,
                 "tokens": 120,
             }
@@ -966,7 +979,7 @@ def _frontend_fixture(tmp_path: Path) -> tuple[Path, dict[str, Any], dict[str, A
 def test_static_quality_checker_positive_fixture_passes(
     static_gate: types.ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root, knip, jscpd = _frontend_fixture(tmp_path)
+    root, knip, jscpd = _frontend_fixture(tmp_path, static_gate)
     result = static_gate.evaluate_frontend_static_quality(
         repo_root=root,
         knip_report=knip,
@@ -999,10 +1012,10 @@ def test_static_quality_checker_positive_fixture_passes(
     assert "verdict: 0 fail" in output
 
 
-def test_static_quality_checker_fails_unlisted_and_stale_findings(
+def test_static_quality_checker_fails_unlisted_findings_and_allows_genuine_reduction(
     static_gate: types.ModuleType, tmp_path: Path
 ) -> None:
-    root, knip, jscpd = _frontend_fixture(tmp_path)
+    root, knip, jscpd = _frontend_fixture(tmp_path, static_gate)
     today = date(2026, 12, 21)
 
     extra_knip = copy.deepcopy(knip)
@@ -1047,6 +1060,9 @@ def test_static_quality_checker_fails_unlisted_and_stale_findings(
     extra_jscpd["duplicates"].append({
         "firstFile": {"name": "frontend\\src\\a.ts"},
         "secondFile": {"name": "frontend\\src\\c.ts"},
+        "format": "typescript",
+        "fragment": "export const c = 1;\nexport const cHelper = 2;\n",
+        "kind": "exact",
         "lines": 21,
         "tokens": 105,
     })
@@ -1081,9 +1097,13 @@ def test_static_quality_checker_fails_unlisted_and_stale_findings(
         jscpd_report=no_jscpd,
         today=today,
     )
-    assert result.problems == (
-        "stale jscpd-clone-pair exception: frontend/src/a.ts <-> frontend/src/b.ts",
-    )
+    # A genuine reduction in clone occurrences passes without making the
+    # reviewed baseline stale; the reviewed entries stay recorded until a
+    # separate reviewed manifest change removes them.
+    assert result.passed is True, result.problems
+    assert result.problems == ()
+    assert result.observed_clone_pairs == ()
+    assert result.matched_manifest_entries == 1
 
     knip_path = _write_json(tmp_path / "knip.json", knip)
     # The CLI must fail on a new unlisted clone pair and return non-zero.
@@ -1105,7 +1125,7 @@ def test_static_quality_checker_fails_unlisted_and_stale_findings(
 def test_static_quality_checker_fails_missing_metadata_expired_and_bad_reports(
     static_gate: types.ModuleType, tmp_path: Path
 ) -> None:
-    root, knip, jscpd = _frontend_fixture(tmp_path)
+    root, knip, jscpd = _frontend_fixture(tmp_path, static_gate)
     entry = _manifest_entry(
         "frontend-static-quality",
         "knip-unused-file",
@@ -1156,6 +1176,250 @@ def test_static_quality_checker_fails_missing_metadata_expired_and_bad_reports(
         ])
         == 2
     )
+
+
+def test_static_quality_checker_enforces_reviewed_clone_identity_and_count(
+    static_gate: types.ModuleType, tmp_path: Path
+) -> None:
+    root, knip, jscpd = _frontend_fixture(tmp_path, static_gate)
+    today = date(2026, 12, 21)
+    original = jscpd["duplicates"][0]
+    reviewed_fingerprint = static_gate._jscpd_clone_fingerprint(
+        format_name=original["format"],
+        fragment=original["fragment"],
+        lines=original["lines"],
+        tokens=original["tokens"],
+        kind=original["kind"],
+    )
+
+    replayed = copy.deepcopy(jscpd)
+    replayed["duplicates"].append(copy.deepcopy(original))
+    result = static_gate.evaluate_frontend_static_quality(
+        repo_root=root,
+        knip_report=knip,
+        jscpd_report=replayed,
+        today=today,
+    )
+    assert result.passed is False
+    assert any(
+        problem.startswith("duplicate jscpd clone occurrence of reviewed baseline:")
+        and reviewed_fingerprint in problem
+        for problem in result.problems
+    ), result.problems
+
+    for field, replacement in (
+        ("fragment", "export const replaced = 1;\nexport const body = 2;\n"),
+        ("lines", 26),
+        ("tokens", 121),
+        ("format", "tsx"),
+    ):
+        changed = copy.deepcopy(jscpd)
+        changed["duplicates"][0][field] = replacement
+        result = static_gate.evaluate_frontend_static_quality(
+            repo_root=root,
+            knip_report=knip,
+            jscpd_report=changed,
+            today=today,
+        )
+        assert result.passed is False, field
+        assert any(
+            problem.startswith(
+                "unlisted jscpd clone fragment in reviewed pair: "
+                "frontend/src/a.ts <-> frontend/src/b.ts ("
+            )
+            and "tokens)" in problem
+            for problem in result.problems
+        ), (field, result.problems)
+        assert result.matched_manifest_entries == 1
+
+    fourth = copy.deepcopy(jscpd)
+    fourth["duplicates"].append({
+        "firstFile": {
+            "name": "frontend\\src\\a.ts",
+            "start": 500,
+            "end": 700,
+            "startLoc": {"line": 500, "column": 0, "position": 1000},
+            "endLoc": {"line": 700, "column": 0, "position": 2000},
+        },
+        "secondFile": {
+            "name": "frontend\\src\\b.ts",
+            "start": 900,
+            "end": 1100,
+            "startLoc": {"line": 900, "column": 0, "position": 3000},
+            "endLoc": {"line": 1100, "column": 0, "position": 4000},
+        },
+        "format": "typescript",
+        "fragment": "export const injected = 1;\n".join(
+            f"export const cloneLine{index} = {index};\\n" for index in range(20)
+        ),
+        "kind": "exact",
+        "lines": 200,
+        "tokens": 1200,
+    })
+    result = static_gate.evaluate_frontend_static_quality(
+        repo_root=root,
+        knip_report=knip,
+        jscpd_report=fourth,
+        today=today,
+    )
+    assert result.passed is False
+    assert any(
+        problem.startswith(
+            "unlisted jscpd clone fragment in reviewed pair: "
+            "frontend/src/a.ts <-> frontend/src/b.ts (200 lines, 1200 tokens)"
+        )
+        for problem in result.problems
+    ), result.problems
+
+    same_file = copy.deepcopy(jscpd)
+    same_file["duplicates"].append({
+        "firstFile": {"name": "frontend\\src\\a.ts"},
+        "secondFile": {"name": "frontend\\src\\a.ts"},
+        "format": "typescript",
+        "fragment": "export const sameFile = 1;\nexport const sameBody = 2;\n",
+        "kind": "exact",
+        "lines": 22,
+        "tokens": 110,
+    })
+    result = static_gate.evaluate_frontend_static_quality(
+        repo_root=root,
+        knip_report=knip,
+        jscpd_report=same_file,
+        today=today,
+    )
+    assert result.passed is False
+    assert any(
+        problem.startswith(
+            "unlisted jscpd clone pair: frontend/src/a.ts (intra-file) "
+            "(22 lines, 110 tokens)"
+        )
+        for problem in result.problems
+    ), result.problems
+
+
+def test_static_quality_checker_counts_same_file_clone_identity_and_reduction(
+    static_gate: types.ModuleType, tmp_path: Path
+) -> None:
+    root, knip, jscpd = _frontend_fixture(tmp_path, static_gate)
+    today = date(2026, 12, 21)
+    manifest_path = root / "tests/fixtures/static_quality_exceptions.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    fragment = "const sameFileA = 1;\nconst sameFileB = 2;\n"
+    fingerprint = static_gate._jscpd_clone_fingerprint(
+        format_name="typescript",
+        fragment=fragment,
+        lines=20,
+        tokens=100,
+        kind="exact",
+    )
+    same_file_entry = _manifest_entry(
+        "frontend-static-quality",
+        "jscpd-clone-pair",
+        fingerprint=fingerprint,
+        paths=["frontend/src/a.ts"],
+    )
+    entries = [*manifest["entries"], same_file_entry]
+    same_file = {
+        "firstFile": {"name": "frontend\\src\\a.ts"},
+        "secondFile": {"name": "frontend\\src\\a.ts"},
+        "format": "typescript",
+        "fragment": fragment,
+        "kind": "exact",
+        "lines": 20,
+        "tokens": 100,
+    }
+    clean_report = copy.deepcopy(jscpd)
+    clean_report["duplicates"] = [same_file]
+    result = static_gate.evaluate_frontend_static_quality(
+        repo_root=root,
+        knip_report=knip,
+        jscpd_report=clean_report,
+        manifest_entries=entries,
+        today=today,
+    )
+    assert result.passed is True, result.problems
+    assert result.observed_clone_pairs == (("frontend/src/a.ts",),)
+    assert result.matched_manifest_entries == 2
+
+    # Adding a second occurrence of the reviewed same-file identity fails.
+    replayed = copy.deepcopy(clean_report)
+    replayed["duplicates"].append(copy.deepcopy(same_file))
+    result = static_gate.evaluate_frontend_static_quality(
+        repo_root=root,
+        knip_report=knip,
+        jscpd_report=replayed,
+        manifest_entries=entries,
+        today=today,
+    )
+    assert result.passed is False
+    assert any(
+        problem.startswith("duplicate jscpd clone occurrence of reviewed baseline:")
+        for problem in result.problems
+    ), result.problems
+
+    # Replacing the fragment inside the reviewed same-file path fails.
+    replaced = copy.deepcopy(clean_report)
+    replaced["duplicates"][0]["fragment"] = "const replacement = 1;\n"
+    result = static_gate.evaluate_frontend_static_quality(
+        repo_root=root,
+        knip_report=knip,
+        jscpd_report=replaced,
+        manifest_entries=entries,
+        today=today,
+    )
+    assert result.passed is False
+    assert any(
+        problem.startswith(
+            "unlisted jscpd clone fragment in reviewed pair: "
+            "frontend/src/a.ts (intra-file) (20 lines, 100 tokens)"
+        )
+        for problem in result.problems
+    ), result.problems
+
+    # A genuine reduction across a multi-identity reviewed baseline passes.
+    second_fragment = "const sameFileC = 3;\nconst sameFileD = 4;\n"
+    second_fingerprint = static_gate._jscpd_clone_fingerprint(
+        format_name="typescript",
+        fragment=second_fragment,
+        lines=21,
+        tokens=105,
+        kind="exact",
+    )
+    second_entry = _manifest_entry(
+        "frontend-static-quality",
+        "jscpd-clone-pair",
+        fingerprint=second_fingerprint,
+        paths=["frontend/src/a.ts"],
+    )
+    second_clone = {
+        **same_file,
+        "fragment": second_fragment,
+        "lines": 21,
+        "tokens": 105,
+    }
+    both_entries = [*entries, second_entry]
+    both = copy.deepcopy(clean_report)
+    both["duplicates"].append(second_clone)
+    result = static_gate.evaluate_frontend_static_quality(
+        repo_root=root,
+        knip_report=knip,
+        jscpd_report=both,
+        manifest_entries=both_entries,
+        today=today,
+    )
+    assert result.passed is True, result.problems
+    assert result.matched_manifest_entries == 3
+    reduced = copy.deepcopy(both)
+    reduced["duplicates"] = [same_file]
+    result = static_gate.evaluate_frontend_static_quality(
+        repo_root=root,
+        knip_report=knip,
+        jscpd_report=reduced,
+        manifest_entries=both_entries,
+        today=today,
+    )
+    assert result.passed is True, result.problems
+    assert result.matched_manifest_entries == 2
 
 
 def _node_tool(path: Path) -> bool:
@@ -1219,6 +1483,67 @@ def test_real_knip_and_jscpd_negative_controls_fail_unlisted(
         problem.startswith("unlisted jscpd clone pair:")
         for problem in jscpd_result.problems
     ), jscpd_result.problems
+
+    # The same real tool output matches a reviewed content identity, while a
+    # replayed occurrence or changed fragment at constant count is rejected.
+    real_duplicate = jscpd_report["duplicates"][0]
+    real_entry = _manifest_entry(
+        "frontend-static-quality",
+        "jscpd-clone-pair",
+        fingerprint=static_gate._jscpd_clone_fingerprint(
+            format_name=real_duplicate["format"],
+            fragment=real_duplicate["fragment"],
+            lines=real_duplicate["lines"],
+            tokens=real_duplicate["tokens"],
+            kind=real_duplicate.get("kind"),
+        ),
+        paths=["src/dup-a.ts", "src/dup-b.ts"],
+    )
+    clean_jscpd = static_gate.evaluate_frontend_static_quality(
+        repo_root=jscpd_fixture,
+        knip_report={"issues": [], "suppressed": []},
+        jscpd_report=jscpd_report,
+        manifest_entries=[real_entry],
+        today=date(2026, 12, 21),
+        knip_path_prefix="",
+        clone_path_prefix="src/",
+    )
+    assert clean_jscpd.passed is True, clean_jscpd.problems
+    assert clean_jscpd.matched_manifest_entries == 1
+
+    replayed_jscpd_report = copy.deepcopy(jscpd_report)
+    replayed_jscpd_report["duplicates"].append(copy.deepcopy(real_duplicate))
+    replayed_jscpd = static_gate.evaluate_frontend_static_quality(
+        repo_root=jscpd_fixture,
+        knip_report={"issues": [], "suppressed": []},
+        jscpd_report=replayed_jscpd_report,
+        manifest_entries=[real_entry],
+        today=date(2026, 12, 21),
+        knip_path_prefix="",
+        clone_path_prefix="src/",
+    )
+    assert replayed_jscpd.passed is False
+    assert any(
+        problem.startswith("duplicate jscpd clone occurrence of reviewed baseline:")
+        for problem in replayed_jscpd.problems
+    ), replayed_jscpd.problems
+
+    changed_jscpd_report = copy.deepcopy(jscpd_report)
+    changed_jscpd_report["duplicates"][0]["fragment"] = "export const changed = 1;\n"
+    changed_jscpd = static_gate.evaluate_frontend_static_quality(
+        repo_root=jscpd_fixture,
+        knip_report={"issues": [], "suppressed": []},
+        jscpd_report=changed_jscpd_report,
+        manifest_entries=[real_entry],
+        today=date(2026, 12, 21),
+        knip_path_prefix="",
+        clone_path_prefix="src/",
+    )
+    assert changed_jscpd.passed is False
+    assert any(
+        problem.startswith("unlisted jscpd clone fragment in reviewed pair:")
+        for problem in changed_jscpd.problems
+    ), changed_jscpd.problems
 
     knip_fixture = tmp_path / "knip-fixture"
     _write_json(
