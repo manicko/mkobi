@@ -1650,11 +1650,20 @@ rebuilds the same exact expected responses with the run-scoped dashboard id.
   unverified.
 - **DIA 200 ms p95** is computed only from a 30-sample isolated options-only
   read in the read cells (`baseline_1x`, `read_3x`) using nearest-rank
-  `values[ceil(0.95*n)-1]`; it is reported as `met`/`miss` **on this bounded
-  fixture only**, is not comparable to the documented 269,892-row shape and is
-  never a capacity claim. Other cells report `not_applicable` (single
-  observation or concurrency window) and never invent a percentile when
-  `n < 15`.
+  `values[ceil(0.95*n)-1]`; each selected read cell keeps its own absolute
+  observation, sample eligibility (`n`, method, `p95_valid`), scope and
+  `met`/`miss`/`unmeasured` outcome in
+  `target_verdict.dia_200ms_p95.per_read`. Non-read cells report
+  `not_applicable` (single observation or concurrency window) and never invent
+  a percentile when `n < 15`. The summary `dia_200ms_p95` is the worst read
+  outcome: any eligible miss is `miss` regardless of cell order, `met` only
+  when every selected read cell is measured and within the unchanged 200 ms
+  target, and `unmeasured` when a selected read cell is missing, insufficient
+  or ineligible (such observations stay explicit and are never silently
+  `met`). The summary `observed_p95_ms`/`source_cell` names the worst eligible
+  read observation. The target is reported **on this bounded fixture only**,
+  is not comparable to the documented 269,892-row shape, is never a capacity
+  claim, and keeps `affects_gate: false`.
 - **OBJ-011/C1 10x/30 s** is `unmeasured`, **task 362** stays `blocked`, and
   every cell records the unmeasured axes explicitly.
 - **Live SQL statement counts are unavailable** (the HTTP path exposes no
@@ -1914,8 +1923,10 @@ class are unchanged.
   cold/warm (warm-ups vs measured samples), environment drift and typed missing
   measurements (for example `sql.statement_counts` and `queue.oldest_wait_ms`
   are recorded typed unavailable, never zero).
-- `target_verdict`: `dia_200ms_p95` (`met`/`miss`/`unmeasured` with
-  `bounded_fixture_only: true` and the 269,892-row caveat), `obj_011_c1_10x_30s`
+- `target_verdict`: `dia_200ms_p95` (`met`/`miss`/`unmeasured` summary plus
+  each selected read's independent `per_read` entry with scope, sample
+  eligibility, observation and outcome, `bounded_fixture_only: true` and the
+  269,892-row caveat), `obj_011_c1_10x_30s`
   (`unmeasured`), `obj_011_c2_refusal` (`unmeasured`, caps unchanged) and
   `task_362` (`blocked`), with `affects_gate: false`. A known baseline target
   miss stays a miss in its owning requirement; it is never converted into a
@@ -2060,8 +2071,9 @@ before any process.
   delta at the unchanged +10 % boundary, while `p95_delta`, `p95_valid` and
   `p95_regression` remain reported as supporting evidence and no longer gate
   the regression verdict (n=30 on shared runners). The absolute
-  `dia_200ms_p95` target verdict keeps computing from the candidate p95,
-  unchanged and separate (`affects_gate: false`).
+  `dia_200ms_p95` target verdict keeps computing from each selected read
+  cell's candidate p95 (reported independently in `per_read` and summarized
+  without hiding a miss), unchanged and separate (`affects_gate: false`).
   The same approved +10 % relative boundary applies to required work/resource
   counters (SQL `pg_delta`, storage scratch peak, resource peaks, queue depth,
   database bytes), to noise-stable single-observation medians and to
@@ -2174,7 +2186,7 @@ bounded boundaries from that evidence:
 2. **Median-gated timing verdict:** the shape regression verdict follows the
    median delta at the unchanged +10 % boundary; p95 stays reported and
    supporting; the absolute `dia_200ms_p95` target verdict stays computed from
-   p95 and separate (`affects_gate: false`).
+   each read cell's p95 independently and separate (`affects_gate: false`).
 3. **Envelope-aware noise threshold (superseded for `pr_bounded` by 15 %
    below):** originally 10 % A/A median and host duty-cycle drift on
    `pr_bounded`, 5 % on every other envelope and for the reference/qualification

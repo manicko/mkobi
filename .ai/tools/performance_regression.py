@@ -238,6 +238,9 @@ BOUNDED_PR_SCENARIOS: tuple[str, ...] = tuple(
 SINGLE_OBSERVATION_CELLS: frozenset[str] = frozenset(
     name for name, kind in _runner.FIRST_STAGE_CELL_KINDS.items() if kind != "read"
 )
+DIA_OPTIONS_READ_CELLS: frozenset[str] = frozenset(
+    name for name, kind in _runner.FIRST_STAGE_CELL_KINDS.items() if kind == "read"
+)
 REQUIRED_SHAPES: tuple[str, ...] = ("full_dashboard", "options_only")
 PUBLICATION_STAGE_KEYS: tuple[str, ...] = (
     "create_ms",
@@ -3039,6 +3042,66 @@ def validate_routing_document(
 # --- Verdicts and target status ---------------------------------------------
 
 
+def _target_read_entry(
+    cell_name: str,
+    cell_doc: Mapping[str, Any] | None,
+    *,
+    reference_valid: bool,
+) -> dict[str, Any]:
+    """Return one selected read cell's absolute target outcome and eligibility."""
+    in_scope = cell_name in DIA_OPTIONS_READ_CELLS
+    entry: dict[str, Any] = {
+        "cell": cell_name,
+        "shape": "options_only",
+        "scope": "read_cell_options_only" if in_scope else "outside_read_scope",
+        "status": (
+            TargetStatus.UNMEASURED.value
+            if in_scope
+            else TargetStatus.NOT_APPLICABLE.value
+        ),
+        "target_ms": DIA_OPTIONS_TARGET_MS,
+        "observed_p95_ms": None,
+        "recorded_p95_ms": None,
+        "p95_valid": False,
+        "p95_method": None,
+        "p95_unavailable_reason": None if in_scope else "not_a_read_cell",
+        "n": None,
+        "warmups": None,
+        "bounded_fixture_only": True,
+    }
+    if not in_scope:
+        return entry
+    if not reference_valid:
+        entry["p95_unavailable_reason"] = "reference_invalid"
+        return entry
+    if cell_doc is None:
+        entry["p95_unavailable_reason"] = "cell_missing"
+        return entry
+    if cell_doc.get("status") == "not_selected":
+        entry["p95_unavailable_reason"] = "cell_not_selected"
+        return entry
+    options = _shapes_from_cell(cell_doc).get("options_only")
+    if not isinstance(options, Mapping):
+        entry["p95_unavailable_reason"] = "options_only_missing"
+        return entry
+    timing = _shape_timing("options_only", options)
+    entry["recorded_p95_ms"] = timing.p95_ms
+    entry["p95_valid"] = timing.p95_valid
+    entry["p95_method"] = timing.p95_method
+    entry["p95_unavailable_reason"] = timing.p95_unavailable_reason
+    entry["n"] = timing.n
+    entry["warmups"] = timing.warmups
+    if not timing.p95_valid or timing.p95_ms is None:
+        return entry
+    entry["observed_p95_ms"] = timing.p95_ms
+    entry["status"] = (
+        TargetStatus.MET.value
+        if timing.p95_ms <= DIA_OPTIONS_TARGET_MS
+        else TargetStatus.MISS.value
+    )
+    return entry
+
+
 def _target_verdict(
     reference: ProtectedReference,
     candidate_run: RunSnapshot | None,
@@ -3046,37 +3109,93 @@ def _target_verdict(
     *,
     reference_valid: bool,
 ) -> dict[str, Any]:
-    """Emit the absolute product target verdict independently of regression."""
+    """Emit each selected read's absolute target outcome independently.
+
+    Every selected read cell keeps its own observation, sample eligibility and
+    outcome under ``per_read``. The overall ``status`` is the worst read
+    outcome (any eligible miss -> miss; met only when every selected read is
+    measured and within target; otherwise unmeasured). The absolute target
+    verdict stays independent of the regression verdict and capacity claims.
+    """
     provenance = reference.target_provenance
     dia_ref = _mapping(provenance.get("dia_200ms_p95"))
-    dia_status = TargetStatus.UNMEASURED.value
+    selected = list(dict.fromkeys(selected_cells))
+    per_read: dict[str, dict[str, Any]] = {}
+    for cell_name in selected:
+        cell_doc: Mapping[str, Any] | None = None
+        if candidate_run is not None:
+            raw_cell = candidate_run.cells.get(cell_name)
+            if isinstance(raw_cell, Mapping):
+                cell_doc = raw_cell
+        per_read[cell_name] = _target_read_entry(
+            cell_name, cell_doc, reference_valid=reference_valid
+        )
+    read_cells = [name for name in selected if name in DIA_OPTIONS_READ_CELLS]
+    measured_cells = [
+        name
+        for name in read_cells
+        if per_read[name]["status"] in (TargetStatus.MET.value, TargetStatus.MISS.value)
+    ]
+    missed_cells = [
+        name
+        for name in read_cells
+        if per_read[name]["status"] == TargetStatus.MISS.value
+    ]
+    unavailable_cells = [
+        name
+        for name in read_cells
+        if per_read[name]["status"] == TargetStatus.UNMEASURED.value
+    ]
     observed: float | None = None
-    detail = "no measured 30-sample options-only read in the selected cells"
     source_cell: str | None = None
+    for name in measured_cells:
+        value = per_read[name]["observed_p95_ms"]
+        if _is_number(value) and (observed is None or float(value) > observed):
+            observed = float(value)
+            source_cell = name
+    if missed_cells:
+        dia_status = TargetStatus.MISS.value
+    elif read_cells and not unavailable_cells and measured_cells:
+        dia_status = TargetStatus.MET.value
+    else:
+        dia_status = TargetStatus.UNMEASURED.value
     if not reference_valid:
         detail = "reference identity is invalid; target status is not asserted"
-    elif candidate_run is not None:
-        for cell_name in selected_cells:
-            cell = candidate_run.cells.get(cell_name)
-            if cell is None:
-                continue
-            options = _shapes_from_cell(cell).get("options_only")
-            if options is None:
-                continue
-            timing = _shape_timing("options_only", options)
-            if timing.p95_valid and timing.p95_ms is not None:
-                observed = timing.p95_ms
-                source_cell = cell_name
-                dia_status = (
-                    TargetStatus.MET.value
-                    if timing.p95_ms <= DIA_OPTIONS_TARGET_MS
-                    else TargetStatus.MISS.value
-                )
-                detail = (
-                    "bounded first-stage fixture only; not comparable to the "
-                    "269,892-row documented shape and never a capacity claim"
-                )
-                break
+    elif not read_cells:
+        detail = (
+            "no selected read cells are in the options-only target scope; "
+            "non-read cells report not_applicable"
+        )
+    elif dia_status == TargetStatus.MISS.value:
+        detail = (
+            "at least one selected read cell exceeded the "
+            f"{DIA_OPTIONS_TARGET_MS:g} ms options-only p95 target "
+            f"({', '.join(missed_cells)}); bounded first-stage fixture only; "
+            "not comparable to the 269,892-row documented shape and never a "
+            "capacity claim"
+        )
+        if unavailable_cells:
+            detail += (
+                f"; unavailable read cells remain unmeasured: "
+                f"{', '.join(unavailable_cells)}"
+            )
+    elif dia_status == TargetStatus.UNMEASURED.value:
+        detail = (
+            "one or more selected read cells have no eligible 30-sample "
+            "options-only p95 observation "
+            f"({', '.join(unavailable_cells) or 'read cells missing'}); "
+            "missing or insufficient observations remain explicit unmeasured "
+            "and are never reported as met; bounded first-stage fixture only; "
+            "not comparable to the 269,892-row documented shape and never a "
+            "capacity claim"
+        )
+    else:
+        detail = (
+            "all selected read cells met the "
+            f"{DIA_OPTIONS_TARGET_MS:g} ms options-only p95 target on the "
+            "bounded first-stage fixture only; not comparable to the "
+            "269,892-row documented shape and never a capacity claim"
+        )
     obj_c1 = _mapping(provenance.get("obj_011_c1_10x_30s"))
     obj_c2 = _mapping(provenance.get("obj_011_c2_refusal"))
     task_362 = provenance.get("task_362")
@@ -3086,6 +3205,11 @@ def _target_verdict(
             "target_ms": DIA_OPTIONS_TARGET_MS,
             "observed_p95_ms": observed,
             "source_cell": source_cell,
+            "scope": "selected_read_cells_options_only",
+            "per_read": per_read,
+            "measured_cells": measured_cells,
+            "missed_cells": missed_cells,
+            "unavailable_cells": unavailable_cells,
             "bounded_fixture_only": True,
             "baseline_recorded_status": dia_ref.get("status"),
             "baseline_observed_p95_ms": dia_ref.get("observed_p95_ms"),

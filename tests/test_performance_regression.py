@@ -5891,6 +5891,258 @@ def test_absolute_target_verdict_still_comes_from_p95_under_median_gating(
     assert options["p95_valid"] is True
 
 
+# --- Task 543: per-read absolute target visibility -------------------------
+
+
+@pytest.mark.parametrize(
+    (
+        "baseline_options",
+        "read_options",
+        "expected_status",
+        "expected_source",
+        "expected_missed",
+    ),
+    [
+        (40.0, 40.0, "met", "baseline_1x", []),
+        (250.0, 250.0, "miss", "baseline_1x", ["baseline_1x", "read_3x"]),
+        (40.0, 250.0, "miss", "read_3x", ["read_3x"]),
+        (250.0, 40.0, "miss", "baseline_1x", ["baseline_1x"]),
+    ],
+)
+def test_each_selected_read_target_is_reported_independently_of_order(
+    pr: types.ModuleType,
+    baseline_options: float,
+    read_options: float,
+    expected_status: str,
+    expected_source: str,
+    expected_missed: list[str],
+) -> None:
+    options = {"baseline_1x": baseline_options, "read_3x": read_options}
+    base_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=value)
+        for name, value in options.items()
+    }
+    candidate_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=value)
+        for name, value in options.items()
+    }
+    reference = _permitted_reference(
+        pr, cell_overrides={"p95_full": 100.0, "p95_options": 250.0}
+    )
+    report = _evaluate_cell_pair(pr, base_cells, candidate_cells, reference=reference)
+    verdict = _verdict(report)
+    # Flat matched arms keep their regression outcome; the absolute target is
+    # reported separately and never affects the gate.
+    assert verdict["status"] == "pass"
+    assert verdict["gate_passed"] is True
+    assert report["exit_code"] == 0
+    target_section = report["target_verdict"]
+    assert target_section["affects_gate"] is False
+    target = target_section["dia_200ms_p95"]
+    assert target["status"] == expected_status
+    assert target["target_ms"] == 200.0
+    assert target["observed_p95_ms"] == max(baseline_options, read_options)
+    assert target["source_cell"] == expected_source
+    assert target["scope"] == "selected_read_cells_options_only"
+    assert target["measured_cells"] == ["baseline_1x", "read_3x"]
+    assert target["missed_cells"] == expected_missed
+    assert target["unavailable_cells"] == []
+    assert target["bounded_fixture_only"] is True
+    assert list(target["per_read"]) == ["baseline_1x", "read_3x"]
+    for name, value in options.items():
+        entry = target["per_read"][name]
+        assert entry["cell"] == name
+        assert entry["shape"] == "options_only"
+        assert entry["scope"] == "read_cell_options_only"
+        assert entry["status"] == ("miss" if value > 200.0 else "met")
+        assert entry["target_ms"] == 200.0
+        assert entry["observed_p95_ms"] == value
+        assert entry["recorded_p95_ms"] == value
+        assert entry["p95_valid"] is True
+        assert entry["p95_method"] == pr.P95_METHOD
+        assert entry["p95_unavailable_reason"] is None
+        assert entry["n"] == 30
+        assert entry["warmups"] == 3
+        assert entry["bounded_fixture_only"] is True
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize(
+    ("candidate_full", "expected_status", "expected_exit"),
+    [(100.0, "pass", 0), (130.0, "regression", 1)],
+)
+def test_flat_250_ms_options_target_miss_keeps_regression_outcome_visible(
+    pr: types.ModuleType,
+    candidate_full: float,
+    expected_status: str,
+    expected_exit: int,
+) -> None:
+    report = _evaluate_pair(
+        pr,
+        base_kwargs={"p95_full": 100.0, "p95_options": 250.0},
+        candidate_kwargs={"p95_full": candidate_full, "p95_options": 250.0},
+        reference_cell_overrides={"p95_full": 100.0, "p95_options": 250.0},
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == expected_status
+    assert report["exit_code"] == expected_exit
+    assert verdict["gate_passed"] is (expected_status == "pass")
+    target_section = report["target_verdict"]
+    assert target_section["affects_gate"] is False
+    target = target_section["dia_200ms_p95"]
+    assert target["status"] == "miss"
+    assert target["observed_p95_ms"] == 250.0
+    assert target["missed_cells"] == ["baseline_1x", "read_3x"]
+    assert target["unavailable_cells"] == []
+    for name in ("baseline_1x", "read_3x"):
+        entry = target["per_read"][name]
+        assert entry["status"] == "miss"
+        assert entry["observed_p95_ms"] == 250.0
+        assert entry["p95_valid"] is True
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize(
+    ("unavailable_kind", "expected_reason", "expected_recorded", "expected_n"),
+    [
+        ("insufficient", "insufficient_samples", None, 10),
+        ("wrong_method", "p95_method_not_nearest_rank", 250.0, 30),
+        ("missing_shape", "options_only_missing", None, None),
+        ("missing_cell", "cell_missing", None, None),
+    ],
+)
+def test_unavailable_read_target_observation_stays_explicit_never_met(
+    pr: types.ModuleType,
+    unavailable_kind: str,
+    expected_reason: str,
+    expected_recorded: float | None,
+    expected_n: int | None,
+) -> None:
+    base_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=40.0)
+        for name in ("baseline_1x", "read_3x")
+    }
+    candidate_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=40.0)
+        for name in ("baseline_1x", "read_3x")
+    }
+    if unavailable_kind == "insufficient":
+        candidate_cells["read_3x"] = _make_cell(
+            "read_3x", p95_full=100.0, p95_options=250.0, n=10
+        )
+    elif unavailable_kind == "wrong_method":
+        candidate_cells["read_3x"] = _make_cell(
+            "read_3x",
+            p95_full=100.0,
+            p95_options=250.0,
+            p95_method="linear_interpolation",
+        )
+    elif unavailable_kind == "missing_shape":
+        candidate_cells["read_3x"]["timings"]["shapes"].pop("options_only")
+    elif unavailable_kind == "missing_cell":
+        candidate_cells.pop("read_3x")
+    reference = _permitted_reference(
+        pr, cell_overrides={"p95_full": 100.0, "p95_options": 40.0}
+    )
+    report = _evaluate_cell_pair(pr, base_cells, candidate_cells, reference=reference)
+    target_section = report["target_verdict"]
+    assert target_section["affects_gate"] is False
+    target = target_section["dia_200ms_p95"]
+    assert target["status"] == "unmeasured"
+    assert target["measured_cells"] == ["baseline_1x"]
+    assert target["missed_cells"] == []
+    assert target["unavailable_cells"] == ["read_3x"]
+    assert target["observed_p95_ms"] == 40.0
+    assert target["source_cell"] == "baseline_1x"
+    baseline_entry = target["per_read"]["baseline_1x"]
+    assert baseline_entry["status"] == "met"
+    assert baseline_entry["observed_p95_ms"] == 40.0
+    read_entry = target["per_read"]["read_3x"]
+    assert read_entry["cell"] == "read_3x"
+    assert read_entry["scope"] == "read_cell_options_only"
+    assert read_entry["status"] == "unmeasured"
+    assert read_entry["observed_p95_ms"] is None
+    assert read_entry["recorded_p95_ms"] == expected_recorded
+    assert read_entry["p95_valid"] is False
+    assert read_entry["p95_unavailable_reason"] == expected_reason
+    assert read_entry["n"] == expected_n
+    assert read_entry["bounded_fixture_only"] is True
+    assert "unmeasured" in target["note"]
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_all_read_target_observations_insufficient_stay_unmeasured(
+    pr: types.ModuleType,
+) -> None:
+    base_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=40.0, n=10)
+        for name in ("baseline_1x", "read_3x")
+    }
+    candidate_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=40.0, n=10)
+        for name in ("baseline_1x", "read_3x")
+    }
+    reference = _permitted_reference(
+        pr, cell_overrides={"p95_full": 100.0, "p95_options": 40.0}
+    )
+    report = _evaluate_cell_pair(pr, base_cells, candidate_cells, reference=reference)
+    target = report["target_verdict"]["dia_200ms_p95"]
+    assert target["status"] == "unmeasured"
+    assert target["observed_p95_ms"] is None
+    assert target["source_cell"] is None
+    assert target["measured_cells"] == []
+    assert target["missed_cells"] == []
+    assert target["unavailable_cells"] == ["baseline_1x", "read_3x"]
+    for name in ("baseline_1x", "read_3x"):
+        entry = target["per_read"][name]
+        assert entry["status"] == "unmeasured"
+        assert entry["p95_valid"] is False
+        assert entry["p95_unavailable_reason"] == "insufficient_samples"
+        assert entry["observed_p95_ms"] is None
+        assert entry["recorded_p95_ms"] is None
+        assert entry["n"] == 10
+
+
+def test_target_scope_marks_non_read_cells_not_applicable(
+    pr: types.ModuleType,
+) -> None:
+    reference = _permitted_reference(
+        pr,
+        cell_overrides={"p95_full": 100.0, "p95_options": 250.0},
+        cell_names=ALL_CELLS,
+    )
+    base_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=250.0) for name in ALL_CELLS
+    }
+    candidate_cells = {
+        name: _make_cell(name, p95_full=100.0, p95_options=250.0) for name in ALL_CELLS
+    }
+    report = _evaluate_cell_pair(
+        pr,
+        base_cells,
+        candidate_cells,
+        reference=reference,
+        envelope=pr.APPROVED_FIRST_STAGE_ENVELOPE,
+        cell_names=ALL_CELLS,
+    )
+    target = report["target_verdict"]["dia_200ms_p95"]
+    assert target["status"] == "miss"
+    assert target["measured_cells"] == ["baseline_1x", "read_3x"]
+    assert target["missed_cells"] == ["baseline_1x", "read_3x"]
+    assert target["unavailable_cells"] == []
+    assert list(target["per_read"]) == list(ALL_CELLS)
+    for name in SINGLE_OBSERVATION_CELLS:
+        entry = target["per_read"][name]
+        assert entry["cell"] == name
+        assert entry["scope"] == "outside_read_scope"
+        assert entry["status"] == "not_applicable"
+        assert entry["p95_valid"] is False
+        assert entry["p95_unavailable_reason"] == "not_a_read_cell"
+        assert entry["observed_p95_ms"] is None
+    assert report["target_verdict"]["affects_gate"] is False
+    assert pr.find_sanitization_problems(report) == []
+
+
 def test_pr_lane_noise_threshold_admits_observed_eight_percent_drift(
     pr: types.ModuleType,
 ) -> None:

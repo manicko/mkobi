@@ -1,0 +1,125 @@
+id: '543'
+title: Expose each measured read target independently of regression
+type: bugfix
+status: done
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+batch_parent: '512'
+depends_on:
+- '513'
+- '515'
+- '542'
+source_reference: .ai/tasks/validation/512-continuous-assurance.md
+source_section: Blocking findings
+source_findings:
+- VI-512-perf-03
+description: Observed at d525b9118922ff8e147dbcacf7689d82b10306c4. 515 stops at the first qualifying read.
+  Matched options p95 of 40 and 250 ms yielded met. Repair absolute reporting only, after 542 and before
+  544 to serialize performance_regression.py, its tests and testing.md.
+files:
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: _target_verdict
+- path: tests/test_performance_regression.py
+  targets:
+  - type: contract
+    name: Per-read target visibility
+acceptance_criteria:
+- Keep absolute observations, sample eligibility, scope and outcomes for each selected read. No eligible
+  miss may be hidden by ordering or a passing summary. Keep missing or insufficient observations explicit.
+  Preserve existing consumers and separate target evidence from regression exit and capacity claims.
+- Test 30-sample baseline_1x and read_3x at 40 and 250 ms in both orders, all met, all missed and unavailable
+  cases. Flat matched arms keep their regression outcome while the 200 ms target miss remains visible.
+acceptance_evidence:
+- Record revision, exact commands, outputs and positive and negative evidence in the closure for independent
+  replay by 518. Preserve PERF-R12 through PERF-R22 and all existing bounds.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py
+documentation_impact:
+  affected:
+  - path: docs/06-backend/testing.md
+    action: Describe per-read target interpretation, summary and unavailable observations without changing
+      the SLO.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-23
+  revision: d4af1227a1a1f2bcf3459ffb0c4ed71b62ae206d
+  evidence:
+  - >-
+    Independent finding VI-512-perf-03 / VI-512-R7 repaired at
+    d4af1227a1a1f2bcf3459ffb0c4ed71b62ae206d. `_target_verdict` no longer takes the
+    first qualifying read. A derived `DIA_OPTIONS_READ_CELLS` scope (the runner's
+    `read` cells `baseline_1x` and `read_3x`) evaluates every selected cell through
+    `_target_read_entry` and records it under `target_verdict.dia_200ms_p95.per_read`
+    in selected order: cell, shape `options_only`, scope (`read_cell_options_only` or
+    `outside_read_scope`), `met`/`miss`/`unmeasured`/`not_applicable`, unchanged
+    `target_ms: 200.0`, eligible `observed_p95_ms`, raw `recorded_p95_ms`, `p95_valid`,
+    `p95_method`, `p95_unavailable_reason`, `n`, `warmups` and
+    `bounded_fixture_only: true`. The summary `status` is fail-closed: any eligible
+    read-cell miss yields `miss` regardless of order; `met` only when every selected
+    read cell is measured and within target; missing, insufficient or ineligible
+    observations yield `unmeasured` and stay explicit `unmeasured` entries, never
+    silently `met`. Summary `observed_p95_ms`/`source_cell` name the worst eligible
+    read observation, and `measured_cells`/`missed_cells`/`unavailable_cells` and
+    `scope: selected_read_cells_options_only` surface the aggregation. Non-read
+    selected cells report `not_applicable` with reason `not_a_read_cell`. Existing
+    top-level fields, `affects_gate: false`, the 200 ms SLO, thresholds, noise rule,
+    floors, bounds, regression verdict/exit and `capacity_claim: none` are unchanged;
+    no dependency was added. `docs/06-backend/testing.md` documents the per-read
+    interpretation, worst-case summary and explicit unavailable observations without
+    changing the SLO.
+  - >-
+    Exact commands and outputs at this revision: `uv run --no-sync pytest -q --no-cov
+    tests/test_performance_regression.py` -> 301 passed in 12.76s; `uv run --no-sync
+    pytest -q --no-cov tests/test_qualification_runner.py` -> 242 passed in 36.10s;
+    `.\Makefile.ps1 roadmap-check` -> verdict 0 fail, 57 warn (exit 0);
+    `.\Makefile.ps1 config-check --offline` -> verdict clean (exit 0); `uv run --no-sync
+    ruff check .ai/tools/performance_regression.py tests/test_performance_regression.py`
+    -> All checks passed!; `uv run --no-sync ruff format --check
+    .ai/tools/performance_regression.py tests/test_performance_regression.py` -> 2 files
+    already formatted. Post-closure `uv run --no-sync python .ai/tools/roadmap.py
+    check` -> verdict 0 fail, 57 warn (exit 0); `uv run --no-sync pytest -q --no-cov
+    tests/test_roadmap_render.py` -> 41 passed in 9.27s.
+  - >-
+    R7 ordering/visibility controls:
+    `test_each_selected_read_target_is_reported_independently_of_order` builds matched
+    flat 30-sample `baseline_1x`/`read_3x` cells with options p95 in both orders. All
+    met (40/40) yields summary `met`, per-read both `met`, observed 40 source
+    baseline_1x. Miss-in-second (40/250) yields summary `miss`, observed 250 source
+    read_3x, `missed_cells: ["read_3x"]`, per-read baseline `met` 40 and read_3x `miss`
+    250. Swapped miss-in-first (250/40) yields summary `miss`, observed 250 source
+    baseline_1x, `missed_cells: ["baseline_1x"]`, per-read baseline `miss` 250 and
+    read_3x `met` 40. All missed (250/250) yields summary `miss`, both per-read `miss`.
+    Every per-read entry retains `n: 30`, `warmups: 3`, `p95_valid: true`,
+    `p95_method: nearest_rank_ceil_0.95n`, null unavailable reason and bounded-fixture
+    scope while the matched regression verdict stays `pass` exit 0 and
+    `target_verdict.affects_gate` is false. `test_flat_250_ms_options_target_miss_keeps_regression_outcome_visible`
+    keeps both arms flat at 250 ms options: candidate full p95 100 gives regression
+    `pass` exit 0 and candidate full p95 130 gives `regression` exit 1, while the 200 ms
+    target miss and both per-read misses remain visible with `affects_gate: false`.
+  - >-
+    Unavailable/insufficient negative controls:
+    `test_unavailable_read_target_observation_stays_explicit_never_met` covers four
+    independent cases on `read_3x`: n=10 (`unmeasured` / `insufficient_samples`,
+    recorded and observed null), wrong p95 method (`unmeasured` /
+    `p95_method_not_nearest_rank`, raw recorded 250 retained but `p95_valid: false`,
+    observed null), missing options shape (`options_only_missing`) and missing cell
+    (`cell_missing`). In every case summary status is `unmeasured` (never `met`),
+    `measured_cells: ["baseline_1x"]`, `unavailable_cells: ["read_3x"]`, baseline entry
+    stays `met` 40 and summary observed remains 40 source baseline_1x, with the note
+    stating missing/insufficient observations remain explicit unmeasured.
+    `test_all_read_target_observations_insufficient_stay_unmeasured` makes both read
+    cells n=10 and yields summary `unmeasured`, measured/missed lists empty,
+    `unavailable_cells: ["baseline_1x", "read_3x"]`, observed/source null and both
+    per-read entries `unmeasured` with `insufficient_samples`.
+    `test_target_scope_marks_non_read_cells_not_applicable` on the approved first-stage
+    envelope with all five cells reports `fresh`/`append`/`concurrent_load` as
+    `not_applicable` (`outside_read_scope`, `not_a_read_cell`) while both read misses
+    remain visible in the summary. All reports sanitize cleanly
+    (`find_sanitization_problems == []`), and all prior 286 tests remain green (301
+    total).
