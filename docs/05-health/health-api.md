@@ -531,6 +531,54 @@ duration observe nothing (never a zero duration). Sub-step fields such as
 existing structured log trend. Throughput and all stage trends have no
 threshold derived from the noise-rejected 510 reference.
 
+**Forked RQ work-horse observation boundary.** RQ's default worker forks one
+work horse per job on Linux, so the child runs in a copy-on-write process image:
+an observation written only to the child's in-process registry never reaches the
+worker parent endpoint. When the internal listener is active (not `ENV=test`),
+`start_rq_worker` therefore creates one inherited non-blocking POSIX pipe
+before `worker.work()` and starts a daemon relay thread in the parent; on
+Windows or a platform without `os.register_at_fork` the transport is disabled
+unchanged. A lock-free `after_in_child` hook closes the child's reader copy and
+records the writer descriptor; a nested fork disables the writer so grandchildren
+write nothing. `observe_stage_duration` in a child encodes one fixed 9-byte
+record (`<Bd`: stage index into `MANAGED_BATCH_STAGE_EVENTS` 0..9 plus a finite
+non-negative duration in milliseconds) and performs a single non-blocking
+`os.write` of at most `PIPE_BUF` bytes. Unknown stages, non-finite, negative,
+boolean or non-numeric durations and a full or broken pipe (`EAGAIN`, `EPIPE`,
+`EBADF`) drop the observation silently; the job never fails, no label, job id
+or free text crosses the pipe, and the child never acquires `PROCESS_METRICS`
+or a parent lock. The parent relay thread and the synchronous `flush_pending()`
+in `render_process_metrics` drain complete 9-byte frames, merge each delta once
+through `OperationalMetrics.observe_stage` and retain at most one partial-frame
+tail bounded by the read chunk plus eight bytes. A scrape immediately after a
+work horse exits therefore includes records already written to the pipe, and
+already-consumed bytes are never re-delivered. When `worker.work()` returns, the
+wrapper's `finally` stops the relay, drains best effort, closes both pipe
+descriptors and clears the child-mode state.
+
+Aggregation lifetime is the worker **parent** process: its stage histograms are
+cumulative from process start, each job contributes its deltas once without
+copying the parent's pre-existing baseline into the child, and counters reset
+only when the worker parent restarts. No observation is synthesized for a job
+killed before it writes; absence is not zero. The fixed buckets, `stage`
+vocabulary and privacy limits above are unchanged. The transport is
+bounded-memory telemetry, not a delivery guarantee: a full pipe drops a record
+rather than blocking a job. Alternatives rejected: child-only in-process writes
+(invisible to the parent, the observed defect); sharing the parent registry with
+forked children (inherited unowned locks risk deadlock); a new broker
+service/external store or per-job labels (extra dependency and crosses the
+privacy boundary); and `SpawnWorker`/`SimpleWorker` (changes RQ execution
+semantics and a spawned process does not inherit the pipe, so this transport is
+not claimed for spawn workers). Overhead is one daemon thread per worker
+process, one 9-byte write per observed stage and one synchronous non-blocking
+drain per scrape. The Linux integration proof (`tests/test_rq_worker.py`)
+drives real forked `start_rq_worker()` jobs and scrapes the worker parent
+`/metrics` before and after each exit: `preparation_completed`,
+`member_prepared`, `member_uploaded` and a failed job's pre-failure stage each
+appear once with the expected count, sum and buckets across successive jobs,
+while the disabled-transport negative control leaves the child-only observation
+absent from the parent scrape.
+
 **Reconciling `mkobi_rq_queue_oldest_job_age_seconds`.** The 510 hosted cells
 recorded `oldest_job_read_unavailable` because the qualification scenario did
 not start `queue-metrics` and typed the field unavailable; it did not indicate

@@ -1,11 +1,24 @@
 """Tests for RQ worker startup retry wrapper."""
 
 import inspect
+import logging
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 import redis
+import rq
+from rq.job import Job, JobStatus
+from rq.worker_registration import get_keys
 
+from mkobi.core.task_queue import DEFAULT_QUEUE_NAME
 from mkobi.rq_worker_wrapper import (
     BASE_DELAY_SECONDS,
     MAX_RETRIES,
@@ -14,6 +27,304 @@ from mkobi.rq_worker_wrapper import (
     check_worker_registered,
     start_rq_worker,
 )
+
+logger = logging.getLogger(__name__)
+
+_METRICS_URL = "http://127.0.0.1:9102/metrics"
+_STAGE_HISTOGRAM_PREFIX = "mkobi_batch_stage_duration_seconds_"
+
+
+def _record_worker_child_pid(pid_path: str) -> int:
+    """Persist this work-horse process id for the integration evidence."""
+    pid = os.getpid()
+    Path(pid_path).write_text(str(pid), encoding="ascii")
+    return pid
+
+
+def _observe_stage(stage: str, duration_ms: object) -> None:
+    from mkobi.core.operational_metrics import observe_stage_duration
+
+    observe_stage_duration(stage=stage, duration_ms=duration_ms)
+
+
+def _emit_first_stage_observations(pid_path: str) -> str:
+    _record_worker_child_pid(pid_path)
+    _observe_stage("preparation_completed", 125.0)
+    _observe_stage("member_prepared", 15.5)
+    return "first"
+
+
+def _emit_second_stage_observations(pid_path: str) -> str:
+    _record_worker_child_pid(pid_path)
+    _observe_stage("preparation_completed", 225.5)
+    _observe_stage("member_uploaded", 7.25)
+    return "second"
+
+
+def _emit_stage_then_fail(pid_path: str) -> None:
+    _record_worker_child_pid(pid_path)
+    _observe_stage("confirmed", 42.25)
+    raise RuntimeError(f"task-546 intentional job failure pid={os.getpid()}")
+
+
+def _emit_with_telemetry_failures(pid_path: str) -> str:
+    _record_worker_child_pid(pid_path)
+    from mkobi.core import operational_metrics
+
+    original_writer = operational_metrics._STAGE_CHILD_WRITER_FD
+    operational_metrics._STAGE_CHILD_WRITER_FD = -1
+    try:
+        operational_metrics.observe_stage_duration(
+            stage="publication_committed", duration_ms=88.0
+        )
+    finally:
+        operational_metrics._STAGE_CHILD_WRITER_FD = original_writer
+    operational_metrics.observe_stage_duration(stage="unknown_stage", duration_ms=5.0)
+    operational_metrics.observe_stage_duration(
+        stage="finalizing_started", duration_ms=-1.0
+    )
+    operational_metrics.observe_stage_duration(
+        stage="finalizing_started", duration_ms=float("nan")
+    )
+    operational_metrics.observe_stage_duration(
+        stage="finalizing_started", duration_ms=True
+    )
+    operational_metrics.observe_stage_duration(
+        stage="finalizing_started", duration_ms=33.5
+    )
+    return "isolated"
+
+
+def _emit_negative_control_stage(pid_path: str) -> str:
+    _record_worker_child_pid(pid_path)
+    _observe_stage("settled", 456.0)
+    return "negative"
+
+
+def _direct_test_redis_connection() -> redis.Redis:
+    """Build a direct connection to the configured test broker (never mocks)."""
+    from mkobi.config import get_config
+
+    settings = get_config().redis
+    return redis.Redis(
+        host=settings.host,
+        port=settings.port,
+        db=settings.db,
+        password=settings.password,
+        socket_connect_timeout=2,
+        socket_timeout=2,
+    )
+
+
+def _default_queue(connection: redis.Redis) -> rq.Queue:
+    return rq.Queue(DEFAULT_QUEUE_NAME, connection=connection)
+
+
+def _metrics_scrape(timeout: float = 2.0) -> tuple[int, str]:
+    with urllib.request.urlopen(_METRICS_URL, timeout=timeout) as response:
+        return int(response.status), response.read().decode("utf-8")
+
+
+def _stage_lines(text: str) -> list[str]:
+    return sorted(
+        line for line in text.splitlines() if line.startswith(_STAGE_HISTOGRAM_PREFIX)
+    )
+
+
+def _stage_line(text: str, suffix: str, stage: str, labels: str = "") -> str:
+    prefix = f'{_STAGE_HISTOGRAM_PREFIX}{suffix}{{stage="{stage}"{labels}}} '
+    matches = [line for line in text.splitlines() if line.startswith(prefix)]
+    assert len(matches) == 1, f"expected one {prefix!r} line in scrape:\n{text}"
+    return matches[0]
+
+
+def _log_tail(path: Path, max_lines: int = 80) -> str:
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return "<no worker log>"
+    return "\n".join(lines[-max_lines:])
+
+
+def _spawn_worker_subprocess(
+    environment: dict[str, str],
+    log_path: Path,
+    *,
+    disable_transport: bool = False,
+) -> subprocess.Popen[bytes]:
+    if disable_transport:
+        script = (
+            "import mkobi.rq_worker_wrapper as wrapper\n"
+            "wrapper.start_stage_transport = lambda: None\n"
+            "wrapper.start_rq_worker()\n"
+        )
+    else:
+        script = (
+            "from mkobi.rq_worker_wrapper import start_rq_worker\nstart_rq_worker()\n"
+        )
+    repo_root = Path(__file__).resolve().parents[1]
+    with log_path.open("wb") as log_handle:
+        return subprocess.Popen(
+            [sys.executable, "-c", script],
+            cwd=str(repo_root),
+            env=environment,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
+        )
+
+
+def _wait_for_worker_ready(
+    process: subprocess.Popen[bytes],
+    queue: rq.Queue,
+    existing_worker_keys: set[str],
+    log_path: Path,
+    timeout: float = 30.0,
+) -> tuple[str, set[str]]:
+    deadline = time.monotonic() + timeout
+    last_error = ""
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise AssertionError(
+                f"worker exited before ready with {process.returncode}:\n"
+                f"{_log_tail(log_path)}"
+            )
+        try:
+            status, text = _metrics_scrape(timeout=1.0)
+        except (urllib.error.URLError, OSError) as error:
+            last_error = repr(error)
+            time.sleep(0.1)
+            continue
+        if status == 200 and "mkobi_build_info" in text:
+            new_keys = set(get_keys(queue=queue)) - existing_worker_keys
+            if new_keys:
+                return text, new_keys
+        time.sleep(0.1)
+    raise AssertionError(
+        f"worker did not become ready ({last_error}):\n{_log_tail(log_path)}"
+    )
+
+
+def _enqueue_stage_job(
+    queue: rq.Queue,
+    function_path: str,
+    pid_path: Path,
+    job_ids: list[str],
+) -> Job:
+    job = queue.enqueue(function_path, pid_path=str(pid_path))
+    job_ids.append(job.id)
+    return job
+
+
+def _wait_job_terminal(
+    job_id: str, connection: redis.Redis, timeout: float = 20.0
+) -> tuple[Job, JobStatus]:
+    deadline = time.monotonic() + timeout
+    status: JobStatus | None = None
+    while time.monotonic() < deadline:
+        job = Job.fetch(job_id, connection=connection)
+        status = job.get_status(refresh=True)
+        if status in (
+            JobStatus.FINISHED,
+            JobStatus.FAILED,
+            JobStatus.STOPPED,
+            JobStatus.CANCELED,
+        ):
+            return job, status
+        time.sleep(0.05)
+    raise AssertionError(f"job {job_id} did not finish; last status {status}")
+
+
+def _linux_process_alive(pid: int) -> bool:
+    stat_path = Path(f"/proc/{pid}/stat")
+    try:
+        stat = stat_path.read_text(encoding="ascii")
+    except OSError:
+        return False
+    fields = stat.rsplit(")", 1)[1].split()
+    return bool(fields) and fields[0] != "Z"
+
+
+def _wait_child_pid_exit(pid_path: Path, timeout: float = 10.0) -> int:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if pid_path.exists():
+            raw = pid_path.read_text(encoding="ascii").strip()
+            if raw:
+                pid = int(raw)
+                while time.monotonic() < deadline and _linux_process_alive(pid):
+                    time.sleep(0.05)
+                assert not _linux_process_alive(pid), (
+                    f"work horse pid {pid} did not exit"
+                )
+                return pid
+        time.sleep(0.05)
+    raise AssertionError(f"work horse pid file {pid_path} was not written")
+
+
+def _stop_worker(process: subprocess.Popen[bytes], timeout: float = 15.0) -> int:
+    if process.poll() is not None:
+        return int(process.returncode)
+    process.terminate()
+    try:
+        return int(process.wait(timeout=timeout))
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5.0)
+        return int(process.returncode)
+
+
+def _wait_for_metrics_port_release(timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", 9102), timeout=0.2):
+                pass
+        except OSError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _cleanup_owned_stage_jobs(queue: rq.Queue, job_ids: list[str]) -> None:
+    if not job_ids:
+        return
+    connection = queue.connection
+    finished_key = f"rq:finished:{queue.name}"
+    failed_key = f"rq:failed:{queue.name}"
+    with connection.pipeline() as pipeline:
+        for job_id in job_ids:
+            pipeline.lrem(queue.key, 0, job_id)
+            for key in (
+                finished_key,
+                failed_key,
+                f"rq:started:{queue.name}",
+                f"rq:deferred:{queue.name}",
+                f"rq:abandoned:{queue.name}",
+                f"rq:canceled:{queue.name}",
+            ):
+                pipeline.zrem(key, job_id)
+            pipeline.delete(f"rq:job:{job_id}")
+            pipeline.delete(f"rq:results:{job_id}")
+        pipeline.execute()
+    # RQ never expires these sorted sets; remove ours to avoid run residue.
+    for key in (finished_key, failed_key):
+        if connection.zcard(key) == 0:
+            connection.delete(key)
+
+
+def _cleanup_owned_worker_registration(
+    connection: redis.Redis, worker_keys: set[str]
+) -> None:
+    if not worker_keys:
+        return
+    with connection.pipeline() as pipeline:
+        for key in worker_keys:
+            pipeline.srem("rq:workers", key)
+            pipeline.srem(f"rq:workers:{DEFAULT_QUEUE_NAME}", key)
+            pipeline.delete(key)
+            name = key.removeprefix("rq:worker:")
+            pipeline.delete(f"rq:worker:{name}:executions")
+        pipeline.execute()
 
 
 @pytest.mark.asyncio
@@ -604,3 +915,486 @@ class TestCheckWorkerRegistered:
         )
 
         assert check_worker_registered() is False
+
+
+class TestStartRQWorkerStageTransportWiring:
+    """Task 546: the worker wrapper starts/stops the transport under the gate."""
+
+    def _patch_worker_dependencies(
+        self, mocker, *, work_error: Exception | None = None
+    ):
+        from unittest.mock import AsyncMock
+
+        from mkobi.config import clear_config_cache
+
+        clear_config_cache()
+        mocker.patch("mkobi.rq_worker_wrapper.setup_logging")
+        mocker.patch(
+            "mkobi.rq_worker_wrapper.check_redis_connection",
+            new=AsyncMock(return_value=True),
+        )
+        mocker.patch("mkobi.rq_worker_wrapper.rq.Queue")
+        worker = mocker.patch("mkobi.rq_worker_wrapper.rq.Worker").return_value
+        if work_error is not None:
+            worker.work.side_effect = work_error
+        return worker
+
+    def test_metrics_enabled_starts_transport_before_work_and_stops_after(
+        self, mocker, monkeypatch
+    ):
+        monkeypatch.setenv("ENV", "development")
+        events: list[object] = []
+        listener = mocker.patch(
+            "mkobi.rq_worker_wrapper.start_process_metrics_thread",
+            side_effect=lambda: events.append("listener"),
+        )
+        sentinel = object()
+        start_transport = mocker.patch(
+            "mkobi.rq_worker_wrapper.start_stage_transport",
+            side_effect=lambda: events.append("start_transport") or sentinel,
+        )
+        stop_transport = mocker.patch(
+            "mkobi.rq_worker_wrapper.stop_stage_transport",
+            side_effect=lambda transport: events.append(("stop_transport", transport)),
+        )
+        worker = self._patch_worker_dependencies(mocker)
+        worker.work.side_effect = lambda: events.append("work")
+
+        start_rq_worker("redis://localhost:6379/0")
+
+        assert listener.call_count == 1
+        assert start_transport.call_count == 1
+        assert stop_transport.call_count == 1
+        assert events == [
+            "listener",
+            "start_transport",
+            "work",
+            ("stop_transport", sentinel),
+        ]
+
+    def test_transport_is_stopped_when_work_exits_with_exception(
+        self, mocker, monkeypatch
+    ):
+        monkeypatch.setenv("ENV", "development")
+        mocker.patch("mkobi.rq_worker_wrapper.start_process_metrics_thread")
+        sentinel = object()
+        mocker.patch(
+            "mkobi.rq_worker_wrapper.start_stage_transport", return_value=sentinel
+        )
+        stop_transport = mocker.patch("mkobi.rq_worker_wrapper.stop_stage_transport")
+        self._patch_worker_dependencies(
+            mocker, work_error=RuntimeError("worker loop failed")
+        )
+
+        with pytest.raises(RuntimeError, match="worker loop failed"):
+            start_rq_worker("redis://localhost:6379/0")
+
+        stop_transport.assert_called_once_with(sentinel)
+
+    def test_test_environment_starts_neither_listener_nor_transport(
+        self, mocker, monkeypatch
+    ):
+        monkeypatch.setenv("ENV", "test")
+        listener = mocker.patch("mkobi.rq_worker_wrapper.start_process_metrics_thread")
+        start_transport = mocker.patch("mkobi.rq_worker_wrapper.start_stage_transport")
+        stop_transport = mocker.patch("mkobi.rq_worker_wrapper.stop_stage_transport")
+        worker = self._patch_worker_dependencies(mocker)
+
+        start_rq_worker("redis://localhost:6379/0")
+
+        listener.assert_not_called()
+        start_transport.assert_not_called()
+        stop_transport.assert_not_called()
+        worker.work.assert_called_once_with()
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux")
+    or not hasattr(os, "fork")
+    or not hasattr(os, "register_at_fork"),
+    reason="task 546 fork transport integration requires Linux fork support",
+)
+class TestForkedRQStageObservationIntegration:
+    """Task 546: real forked RQ work horses reach the parent HTTP scrape."""
+
+    def test_stage_observations_reach_parent_scrape_once_without_duplicates(
+        self, tmp_path
+    ):
+        connection = _direct_test_redis_connection()
+        queue = _default_queue(connection)
+        job_ids: list[str] = []
+        worker_keys: set[str] = set()
+        child_pids: list[int] = []
+        process: subprocess.Popen[bytes] | None = None
+        log_path = tmp_path / "worker-forked-stages.log"
+        try:
+            drained = queue.empty()
+            existing_worker_keys = set(get_keys(queue=queue))
+            environment = os.environ.copy()
+            environment["ENV"] = "development"
+            process = _spawn_worker_subprocess(environment, log_path)
+            before_text, worker_keys = _wait_for_worker_ready(
+                process, queue, existing_worker_keys, log_path
+            )
+            logger.info(
+                "task546 positive worker_pid=%s worker_keys=%s drained_residual=%s"
+                " before_stage_lines=%s",
+                process.pid,
+                sorted(worker_keys),
+                drained,
+                _stage_lines(before_text),
+            )
+            assert "mkobi_batch_stage_duration_seconds" not in before_text
+
+            first_job = _enqueue_stage_job(
+                queue,
+                "tests.test_rq_worker._emit_first_stage_observations",
+                tmp_path / "first.pid",
+                job_ids,
+            )
+            first_fetched, first_status = _wait_job_terminal(first_job.id, connection)
+            assert first_status == JobStatus.FINISHED
+            first_result = first_fetched.latest_result()
+            assert first_result is not None
+            assert first_result.return_value == "first"
+            first_pid = _wait_child_pid_exit(tmp_path / "first.pid")
+            child_pids.append(first_pid)
+            _, after_first = _metrics_scrape()
+            _, repeated_first = _metrics_scrape()
+            assert _stage_lines(after_first) == _stage_lines(repeated_first)
+            assert (
+                _stage_line(after_first, "count", "preparation_completed").rsplit(
+                    " ", 1
+                )[-1]
+                == "1"
+            )
+            assert (
+                _stage_line(after_first, "sum", "preparation_completed").rsplit(" ", 1)[
+                    -1
+                ]
+                == "0.125000"
+            )
+            assert (
+                _stage_line(
+                    after_first,
+                    "bucket",
+                    "preparation_completed",
+                    ',le="0.1"',
+                ).rsplit(" ", 1)[-1]
+                == "0"
+            )
+            assert (
+                _stage_line(
+                    after_first,
+                    "bucket",
+                    "preparation_completed",
+                    ',le="0.25"',
+                ).rsplit(" ", 1)[-1]
+                == "1"
+            )
+            assert (
+                _stage_line(
+                    after_first, "bucket", "preparation_completed", ',le="+Inf"'
+                ).rsplit(" ", 1)[-1]
+                == "1"
+            )
+            assert (
+                _stage_line(after_first, "count", "member_prepared").rsplit(" ", 1)[-1]
+                == "1"
+            )
+            assert (
+                _stage_line(after_first, "sum", "member_prepared").rsplit(" ", 1)[-1]
+                == "0.015500"
+            )
+            assert (
+                _stage_line(
+                    after_first, "bucket", "member_prepared", ',le="0.01"'
+                ).rsplit(" ", 1)[-1]
+                == "0"
+            )
+            assert (
+                _stage_line(
+                    after_first, "bucket", "member_prepared", ',le="0.025"'
+                ).rsplit(" ", 1)[-1]
+                == "1"
+            )
+            assert (
+                _stage_line(
+                    after_first, "bucket", "member_prepared", ',le="+Inf"'
+                ).rsplit(" ", 1)[-1]
+                == "1"
+            )
+            logger.info(
+                "task546 first_job job_id=%s horse_pid=%s repeated_stage_lines=%s",
+                first_job.id,
+                first_pid,
+                _stage_lines(after_first),
+            )
+
+            second_job = _enqueue_stage_job(
+                queue,
+                "tests.test_rq_worker._emit_second_stage_observations",
+                tmp_path / "second.pid",
+                job_ids,
+            )
+            second_fetched, second_status = _wait_job_terminal(
+                second_job.id, connection
+            )
+            assert second_status == JobStatus.FINISHED
+            second_result = second_fetched.latest_result()
+            assert second_result is not None
+            assert second_result.return_value == "second"
+            second_pid = _wait_child_pid_exit(tmp_path / "second.pid")
+            child_pids.append(second_pid)
+            _, after_second = _metrics_scrape()
+            assert (
+                _stage_line(after_second, "count", "preparation_completed").rsplit(
+                    " ", 1
+                )[-1]
+                == "2"
+            )
+            assert (
+                _stage_line(after_second, "sum", "preparation_completed").rsplit(
+                    " ", 1
+                )[-1]
+                == "0.350500"
+            )
+            assert (
+                _stage_line(
+                    after_second,
+                    "bucket",
+                    "preparation_completed",
+                    ',le="0.1"',
+                ).rsplit(" ", 1)[-1]
+                == "0"
+            )
+            assert (
+                _stage_line(
+                    after_second,
+                    "bucket",
+                    "preparation_completed",
+                    ',le="0.25"',
+                ).rsplit(" ", 1)[-1]
+                == "2"
+            )
+            assert (
+                _stage_line(
+                    after_second, "bucket", "preparation_completed", ',le="+Inf"'
+                ).rsplit(" ", 1)[-1]
+                == "2"
+            )
+            assert (
+                _stage_line(after_second, "count", "member_prepared").rsplit(" ", 1)[-1]
+                == "1"
+            )
+            assert (
+                _stage_line(after_second, "count", "member_uploaded").rsplit(" ", 1)[-1]
+                == "1"
+            )
+            assert (
+                _stage_line(after_second, "sum", "member_uploaded").rsplit(" ", 1)[-1]
+                == "0.007250"
+            )
+            assert (
+                _stage_line(
+                    after_second, "bucket", "member_uploaded", ',le="0.005"'
+                ).rsplit(" ", 1)[-1]
+                == "0"
+            )
+            assert (
+                _stage_line(
+                    after_second, "bucket", "member_uploaded", ',le="0.01"'
+                ).rsplit(" ", 1)[-1]
+                == "1"
+            )
+            logger.info(
+                "task546 second_job job_id=%s horse_pid=%s stage_lines=%s",
+                second_job.id,
+                second_pid,
+                _stage_lines(after_second),
+            )
+
+            failed_job = _enqueue_stage_job(
+                queue,
+                "tests.test_rq_worker._emit_stage_then_fail",
+                tmp_path / "failed.pid",
+                job_ids,
+            )
+            _, failed_status = _wait_job_terminal(failed_job.id, connection)
+            assert failed_status == JobStatus.FAILED
+            failed_pid = _wait_child_pid_exit(tmp_path / "failed.pid")
+            child_pids.append(failed_pid)
+            _, after_failed = _metrics_scrape()
+            assert (
+                _stage_line(after_failed, "count", "confirmed").rsplit(" ", 1)[-1]
+                == "1"
+            )
+            assert (
+                _stage_line(after_failed, "sum", "confirmed").rsplit(" ", 1)[-1]
+                == "0.042250"
+            )
+            assert (
+                _stage_line(after_failed, "bucket", "confirmed", ',le="0.025"').rsplit(
+                    " ", 1
+                )[-1]
+                == "0"
+            )
+            assert (
+                _stage_line(after_failed, "bucket", "confirmed", ',le="0.05"').rsplit(
+                    " ", 1
+                )[-1]
+                == "1"
+            )
+            assert (
+                _stage_line(after_failed, "count", "preparation_completed").rsplit(
+                    " ", 1
+                )[-1]
+                == "2"
+            )
+            logger.info(
+                "task546 failed_job job_id=%s horse_pid=%s status=%s stage_lines=%s",
+                failed_job.id,
+                failed_pid,
+                failed_status,
+                _stage_lines(after_failed),
+            )
+
+            isolated_job = _enqueue_stage_job(
+                queue,
+                "tests.test_rq_worker._emit_with_telemetry_failures",
+                tmp_path / "isolated.pid",
+                job_ids,
+            )
+            isolated_fetched, isolated_status = _wait_job_terminal(
+                isolated_job.id, connection
+            )
+            assert isolated_status == JobStatus.FINISHED
+            isolated_result = isolated_fetched.latest_result()
+            assert isolated_result is not None
+            assert isolated_result.return_value == "isolated"
+            isolated_pid = _wait_child_pid_exit(tmp_path / "isolated.pid")
+            child_pids.append(isolated_pid)
+            _, after_isolated = _metrics_scrape()
+            _, repeated_isolated = _metrics_scrape()
+            assert _stage_lines(after_isolated) == _stage_lines(repeated_isolated)
+            assert (
+                _stage_line(after_isolated, "count", "finalizing_started").rsplit(
+                    " ", 1
+                )[-1]
+                == "1"
+            )
+            assert (
+                _stage_line(after_isolated, "sum", "finalizing_started").rsplit(" ", 1)[
+                    -1
+                ]
+                == "0.033500"
+            )
+            assert (
+                _stage_line(
+                    after_isolated, "bucket", "finalizing_started", ',le="0.05"'
+                ).rsplit(" ", 1)[-1]
+                == "1"
+            )
+            assert 'stage="publication_committed"' not in after_isolated
+            assert "unknown_stage" not in after_isolated
+            assert (
+                _stage_line(after_isolated, "count", "preparation_completed").rsplit(
+                    " ", 1
+                )[-1]
+                == "2"
+            )
+            logger.info(
+                "task546 isolated_job job_id=%s horse_pid=%s status=%s stage_lines=%s",
+                isolated_job.id,
+                isolated_pid,
+                isolated_status,
+                _stage_lines(after_isolated),
+            )
+
+            returncode = _stop_worker(process)
+            process = None
+            assert returncode == 0, _log_tail(log_path)
+            assert _wait_for_metrics_port_release()
+            for pid in child_pids:
+                assert not _linux_process_alive(pid)
+            logger.info(
+                "task546 positive stopped returncode=%s child_pids=%s"
+                " port_released=True",
+                returncode,
+                child_pids,
+            )
+        finally:
+            if process is not None:
+                _stop_worker(process)
+            _cleanup_owned_stage_jobs(queue, job_ids)
+            _cleanup_owned_worker_registration(connection, worker_keys)
+            connection.close()
+
+    def test_disabled_transport_leaves_child_stage_out_of_parent_scrape(self, tmp_path):
+        connection = _direct_test_redis_connection()
+        queue = _default_queue(connection)
+        job_ids: list[str] = []
+        worker_keys: set[str] = set()
+        process: subprocess.Popen[bytes] | None = None
+        log_path = tmp_path / "worker-no-transport.log"
+        try:
+            drained = queue.empty()
+            existing_worker_keys = set(get_keys(queue=queue))
+            environment = os.environ.copy()
+            environment["ENV"] = "development"
+            process = _spawn_worker_subprocess(
+                environment, log_path, disable_transport=True
+            )
+            before_text, worker_keys = _wait_for_worker_ready(
+                process, queue, existing_worker_keys, log_path
+            )
+            assert "mkobi_batch_stage_duration_seconds" not in before_text
+
+            negative_job = _enqueue_stage_job(
+                queue,
+                "tests.test_rq_worker._emit_negative_control_stage",
+                tmp_path / "negative.pid",
+                job_ids,
+            )
+            negative_fetched, negative_status = _wait_job_terminal(
+                negative_job.id, connection
+            )
+            assert negative_status == JobStatus.FINISHED
+            negative_result = negative_fetched.latest_result()
+            assert negative_result is not None
+            assert negative_result.return_value == "negative"
+            negative_pid = _wait_child_pid_exit(tmp_path / "negative.pid")
+            _, after_negative = _metrics_scrape()
+            _, repeated_negative = _metrics_scrape()
+            assert _stage_lines(after_negative) == []
+            assert _stage_lines(repeated_negative) == []
+            assert "mkobi_batch_stage_duration_seconds" not in after_negative
+            assert 'stage="settled"' not in after_negative
+            logger.info(
+                "task546 negative worker_pid=%s worker_keys=%s drained_residual=%s"
+                " job_id=%s horse_pid=%s status=%s stage_lines=%s",
+                process.pid if process is not None else None,
+                sorted(worker_keys),
+                drained,
+                negative_job.id,
+                negative_pid,
+                negative_status,
+                _stage_lines(after_negative),
+            )
+
+            returncode = _stop_worker(process)
+            process = None
+            assert returncode == 0, _log_tail(log_path)
+            assert _wait_for_metrics_port_release()
+            assert not _linux_process_alive(negative_pid)
+            logger.info(
+                "task546 negative stopped returncode=%s horse_pid=%s port_released=True",
+                returncode,
+                negative_pid,
+            )
+        finally:
+            if process is not None:
+                _stop_worker(process)
+            _cleanup_owned_stage_jobs(queue, job_ids)
+            _cleanup_owned_worker_registration(connection, worker_keys)
+            connection.close()
