@@ -186,14 +186,56 @@ def test_workflow_request_is_the_corrected_revision_only(
     workflow: dict[str, Any],
 ) -> None:
     text = _WORKFLOW_PATH.read_text(encoding="utf-8")
-    assert "candidate" not in text.lower()
-    assert "base-origin" not in text
-    assert "--base-sha" not in text
-    assert "--candidate-sha" not in text
+    triggers = _triggers(workflow)
+    dispatch = triggers["workflow_dispatch"]
+    # No operator input selects a base revision: the immutable qualified
+    # baseline is bound from the verified protected reference provenance.
+    assert set(dispatch["inputs"]) == {"mode", "revision_sha", "manifest_path"}
+    assert "base_sha" not in dispatch["inputs"]
     assert "qualified revision" in text or "exact revision" in text
-    # The dispatch check pins the requested SHA to the dispatched commit.
+    # The dispatched SHA pins the candidate/revision checkout and comparison.
     assert "GITHUB_SHA" in text
     assert "revision_sha must equal the dispatched" in text
+    assert "ref: ${{ steps.dispatch.outputs.revision_sha }}" in text
+    # The base origin is pinned to the protected reference binding resolved
+    # after checkout/install, not to an arbitrary workflow input.
+    baseline_step = next(
+        step
+        for step in _steps(workflow)
+        if step.get("name") == "Resolve protected qualification baseline"
+    )
+    assert baseline_step.get("id") == "baseline"
+    assert baseline_step.get("if") == "steps.dispatch.outputs.mode == 'first-stage'"
+    assert ".ai/tools/performance_regression.py reference-binding" in str(
+        baseline_step["run"]
+    )
+    assert '--manifest "${QUALIFICATION_MANIFEST_PATH}"' in str(baseline_step["run"])
+    assert "base_sha=${base_sha}" in str(baseline_step["run"])
+    assert "GITHUB_OUTPUT" in str(baseline_step["run"])
+    base_checkout = next(
+        step
+        for step in _steps(workflow)
+        if step.get("name") == "Check out the disposable protected baseline origin"
+    )
+    assert base_checkout.get("if") == "steps.dispatch.outputs.mode == 'first-stage'"
+    assert base_checkout["with"]["ref"] == "${{ steps.baseline.outputs.base_sha }}"
+    assert base_checkout["with"]["path"] == "qualification-base-origin"
+    assert base_checkout["with"]["persist-credentials"] is False
+    assert base_checkout["with"]["fetch-depth"] == 1
+    run_step = next(
+        step
+        for step in _steps(workflow)
+        if step.get("name") == "Run approved qualification mode"
+    )
+    run_text = str(run_step["run"])
+    assert '--base-sha "${QUALIFICATION_BASE_SHA}"' in run_text
+    assert "--origin-base qualification-base-origin" in run_text
+    assert "--envelope first_stage_approved" in run_text
+    assert '--manifest "${QUALIFICATION_MANIFEST_PATH}"' in run_text
+    assert ".ai/tools/performance_regression.py run" in run_text
+    assert run_step["env"]["QUALIFICATION_BASE_SHA"] == (
+        "${{ steps.baseline.outputs.base_sha }}"
+    )
 
 
 def test_workflow_permissions_and_credentials_are_read_only(
@@ -300,80 +342,139 @@ def test_workflow_runs_suitability_then_mode_then_cleanup(
         for step in steps
         if "Run approved qualification mode" in step.get("name", "")
     )
-    for step, command in ((suitability, "suitability"), (run_step, "run")):
-        run_text = str(step["run"])
-        assert "--runner-policy hosted" in run_text
-        assert "--origin qualification-origin" in run_text
-        assert "--revision-sha" in run_text
-        assert '--invocation-token "${QUALIFICATION_INVOCATION_TOKEN}"' in run_text
-        assert 'if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then' in run_text
-        assert 'args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")' in run_text
-        env = step["env"]
-        assert env["QUALIFICATION_MODE"] == "${{ steps.dispatch.outputs.mode }}"
-        assert (
-            env["QUALIFICATION_REVISION_SHA"]
-            == "${{ steps.dispatch.outputs.revision_sha }}"
-        )
-        assert (
-            env["QUALIFICATION_MANIFEST_PATH"]
-            == "${{ steps.dispatch.outputs.manifest_path }}"
-        )
-        assert (
-            env["QUALIFICATION_INVOCATION_TOKEN"]
-            == "${{ steps.dispatch.outputs.invocation_token }}"
-        )
-        assert env["QUALIFICATION_LANE"] == "${{ steps.dispatch.outputs.lane }}"
-        assert (
-            env["QUALIFICATION_EVENT_NAME"]
-            == "${{ steps.dispatch.outputs.event_name }}"
-        )
-        assert env["QUALIFICATION_LANE_REF"] == "${{ steps.dispatch.outputs.lane_ref }}"
-        assert '--lane "${QUALIFICATION_LANE}"' in run_text
-        assert '--event-name "${QUALIFICATION_EVENT_NAME}"' in run_text
-        assert 'if [ -n "${QUALIFICATION_LANE_REF}" ]; then' in run_text
-        assert 'args+=(--lane-ref "${QUALIFICATION_LANE_REF}")' in run_text
-        args_index = run_text.index("args=(")
-        mode_index = run_text.index('--mode "${QUALIFICATION_MODE}"')
-        revision_index = run_text.index(
-            '--revision-sha "${QUALIFICATION_REVISION_SHA}"'
-        )
-        lane_index = run_text.index('--lane "${QUALIFICATION_LANE}"')
-        lane_conditional_index = run_text.index(
-            'if [ -n "${QUALIFICATION_LANE_REF}" ]; then'
-        )
-        conditional_index = run_text.index(
-            'if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then'
-        )
-        append_index = run_text.index(
-            'args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")'
-        )
-        fixture_index = run_text.index("\nfi\n", append_index)
-        invocation_index = run_text.index(
-            "uv run --no-sync python .ai/tools/qualification_runner.py "
-            f'{command} "${{args[@]}}"'
-        )
-        assert args_index < mode_index < revision_index < lane_index
-        assert lane_conditional_index < conditional_index
-        assert mode_index < conditional_index
-        assert revision_index < conditional_index
-        assert conditional_index < append_index < fixture_index < invocation_index
-    assert (
-        'uv run --no-sync python .ai/tools/qualification_runner.py suitability "${args[@]}"'
-        in suitability["run"]
+    run_text = str(run_step["run"])
+    suitability_text = str(suitability["run"])
+    assert "--runner-policy hosted" in suitability_text
+    assert "--origin qualification-origin" in suitability_text
+    assert "--revision-sha" in suitability_text
+    assert '--invocation-token "${QUALIFICATION_INVOCATION_TOKEN}"' in suitability_text
+    assert 'if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then' in suitability_text
+    assert 'args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")' in suitability_text
+    assert '--lane "${QUALIFICATION_LANE}"' in suitability_text
+    assert '--event-name "${QUALIFICATION_EVENT_NAME}"' in suitability_text
+    assert 'if [ -n "${QUALIFICATION_LANE_REF}" ]; then' in suitability_text
+    assert 'args+=(--lane-ref "${QUALIFICATION_LANE_REF}")' in suitability_text
+    suitability_args_index = suitability_text.index("args=(")
+    suitability_mode_index = suitability_text.index('--mode "${QUALIFICATION_MODE}"')
+    suitability_revision_index = suitability_text.index(
+        '--revision-sha "${QUALIFICATION_REVISION_SHA}"'
+    )
+    suitability_lane_index = suitability_text.index('--lane "${QUALIFICATION_LANE}"')
+    suitability_lane_conditional_index = suitability_text.index(
+        'if [ -n "${QUALIFICATION_LANE_REF}" ]; then'
+    )
+    suitability_conditional_index = suitability_text.index(
+        'if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then'
+    )
+    suitability_append_index = suitability_text.index(
+        'args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")'
+    )
+    suitability_fixture_index = suitability_text.index(
+        "\nfi\n", suitability_append_index
+    )
+    suitability_invocation_index = suitability_text.index(
+        "uv run --no-sync python .ai/tools/qualification_runner.py "
+        'suitability "${args[@]}"'
     )
     assert (
-        'uv run --no-sync python .ai/tools/qualification_runner.py run "${args[@]}"'
-        in run_step["run"]
+        suitability_args_index
+        < suitability_mode_index
+        < suitability_revision_index
+        < suitability_lane_index
     )
+    assert suitability_lane_conditional_index < suitability_conditional_index
+    assert suitability_mode_index < suitability_conditional_index
+    assert suitability_revision_index < suitability_conditional_index
+    assert (
+        suitability_conditional_index
+        < suitability_append_index
+        < suitability_fixture_index
+        < suitability_invocation_index
+    )
+    env = run_step["env"]
+    assert env["QUALIFICATION_MODE"] == "${{ steps.dispatch.outputs.mode }}"
+    assert (
+        env["QUALIFICATION_REVISION_SHA"]
+        == "${{ steps.dispatch.outputs.revision_sha }}"
+    )
+    assert env["QUALIFICATION_BASE_SHA"] == "${{ steps.baseline.outputs.base_sha }}"
+    assert (
+        env["QUALIFICATION_MANIFEST_PATH"]
+        == "${{ steps.dispatch.outputs.manifest_path }}"
+    )
+    assert (
+        env["QUALIFICATION_INVOCATION_TOKEN"]
+        == "${{ steps.dispatch.outputs.invocation_token }}"
+    )
+    assert env["QUALIFICATION_LANE"] == "${{ steps.dispatch.outputs.lane }}"
+    assert env["QUALIFICATION_EVENT_NAME"] == "${{ steps.dispatch.outputs.event_name }}"
+    assert env["QUALIFICATION_LANE_REF"] == "${{ steps.dispatch.outputs.lane_ref }}"
+    # First-stage uses the shared 515 comparison with both bound origins.
+    comparison_index = run_text.index("comparison_args=(")
+    candidate_index = run_text.index('--candidate-sha "${QUALIFICATION_REVISION_SHA}"')
+    base_index = run_text.index('--base-sha "${QUALIFICATION_BASE_SHA}"')
+    origin_base_index = run_text.index("--origin-base qualification-base-origin")
+    origin_candidate_index = run_text.index("--origin-candidate qualification-origin")
+    envelope_index = run_text.index("--envelope first_stage_approved")
+    manifest_index = run_text.index('--manifest "${QUALIFICATION_MANIFEST_PATH}"')
+    comparison_invocation_index = run_text.index(
+        "uv run --no-sync python .ai/tools/performance_regression.py run "
+        '"${comparison_args[@]}"'
+    )
+    assert (
+        comparison_index
+        < candidate_index
+        < base_index
+        < origin_base_index
+        < origin_candidate_index
+        < envelope_index
+        < manifest_index
+        < comparison_invocation_index
+    )
+    assert '--lane "${QUALIFICATION_LANE}"' in run_text
+    assert '--event-name "${QUALIFICATION_EVENT_NAME}"' in run_text
+    assert 'if [ -n "${QUALIFICATION_LANE_REF}" ]; then' in run_text
+    assert 'comparison_args+=(--lane-ref "${QUALIFICATION_LANE_REF}")' in run_text
+    assert "--runner-policy hosted" in run_text
+    assert '--output "${RUNNER_TEMP}/qualification/result.json"' in run_text
+    # Smoke keeps its existing single-revision runner invocation and args.
+    smoke_args_index = run_text.index(
+        "args=(", run_text.index("else", comparison_invocation_index)
+    )
+    smoke_mode_index = run_text.index(
+        '--mode "${QUALIFICATION_MODE}"', smoke_args_index
+    )
+    smoke_revision_index = run_text.index(
+        '--revision-sha "${QUALIFICATION_REVISION_SHA}"', smoke_args_index
+    )
+    smoke_lane_index = run_text.index(
+        '--lane "${QUALIFICATION_LANE}"', smoke_args_index
+    )
+    smoke_conditional_index = run_text.index(
+        'if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then', smoke_args_index
+    )
+    smoke_append_index = run_text.index(
+        'args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")',
+        smoke_args_index,
+    )
+    smoke_fixture_index = run_text.index("\n  fi\n", smoke_append_index)
+    smoke_invocation_index = run_text.index(
+        'uv run --no-sync python .ai/tools/qualification_runner.py run "${args[@]}"',
+        smoke_fixture_index,
+    )
+    assert smoke_args_index < smoke_mode_index < smoke_revision_index < smoke_lane_index
+    assert smoke_conditional_index < smoke_append_index < smoke_fixture_index
+    assert smoke_fixture_index < smoke_invocation_index
+    assert "--origin qualification-origin" in run_text
+    assert '--suitability "${RUNNER_TEMP}/qualification/suitability.json"' in run_text
+    assert (
+        "uv run --no-sync python .ai/tools/qualification_runner.py "
+        'suitability "${args[@]}"'
+    ) in suitability["run"]
     assert (
         '--output "${RUNNER_TEMP}/qualification/suitability.json"' in suitability["run"]
     )
     assert "--suitability" not in suitability["run"]
-    assert (
-        '--suitability "${RUNNER_TEMP}/qualification/suitability.json"'
-        in run_step["run"]
-    )
-    assert '--output "${RUNNER_TEMP}/qualification/result.json"' in run_step["run"]
     cleanup_run = cleanup_steps[0]["run"]
     assert "qualification_runner.py cleanup" in cleanup_run
     assert (
@@ -384,6 +485,9 @@ def test_workflow_runs_suitability_then_mode_then_cleanup(
     assert '[ -n "${QUALIFICATION_INVOCATION_TOKEN}" ]' in cleanup_run
     assert "${run_dir}/.qualification-ownership.json" in cleanup_run
     assert "${secret_dir}/.qualification-ownership.json" in cleanup_run
+    for suffix in ("", "-base", "-candidate", "-r2-base", "-r2-candidate"):
+        assert f'"{suffix}"' in cleanup_run
+    assert '--run-key "${key}"' in cleanup_run
     assert 'if [ -f "${run_dir}/qualification.env" ]' not in cleanup_run
     assert '|| [ -d "${secret_dir}" ]' not in cleanup_run
     dispatch_step = next(
@@ -411,6 +515,8 @@ def test_workflow_runs_suitability_then_mode_then_cleanup(
         "Verify the toolchain contract",
         "Provision the local .env file",
         "Install the locked Python environment",
+        "Resolve protected qualification baseline",
+        "Check out the disposable protected baseline origin",
         "Suitability and boot check",
         "Run approved qualification mode",
         "Clean up qualification resources",
@@ -1052,3 +1158,87 @@ def test_mode_bounds_use_measured_disk_not_rejected_proposal_limits(
         "concurrent_load",
     )
     assert runner.NOISE_MAX_DRIFT_FRACTION == 0.05
+
+
+def test_workflow_smoke_mode_skips_reference_binding_and_comparison(
+    workflow: dict[str, Any],
+) -> None:
+    steps = _steps(workflow)
+    baseline = next(
+        step
+        for step in steps
+        if step.get("name") == "Resolve protected qualification baseline"
+    )
+    base_checkout = next(
+        step
+        for step in steps
+        if step.get("name") == "Check out the disposable protected baseline origin"
+    )
+    assert baseline.get("if") == "steps.dispatch.outputs.mode == 'first-stage'"
+    assert base_checkout.get("if") == "steps.dispatch.outputs.mode == 'first-stage'"
+    branch = str(baseline["id"]) == "baseline"
+    assert branch
+    assert baseline["env"]["QUALIFICATION_MANIFEST_PATH"] == (
+        "${{ steps.dispatch.outputs.manifest_path }}"
+    )
+    run_step = next(
+        step for step in steps if step.get("name") == "Run approved qualification mode"
+    )
+    run_text = str(run_step["run"])
+    assert 'if [ "${QUALIFICATION_MODE}" = "first-stage" ]; then' in run_text
+    comparison_text, smoke_text = run_text.split("\nelse\n", 1)
+    assert "performance_regression.py run" in comparison_text
+    assert "qualification_runner.py run" not in comparison_text
+    assert "qualification_runner.py run" in smoke_text
+    assert "performance_regression.py run" not in smoke_text
+    assert '--mode "${QUALIFICATION_MODE}"' in smoke_text
+    assert '--manifest "${QUALIFICATION_MANIFEST_PATH}"' in smoke_text
+    # Smoke dispatch requires an empty manifest path.
+    dispatch = _triggers(workflow)["workflow_dispatch"]["inputs"]
+    assert set(dispatch) == {"mode", "revision_sha", "manifest_path"}
+    upload = next(
+        step
+        for step in steps
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+    )
+    assert upload["if"] == "always()"
+    assert "${{ runner.temp }}/qualification/result.json" in upload["with"]["path"]
+
+
+def test_workflow_cleanup_covers_each_comparison_arm_namespace(
+    workflow: dict[str, Any],
+) -> None:
+    cleanup = next(
+        step
+        for step in _steps(workflow)
+        if step.get("name") == "Clean up qualification resources"
+    )
+    assert cleanup.get("if") == "always()"
+    run_text = str(cleanup["run"])
+    assert 'for suffix in "" "-base" "-candidate" "-r2-base" "-r2-candidate"; do' in (
+        run_text
+    )
+    assert 'key="${QUALIFICATION_RUN_KEY}${suffix}"' in run_text
+    assert 'run_dir="${RUNNER_TEMP}/qualification/work/${key}"' in run_text
+    assert 'secret_dir="docker/secrets/qualification-${key}"' in run_text
+    assert '[ -f "${run_dir}/.qualification-ownership.json" ]' in run_text
+    assert '[ -f "${secret_dir}/.qualification-ownership.json" ]' in run_text
+    assert '--run-key "${key}"' in run_text
+    assert "cleanup${suffix}.json" in run_text
+    upload = next(
+        step
+        for step in _steps(workflow)
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+    )
+    paths = str(upload["with"]["path"])
+    for name in (
+        "reference-binding.json",
+        "result.json",
+        "cleanup.json",
+        "cleanup-base.json",
+        "cleanup-candidate.json",
+        "cleanup-r2-base.json",
+        "cleanup-r2-candidate.json",
+    ):
+        assert f"${{{{ runner.temp }}}}/qualification/{name}" in paths
+    assert upload["with"]["retention-days"] == 30

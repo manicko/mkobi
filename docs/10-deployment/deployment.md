@@ -1672,30 +1672,55 @@ periodic-testing framework, matrix expansion or automatic baseline update
 exists. GitHub automatically disables a schedule after 60 days of repository
 inactivity on public repositories; this repository is public.
 
-**Outcome and evidence.** Results retain latency/throughput/resource
-measurements, separate regression and target verdicts, and report unmeasured
-axes and product target misses separately. Small sanitized reports
-(`dispatch.json`, `suitability.json`, `result.json`, `cleanup.json`) are
-retained **30 days** on this scheduled/release lane; bulky artifacts stay
-within the **7-day** cap (the approved lane produces no bulky artifact today),
-and the PR lane's 7-day retention is unchanged. The 50674529338 evidence
-recorded above predates this retention change and expired after its historical
-7-day window. Agents read hosted evidence read-only through the 521 protocol,
-binding repository, workflow, event, exact SHA, run ID, attempt, conclusion
-and artifact digest. A missed, queued, skipped, failed, cancelled, unavailable
-or wrong-SHA run is **never a pass**. Hosted schedule/manual runs exist only
-after the Product Owner merges the reviewed workflow to the default branch and
-acts on `R513-HOSTED-ACTIONS`; until then the missing hosted evidence is a
-visible blocker and is never replaced by local tests.
+**Outcome and evidence.** For `first-stage` the workflow runs the shared 515
+comparison on both arms: the candidate is the validated dispatched revision
+(`revision_sha` equal to `GITHUB_SHA`), and the base arm is the immutable
+qualified baseline revision read from the verified protected reference
+provenance and checked out into its own disposable origin. No workflow input
+selects the base. The binding verifies and records the protected reference
+identity/digest and recorded provenance, base/candidate/workflow SHAs, lane,
+event and ref, manifest path+digest and run/attempt; any missing, malformed or
+mismatched identity, manifest or arm result fails closed, never substitutes a
+guess or skips the comparison. `mode=smoke` remains the single-revision
+suitability smoke with no comparison. Results retain per-cell `metrics.targets`,
+exact oracles, noise/uncertainty and cleanup proof in
+`qualification_evidence`, and produce separate report-level
+`regression_verdict` and `target_verdict` (with per-read absolute outcomes and
+`capacity_claim: none`); they report unmeasured axes and product target misses
+separately. The bounded `PERF-R18` fixed-reference advisory stays non-gating
+only while the protected reference is initial/not comparison-permitted
+(`comparison_permitted: false`) and restores automatic gating after a reviewed
+reseed; a genuine regression, cleanup failure, missing authority/budget or
+inconclusive mandatory comparison cannot pass. Small sanitized reports
+(`dispatch.json`, `reference-binding.json`, `suitability.json`, `result.json`,
+`cleanup*.json`) are retained **30 days** on this scheduled/release lane;
+bulky artifacts stay within the **7-day** cap (the approved lane produces no
+bulky artifact today), and the PR lane's 7-day retention is unchanged. The
+50674529338 evidence recorded above predates this retention change and expired
+after its historical 7-day window. Agents read hosted evidence read-only
+through the 521 protocol, binding repository, workflow, event, exact SHA, run
+ID, attempt, conclusion and artifact digest. A missed, queued, skipped, failed,
+cancelled, unavailable or wrong-SHA run is **never a pass**. Hosted
+schedule/manual runs exist only after the Product Owner merges the reviewed
+workflow to the default branch and acts on `R513-HOSTED-ACTIONS`; until then
+the missing hosted evidence is a visible blocker and is never replaced by local
+tests.
 
 **Owner, notification and operator responsibility.** The owner is the
 **Maintainer**, with verification that failure notifications are actually
 received; an unverified or missed notification is an owned gap, not a pass.
-The operator (Maintainer/Product Owner) is responsible for re-entry after a
-periodic or manual failure: investigate the run and report at the exact
-revision/attempt, then re-enter with a manual `workflow_dispatch` on an
-approved revision (exact `revision_sha`, `mode` and `manifest_path`), and read
-the resulting hosted evidence read-only. See
+Both triggers use the same verified protected-reference binding: the schedule
+runs `first-stage` Monday 06:17 UTC from `refs/heads/main`; manual
+`workflow_dispatch` qualifies the explicitly validated revision as candidate
+and compares it against the immutable qualified baseline from the protected
+reference provenance (not an operator-selected base). An operator re-enters a
+failed periodic or manual run by investigating the exact revision/attempt and
+triggering a manual `workflow_dispatch` on an approved revision (exact
+`revision_sha`, `mode` and `manifest_path`), then reading the resulting hosted
+evidence read-only. Any identity/reference/manifest/arm binding mismatch, an
+out-of-envelope or exhausted budget, failed cleanup, missing required evidence
+or inconclusive mandatory comparison is a typed non-pass and never a
+successful qualification. See
 [Hosted performance qualification lane](../06-backend/testing.md#hosted-performance-qualification-lane)
 for the full workflow contract.
 

@@ -14,6 +14,7 @@ import json
 import subprocess
 import sys
 import types
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -7494,3 +7495,627 @@ def test_cli_run_gate_output_surfaces_bounded_harness_retry(
     report = json.loads(output.read_text(encoding="utf-8"))
     assert report["harness_retry"]["outcome"] == "failed"
     assert pr.find_sanitization_problems(report) == []
+
+
+# --- Task 544: first-stage qualification comparison integration -----------
+
+
+def _bound_lane_identity(
+    lane: str = "schedule",
+) -> dict[str, Any]:
+    if lane == "schedule":
+        return {
+            "lane": "schedule",
+            "event_name": "schedule",
+            "ref": "refs/heads/main",
+        }
+    if lane == "manual_dispatch":
+        return {"lane": "manual_dispatch", "event_name": "workflow_dispatch"}
+    return {
+        "lane": "release",
+        "event_name": "release",
+        "ref": "refs/tags/v1.0.0",
+    }
+
+
+def _bound_reference_binding(
+    pr: types.ModuleType,
+    lane_identity: dict[str, Any],
+    *,
+    workflow_sha: str = CANDIDATE,
+    manifest_path: str | None = None,
+    manifest_sha256: str | None = None,
+    run_id: str = "123456",
+    run_attempt: str = "2",
+) -> dict[str, Any]:
+    lane = pr.normalize_lane_identity(lane_identity)
+    path = manifest_path or pr.MANIFEST_REL_PATH
+    digest = manifest_sha256 or pr.REFERENCE_IDENTITY_PIN["manifest_sha256"]
+    return {
+        "schema_version": "mkobi.qualification-reference-binding/v1",
+        "base_sha": pr.RECORDED_REFERENCE_REVISION,
+        "candidate_sha": workflow_sha,
+        "workflow_sha": workflow_sha,
+        "reference_sha256": pr.REFERENCE_IDENTITY_PIN["reference_content_sha256"],
+        "manifest_path": path,
+        "manifest_sha256": digest,
+        "lane": lane["lane"],
+        "event_name": lane["event_name"],
+        "lane_ref": lane.get("ref"),
+        "lane_identity": lane,
+        "run_id": run_id,
+        "run_attempt": run_attempt,
+        "capacity_claim": "none",
+    }
+
+
+def _bound_run_document(
+    pr: types.ModuleType,
+    reference: Any,
+    *,
+    revision: str,
+    lane_identity: dict[str, Any],
+    workflow_sha: str = CANDIDATE,
+    p95_full: float = 100.0,
+    p95_options: float = 40.0,
+    manifest_path: str | None = None,
+    manifest_sha256: str | None = None,
+    run_id: str = "123456",
+    run_attempt: str = "2",
+    github_ref: str | None = None,
+) -> dict[str, Any]:
+    lane = pr.normalize_lane_identity(lane_identity)
+    cells = {
+        name: _make_cell(name, p95_full=p95_full, p95_options=p95_options)
+        for name in ALL_CELLS
+    }
+    document = _make_run(
+        cells,
+        revision_sha=revision,
+        reference_measured=reference.document["measured_reference"],
+        scenario_group="all",
+    )
+    for cell in document["cells"]:
+        cell["metrics"]["targets"] = {
+            "dia_200ms_p95": {
+                "status": "met",
+                "target_ms": 200.0,
+                "observed_p95_ms": p95_options,
+                "bounded_fixture_only": True,
+            },
+            "task_362": "blocked",
+        }
+    document["revisions"]["workflow_sha"] = workflow_sha
+    document["revisions"]["lane_identity"] = lane
+    path = manifest_path or pr.MANIFEST_REL_PATH
+    digest = manifest_sha256 or pr.REFERENCE_IDENTITY_PIN["manifest_sha256"]
+    document["manifest_path"] = path
+    document["manifest_sha256"] = digest
+    document["manifest_binding"] = {
+        "checked_out_revision_sha": revision,
+        "origin_head": revision,
+        "workflow_sha": workflow_sha,
+        "manifest_path": path,
+        "manifest_sha256": digest,
+        "binding": "manifest file hashed from the exact checked-out revision",
+    }
+    observed_ref = github_ref or lane.get("ref") or "refs/heads/main"
+    document["github"] = {
+        "workflow": "performance-qualification",
+        "run_id": run_id,
+        "run_attempt": run_attempt,
+        "event_name": lane["event_name"],
+        "ref": observed_ref,
+        "ref_name": "main",
+        "sha": workflow_sha,
+        "repository": "manicko/mkobi",
+    }
+    document["reference_binding"] = _bound_reference_binding(
+        pr,
+        lane_identity,
+        workflow_sha=workflow_sha,
+        manifest_path=path,
+        manifest_sha256=digest,
+        run_id=run_id,
+        run_attempt=run_attempt,
+    )
+    return document
+
+
+def _bound_invoker(
+    pr: types.ModuleType,
+    reference: Any,
+    lane_identity: dict[str, Any],
+    *,
+    workflow_sha: str = CANDIDATE,
+    p95_full: float = 100.0,
+    p95_options: float = 40.0,
+    mutate: Any = None,
+) -> tuple[Any, list[list[str]]]:
+    calls: list[list[str]] = []
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        revision = cli[cli.index("--revision-sha") + 1]
+        output = Path(cli[cli.index("--output") + 1])
+        role = "base" if revision == pr.RECORDED_REFERENCE_REVISION else "candidate"
+        document = _bound_run_document(
+            pr,
+            reference,
+            revision=revision,
+            lane_identity=lane_identity,
+            workflow_sha=workflow_sha,
+            p95_full=p95_full,
+            p95_options=p95_options,
+        )
+        if mutate is not None:
+            replacement = mutate(role, document)
+            if isinstance(replacement, Mapping):
+                document = replacement
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(document), encoding="utf-8")
+        return 0, "", ""
+
+    return invoker, calls
+
+
+def _execute_bound(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    reference: Any,
+    lane_identity: dict[str, Any] | None = None,
+    *,
+    workflow_sha: str | None = CANDIDATE,
+    base_sha: str | None = None,
+    manifest_path: str | None = None,
+    p95_full: float = 100.0,
+    p95_options: float = 40.0,
+    mutate: Any = None,
+    monotonic: Any = None,
+    run_key: str = "ci-qual-bound",
+) -> tuple[dict[str, Any], list[list[str]]]:
+    lane = lane_identity or _bound_lane_identity()
+    invoker, calls = _bound_invoker(
+        pr,
+        reference,
+        lane,
+        workflow_sha=workflow_sha if workflow_sha is not None else CANDIDATE,
+        p95_full=p95_full,
+        p95_options=p95_options,
+        mutate=mutate,
+    )
+    kwargs: dict[str, Any] = {
+        "repo_root": _REPO_ROOT,
+        "candidate_sha": CANDIDATE,
+        "base_sha": base_sha or pr.RECORDED_REFERENCE_REVISION,
+        "workflow_sha": workflow_sha,
+        "lane_identity": lane,
+        "scratch_root": tmp_path / "scratch",
+        "origin_base": tmp_path / "qualification-base-origin",
+        "origin_candidate": tmp_path / "qualification-origin",
+        "run_key": run_key,
+        "invocation_token": "a" * 64,
+        "envelope": pr.APPROVED_FIRST_STAGE_ENVELOPE,
+        "invoker": invoker,
+        "reference": reference,
+        "manifest_path": manifest_path or pr.MANIFEST_REL_PATH,
+    }
+    if monotonic is not None:
+        kwargs["monotonic"] = monotonic
+    return pr.execute_comparison(**kwargs), calls
+
+
+def test_cli_reference_binding_reports_verified_protected_baseline(
+    pr: types.ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = tmp_path / "reference-binding.json"
+    code = pr.main([
+        "reference-binding",
+        "--manifest",
+        pr.MANIFEST_REL_PATH,
+        "--output",
+        str(output),
+    ])
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["schema_version"] == "mkobi.qualification-reference-binding/v1"
+    assert document["status"] == "valid"
+    assert document["base_sha"] == pr.RECORDED_REFERENCE_REVISION
+    assert document["reference_path"] == pr.REFERENCE_REL_PATH
+    assert (
+        document["reference_sha256"]
+        == pr.REFERENCE_IDENTITY_PIN["reference_content_sha256"]
+    )
+    assert document["manifest_path"] == pr.MANIFEST_REL_PATH
+    assert document["manifest_sha256"] == pr.REFERENCE_IDENTITY_PIN["manifest_sha256"]
+    assert document["recorded_provenance"]["candidate_revision"] == (
+        pr.RECORDED_REFERENCE_REVISION
+    )
+    assert document["problems"] == []
+    assert document["capacity_claim"] == "none"
+    assert capsys.readouterr().out.strip()
+    assert pr.find_sanitization_problems(document) == []
+
+
+def test_cli_reference_binding_rejects_unbound_manifest(
+    pr: types.ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = tmp_path / "reference-binding-invalid.json"
+    code = pr.main([
+        "reference-binding",
+        "--manifest",
+        "manifests/not-the-approved-manifest.json",
+        "--output",
+        str(output),
+    ])
+    assert code == 1
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["status"] == "invalid"
+    assert document["base_sha"] == pr.RECORDED_REFERENCE_REVISION
+    assert any(
+        problem["code"] == "manifest_binding_mismatch"
+        for problem in document["problems"]
+    )
+    assert capsys.readouterr().out.strip()
+
+
+def test_first_stage_schedule_comparison_binds_protected_reference_and_retains_evidence(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    assert reference.verified is True
+    assert reference.comparison_permitted is False
+    report, calls = _execute_bound(pr, tmp_path, reference)
+    verdict = _verdict(report)
+    assert verdict["status"] == "pass"
+    assert verdict["gate_passed"] is True
+    assert report["exit_code"] == 0
+    assert len(calls) == 2
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        pr.RECORDED_REFERENCE_REVISION,
+        CANDIDATE,
+    ]
+    assert [call[call.index("--origin") + 1] for call in calls] == [
+        str(tmp_path / "qualification-base-origin"),
+        str(tmp_path / "qualification-origin"),
+    ]
+    for call in calls:
+        assert call[call.index("--lane") + 1] == "schedule"
+        assert call[call.index("--event-name") + 1] == "schedule"
+        assert call[call.index("--lane-ref") + 1] == "refs/heads/main"
+        assert call[call.index("--manifest") + 1] == pr.MANIFEST_REL_PATH
+        assert call[call.index("--workflow-sha") + 1] == CANDIDATE
+        assert (
+            call[call.index("--reference-base-sha") + 1]
+            == pr.RECORDED_REFERENCE_REVISION
+        )
+        assert (
+            call[call.index("--reference-sha256") + 1]
+            == (pr.REFERENCE_IDENTITY_PIN["reference_content_sha256"])
+        )
+    binding = report["reference_binding"]
+    assert binding["status"] == "valid"
+    assert binding["base_sha"] == pr.RECORDED_REFERENCE_REVISION
+    assert binding["candidate_sha"] == CANDIDATE
+    assert binding["workflow_sha"] == CANDIDATE
+    assert (
+        binding["reference_sha256"]
+        == (pr.REFERENCE_IDENTITY_PIN["reference_content_sha256"])
+    )
+    assert binding["manifest_path"] == pr.MANIFEST_REL_PATH
+    assert binding["manifest_sha256"] == pr.REFERENCE_IDENTITY_PIN["manifest_sha256"]
+    assert binding["lane"] == "schedule"
+    assert binding["event_name"] == "schedule"
+    assert binding["lane_ref"] == "refs/heads/main"
+    assert binding["run"] == {"run_id": "123456", "run_attempt": "2"}
+    assert binding["observed_ref"] == "refs/heads/main"
+    evidence = report["qualification_evidence"]
+    assert evidence["schema_version"] == "mkobi.qualification-comparison-evidence/v1"
+    assert evidence["capacity_claim"] == "none"
+    assert (
+        evidence["reference_sha256"]
+        == (pr.REFERENCE_IDENTITY_PIN["reference_content_sha256"])
+    )
+    assert set(evidence["arms"]) == {"base", "candidate"}
+    for arm in ("base", "candidate"):
+        arm_evidence = evidence["arms"][arm]
+        assert arm_evidence["available"] is True
+        assert arm_evidence["manifest_path"] == pr.MANIFEST_REL_PATH
+        assert (
+            arm_evidence["manifest_sha256"]
+            == (pr.REFERENCE_IDENTITY_PIN["manifest_sha256"])
+        )
+        assert set(arm_evidence["cells"]) == set(ALL_CELLS)
+        cell = arm_evidence["cells"]["baseline_1x"]
+        assert cell["metrics"]["targets"]["dia_200ms_p95"]["status"] == "met"
+        assert cell["oracles"]["correctness"]["passed"] is True
+        assert cell["oracles"]["cleanup"]["passed"] is True
+        assert cell["noise"]["status"] == "stable"
+        assert cell["cleanup"]["passed"] is True
+    fixed = report["comparisons"]["fixed_reference"]
+    assert fixed["verdict"] == "inconclusive"
+    assert fixed["gating"] is False
+    assert fixed["advisory_exception"]["reason_code"] == (
+        "reference_comparison_not_permitted"
+    )
+    assert report["target_verdict"]["affects_gate"] is False
+    assert report["target_verdict"]["dia_200ms_p95"]["status"] == "met"
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize("lane_name", ["manual_dispatch", "release"])
+def test_first_stage_manual_and_release_lanes_bind_reference(
+    pr: types.ModuleType, tmp_path: Path, lane_name: str
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    lane = _bound_lane_identity(lane_name)
+    report, calls = _execute_bound(
+        pr, tmp_path, reference, lane, run_key=f"ci-{lane_name}"
+    )
+    assert len(calls) == 2
+    binding = report["reference_binding"]
+    assert binding["status"] == "valid"
+    assert binding["lane"] == lane_name
+    assert binding["event_name"] == lane["event_name"]
+    assert binding["lane_ref"] == (lane.get("ref") or "refs/heads/main")
+    assert report["exit_code"] == 0
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_code"),
+    [
+        ({"base_sha": "1" * 40}, "base_revision_mismatch"),
+        ({"workflow_sha": None}, "reference_binding_mismatch"),
+        ({"workflow_sha": MERGE}, "reference_binding_mismatch"),
+        (
+            {"manifest_path": "manifests/not-approved.json"},
+            "manifest_binding_mismatch",
+        ),
+    ],
+)
+def test_bound_first_stage_comparison_fails_closed_before_invocation(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    overrides: dict[str, Any],
+    expected_code: str,
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    report, calls = _execute_bound(pr, tmp_path, reference, **overrides)
+    assert calls == []
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["gate_passed"] is False
+    assert verdict["reason_code"] in (
+        "reference_binding_mismatch",
+        "reference_binding_unavailable",
+    )
+    assert report["exit_code"] == 1
+    binding = report["reference_binding"]
+    assert binding["status"] == "invalid"
+    assert any(problem["code"] == expected_code for problem in binding["problems"])
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_bound_comparison_fails_closed_on_unverifiable_reference_provenance(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    broken = pr.ProtectedReference(
+        identity=None,
+        identity_problems=(pr.ReferenceIdentityProblem("reference_missing", "absent"),),
+        document=None,
+    )
+    report, calls = _execute_bound(pr, tmp_path, broken)
+    assert calls == []
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "reference_binding_unavailable"
+    assert report["exit_code"] == 1
+    assert report["reference_binding"]["status"] == "invalid"
+    assert any(
+        problem["code"] == "reference_unverified"
+        for problem in report["reference_binding"]["problems"]
+    )
+
+    real = pr.load_protected_reference(_REPO_ROOT)
+    mutated_document = copy.deepcopy(dict(real.document))
+    mutated_document["measured_reference"].pop("candidate_revision")
+    mutated = pr.ProtectedReference(
+        identity=real.identity,
+        identity_problems=(),
+        document=mutated_document,
+    )
+    report_missing, calls_missing = _execute_bound(pr, tmp_path, mutated)
+    assert calls_missing == []
+    missing_verdict = _verdict(report_missing)
+    assert missing_verdict["status"] == "fail"
+    assert missing_verdict["reason_code"] == "reference_binding_unavailable"
+    assert any(
+        problem["code"] == "reference_provenance_missing"
+        for problem in report_missing["reference_binding"]["problems"]
+    )
+    assert pr.find_sanitization_problems(report) == []
+    assert pr.find_sanitization_problems(report_missing) == []
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_detail"),
+    [
+        ("base_manifest_digest", "manifest digest"),
+        ("candidate_workflow_sha", "workflow revision"),
+        ("candidate_run_id", "run/attempt"),
+        ("candidate_event", "event name"),
+        ("candidate_lane_identity", "lane identity"),
+        ("candidate_ref", "observed ref"),
+    ],
+)
+def test_bound_comparison_rejects_mismatched_arm_result_binding(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    mutation: str,
+    expected_detail: str,
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+
+    def mutate(role: str, document: dict[str, Any]) -> dict[str, Any]:
+        if mutation == "base_manifest_digest" and role == "base":
+            document["manifest_sha256"] = "f" * 64
+        elif mutation == "candidate_workflow_sha" and role == "candidate":
+            document["revisions"]["workflow_sha"] = MERGE
+        elif mutation == "candidate_run_id" and role == "candidate":
+            document["github"]["run_id"] = "999999"
+        elif mutation == "candidate_event" and role == "candidate":
+            document["github"]["event_name"] = "workflow_dispatch"
+        elif mutation == "candidate_lane_identity" and role == "candidate":
+            document["revisions"]["lane_identity"] = {
+                "lane": "schedule",
+                "event_name": "schedule",
+                "ref": "refs/heads/other",
+            }
+        elif mutation == "candidate_ref" and role == "candidate":
+            document["github"]["ref"] = "refs/heads/other"
+        return document
+
+    report, calls = _execute_bound(pr, tmp_path, reference, mutate=mutate)
+    assert len(calls) == 2
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "reference_binding_mismatch"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    problems = report["reference_binding"]["problems"]
+    assert problems
+    assert all(problem["code"] == "arm_binding_mismatch" for problem in problems)
+    assert any(expected_detail in problem["detail"] for problem in problems)
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_bound_comparison_preserves_permitted_fixed_reference_gating(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(
+        pr, cell_overrides={"p95_full": 100.0}, cell_names=ALL_CELLS
+    )
+    assert reference.comparison_permitted is True
+    report, calls = _execute_bound(
+        pr, tmp_path, reference, p95_full=125.0, p95_options=40.0
+    )
+    assert len(calls) == 2
+    verdict = _verdict(report)
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert report["exit_code"] == 1
+    matched = report["comparisons"]["matched_base"]
+    fixed = report["comparisons"]["fixed_reference"]
+    assert matched["verdict"] == "pass"
+    assert fixed["verdict"] == "regression"
+    assert fixed["gating"] is True
+    assert fixed.get("advisory_exception") is None
+    assert "fixed_reference" in verdict["reason"]
+    assert report["reference_binding"]["status"] == "valid"
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_bound_comparison_budget_and_cleanup_failures_cannot_pass(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    clock = iter([0.0, 9001.0])
+    report, calls = _execute_bound(
+        pr, tmp_path, reference, monotonic=lambda: next(clock)
+    )
+    assert calls == []
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "wall_budget_exhausted"
+    assert report["exit_code"] == 1
+    assert report["reference_binding"]["status"] == "valid"
+
+    def mutate_cleanup(role: str, document: dict[str, Any]) -> dict[str, Any]:
+        if role == "candidate":
+            document["cleanup"]["passed"] = False
+        return document
+
+    cleanup_report, cleanup_calls = _execute_bound(
+        pr, tmp_path / "cleanup", reference, mutate=mutate_cleanup
+    )
+    assert len(cleanup_calls) == 2
+    cleanup_verdict = _verdict(cleanup_report)
+    assert cleanup_verdict["status"] == "fail"
+    assert cleanup_verdict["reason_code"] == "cleanup_failed"
+    assert cleanup_report["exit_code"] == 1
+    assert cleanup_report["reference_binding"]["status"] == "valid"
+    assert pr.find_sanitization_problems(report) == []
+    assert pr.find_sanitization_problems(cleanup_report) == []
+
+
+def test_bound_comparison_keeps_manual_lane_observed_ref_and_run_attempt(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    lane = _bound_lane_identity("manual_dispatch")
+    report, calls = _execute_bound(pr, tmp_path, reference, lane)
+    assert len(calls) == 2
+    binding = report["reference_binding"]
+    assert binding["status"] == "valid"
+    assert binding["lane"] == "manual_dispatch"
+    assert binding["event_name"] == "workflow_dispatch"
+    assert binding["lane_ref"] == "refs/heads/main"
+    assert binding["observed_ref"] == "refs/heads/main"
+    assert binding["run"] == {"run_id": "123456", "run_attempt": "2"}
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_cli_run_first_stage_schedule_uses_bound_comparison(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    lane = _bound_lane_identity("schedule")
+    invoker, calls = _bound_invoker(pr, reference, lane)
+    monkeypatch.setattr(pr, "_default_invoke_runner", invoker)
+    monkeypatch.setattr(pr, "load_protected_reference", lambda _root: reference)
+    output = tmp_path / "comparison.json"
+    code = pr.main([
+        "run",
+        "--candidate-sha",
+        CANDIDATE,
+        "--base-sha",
+        pr.RECORDED_REFERENCE_REVISION,
+        "--workflow-sha",
+        CANDIDATE,
+        "--origin-base",
+        str(tmp_path / "qualification-base-origin"),
+        "--origin-candidate",
+        str(tmp_path / "qualification-origin"),
+        "--scratch-root",
+        str(tmp_path / "scratch"),
+        "--run-key",
+        "ci-cli-qual-bound",
+        "--invocation-token",
+        "a" * 64,
+        "--lane",
+        "schedule",
+        "--event-name",
+        "schedule",
+        "--lane-ref",
+        "refs/heads/main",
+        "--envelope",
+        "first_stage_approved",
+        "--manifest",
+        pr.MANIFEST_REL_PATH,
+        "--output",
+        str(output),
+    ])
+    assert code == 0
+    assert len(calls) == 2
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["reference_binding"]["status"] == "valid"
+    assert report["qualification_evidence"]["arms"]["base"]["available"] is True
+    assert report["regression_verdict"]["status"] == "pass"
+    assert report["target_verdict"]["dia_200ms_p95"]["status"] == "met"
+    assert pr.find_sanitization_problems(report) == []
+    capsys.readouterr()

@@ -26,8 +26,15 @@
 #    actually received; re-entry is a manual workflow_dispatch on an approved
 #    revision (see docs/06-backend/testing.md and
 #    docs/10-deployment/deployment.md).
-#  - The dispatched SHA is the corrected revision; no previous revision is
-#    checked out or compared here (task 515 owns regression comparison).
+#  - The dispatched SHA is the corrected revision. For first-stage the
+#    comparison candidate arm is that revision; the base arm is the immutable
+#    qualified baseline revision recorded in the verified protected reference
+#    provenance, checked out into its own disposable origin. No workflow input
+#    selects the base and no previous revision is guessed or hardcoded here;
+#    the shared 515 comparison binds both arms, manifest, lane and reference
+#    digest, and fails closed when any binding is missing or mismatched. Smoke
+#    mode remains the bounded single-revision suitability smoke with no
+#    comparison.
 #  - Hosted schedule/manual runs exist only after the Product Owner merges the
 #    reviewed workflow to the default branch and acts on R513-HOSTED-ACTIONS;
 #    agents read hosted evidence read-only through protocol 521. GitHub
@@ -374,6 +381,41 @@ jobs:
       - name: Install the locked Python environment
         run: pwsh -NoProfile -File ./Makefile.ps1 uv-sync
 
+      # Resolve the immutable baseline revision from the verified protected
+      # reference provenance. This is the only authority for the base arm on
+      # the scheduled/manual first-stage comparison; no workflow input selects
+      # it. Smoke mode skips this binding and keeps its single-revision
+      # contract.
+      - name: Resolve protected qualification baseline
+        id: baseline
+        if: steps.dispatch.outputs.mode == 'first-stage'
+        env:
+          QUALIFICATION_MANIFEST_PATH: ${{ steps.dispatch.outputs.manifest_path }}
+        run: |
+          set -euo pipefail
+          binding="${RUNNER_TEMP}/qualification/reference-binding.json"
+          uv run --no-sync python .ai/tools/performance_regression.py reference-binding \
+            --manifest "${QUALIFICATION_MANIFEST_PATH}" \
+            --output "${binding}"
+          base_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["base_sha"])' "${binding}")"
+          if [ -z "${base_sha}" ] || [ "${base_sha}" = "None" ]; then
+            echo "::error::protected reference baseline revision is unavailable"
+            exit 1
+          fi
+          echo "base_sha=${base_sha}" >> "${GITHUB_OUTPUT}"
+
+      # Separate disposable origin for the immutable protected baseline. Both
+      # comparison arms are read from their own exact-revision origins only.
+      - name: Check out the disposable protected baseline origin
+        if: steps.dispatch.outputs.mode == 'first-stage'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ steps.baseline.outputs.base_sha }}
+          path: qualification-base-origin
+          persist-credentials: false
+          fetch-depth: 1
+
       # Records runner image/class, CPU/memory, actual usable disk after setup,
       # tool versions, exact revision identities, run/attempt and production
       # parity. Fails closed when the approved mode cannot fit; no cap, timeout
@@ -415,6 +457,7 @@ jobs:
         env:
           QUALIFICATION_MODE: ${{ steps.dispatch.outputs.mode }}
           QUALIFICATION_REVISION_SHA: ${{ steps.dispatch.outputs.revision_sha }}
+          QUALIFICATION_BASE_SHA: ${{ steps.baseline.outputs.base_sha }}
           QUALIFICATION_MANIFEST_PATH: ${{ steps.dispatch.outputs.manifest_path }}
           QUALIFICATION_INVOCATION_TOKEN: ${{ steps.dispatch.outputs.invocation_token }}
           QUALIFICATION_LANE: ${{ steps.dispatch.outputs.lane }}
@@ -422,28 +465,51 @@ jobs:
           QUALIFICATION_LANE_REF: ${{ steps.dispatch.outputs.lane_ref }}
         run: |
           set -euo pipefail
-          args=(
-            --mode "${QUALIFICATION_MODE}"
-            --revision-sha "${QUALIFICATION_REVISION_SHA}"
-            --lane "${QUALIFICATION_LANE}"
-            --event-name "${QUALIFICATION_EVENT_NAME}"
-            --workflow-sha "${GITHUB_SHA}"
-            --invocation-token "${QUALIFICATION_INVOCATION_TOKEN}"
-            --origin qualification-origin
-            --runner-policy hosted
-            --repo-root "${GITHUB_WORKSPACE}"
-            --scratch-root "${RUNNER_TEMP}/qualification/work"
-            --run-key "${QUALIFICATION_RUN_KEY}"
-            --suitability "${RUNNER_TEMP}/qualification/suitability.json"
-            --output "${RUNNER_TEMP}/qualification/result.json"
-          )
-          if [ -n "${QUALIFICATION_LANE_REF}" ]; then
-            args+=(--lane-ref "${QUALIFICATION_LANE_REF}")
+          if [ "${QUALIFICATION_MODE}" = "first-stage" ]; then
+            comparison_args=(
+              --candidate-sha "${QUALIFICATION_REVISION_SHA}"
+              --base-sha "${QUALIFICATION_BASE_SHA}"
+              --workflow-sha "${GITHUB_SHA}"
+              --origin-base qualification-base-origin
+              --origin-candidate qualification-origin
+              --scratch-root "${RUNNER_TEMP}/qualification/work"
+              --run-key "${QUALIFICATION_RUN_KEY}"
+              --invocation-token "${QUALIFICATION_INVOCATION_TOKEN}"
+              --runner-policy hosted
+              --envelope first_stage_approved
+              --manifest "${QUALIFICATION_MANIFEST_PATH}"
+              --lane "${QUALIFICATION_LANE}"
+              --event-name "${QUALIFICATION_EVENT_NAME}"
+              --output "${RUNNER_TEMP}/qualification/result.json"
+            )
+            if [ -n "${QUALIFICATION_LANE_REF}" ]; then
+              comparison_args+=(--lane-ref "${QUALIFICATION_LANE_REF}")
+            fi
+            uv run --no-sync python .ai/tools/performance_regression.py run "${comparison_args[@]}"
+          else
+            args=(
+              --mode "${QUALIFICATION_MODE}"
+              --revision-sha "${QUALIFICATION_REVISION_SHA}"
+              --lane "${QUALIFICATION_LANE}"
+              --event-name "${QUALIFICATION_EVENT_NAME}"
+              --workflow-sha "${GITHUB_SHA}"
+              --invocation-token "${QUALIFICATION_INVOCATION_TOKEN}"
+              --origin qualification-origin
+              --runner-policy hosted
+              --repo-root "${GITHUB_WORKSPACE}"
+              --scratch-root "${RUNNER_TEMP}/qualification/work"
+              --run-key "${QUALIFICATION_RUN_KEY}"
+              --suitability "${RUNNER_TEMP}/qualification/suitability.json"
+              --output "${RUNNER_TEMP}/qualification/result.json"
+            )
+            if [ -n "${QUALIFICATION_LANE_REF}" ]; then
+              args+=(--lane-ref "${QUALIFICATION_LANE_REF}")
+            fi
+            if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then
+              args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")
+            fi
+            uv run --no-sync python .ai/tools/qualification_runner.py run "${args[@]}"
           fi
-          if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then
-            args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")
-          fi
-          uv run --no-sync python .ai/tools/qualification_runner.py run "${args[@]}"
 
       # Must run regardless of the main step outcome. The runner proves that
       # owned containers, volumes, networks, disposable database and scratch
@@ -456,16 +522,29 @@ jobs:
           QUALIFICATION_INVOCATION_TOKEN: ${{ steps.dispatch.outputs.invocation_token }}
         run: |
           set -euo pipefail
-          run_dir="${RUNNER_TEMP}/qualification/work/${QUALIFICATION_RUN_KEY}"
-          secret_dir="docker/secrets/qualification-${QUALIFICATION_RUN_KEY}"
-          if [ -n "${QUALIFICATION_INVOCATION_TOKEN}" ] && { [ -f "${run_dir}/.qualification-ownership.json" ] || [ -f "${secret_dir}/.qualification-ownership.json" ]; }; then
-            uv run --no-sync python .ai/tools/qualification_runner.py cleanup \
-              --repo-root "${GITHUB_WORKSPACE}" \
-              --scratch-root "${RUNNER_TEMP}/qualification/work" \
-              --run-key "${QUALIFICATION_RUN_KEY}" \
-              --invocation-token "${QUALIFICATION_INVOCATION_TOKEN}" \
-              --output "${RUNNER_TEMP}/qualification/cleanup.json"
-          else
+          cleaned=0
+          if [ -n "${QUALIFICATION_INVOCATION_TOKEN}" ]; then
+            for suffix in "" "-base" "-candidate" "-r2-base" "-r2-candidate"; do
+              key="${QUALIFICATION_RUN_KEY}${suffix}"
+              run_dir="${RUNNER_TEMP}/qualification/work/${key}"
+              secret_dir="docker/secrets/qualification-${key}"
+              if [ -f "${run_dir}/.qualification-ownership.json" ] || [ -f "${secret_dir}/.qualification-ownership.json" ]; then
+                if [ -z "${suffix}" ]; then
+                  cleanup_output="${RUNNER_TEMP}/qualification/cleanup.json"
+                else
+                  cleanup_output="${RUNNER_TEMP}/qualification/cleanup${suffix}.json"
+                fi
+                uv run --no-sync python .ai/tools/qualification_runner.py cleanup \
+                  --repo-root "${GITHUB_WORKSPACE}" \
+                  --scratch-root "${RUNNER_TEMP}/qualification/work" \
+                  --run-key "${key}" \
+                  --invocation-token "${QUALIFICATION_INVOCATION_TOKEN}" \
+                  --output "${cleanup_output}"
+                cleaned=1
+              fi
+            done
+          fi
+          if [ "${cleaned}" = "0" ]; then
             echo "no invocation-owned qualification namespace marker; cleanup skipped"
           fi
 
@@ -480,8 +559,13 @@ jobs:
           name: performance-qualification-${{ steps.dispatch.outputs.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/qualification/dispatch.json
+            ${{ runner.temp }}/qualification/reference-binding.json
             ${{ runner.temp }}/qualification/suitability.json
             ${{ runner.temp }}/qualification/result.json
             ${{ runner.temp }}/qualification/cleanup.json
+            ${{ runner.temp }}/qualification/cleanup-base.json
+            ${{ runner.temp }}/qualification/cleanup-candidate.json
+            ${{ runner.temp }}/qualification/cleanup-r2-base.json
+            ${{ runner.temp }}/qualification/cleanup-r2-candidate.json
           if-no-files-found: warn
           retention-days: 30
