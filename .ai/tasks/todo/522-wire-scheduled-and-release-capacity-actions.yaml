@@ -15,48 +15,131 @@ source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Scheduled and release qualification workflow
 source_findings:
 - PO-CI-20261219
-description: Extend the PO-approved performance workflow or shared runner contract from 520 and 515, rather than
-  duplicating the PR CI lane. Evaluate scheduled workflow and operator workflow_dispatch/release qualification;
-  choose exact cron, allowed refs, runner, budget and retention using 513 and PO approval. Use the same callable
-  workload/scenario and reference manifest for all lanes.
+- R513-SCHEDULE-AUTHORITY
+description: >-
+  Extend the existing Product Owner-approved .github/workflows/performance-qualification.yml workflow and the
+  515 event-neutral runner/report for the Product Owner-approved scheduled and release qualification; do not
+  create a new workflow file, a separate periodic-testing framework or duplicate the PR CI lane. The final
+  Product Owner decision of 2026-12-21 (R513-SCHEDULE-AUTHORITY, recorded verbatim in amendments) fixes:
+  weekly schedule every Monday 06:17 UTC (cron 17 6 * * 1; the 17-minute offset avoids the GitHub Actions
+  top-of-hour load warning); manual workflow_dispatch on an approved revision as the pre-release check; only
+  the five previously approved first-stage scenarios; the standard ubuntu-24.04 hosted runner; workflow
+  timeout 120 minutes with the measurement itself at most 90 minutes (manifest budget 5400 s); result
+  retention 30 days for small reports and 7 days for bulky artifacts (this scheduled/release lane; the
+  PR-lane 7-day retention decision is unchanged); Maintainer as owner with verification that they actually
+  receive the failure notifications; and use of the existing testing mechanism and the reliable protected
+  baseline without a separate periodic-testing framework, matrix expansion or automatic baseline update.
+  GitHub's automatic disabling of a schedule after 60 days of repository inactivity applies to public
+  repositories (this repository is public). Consume 515's event-neutral callable entry point and the same
+  protected reference manifest; preserve the existing 520 manual workflow_dispatch contract and policy tests;
+  no deploy side effect. R513-HOSTED-ACTIONS remains an outstanding acceptance prerequisite, not a dispatch
+  block: after the Product Owner merges the reviewed workflow to the default branch and authorized runs
+  occur, agents read hosted evidence via 521 only.
+unblocked: >-
+  Outstanding acceptance prerequisite only (R513-HOSTED-ACTIONS, owner Product Owner); it does not block
+  dispatch of local implementation once depends_on 516 and 515 are terminal. The Product Owner merges the
+  reviewed performance-qualification workflow to the default branch main, lets the approved weekly schedule
+  run and/or dispatches the authorized manual/release workflow_dispatch run(s) on the approved revision, and
+  keeps or provides GH_READ_TOKEN for read-only 521 evidence retrieval; agents then collect read-only 521
+  evidence preserving repository, workflow, event, exact SHA, run ID, attempt, conclusion and artifact digest.
+  A missed, queued, skipped, failed, cancelled, unavailable or wrong-SHA run is never a pass.
 files:
-- path: .github/workflows
+- path: .github/workflows/performance-qualification.yml
   targets:
   - type: contract
-    name: Approved reusable performance workflow; scheduled and release trigger
+    name: Approved reusable performance workflow; existing manual workflow_dispatch preserved, approved weekly Monday 06:17 UTC schedule, standard ubuntu-24.04 runner, 120-minute timeout and 30-day/7-day retention
+- path: tests/test_performance_qualification_workflow.py
+  targets:
+  - type: contract
+    name: Workflow policy tests updated honestly with the approved cron, dispatch/input, timeout, retention and five-scenario scope contract
 - path: docs/06-backend/testing.md
   targets:
   - type: contract
-    name: Full-scale versus bounded PR qualification
+    name: Full-scale versus bounded PR qualification and the approved scheduled/release authority
 - path: docs/10-deployment/deployment.md
   targets:
   - type: contract
-    name: Release and recurring performance qualification
+    name: Release and recurring performance qualification (serialize with 517)
 acceptance_criteria:
-- Scheduled/release qualification covers the justified, PO-approved scale, cardinality and concurrency envelope using
-  the same runner/reference; add heavier upload/read, repeated APPEND or sustained scenarios when evidence justifies
-  their cost and the PO authorizes the scope. Do not treat the rejected 507 full matrix as authorized or mandatory
-  on each release. Retain valid latency/throughput/resources, exact results and reference comparisons. Report
-  unmeasured axes and product target misses separately. Release uses an approved ref; never auto-deploy or mutate production.
-- Define schedule and manual operator dispatch with a limited runner/resource/time/cost budget, isolation, serialized
-  heavyweight measurements, artifact retention, cleanup and alert owner. Do not duplicate PR triggers or create
-  a separate framework. If hosted runner access or schedule activation requires PO, keep the exact owned blocker
-  visible.
-- Demonstrate actual authorized Actions run including failure threshold and success control; agent reads logs/artifacts
-  with 521 only after PO action. Candidate/base/reference identities and run attempt must match. Inconclusive, missed
-  or unavailable required qualification is not a pass; document periodic failure notification and re-entry.
+- >-
+  Scheduled and release qualification covers only the justified Product Owner-approved scope of the five
+  previously approved first-stage scenarios, using the same 515 callable runner/report and the reliable
+  protected baseline and immutable reference; do not create a separate periodic-testing framework, do not
+  expand the matrix or add heavier scenarios, and do not update the baseline automatically. Do not treat the
+  rejected 507 full matrix or a 4-hour campaign as authorized or mandatory on each release. Retain valid
+  latency/throughput/resources, exact results, separate regression and target verdicts, and report unmeasured
+  axes and product target misses separately. Release uses an approved revision; never auto-deploy or mutate
+  production.
+- >-
+  Workflow reuse: extend .github/workflows/performance-qualification.yml only; no new workflow file and no
+  pull_request trigger or duplicate PR lane. Preserve contents: read, SHA-pinned actions,
+  persist-credentials: false, serialized heavyweight concurrency (cancel-in-progress: false), cleanup proof,
+  the bounded artifact contract and the existing manual workflow_dispatch contract. Set the approved
+  schedule (weekly, Monday 06:17 UTC; cron 17 6 * * 1) and standard ubuntu-24.04 hosted runner on the
+  existing workflow; keep the workflow timeout at 120 minutes with the measurement itself at most 90 minutes
+  (manifest budget 5400 s). Artifact retention: 30 days for small reports and 7 days for bulky artifacts on
+  this scheduled/release lane (the PR-lane 7-day retention is unchanged). Update
+  tests/test_performance_qualification_workflow.py honestly with the approved trigger/cron/timeout/retention
+  contract; never bypass pinned tests.
+- >-
+  Trigger and scope authority (R513-SCHEDULE-AUTHORITY, Product Owner final decision 2026-12-21, recorded
+  verbatim in amendments): weekly schedule every Monday 06:17 UTC (cron 17 6 * * 1; the 17-minute offset
+  avoids the GitHub Actions top-of-hour load warning); pre-release check is a manual workflow_dispatch on an
+  approved revision; only the five previously approved first-stage scenarios; standard ubuntu-24.04 hosted
+  runner; workflow timeout 120 minutes with the measurement itself at most 90 minutes (manifest budget
+  5400 s); result retention 30 days for small reports and 7 days for bulky artifacts (scheduled/release lane;
+  PR-lane 7-day retention unchanged); Maintainer as owner with verification that they actually receive the
+  failure notifications. Use the existing testing mechanism and the reliable protected baseline; do not
+  create a separate periodic-testing framework, do not expand the matrix and do not update the baseline
+  automatically. GitHub automatically disables a schedule after 60 days of repository inactivity for public
+  repositories; this repository is public. Absent or unauthorized scope stays unavailable and never a pass.
+- >-
+  Define the scheduled and manual operator dispatch with the approved limited runner/resource/time/cost
+  budget, isolation, serialized heavyweight measurements, artifact retention, cleanup and owner (Maintainer,
+  with verification that failure notifications are actually received); consume 515's event-neutral entry
+  point; preserve the protected reference and never rewrite it, lower thresholds or update the baseline
+  automatically. Document periodic failure notification, owner and re-entry; keep the exact outstanding
+  acceptance prerequisite visible rather than substituting local tests.
+- >-
+  Demonstrate an actual authorized Actions run including failure threshold and success control only after the
+  Product Owner acts on R513-HOSTED-ACTIONS; agents read logs/artifacts with 521 only after the PO merges the
+  reviewed workflow to the default branch (scheduled and workflow_dispatch only run from the default branch;
+  the batch branch is local-only), lets the approved weekly schedule run or dispatches the authorized run on
+  the approved revision, and keeps GH_READ_TOKEN read-only. Candidate/base/reference identities and run
+  attempt must match. Inconclusive, missed, skipped, unavailable or wrong-SHA evidence is never a pass.
+- >-
+  Document full scheduled and release qualification versus PR lanes in docs/06-backend/testing.md and the
+  release qualification trigger, outcome and operator responsibility in docs/10-deployment/deployment.md;
+  serialize deployment.md with 517. Record the granted PO-approved schedule/release authority (weekly Monday
+  06:17 UTC schedule, manual workflow_dispatch on an approved revision, five approved first-stage scenarios,
+  standard ubuntu-24.04, 120-minute workflow / at-most-90-minute measurement timeouts, 30-day small-report
+  and 7-day bulky-artifact retention, Maintainer owner with notification verification) in the decision
+  register.
 acceptance_evidence:
-- Workflow diff, authorized hosted qualification run URLs/IDs and attempts, matched artifacts, schedule/dispatch
-  and cleanup/notification evidence.
+- 'Workflow diff and honest policy-test update asserting the approved schedule (weekly Monday 06:17 UTC, cron
+  17 6 * * 1), manual workflow_dispatch on an approved revision, the five approved first-stage scenarios
+  only, standard ubuntu-24.04, 120-minute workflow timeout with at-most-90-minute measurement, 30-day
+  small-report and 7-day bulky-artifact retention and the Maintainer owner; and (after PO action)
+  authorized hosted scheduled and manual/release qualification run URLs/IDs/attempts via read-only 521,
+  matched artifacts, dispatch, cleanup and notification/re-entry evidence; an absent hosted run is a visible
+  acceptance blocker, never a pass.'
 tests_to_run:
 - .\Makefile.ps1 config-check --offline
 - .\Makefile.ps1 roadmap-check
+- uv run --no-sync pytest -q --no-cov tests/test_performance_qualification_workflow.py
+out_of_scope:
+- PR lane/CI wiring belongs to 516; performance-qualification workflow policy tests are 522-owned but a new
+  workflow file, a separate periodic-testing framework, a pull_request trigger, deploy side effect, telemetry
+  changes (517), matrix expansion beyond the five approved first-stage scenarios, automatic baseline updates
+  and any heavier cell without explicit PO approval are out of scope.
 documentation_impact:
   affected:
   - path: docs/06-backend/testing.md
-    action: Document full scheduled and release qualification versus PR lanes.
+    action: Document full scheduled and release qualification versus PR lanes and the approved weekly Monday 06:17 UTC schedule, manual workflow_dispatch pre-release check, five approved first-stage scenarios, 120-minute/90-minute timeouts, 30-day/7-day retention and Maintainer owner.
   - path: docs/10-deployment/deployment.md
-    action: Record release qualification trigger, outcome and operator responsibility.
+    action: Record the approved release and recurring qualification trigger, outcome, notification owner (Maintainer, with receipt verification) and operator responsibility; serialize with 517.
+  - path: docs/00-overview/decision-register.md
+    action: Record the granted PO-approved schedule/release authority row (weekly Monday 06:17 UTC schedule, manual workflow_dispatch on an approved revision, five approved first-stage scenarios, ubuntu-24.04, 120-minute/90-minute timeouts, 30-day/7-day retention, Maintainer owner with notification verification).
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -67,3 +150,325 @@ amendments:
     - Scheduled full qualification explicitly covers authorized 1x/3x/10x, cardinality, concurrent users, upload/read,
       repeated APPEND and bounded sustained load; retain p95/throughput/resources, exact results and reference comparisons.
       Release qualification uses same runner and explicit approved ref; never auto-deploy or mutate production.
+- actor: planner
+  date: '2026-12-21'
+  field: description
+  superseded: 'Extend the PO-approved performance workflow or shared runner contract from 520 and 515, rather
+    than duplicating the PR CI lane. Evaluate scheduled workflow and operator workflow_dispatch/release
+    qualification; choose exact cron, allowed refs, runner, budget and retention using 513 and PO approval.
+    Use the same callable workload/scenario and reference manifest for all lanes.'
+  rationale: >-
+    REPLAN after 513 go verdict and pending PO decisions R513-SCHEDULE-AUTHORITY and R513-HOSTED-ACTIONS:
+    name the existing performance-qualification.yml workflow, 515 event-neutral entry point and trigger-neutral
+    preparation-only boundary until the PO rules. The original description stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: files
+  superseded:
+  - path: .github/workflows
+    targets:
+    - type: contract
+      name: Approved reusable performance workflow; scheduled and release trigger
+  - path: docs/06-backend/testing.md
+    targets:
+    - type: contract
+      name: Full-scale versus bounded PR qualification
+  - path: docs/10-deployment/deployment.md
+    targets:
+    - type: contract
+      name: Release and recurring performance qualification
+  rationale: >-
+    REPLAN after 513 go verdict (R513-WORKFLOW-REUSE handoff): 522 owns .github/workflows/performance-qualification.yml
+    and its policy tests tests/test_performance_qualification_workflow.py, not the whole workflows directory;
+    docs targets stay.
+- actor: planner
+  date: '2026-12-21'
+  field: acceptance_criteria
+  superseded:
+  - Scheduled/release qualification covers the justified, PO-approved scale, cardinality and concurrency envelope using
+    the same runner/reference; add heavier upload/read, repeated APPEND or sustained scenarios when evidence justifies
+    their cost and the PO authorizes the scope. Do not treat the rejected 507 full matrix as authorized or mandatory
+    on each release. Retain valid latency/throughput/resources, exact results and reference comparisons. Report
+    unmeasured axes and product target misses separately. Release uses an approved ref; never auto-deploy or mutate production.
+  - Define schedule and manual operator dispatch with a limited runner/resource/time/cost budget, isolation, serialized
+    heavyweight measurements, artifact retention, cleanup and alert owner. Do not duplicate PR triggers or create
+    a separate framework. If hosted runner access or schedule activation requires PO, keep the exact owned blocker
+    visible.
+  - Demonstrate actual authorized Actions run including failure threshold and success control; agent reads logs/artifacts
+    with 521 only after PO action. Candidate/base/reference identities and run attempt must match. Inconclusive, missed
+    or unavailable required qualification is not a pass; document periodic failure notification and re-entry.
+  rationale: >-
+    REPLAN after 513 go verdict (R513-WORKFLOW-REUSE, R513-SCHEDULE-AUTHORITY, R513-HOSTED-ACTIONS): encode
+    workflow reuse without a new file, no PR trigger, preserved manual dispatch/read-only permissions/concurrency/
+    cleanup/7-day retention, trigger-neutral preparation until PO authority is recorded, exact 521 hosted
+    evidence after default-branch merge and dispatch, and the docs/register obligations. Original three
+    criteria stay verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: acceptance_evidence
+  superseded: Workflow diff, authorized hosted qualification run URLs/IDs and attempts, matched artifacts, schedule/dispatch
+    and cleanup/notification evidence.
+  rationale: >-
+    REPLAN after 513 go verdict: name the honest policy-test update and state that absent authority or run is a
+    visible blocker, never a pass. Original evidence line stays in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: tests_to_run
+  superseded:
+  - .\Makefile.ps1 config-check --offline
+  - .\Makefile.ps1 roadmap-check
+  rationale: >-
+    REPLAN after 513 go verdict and audit-522 section 6.7: the two listed checks do not validate workflows, so
+    add the workflow policy test command. Original commands stay.
+- actor: planner
+  date: '2026-12-21'
+  field: documentation_impact
+  superseded:
+    affected:
+    - path: docs/06-backend/testing.md
+      action: Document full scheduled and release qualification versus PR lanes.
+    - path: docs/10-deployment/deployment.md
+      action: Record release qualification trigger, outcome and operator responsibility.
+  rationale: >-
+    REPLAN after 513 go verdict: note the deployment.md serialization with 517 and add the conditional approved
+    schedule-authority decision row, which is authored only after the PO decision. Original actions stay in
+    superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: blocked_by
+  rationale: >-
+    REPLAN after 513 go verdict: record the pending Product Owner schedule/trigger authority and hosted actions
+    as blockers so no trigger/scope change or acceptance passes by omission. Original blocked_by was absent.
+- actor: planner
+  date: '2026-12-21'
+  field: unblocked
+  rationale: >-
+    REPLAN after 513 go verdict: name the PO decision, default-branch merge, authorized run and 521 evidence
+    that remove the blockers. Original unblocked was absent.
+- actor: planner
+  date: '2026-12-21'
+  field: out_of_scope
+  rationale: >-
+    REPLAN after 513 go verdict: keep the PR lane, new workflow file, pull_request trigger, deploy side effect,
+    telemetry changes and unapproved heavier cells out of 522. Original out_of_scope was absent.
+- actor: planner
+  date: '2026-12-21'
+  field: source_findings
+  rationale: >-
+    REPLAN 2026-12-21 (observed HEAD 1154bf87975720e058b9eb285c5438a39c7e11e2): append R513-SCHEDULE-AUTHORITY
+    (reopen 522) after the Product Owner answered it on 2026-12-21 (.ai/tmp/batch-512/po-decisions-3.md). The
+    prior list held PO-CI-20261219 only.
+- actor: planner
+  date: '2026-12-21'
+  field: description
+  superseded: >-
+    Extend the existing PO-approved .github/workflows/performance-qualification.yml workflow and the 515
+    event-neutral runner/report for justified, separately authorized scheduled and release scale/concurrency
+    qualification; do not create a new workflow file or duplicate the PR CI lane. The Product Owner decisions
+    R513-SCHEDULE-AUTHORITY (exact cron/refs/release trigger/scope/runner/budget/retention/notification and
+    alert owner) and R513-HOSTED-ACTIONS are pending; until answered only trigger-neutral preparation is
+    permitted and the existing 520 manual workflow_dispatch contract and policy tests stay intact. Consume
+    515's event-neutral callable entry point and the same protected reference manifest; no deploy side
+    effect; agents read hosted evidence via 521 only after PO action.
+  rationale: >-
+    REPLAN 2026-12-21: encode the final Product Owner decision of 2026-12-21 (R513-SCHEDULE-AUTHORITY):
+    weekly Monday 06:17 UTC schedule (cron 17 6 * * 1), manual workflow_dispatch on an approved revision,
+    only the five previously approved first-stage scenarios, standard ubuntu-24.04, 120-minute workflow
+    timeout with at most 90-minute measurement (5400 s manifest budget), 30-day small-report / 7-day
+    bulky-artifact retention (PR-lane 7 days unchanged), Maintainer owner with notification-receipt
+    verification, existing testing mechanism and reliable protected baseline, no separate periodic-testing
+    framework, no matrix expansion, no automatic baseline update, 60-day inactivity disabling for public
+    repositories. R513-HOSTED-ACTIONS is recorded as an outstanding acceptance prerequisite, not a dispatch
+    block. Original description stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: files
+  superseded:
+  - path: .github/workflows/performance-qualification.yml
+    targets:
+    - type: contract
+      name: Approved reusable performance workflow; manual dispatch preserved, scheduled and release trigger added only after PO approval
+  - path: tests/test_performance_qualification_workflow.py
+    targets:
+    - type: contract
+      name: Workflow policy tests updated honestly with the approved trigger and input contract
+  - path: docs/06-backend/testing.md
+    targets:
+    - type: contract
+      name: Full-scale versus bounded PR qualification
+  - path: docs/10-deployment/deployment.md
+    targets:
+    - type: contract
+      name: Release and recurring performance qualification (serialize with 517)
+  rationale: >-
+    REPLAN 2026-12-21: align the contract target names with the granted schedule/release authority (approved
+    weekly Monday 06:17 UTC schedule, preserved manual workflow_dispatch, ubuntu-24.04, 120-minute timeout,
+    30-day/7-day retention, five-scenario scope). File ownership is unchanged; original targets stay in
+    superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: acceptance_criteria
+  superseded:
+  - >-
+    Scheduled/release qualification covers only the justified, PO-approved scale, cardinality and concurrency
+    envelope using the same 515 callable runner/report and immutable reference; do not add heavier scenarios
+    unless the PO authorizes the exact scope and cost. Do not treat the rejected 507 full matrix or a 4-hour
+    campaign as authorized or mandatory on each release. Retain valid latency/throughput/resources, exact
+    results, separate regression and target verdicts, and report unmeasured axes and product target misses
+    separately. Release uses an approved ref; never auto-deploy or mutate production.
+  - >-
+    Workflow reuse: extend .github/workflows/performance-qualification.yml only; no new workflow file and no
+    pull_request trigger or duplicate PR lane. Preserve contents: read, SHA-pinned actions,
+    persist-credentials: false, serialized heavyweight concurrency (cancel-in-progress: false), bounded
+    artifact contract and 7-day retention, cleanup proof and the existing manual workflow_dispatch contract
+    until an approved change; update tests/test_performance_qualification_workflow.py honestly only with the
+    approved trigger/input contract; never bypass pinned tests.
+  - >-
+    Trigger/scope authority: do not add a schedule, release trigger, allowed refs or scope change until the
+    Product Owner records R513-SCHEDULE-AUTHORITY (exact UTC cron cadence, permitted refs, release trigger
+    form, scenario/scale/cardinality/concurrency/sustained envelope, runner/time/storage/cost limits,
+    periodic-failure notification/re-entry and alert owner). Absent authorization stays unavailable and never
+    a pass; nothing is authored against the pending decision.
+  - >-
+    Define schedule and manual operator dispatch with a limited runner/resource/time/cost budget, isolation,
+    serialized heavyweight measurements, artifact retention, cleanup and alert owner; consume 515's
+    event-neutral entry point; preserve the protected reference and never rewrite it or lower thresholds.
+    Document periodic failure notification and re-entry; keep the exact owned blocker visible rather than
+    substituting local tests.
+  - >-
+    Demonstrate an actual authorized Actions run including failure threshold and success control only after
+    PO action; agents read logs/artifacts with 521 only after the PO merges the reviewed workflow to the
+    default branch (scheduled and workflow_dispatch only run from the default branch; the batch branch is
+    local-only), dispatches or activates the authorized run, and keeps GH_READ_TOKEN read-only.
+    Candidate/base/reference identities and run attempt must match. Inconclusive, missed, skipped,
+    unavailable or wrong-SHA evidence is never a pass.
+  - >-
+    Document full scheduled and release qualification versus PR lanes in docs/06-backend/testing.md and the
+    release qualification trigger, outcome and operator responsibility in docs/10-deployment/deployment.md;
+    serialize deployment.md with 517. Record the PO-approved schedule/release authority in the decision
+    register only after it is granted.
+  rationale: >-
+    REPLAN 2026-12-21 (observed HEAD 1154bf87975720e058b9eb285c5438a39c7e11e2) after the Product Owner's final
+    decision of 2026-12-21 answered R513-SCHEDULE-AUTHORITY: rewrite all six criteria to encode the approved
+    schedule (weekly Monday 06:17 UTC, cron 17 6 * * 1), manual workflow_dispatch on an approved revision as
+    the pre-release check, only the five previously approved first-stage scenarios, standard ubuntu-24.04,
+    120-minute workflow timeout with at most 90-minute measurement (manifest budget 5400 s), 30-day
+    small-report / 7-day bulky-artifact retention (PR-lane 7 days unchanged), Maintainer owner with
+    notification-receipt verification, the existing testing mechanism and reliable protected baseline (no
+    separate periodic-testing framework, no matrix expansion, no automatic baseline update) and the 60-day
+    public-repository inactivity disabling; R513-HOSTED-ACTIONS is an outstanding acceptance prerequisite.
+    Original six criteria stay verbatim in superseded. The Product Owner answer is recorded verbatim below.
+  po_decisions_2026_12_21_verbatim:
+    source: .ai/tmp/batch-512/po-decisions-3.md (Product Owner, 2026-12-21, final decision superseding the initial pack selections)
+    R513-SCHEDULE-AUTHORITY:
+      original_ru: |-
+        рекомендации разработчика разумные и соответствуют нашей цели. Я бы согласовал их с небольшими поправками.
+        Параметр	Решение
+        Периодичность	Раз в неделю, понедельник 06:17 UTC
+        Проверка перед релизом	Ручной workflow_dispatch на согласованной версии
+        Масштаб тестирования	Только пять ранее утверждённых сценариев
+        Runner	Стандартный ubuntu-24.04
+        Таймаут	120 минут, непосредственно тестирование — максимум 90 минут
+        Хранение результатов	30 дней для небольших отчётов, 7 дней для объёмных артефактов
+        Ответственный	Maintainer, с проверкой фактического получения уведомлений
+        Почему две поправки:
+        - GitHub предупреждает о повышенной нагрузке на Actions в начале каждого часа, поэтому 06:17 предпочтительнее 06:00. GitHub Docs
+        - Хранение результатов за месяц позволит сравнивать несколько еженедельных запусков и видеть динамику.
+        Важное условие: используем существующий механизм тестирования и достоверный защищённый baseline. Не создаём отдельный фреймворк для периодических проверок, не расширяем матрицу и не обновляем baseline автоматически.
+
+        Также уточнение: автоматическое отключение расписания после 60 дней неактивности относится к публичным репозиториям
+      english_rendering: |-
+        - Periodicity: weekly, Monday 06:17 UTC (cron 17 6 * * 1; the 17-minute offset avoids the GitHub Actions top-of-hour load warning).
+        - Pre-release check: manual workflow_dispatch on an approved revision (no deploy side effect).
+        - Test scale: only the five previously approved first-stage scenarios.
+        - Runner: standard ubuntu-24.04 hosted runner.
+        - Timeout: 120 minutes, of which the measurement itself is at most 90 minutes (manifest budget 5400 s).
+        - Result retention: 30 days for small reports, 7 days for bulky artifacts (enables comparing several weekly runs; this scheduled/release lane; the PR-lane 7-day retention is unchanged).
+        - Owner: Maintainer, with verification that they actually receive the failure notifications.
+        - Important condition: use the existing testing mechanism and the reliable protected baseline; do not create a separate periodic-testing framework, do not expand the matrix and do not update the baseline automatically.
+        - Clarification: GitHub's automatic disabling of a schedule after 60 days of repository inactivity applies to public repositories (this repository is public).
+      earlier_selections_superseded: |-
+        Initial pack selections from .ai/tmp/batch-512/po-decisions-3.md, superseded in part by the final decision above: weekly Monday 06:00 UTC; operator workflow_dispatch on an approved ref; existing five approved first-stage cells only; standard hosted ubuntu-24.04, 120 min timeout, 5400 s manifest, 7-day retention; Maintainer as owner, Actions failure notification plus documented re-entry.
+- actor: planner
+  date: '2026-12-21'
+  field: acceptance_evidence
+  superseded:
+  - 'Workflow diff and honest policy-test update, trigger-neutral preparation and (after PO approval)
+    authorized hosted qualification run URLs/IDs/attempts via 521, matched artifacts, schedule/dispatch,
+    cleanup and notification/re-entry evidence; absent authority or run is a visible blocker, never a pass.'
+  rationale: >-
+    REPLAN 2026-12-21: update the evidence to the granted schedule/release authority and retention contract
+    (approved cron/timeout/retention/scope asserted by the policy tests; hosted scheduled and manual/release
+    run evidence via read-only 521 after PO action; an absent hosted run is an acceptance blocker, never a
+    pass). Original line stays in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: documentation_impact
+  superseded:
+    affected:
+    - path: docs/06-backend/testing.md
+      action: Document full scheduled and release qualification versus PR lanes.
+    - path: docs/10-deployment/deployment.md
+      action: Record release qualification trigger, outcome and operator responsibility; serialize with 517.
+    - path: docs/00-overview/decision-register.md
+      action: Record the approved schedule/release authority row only after the Product Owner decision is granted; none is authored while R513-SCHEDULE-AUTHORITY is pending.
+  rationale: >-
+    REPLAN 2026-12-21: R513-SCHEDULE-AUTHORITY is granted, so the decision-register action now records the
+    approved schedule/release authority row with its exact schedule, scope, runner, timeout, retention and
+    owner, and the testing/deployment actions name the approved values. Original actions stay in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: blocked_by
+  superseded:
+  - >-
+    Pending Product Owner decision R513-SCHEDULE-AUTHORITY: 519 grants no schedule/trigger authorization.
+    Authorize exact UTC cron cadence, permitted refs, release trigger form (operator dispatch on an approved
+    ref versus a narrowly approved event/tag), scenario/scale/cardinality/concurrency/sustained envelope
+    (existing five approved cells only versus heavier), runner/time/storage/cost limits,
+    periodic-failure notification/ re-entry and alert owner. Unblocks all 522 trigger, contract-test and
+    scope changes, schedule activation and hosted evidence; absent authorization stays unavailable and never
+    a pass, and nothing is authored against the pending decision.
+  - >-
+    Pending Product Owner actions R513-HOSTED-ACTIONS: merge the reviewed workflow to the default branch main
+    (scheduled and workflow_dispatch workflows only run from the default branch; the batch branch is
+    local-only and origin/main has no schedule), activate or dispatch the authorized qualification run with
+    the exact revision_sha, and keep or provide GH_READ_TOKEN for read-only 521 evidence retrieval. Unblocks
+    522 acceptance evidence and 518 independent hosted verification; a missed, failed, skipped, unavailable
+    or wrong-SHA run is never a pass.
+  rationale: >-
+    REPLAN 2026-12-21 (observed HEAD 1154bf87975720e058b9eb285c5438a39c7e11e2): remove both blocked_by
+    entries. R513-SCHEDULE-AUTHORITY is answered by the final Product Owner decision of 2026-12-21 and its
+    text is recorded verbatim in the acceptance_criteria amendment above. R513-HOSTED-ACTIONS remains open,
+    but is moved from blocked_by to an explicit outstanding acceptance prerequisite recorded in description,
+    unblocked and this amendment: the Product Owner hosted action gates closure, acceptance and 518 hosted
+    verification, not local workflow/contract-test implementation once depends_on 516 and 515 are terminal
+    (515 is closed done; 522 stays depends_on 516). Keeping it as a blocked_by free-text gate would leave the
+    task undispatched after 516 closes and contradict the granted schedule authority; the same treatment is
+    applied to 516. No hosted run exists yet and no acceptance criterion is weakened. Original blocked_by
+    stays in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: unblocked
+  superseded: >-
+    The Product Owner records R513-SCHEDULE-AUTHORITY with the exact trigger, refs, scope/envelope, budget,
+    retention and notification/alert owner, merges the reviewed workflow to the default branch and triggers
+    the authorized run; agents then collect read-only 521 evidence preserving repository, workflow, event,
+    exact SHA, run ID, attempt, conclusion and artifact digest. Until then only trigger-neutral preparation is
+    permitted and the existing 520 manual dispatch contract stays intact.
+  rationale: >-
+    REPLAN 2026-12-21: R513-SCHEDULE-AUTHORITY is recorded; restate the remaining unblock as the outstanding
+    acceptance prerequisite R513-HOSTED-ACTIONS (default-branch merge, schedule activation or authorized
+    dispatch on the approved revision, read-only GH_READ_TOKEN, 521 evidence at the exact SHA/run/attempt).
+    Original text stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: out_of_scope
+  superseded:
+  - >-
+    PR lane/CI wiring belongs to 516; performance-qualification workflow policy tests are 522-owned but a new
+    workflow file, pull_request trigger, deploy side effect, telemetry changes (517) and heavier cells
+    without PO approval are out of scope.
+  rationale: >-
+    REPLAN 2026-12-21: add the separate periodic-testing framework, matrix expansion beyond the five approved
+    first-stage scenarios and automatic baseline updates to the excluded scope now fixed by the PO decision.
+    Original entry stays in superseded.

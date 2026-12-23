@@ -1,0 +1,416 @@
+{
+  "schema_version": 1,
+  "description": "Reviewed baselines and owned exceptions for architecture and static-quality gates. Every entry carries owner, rationale and re-entry metadata; the checkers fail on unlisted findings, stale entries, missing metadata and expired re-entry, so the reviewed baseline can only shrink through an explicit, reviewed manifest change.",
+  "entries": [
+    {
+      "gate": "backend-layering",
+      "rule": "route-imports-db",
+      "path": "src/mkobi/api/routes/admin.py",
+      "target": "mkobi.db.repositories.registration_request_repo",
+      "owner": "backend-architecture",
+      "rationale": "Accepted debt documented in docs/06-backend/architecture.md: the admin route names RegistrationRequestRepository for its FastAPI Depends annotation because the route module has no future annotations and FastAPI evaluates annotations at definition time. Runtime coupling already existed through the Depends provider.",
+      "reentry": {
+        "condition": "Remove the exception when repository interfaces or relocated dependency factories remove the runtime route-to-repository import.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "backend-layering",
+      "rule": "route-imports-db",
+      "path": "src/mkobi/api/routes/auth.py",
+      "target": "mkobi.db.repositories.user_repo",
+      "owner": "backend-architecture",
+      "rationale": "Accepted debt documented in docs/06-backend/architecture.md: the auth route names UserRepository for its FastAPI Depends annotation because the route module has no future annotations and FastAPI evaluates annotations at definition time. Runtime coupling already existed through the Depends provider.",
+      "reentry": {
+        "condition": "Remove the exception when repository interfaces or relocated dependency factories remove the runtime route-to-repository import.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "backend-layering",
+      "rule": "documented-boundary",
+      "path": "src/mkobi/api/deps.py",
+      "target": "mkobi.db",
+      "owner": "backend-architecture",
+      "rationale": "DI composition root: api/deps.py wires services and repositories for every route. It is outside the route-module scope of the route-imports-db rule and remains the single reviewed place where API composition imports the data layer.",
+      "reentry": {
+        "condition": "Update or remove when dependency composition moves behind a different boundary or the module no longer imports mkobi.db.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "backend-layering",
+      "rule": "documented-boundary",
+      "path": "src/mkobi/services/file_processing.py",
+      "target": "mkobi.workers.data_worker",
+      "owner": "backend-architecture",
+      "rationale": "Documented lazy enqueue boundary: the synchronous upload fallback imports the RQ worker function inside the function body to enqueue background processing. No rule bans services importing workers directly; the boundary is recorded so a future rule cannot change it silently.",
+      "reentry": {
+        "condition": "Remove when the lazy enqueue seam moves out of file_processing or the import is no longer present.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "backend-layering",
+      "rule": "documented-boundary",
+      "path": "src/mkobi/db/seeders/demo_dashboard.py",
+      "target": "mkobi.services",
+      "owner": "backend-architecture",
+      "rationale": "Development seeding orchestration: the seeder invokes DashboardPackageService, IngestionBatchService and ManagedDashboardGuard so development/test Demo dashboards use the same service contracts as production creation. Not part of the repository layer rule scope.",
+      "reentry": {
+        "condition": "Remove when development seeding no longer imports services or moves behind an orchestration boundary.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "backend-layering",
+      "rule": "documented-boundary",
+      "path": "src/mkobi/utils/staging_capacity.py",
+      "target": "mkobi.services.file_cleanup",
+      "owner": "backend-architecture",
+      "rationale": "Documented lazy cleanup boundary: the staging capacity helper imports cleanup_stale_temp_files inside the function to reuse the service-side cleanup routine without introducing an import cycle.",
+      "reentry": {
+        "condition": "Remove when staging cleanup no longer imports the service cleanup helper or the routine moves to a shared lower layer.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "backend-layering",
+      "rule": "documented-boundary",
+      "path": "src/mkobi/utils/exceptions.py",
+      "target": "fastapi",
+      "owner": "backend-architecture",
+      "rationale": "Exception handling module constructs FastAPI/Starlette responses and handlers; the services-no-fastapi rule is direct-only and applies to service modules, not to this utility. Recorded so a future transitive rule does not turn this known false positive into a failure.",
+      "reentry": {
+        "condition": "Remove when exception handlers move out of utils/exceptions.py or no longer import fastapi.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "backend-layering",
+      "rule": "documented-boundary",
+      "path": "src/mkobi/models/auth.py",
+      "target": "mkobi.core.security",
+      "owner": "backend-architecture",
+      "rationale": "Documented lazy import: the auth model validator imports MAX_PASSWORD_LENGTH from core security inside the method body to keep the models-to-core dependency lazy.",
+      "reentry": {
+        "condition": "Remove when the auth model no longer imports mkobi.core.security or the constant moves to the model vocabulary.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "unimported-module",
+      "module": "mkobi.api.routes.filters",
+      "path": "src/mkobi/api/routes/filters.py",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed unimported module: a six-line docstring-only placeholder for the retired global filter routes. It is not imported by app.py or any test/tool file; retained rather than deleted because route-module removal is outside this task's files.",
+      "reentry": {
+        "condition": "Delete the placeholder in a bounded cleanup or remove this entry when the file is removed.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "unimported-module",
+      "module": "mkobi.data.processing.registry",
+      "path": "src/mkobi/data/processing/registry.py",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed unimported module: a docstring-only module left after the dead DataPipeline class was removed. The 513 research leaf-name text filter masked it because another test mentions registry.py; the AST module census identifies it as genuinely unimported and unreferenced. Retained pending a bounded cleanup.",
+      "reentry": {
+        "condition": "Delete the leftover module in a bounded cleanup or remove this entry when the file is removed.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/dashboard_packages/theiss/preprocessing.py",
+      "target": "metrics_definition",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: packaged-metrics accessor kept after the shared batch path stopped importing Theiss preprocessing directly; it still loads metrics.json through the fixed package anchor and is not proven dead.",
+      "reentry": {
+        "condition": "Remove when the Theiss package no longer exposes the accessor or a caller appears.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/db/repositories/dashboard_query_repo.py",
+      "target": "_measure_text",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: private scalar-to-string helper with no remaining caller after the query repository refactor; removal is a production-code cleanup outside this task's files.",
+      "reentry": {
+        "condition": "Delete the unused private helper or remove this entry when a caller appears.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/interfaces/service_interfaces.py",
+      "target": "IDashboardQueryService",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: declared Protocol for the managed query service contract; not referenced inside the repository but retained as the documented service interface.",
+      "reentry": {
+        "condition": "Remove when the interface is adopted by callers or retired with the service contract.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/models/dashboard_query.py",
+      "target": "QueryChartSelection",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: resolved chart-selection contract model with no in-repo consumer after the query response refactor; retained as declared query vocabulary.",
+      "reentry": {
+        "condition": "Remove when the query contract model is wired to callers or retired deliberately.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/models/types.py",
+      "target": "DimensionData",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: legacy aggregated-data TypedDict retained in the documented data-shape vocabulary with no in-repo consumer.",
+      "reentry": {
+        "condition": "Remove in a bounded cleanup of models/types.py or when a consumer appears.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/models/types.py",
+      "target": "MetricData",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: legacy metric TypedDict retained in the documented data-shape vocabulary with no in-repo consumer.",
+      "reentry": {
+        "condition": "Remove in a bounded cleanup of models/types.py or when a consumer appears.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/models/types.py",
+      "target": "FilterCondition",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: legacy filter-condition TypedDict retained in the documented data-shape vocabulary with no in-repo consumer.",
+      "reentry": {
+        "condition": "Remove in a bounded cleanup of models/types.py or when a consumer appears.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/models/types.py",
+      "target": "ChartFilterConfig",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: legacy chart-filter TypedDict retained in the documented data-shape vocabulary with no in-repo consumer.",
+      "reentry": {
+        "condition": "Remove in a bounded cleanup of models/types.py or when a consumer appears.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/models/types.py",
+      "target": "LoginResponse",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: legacy login response TypedDict superseded by the current auth response models; retained in the models/types.py vocabulary pending cleanup.",
+      "reentry": {
+        "condition": "Remove in a bounded cleanup of models/types.py or when a consumer appears.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/models/types.py",
+      "target": "DimensionModel",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: extra='allow' Pydantic model left untouched by the SPEC 3.40 write-bodies-only ruling (DP-6) because forbidding undeclared fields would change stored-data validation; it has no in-repo consumer.",
+      "reentry": {
+        "condition": "Remove once the SPEC 3.40 mirror-model disposition is revisited and no consumer requires the model.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/models/types.py",
+      "target": "MetricModel",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: extra='allow' Pydantic model left untouched by the SPEC 3.40 write-bodies-only ruling (DP-6) because forbidding undeclared fields would change stored-data validation; it has no in-repo consumer.",
+      "reentry": {
+        "condition": "Remove once the SPEC 3.40 mirror-model disposition is revisited and no consumer requires the model.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/models/types.py",
+      "target": "FilterConfigModel",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: extra='allow' Pydantic mirror model whose own docstring records that it is referenced nowhere in src and is kept in step with the FilterConfigDict vocabulary (SPEC 3.40 DP-6).",
+      "reentry": {
+        "condition": "Remove once the SPEC 3.40 mirror-model disposition is revisited and the TypedDict mirror no longer needs it.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/services/file_processing.py",
+      "target": "get_and_validate_processing_log",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: async processing-log retrieval/validation helper with no remaining caller after the processing-log service extraction; retained pending cleanup.",
+      "reentry": {
+        "condition": "Delete the unused helper or remove this entry when a caller appears.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/utils/exceptions.py",
+      "target": "FileUploadException",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: declared exception subclass retained in the error vocabulary; current code raises AppException with ErrorCode, so there is no in-repo caller.",
+      "reentry": {
+        "condition": "Remove when the legacy exception vocabulary is consolidated or a caller appears.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/utils/exceptions.py",
+      "target": "AuthenticationException",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: declared exception subclass retained in the error vocabulary; current code raises AppException with ErrorCode, so there is no in-repo caller.",
+      "reentry": {
+        "condition": "Remove when the legacy exception vocabulary is consolidated or a caller appears.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "architecture-hygiene",
+      "rule": "zero-reference-symbol",
+      "path": "src/mkobi/utils/exceptions.py",
+      "target": "ConflictException",
+      "owner": "backend-architecture",
+      "rationale": "Reviewed zero-reference signal: declared exception subclass retained in the error vocabulary; current code raises AppException with ErrorCode, so there is no in-repo caller.",
+      "reentry": {
+        "condition": "Remove when the legacy exception vocabulary is consolidated or a caller appears.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "dependency-declaration-census",
+      "rule": "unused-python-dependency",
+      "module": "uvicorn",
+      "owner": "dependency-management",
+      "rationale": "Implicit runtime use: deployment-only ASGI server invoked by the Dockerfile and compose command (uvicorn src.mkobi.main:app); not imported by application Python code.",
+      "reentry": {
+        "condition": "Remove when the container entrypoint changes or uvicorn is imported by source code; then delete this exception.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "dependency-declaration-census",
+      "rule": "unused-python-dependency",
+      "module": "aiofiles",
+      "owner": "dependency-management",
+      "rationale": "Implicit runtime use: certified by the startup dependency gate in src/mkobi/startup.py through __import__ rather than a static import statement.",
+      "reentry": {
+        "condition": "Remove when aiofiles is no longer listed by the startup gate or is imported statically, then delete this exception.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "dependency-declaration-census",
+      "rule": "unused-python-dependency",
+      "module": "email-validator",
+      "owner": "dependency-management",
+      "rationale": "Implicit runtime use: Pydantic's EmailStr validator imports email_validator at validation time; application modules declare EmailStr fields rather than importing the distribution directly.",
+      "reentry": {
+        "condition": "Remove when EmailStr validation is removed or the package is imported directly, then delete this exception.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "dependency-declaration-census",
+      "rule": "unused-python-dependency",
+      "module": "python-multipart",
+      "owner": "dependency-management",
+      "rationale": "Implicit runtime use: FastAPI parses form and multipart request bodies (UploadFile = File(...), OAuth2PasswordRequestForm) through python-multipart's multipart module; application code never imports it directly.",
+      "reentry": {
+        "condition": "Remove when the form/multipart endpoints are removed or the package is imported directly, then delete this exception.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "frontend-static-quality",
+      "rule": "knip-unused-file",
+      "path": "frontend/src/shared/hooks/useApiError.ts",
+      "owner": "frontend-architecture",
+      "rationale": "Reviewed knip baseline: one unused file, the useApiError hook wrapping extractApiError, has no importer in the frontend source or tests. Retained as an owned baseline exception rather than deleting a public-style hook in this task.",
+      "reentry": {
+        "condition": "Remove this exception when the hook gains an importer or is deleted from the frontend.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "frontend-static-quality",
+      "rule": "jscpd-clone-pair",
+      "fingerprint": "b23ba100e9dd1cef",
+      "paths": [
+        "frontend/src/features/admin/ui/RegistrationRequests.tsx",
+        "frontend/src/features/admin/ui/UserManagement.tsx"
+      ],
+      "owner": "frontend-architecture",
+      "rationale": "Reviewed jscpd baseline signal only (39 lines, 163 tokens): the two admin dialogs share the retrieve-temporary-password dialog fragment. Semantic review found overlapping UI, not proven behavioral duplication; no shared-component extraction is in this task's scope. New clone pairs require human/agent semantic review.",
+      "reentry": {
+        "condition": "Remove when the shared dialog is extracted or the fingerprint no longer appears; any new clone pair is reviewed semantically before acceptance.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "frontend-static-quality",
+      "rule": "jscpd-clone-pair",
+      "fingerprint": "2a25d68f78c3ce39",
+      "paths": [
+        "src/mkobi/core/security.py"
+      ],
+      "owner": "backend-architecture",
+      "rationale": "Reviewed jscpd baseline signal only (24 lines, 114 tokens): an intra-file clone between two token/session validation branches in core/security.py. Semantic review found distinct operations with similar error mapping; not proven behavioral duplication.",
+      "reentry": {
+        "condition": "Remove when the duplicated branch is refactored or the fingerprint no longer appears; any new clone pair is reviewed semantically before acceptance.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "gate": "frontend-static-quality",
+      "rule": "jscpd-clone-pair",
+      "fingerprint": "2817af8b5786c089",
+      "paths": [
+        "src/mkobi/db/repositories/ingestion_batch_repo.py"
+      ],
+      "owner": "backend-architecture",
+      "rationale": "Reviewed jscpd baseline signal only (21 lines, 105 tokens): an intra-file clone in repeated stage-event parameter/record construction inside ingestion_batch_repo.py. Semantic review did not prove behavioral duplication; accepted as baseline pending helper extraction.",
+      "reentry": {
+        "condition": "Remove when the repeated construction is extracted to a helper or the fingerprint no longer appears; any new clone pair is reviewed semantically before acceptance.",
+        "expires": "2027-06-30"
+      }
+    }
+  ]
+}

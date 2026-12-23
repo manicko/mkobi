@@ -1,0 +1,13 @@
+{
+  "minLines": 20,
+  "minTokens": 100,
+  "reporters": ["console"],
+  "ignore": [
+    "**/node_modules/**",
+    "**/shared/api/generated/**",
+    "**/src/test/**",
+    "**/__tests__/**",
+    "**/*.test.*",
+    "**/*.spec.*"
+  ]
+}

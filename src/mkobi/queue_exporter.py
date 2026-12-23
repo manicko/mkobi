@@ -18,8 +18,14 @@ Semantics that matter:
   scrape, so a healthy empty queue (``scrape_up 1`` plus depth ``0``) is never
   confused with an unavailable broker (no queue series, ``scrape_up 0``).
 * ``mkobi_rq_queue_oldest_job_age_seconds`` is present only when the queue holds
-  a job whose ``enqueued_at`` is readable. RQ pushes to the tail and dequeues
-  from the head, so the oldest waiting job is the list's last element.
+  a job whose ``enqueued_at`` is readable. RQ enqueues with ``RPUSH`` (tail) and
+  dequeues with ``LPOP`` (head), so the oldest waiting job is the list's head
+  element (index ``0``). The value is absent - never zero - when the queue is
+  empty or the head job's hash has no readable ``enqueued_at``.
+* ``mkobi_build_info`` and the ``mkobi_container_*`` headroom gauges are the
+  shared deployment-identity and cgroup helpers from
+  ``core/operational_metrics.py``. Absent cgroup readings are omitted, never
+  rendered as zero.
 """
 
 import argparse
@@ -30,7 +36,6 @@ import time
 from collections.abc import Awaitable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from http import HTTPStatus
 from typing import Final
 
 import redis.asyncio as aioredis
@@ -41,6 +46,13 @@ from rq.worker_registration import WORKERS_BY_QUEUE_KEY
 
 from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
+from mkobi.core.metrics_http import serve_metrics_http_client
+from mkobi.core.operational_metrics import (
+    ContainerResourceSnapshot,
+    render_build_info_lines,
+    render_container_resource_lines,
+    sample_container_resources,
+)
 from mkobi.core.redis_client import get_async_redis_client
 from mkobi.core.rq_registry import heartbeat_is_fresh, parse_rq_timestamp
 from mkobi.core.task_queue import (
@@ -56,9 +68,6 @@ logger = logging.getLogger(__name__)
 # ``expose`` (container-network only) and never maps it to the host.
 DEFAULT_LISTEN_HOST: Final = "0.0.0.0"
 DEFAULT_LISTEN_PORT: Final = 9101
-
-PROMETHEUS_CONTENT_TYPE: Final = "text/plain; version=0.0.4; charset=utf-8"
-PLAIN_TEXT_CONTENT_TYPE: Final = "text/plain; charset=utf-8"
 
 # Every Redis round-trip is bounded. The redis client already carries the
 # declared settings socket timeouts; the outer ``asyncio.wait_for`` ceiling
@@ -115,13 +124,16 @@ async def _bounded[T](awaitable: Awaitable[T]) -> T:
 async def _oldest_job_age_seconds(
     client: aioredis.Redis, queue: rq.Queue, now: datetime
 ) -> float | None:
-    """Age of the oldest waiting job, or None when the queue is empty/gone.
+    """Age of the oldest waiting job, or None when empty/unreadable.
 
-    RQ enqueues with ``RPUSH`` and dequeues with ``LPOP``, so the oldest waiting
-    job id is the list's last element. Only that one job is fetched; the rest of
-    the queue is never read.
+    RQ enqueues an accepted job with ``RPUSH`` (tail) and the worker dequeues
+    with ``LPOP`` (head), so the oldest waiting job id is the list's head
+    element (index ``0``). Only that one job is fetched; the rest of the queue
+    is never read. When that job hash is gone or carries no readable
+    ``enqueued_at`` the answer is None and the series is omitted - a newer
+    job's timestamp is never substituted and zero is never fabricated.
     """
-    job_id = await _bounded(client.lindex(queue.key, -1))
+    job_id = await _bounded(client.lindex(queue.key, 0))
     if job_id is None:
         return None
     raw_enqueued_at = await _bounded(client.hget(Job.key_for(job_id), "enqueued_at"))
@@ -214,6 +226,8 @@ def render_prometheus(
     snapshot: ScrapeSnapshot,
     *,
     scrape_duration_seconds: float,
+    build_info_revision: str | None = None,
+    container_resources: ContainerResourceSnapshot | None = None,
 ) -> str:
     """Render a scrape result in the Prometheus text exposition format."""
     lines: list[str] = [
@@ -226,6 +240,10 @@ def render_prometheus(
         "# TYPE mkobi_metrics_scrape_duration_seconds gauge",
         f"mkobi_metrics_scrape_duration_seconds {scrape_duration_seconds:.6f}",
     ]
+    # Deployment identity and cgroup headroom are process facts independent of
+    # the broker scrape, so they stay present even when Redis is unavailable.
+    lines += render_build_info_lines(build_info_revision)
+    lines += render_container_resource_lines(container_resources)
 
     # No queue series on a failed scrape: an absent series plus scrape_up 0 is
     # what makes "Redis unavailable" distinguishable from "healthy and empty".
@@ -317,100 +335,24 @@ async def collect_metrics_text() -> str:
     return render_prometheus(
         snapshot,
         scrape_duration_seconds=time.monotonic() - started,
+        build_info_revision=get_config().app.revision,
+        container_resources=sample_container_resources(),
     )
-
-
-def _http_response(
-    status_code: int,
-    content_type: str,
-    body: bytes,
-    *,
-    head_only: bool = False,
-) -> bytes:
-    """Build a minimal HTTP/1.1 response with an exact ``Content-Length``."""
-    reason = HTTPStatus(status_code).phrase
-    headers = (
-        f"HTTP/1.1 {status_code} {reason}\r\n"
-        f"Content-Type: {content_type}\r\n"
-        f"Content-Length: {len(body)}\r\n"
-        "Connection: close\r\n"
-        "\r\n"
-    ).encode("latin-1")
-    return headers + (b"" if head_only else body)
-
-
-async def _discard_request_headers(reader: asyncio.StreamReader) -> None:
-    """Consume the request headers so the response is not lost to a TCP reset.
-
-    Only the request line is needed. Closing with unread bytes in the receive
-    buffer can turn the close into a reset and discard the response, so the
-    remaining header block is drained under the same bounded budget.
-    """
-    try:
-        async with asyncio.timeout(HTTP_REQUEST_TIMEOUT_SECONDS):
-            for _ in range(MAX_REQUEST_HEADER_LINES):
-                line = await reader.readline()
-                if line in (b"\r\n", b"\n", b""):
-                    return
-    except TimeoutError:
-        return
 
 
 async def _handle_client(
     reader: asyncio.StreamReader, writer: asyncio.StreamWriter
 ) -> None:
     """Serve one scrape or liveness request, then close the connection."""
-    method = ""
-    try:
-        request_line = await asyncio.wait_for(
-            reader.readline(), timeout=HTTP_REQUEST_TIMEOUT_SECONDS
-        )
-        parts = request_line.decode("latin-1", errors="replace").split()
-        method = parts[0] if parts else ""
-        path = parts[1].split("?", 1)[0] if len(parts) >= 2 else ""
-        await _discard_request_headers(reader)
-
-        if method not in ("GET", "HEAD"):
-            response = _http_response(
-                405,
-                PLAIN_TEXT_CONTENT_TYPE,
-                b"method not allowed\n",
-                head_only=method == "HEAD",
-            )
-        elif path == "/healthz":
-            response = _http_response(
-                200, PLAIN_TEXT_CONTENT_TYPE, b"ok\n", head_only=method == "HEAD"
-            )
-        elif path == "/metrics":
-            response = _http_response(
-                200,
-                PROMETHEUS_CONTENT_TYPE,
-                (await collect_metrics_text()).encode("utf-8"),
-                head_only=method == "HEAD",
-            )
-        else:
-            response = _http_response(
-                404, PLAIN_TEXT_CONTENT_TYPE, b"not found\n", head_only=method == "HEAD"
-            )
-        writer.write(response)
-        await writer.drain()
-    except (TimeoutError, ConnectionError):
-        return
-    except Exception:
-        logger.exception("Queue metrics request failed")
-        try:
-            writer.write(
-                _http_response(500, PLAIN_TEXT_CONTENT_TYPE, b"internal error\n")
-            )
-            await writer.drain()
-        except (ConnectionError, OSError):
-            pass
-    finally:
-        writer.close()
-        try:
-            await writer.wait_closed()
-        except (ConnectionError, OSError):
-            pass
+    await serve_metrics_http_client(
+        reader,
+        writer,
+        render_metrics=collect_metrics_text,
+        request_timeout_seconds=HTTP_REQUEST_TIMEOUT_SECONDS,
+        max_header_lines=MAX_REQUEST_HEADER_LINES,
+        logger=logger,
+        failure_message="Queue metrics request failed",
+    )
 
 
 async def serve(
@@ -451,6 +393,7 @@ def main() -> None:
         log_level=config.log_level,
         log_file=config.log_file,
         json_logging=config.logging.json_logging,
+        revision=config.app.revision,
         file_max_bytes=config.logging.file_max_bytes,
         file_backup_count=config.logging.file_backup_count,
     )

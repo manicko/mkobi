@@ -90,6 +90,7 @@ from this document.
 | `alembic_ini_path` | `ALEMBIC_INI_PATH` | internal | string | path | `alembic.ini` | — | internal | process | — |
 | `app.cookie_secure` | `APP__COOKIE_SECURE` | operational | boolean | boolean | `true` | — | public | service | app |
 | `app.name` | `APP__NAME` | operational | string | text | `mkobi` | — | public | process | — |
+| `app.revision` | `APP__REVISION` | operational | string | identifier | `local` | 1..128 characters from [A-Za-z0-9._:+-] (bounded deployment identity) | operator | service | app, queue-metrics, rq-worker |
 | `app.version` | `APP__VERSION` | operational | string | semver | derived: `distribution_version()` | — | public | process | — |
 | `auto_migrate` | `AUTO_MIGRATE` | operational | boolean | boolean | `false` | — | operator | service | app, rq-worker |
 | `charts.default_colors` | `CHARTS__DEFAULT_COLORS` | design (reserved, unused) | array<string> | hex color | `["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "… | — | internal | process | — |
@@ -198,6 +199,7 @@ relation so a reader does not have to find it.
 | `alembic_ini_path` | — | `app.py` |
 | `app.cookie_secure` | — | `core/security.py` |
 | `app.name` | — | `app.py` |
+| `app.revision` | — | `app.py`, `queue_exporter.py`, `core/logging_config.py`, `core/operational_metrics.py`, `rq_worker_wrapper.py` |
 | `app.version` | — | `app.py` |
 | `auto_migrate` | — | `app.py`, `db/starter.py` |
 | `cors_origins` | — | `app.py` |

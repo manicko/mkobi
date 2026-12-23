@@ -648,7 +648,7 @@ function Show-Help {
     Write-Host "  test-ps        Show test container status"
     Write-Host ""
     Write-Host "Tests:" -ForegroundColor Yellow
-    Write-Host "  test-fast      Host Python smoke tests without services or coverage (run uv-sync once)"
+    Write-Host "  test-fast      Host Python smoke tests plus pure-AST architecture/hygiene guards (run uv-sync once)"
     Write-Host "  test           Default gate: full suite with the coverage floor (65%, DB auto-recreated)"
     Write-Host "  test-all       Same covered full suite and floor as 'test' (one coverage authority)"
     Write-Host "  test-fresh     Wipe test volumes, recreate schema, then the covered full suite"
@@ -662,6 +662,19 @@ function Show-Help {
     Write-Host "                 Negative-control classes: missing-resource, malformed-resource,"
     Write-Host "                 unsupported-capability, rejected-hook, forbidden-dependency,"
     Write-Host "                 unbound-provisioning. Exit 0 pass, 1 failure, 2 usage."
+    Write-Host "  static-quality Canonical deterministic static-quality gate (host-only):"
+    Write-Host "                 pure-AST layering/hygiene guards, knip (files/dependencies/"
+    Write-Host "                 devDependencies blocking; exports/types advisory) and jscpd"
+    Write-Host "                 (20 lines/100 tokens) compared with tests/fixtures/"
+    Write-Host "                 static_quality_exceptions.json; unlisted findings or stale"
+    Write-Host "                 entries fail; scratch reports live in the temporary directory."
+    Write-Host "  performance-gate [options]  Bounded PR performance gate built on task 515:"
+    Write-Host "                 typed impact selector plus the event-neutral qualification"
+    Write-Host "                 runner for the approved pr_bounded envelope (15-minute wall,"
+    Write-Host "                 matched read/options arms, 1 confirmation rerun, scratch <=3 GiB)."
+    Write-Host "                 Reads PERF_BASE_SHA/PERF_CANDIDATE_SHA/PERF_MERGE_SHA/PERF_LANE_REF,"
+    Write-Host "                 PERF_ARTIFACT_DIR/PERF_SCRATCH_ROOT and QUALIFICATION_RUN_KEY/"
+    Write-Host "                 PERF_INVOCATION_TOKEN; --route-only writes the typed routing JSON."
     Write-Host "  test-shadow [--plan] [--base <ref>] [--candidate <ref>] [--paths <p1,p2>]"
     Write-Host "                 Advisory changed-path plan: merge base, changed paths, reviewed"
     Write-Host "                 selection, per-selection runner (host/container) and the complete"
@@ -1707,6 +1720,8 @@ function Invoke-TestFast {
         'tests/test_pydantic_models.py'
         'tests/test_graph_service.py'
         'tests/test_layout_service.py'
+        'tests/test_api_layering.py'
+        'tests/test_architecture_hygiene.py'
     )
     if (-not (Assert-HostPythonDeps)) {
         $global:LASTEXITCODE = 1
@@ -1716,6 +1731,338 @@ function Invoke-TestFast {
     Push-Location -LiteralPath $CheckoutRoot
     try {
         uv run --no-sync pytest -q --no-cov @testFiles
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+# Canonical host entry point for the task-514 deterministic static-quality gate
+# family: the pure-AST architecture/hygiene guards plus knip and jscpd compared
+# with the single reviewed exception manifest. Task 516 owns this target; the
+# bounded performance lane reuses 515's modules through `performance-gate`.
+function Invoke-StaticQuality {
+    if (-not (Assert-HostPythonDeps)) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    if (-not (Assert-FrontendDeps)) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $failed = [System.Collections.Generic.List[string]]::new()
+    Push-Location -LiteralPath $CheckoutRoot
+    try {
+        Write-Host 'static-quality: pure-AST architecture and hygiene guards'
+        & uv run --no-sync pytest -q --no-cov tests/test_api_layering.py tests/test_architecture_hygiene.py
+        if ($LASTEXITCODE -ne 0) { $failed.Add('pure-ast') }
+
+        $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("mkobi-static-quality-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+        try {
+            $knipReport = Join-Path $scratch 'knip.json'
+            $jscpdReportDir = Join-Path $scratch 'jscpd'
+            $jscpdReport = Join-Path $jscpdReportDir 'jscpd-report.json'
+            $frontendRoot = Join-Path $CheckoutRoot 'frontend'
+
+            Write-Host 'static-quality: knip (files, dependencies, devDependencies blocking; exports/types advisory)'
+            Push-Location -LiteralPath $frontendRoot
+            try {
+                & npm run --silent static:knip -- --reporter json --output-file "json=$knipReport" 2>$null | Out-Null
+                $knipExit = $LASTEXITCODE
+            }
+            finally {
+                Pop-Location
+            }
+            if (-not (Test-Path -LiteralPath $knipReport -PathType Leaf)) {
+                Write-Host "static-quality: knip produced no JSON report (exit $knipExit)" -ForegroundColor Red
+                $failed.Add('knip')
+            }
+
+            Write-Host 'static-quality: jscpd (20 lines / 100 tokens)'
+            Push-Location -LiteralPath $frontendRoot
+            try {
+                & npm run --silent static:jscpd -- --reporters json --output $jscpdReportDir 2>$null | Out-Null
+                $jscpdExit = $LASTEXITCODE
+            }
+            finally {
+                Pop-Location
+            }
+            if (-not (Test-Path -LiteralPath $jscpdReport -PathType Leaf)) {
+                Write-Host "static-quality: jscpd produced no JSON report (exit $jscpdExit)" -ForegroundColor Red
+                $failed.Add('jscpd')
+            }
+
+            if (-not ($failed -contains 'knip') -and -not ($failed -contains 'jscpd')) {
+                & uv run --no-sync python .ai/tools/static_quality_gate.py check `
+                    --repo-root $CheckoutRoot `
+                    --knip-report $knipReport `
+                    --jscpd-report $jscpdReport
+                if ($LASTEXITCODE -ne 0) { $failed.Add('manifest-comparison') }
+            }
+        }
+        finally {
+            Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    finally {
+        Pop-Location
+    }
+    if ($failed.Count -gt 0) {
+        Write-Host "static-quality failed: $($failed -join ', ')" -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        return
+    }
+    Write-Host 'static-quality passed' -ForegroundColor Green
+    $global:LASTEXITCODE = 0
+}
+
+# Resolve the bounded PR performance gate options. Pure parsing: callers supply
+# explicit options or the hosting job's PERF_* environment. The canonical entry
+# never invents a skip; a missing/invalid PR identity reaches 515's selector and
+# fails closed there with a typed invalid_routing record.
+function Resolve-PerformanceGateArguments {
+    param([string[]] $Argv)
+    $options = [ordered]@{
+        BaseSha          = if ($env:PERF_BASE_SHA) { [string]$env:PERF_BASE_SHA } else { '' }
+        CandidateSha     = if ($env:PERF_CANDIDATE_SHA) { [string]$env:PERF_CANDIDATE_SHA } else { '' }
+        MergeSha         = if ($env:PERF_MERGE_SHA) { [string]$env:PERF_MERGE_SHA } elseif ($env:GITHUB_SHA) { [string]$env:GITHUB_SHA } else { '' }
+        LaneRef          = if ($env:PERF_LANE_REF) { [string]$env:PERF_LANE_REF } elseif ($env:GITHUB_REF) { [string]$env:GITHUB_REF } else { '' }
+        WorkflowSha      = if ($env:PERF_WORKFLOW_SHA) { [string]$env:PERF_WORKFLOW_SHA } elseif ($env:GITHUB_SHA) { [string]$env:GITHUB_SHA } else { '' }
+        ChangedPathsFile = ''
+        OutputDir        = if ($env:PERF_ARTIFACT_DIR) { [string]$env:PERF_ARTIFACT_DIR } else { '' }
+        ScratchRoot      = if ($env:PERF_SCRATCH_ROOT) { [string]$env:PERF_SCRATCH_ROOT } else { '' }
+        RunKey           = if ($env:QUALIFICATION_RUN_KEY) { [string]$env:QUALIFICATION_RUN_KEY } else { '' }
+        InvocationToken  = if ($env:PERF_INVOCATION_TOKEN) { [string]$env:PERF_INVOCATION_TOKEN } elseif ($env:QUALIFICATION_INVOCATION_TOKEN) { [string]$env:QUALIFICATION_INVOCATION_TOKEN } else { '' }
+        RunnerPolicy     = if ($env:PERF_RUNNER_POLICY) { [string]$env:PERF_RUNNER_POLICY } else { 'hosted' }
+        RouteOnly        = $false
+        Valid            = $true
+        Error            = ''
+    }
+    $tokens = @(if ($null -ne $Argv) { $Argv } else { @() })
+    $index = 0
+    while ($index -lt $tokens.Count) {
+        $token = [string]$tokens[$index]
+        switch -Regex ($token) {
+            '^(--route-only|-RouteOnly)$' { $options.RouteOnly = $true; $index++; continue }
+            '^(--base-sha|-BaseSha)$' {
+                if ($index + 1 -ge $tokens.Count) { $options.Valid = $false; $options.Error = '--base-sha needs a value'; return $options }
+                $options.BaseSha = [string]$tokens[$index + 1]; $index += 2; continue
+            }
+            '^(--candidate-sha|-CandidateSha)$' {
+                if ($index + 1 -ge $tokens.Count) { $options.Valid = $false; $options.Error = '--candidate-sha needs a value'; return $options }
+                $options.CandidateSha = [string]$tokens[$index + 1]; $index += 2; continue
+            }
+            '^(--merge-sha|-MergeSha)$' {
+                if ($index + 1 -ge $tokens.Count) { $options.Valid = $false; $options.Error = '--merge-sha needs a value'; return $options }
+                $options.MergeSha = [string]$tokens[$index + 1]; $index += 2; continue
+            }
+            '^(--lane-ref|-LaneRef)$' {
+                if ($index + 1 -ge $tokens.Count) { $options.Valid = $false; $options.Error = '--lane-ref needs a value'; return $options }
+                $options.LaneRef = [string]$tokens[$index + 1]; $index += 2; continue
+            }
+            '^(--workflow-sha|-WorkflowSha)$' {
+                if ($index + 1 -ge $tokens.Count) { $options.Valid = $false; $options.Error = '--workflow-sha needs a value'; return $options }
+                $options.WorkflowSha = [string]$tokens[$index + 1]; $index += 2; continue
+            }
+            '^(--changed-paths-file|-ChangedPathsFile)$' {
+                if ($index + 1 -ge $tokens.Count) { $options.Valid = $false; $options.Error = '--changed-paths-file needs a value'; return $options }
+                $options.ChangedPathsFile = [string]$tokens[$index + 1]; $index += 2; continue
+            }
+            '^(--output-dir|-OutputDir)$' {
+                if ($index + 1 -ge $tokens.Count) { $options.Valid = $false; $options.Error = '--output-dir needs a value'; return $options }
+                $options.OutputDir = [string]$tokens[$index + 1]; $index += 2; continue
+            }
+            '^(--scratch-root|-ScratchRoot)$' {
+                if ($index + 1 -ge $tokens.Count) { $options.Valid = $false; $options.Error = '--scratch-root needs a value'; return $options }
+                $options.ScratchRoot = [string]$tokens[$index + 1]; $index += 2; continue
+            }
+            '^(--run-key|-RunKey)$' {
+                if ($index + 1 -ge $tokens.Count) { $options.Valid = $false; $options.Error = '--run-key needs a value'; return $options }
+                $options.RunKey = [string]$tokens[$index + 1]; $index += 2; continue
+            }
+            '^(--invocation-token|-InvocationToken)$' {
+                if ($index + 1 -ge $tokens.Count) { $options.Valid = $false; $options.Error = '--invocation-token needs a value'; return $options }
+                $options.InvocationToken = [string]$tokens[$index + 1]; $index += 2; continue
+            }
+            '^(--runner-policy|-RunnerPolicy)$' {
+                if ($index + 1 -ge $tokens.Count) { $options.Valid = $false; $options.Error = '--runner-policy needs a value'; return $options }
+                $options.RunnerPolicy = [string]$tokens[$index + 1]; $index += 2; continue
+            }
+            default {
+                $options.Valid = $false
+                $options.Error = "unknown performance-gate argument '$token'"
+                return $options
+            }
+        }
+    }
+    if ($options.RunnerPolicy -notin @('hosted', 'local')) {
+        $options.Valid = $false
+        $options.Error = '--runner-policy must be hosted or local'
+    }
+    return $options
+}
+
+function Invoke-PerformanceGate {
+    # Canonical host entry point for the bounded PR performance lane. It does
+    # not measure anything itself: it asks 515's selector for the typed routing
+    # decision, materializes disposable base/candidate origin worktrees when
+    # the runtime comparison is required, and drives 515's comparison CLI with
+    # the approved pr_bounded envelope (15-minute wall, 1 confirmation rerun,
+    # scratch <= 3 GiB, 7-day sanitized artifacts). Any non-zero exit from the
+    # selector or comparison is returned unchanged; nothing is skipped here.
+    param([string[]] $Argv)
+    $options = Resolve-PerformanceGateArguments -Argv $Argv
+    if (-not $options.Valid) {
+        Write-Host "performance-gate: $($options.Error)" -ForegroundColor Red
+        $global:LASTEXITCODE = 3
+        return
+    }
+    if (-not (Assert-HostPythonDeps)) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $outputDir = $options.OutputDir
+    if ([string]::IsNullOrWhiteSpace($outputDir)) {
+        $outputDir = Join-Path ([System.IO.Path]::GetTempPath()) ("mkobi-performance-gate-" + [guid]::NewGuid().ToString('N'))
+    }
+    New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
+    $routingPath = Join-Path $outputDir 'routing.json'
+    $reportPath = Join-Path $outputDir 'report.json'
+
+    Push-Location -LiteralPath $CheckoutRoot
+    try {
+        $changedPathsFile = $options.ChangedPathsFile
+        if ([string]::IsNullOrWhiteSpace($changedPathsFile) -and
+            $options.BaseSha -match '^[0-9a-f]{40}$' -and
+            $options.CandidateSha -match '^[0-9a-f]{40}$') {
+            $computed = Get-ShadowGitChangedPaths -Base $options.BaseSha -Candidate $options.CandidateSha
+            if ($null -ne $computed) {
+                $changedPathsFile = Join-Path $outputDir 'changed-paths.json'
+                $json = ConvertTo-Json -InputObject ([string[]]@($computed)) -Compress -Depth 3
+                [System.IO.File]::WriteAllText($changedPathsFile, $json, [System.Text.UTF8Encoding]::new($false))
+            }
+        }
+        $routeArgs = @(
+            'route',
+            "--base-sha=$($options.BaseSha)",
+            "--head-sha=$($options.CandidateSha)",
+            '--envelope', 'pr_bounded',
+            '--output', $routingPath
+        )
+        if (-not [string]::IsNullOrWhiteSpace($changedPathsFile)) {
+            $routeArgs += @('--changed-paths-file', $changedPathsFile)
+        }
+        & uv run --no-sync python .ai/tools/performance_regression.py @routeArgs
+        $routeCode = $LASTEXITCODE
+        if ($options.RouteOnly) {
+            $global:LASTEXITCODE = $routeCode
+            return
+        }
+        if ($routeCode -notin @(0, 1)) {
+            $global:LASTEXITCODE = $routeCode
+            return
+        }
+
+        $decision = ''
+        if (Test-Path -LiteralPath $routingPath -PathType Leaf) {
+            try {
+                $routingDoc = Get-Content -LiteralPath $routingPath -Raw | ConvertFrom-Json
+                $decision = [string]$routingDoc.decision
+            }
+            catch {
+                $decision = ''
+            }
+        }
+
+        $scratchRoot = $options.ScratchRoot
+        if ([string]::IsNullOrWhiteSpace($scratchRoot)) {
+            $scratchRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("mkobi-performance-scratch-" + [guid]::NewGuid().ToString('N'))
+        }
+        New-Item -ItemType Directory -Path $scratchRoot -Force | Out-Null
+        $runKey = $options.RunKey
+        if ([string]::IsNullOrWhiteSpace($runKey)) {
+            if ($env:GITHUB_RUN_ID -and $env:GITHUB_RUN_ATTEMPT) {
+                $runKey = "pr-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
+            }
+            else {
+                $runKey = "local-" + [guid]::NewGuid().ToString('N').Substring(0, 12)
+            }
+        }
+        $token = $options.InvocationToken
+        if ([string]::IsNullOrWhiteSpace($token)) {
+            $token = New-StackSecret
+        }
+        $originParent = Join-Path $scratchRoot "origins/$runKey"
+        $baseOrigin = Join-Path $originParent 'base'
+        $candidateOrigin = Join-Path $originParent 'candidate'
+        $createdWorktrees = [System.Collections.Generic.List[string]]::new()
+        $exitCode = 1
+        try {
+            $originsReady = $true
+            if ($decision -eq 'runtime_required') {
+                foreach ($item in @(
+                    @{ Path = $baseOrigin; Sha = $options.BaseSha },
+                    @{ Path = $candidateOrigin; Sha = $options.CandidateSha }
+                )) {
+                    if (Test-Path -LiteralPath $item.Path) {
+                        Write-Host "performance-gate: origin path already exists: $($item.Path)" -ForegroundColor Red
+                        $originsReady = $false
+                        break
+                    }
+                    & git -C $CheckoutRoot worktree add --detach $item.Path $item.Sha
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Host "performance-gate: cannot materialize the origin worktree for $($item.Sha)" -ForegroundColor Red
+                        $originsReady = $false
+                        break
+                    }
+                    $createdWorktrees.Add($item.Path)
+                }
+            }
+
+            if ($originsReady) {
+                $runArgs = @(
+                    'run',
+                    "--candidate-sha=$($options.CandidateSha)",
+                    "--base-sha=$($options.BaseSha)",
+                    '--origin-base', $baseOrigin,
+                    '--origin-candidate', $candidateOrigin,
+                    '--scratch-root', $scratchRoot,
+                    '--run-key', $runKey,
+                    '--invocation-token', $token,
+                    '--lane', 'pull_request',
+                    '--event-name', 'pull_request',
+                    '--runner-policy', $options.RunnerPolicy,
+                    '--envelope', 'pr_bounded',
+                    '--output', $reportPath
+                )
+                if (-not [string]::IsNullOrWhiteSpace($options.MergeSha)) {
+                    $runArgs += @('--merge-sha', $options.MergeSha)
+                }
+                if (-not [string]::IsNullOrWhiteSpace($options.LaneRef)) {
+                    $runArgs += @('--lane-ref', $options.LaneRef)
+                }
+                if (-not [string]::IsNullOrWhiteSpace($options.WorkflowSha)) {
+                    $runArgs += @('--workflow-sha', $options.WorkflowSha)
+                }
+                if (-not [string]::IsNullOrWhiteSpace($changedPathsFile)) {
+                    $runArgs += @('--changed-paths-file', $changedPathsFile)
+                }
+                & uv run --no-sync python .ai/tools/performance_regression.py @runArgs
+                $exitCode = $LASTEXITCODE
+            }
+        }
+        finally {
+            foreach ($worktree in $createdWorktrees) {
+                if (Test-Path -LiteralPath $worktree) {
+                    & git -C $CheckoutRoot worktree remove --force $worktree 2>$null | Out-Null
+                }
+            }
+            & git -C $CheckoutRoot worktree prune 2>$null | Out-Null
+        }
+        # Cleanup commands run native git processes and overwrite the automatic
+        # LASTEXITCODE; restore the comparison verdict exactly.
+        $global:LASTEXITCODE = $exitCode
     }
     finally {
         Pop-Location
@@ -6500,6 +6847,8 @@ switch ($TargetKey) {
     'test-logs'        { Invoke-TestLogs }
     'test-ps'          { Invoke-TestPs }
     'test-fast'        { Invoke-TestFast }
+    'static-quality'   { Invoke-StaticQuality }
+    'performance-gate' { Invoke-PerformanceGate -Argv $Rest }
     'test'             { Invoke-Test }
     'test-all'         { Invoke-TestAll }
     'test-fresh'       { Invoke-TestFresh }

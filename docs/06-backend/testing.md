@@ -576,6 +576,152 @@ argument prints the allowed classes and exits `2` before any Docker preflight, a
 the bare target exits `0` when compliant. See
 [ADR-009](../90-adr/adr-009-dashboard-template-package.md#delivered-mandatory-template-compliance-entry-point-task-493).
 
+**Registry-wide structural witness (every registered template).**
+`test_template_compliance.py` parameterizes the structural preparation
+witness over `REGISTERED_KEYS` (currently `theiss` and `demo`): one source row is
+built from each package's own `processing.json` declaration, the package
+preprocessor must produce exactly the declared canonical columns (including its
+declared derived fields) and every chart dimension/measure must resolve into
+that frame, and `prepare_batch` must execute the canonical transformation once
+per member while producing one stored-graph template per distinct
+`stored_graph_key`. The helper checks carry negative controls
+(`_derived_coverage_problems`, `_single_pass_problems` and a replayed-plan
+counter fixture) and no Theiss-only semantics are assumed for Demo. The
+forbidden-package import tuple and the shared-preparation leaf guard have one
+owner in `test_template_compliance.py`
+(`assert_no_forbidden_package_imports`,
+`assert_shared_preparation_imports_only_shared_package_leaves`);
+`tests/dashboard_packages/test_resource_contracts.py` delegates both tests to
+that owner instead of repeating the tuple or the direct scan, and the
+`forbidden-dependency` control still fails the gate.
+
+### Architecture and static-quality gates
+
+These deterministic guards run without importing `mkobi` (no `libmagic` needed)
+and are collected by `test-all`; the bounded host entry point is:
+
+```powershell
+uv run --no-sync pytest -q --no-cov tests/test_api_layering.py tests/test_architecture_hygiene.py
+```
+
+The canonical host entry point is `.\Makefile.ps1 static-quality` (task 516), which
+runs these pure-AST modules, then knip and jscpd, and compares the frontend tool
+reports with the single manifest; see [PR assurance gates](#pr-assurance-gates-task-516).
+`test-fast` also includes both pure-AST modules for edit-loop feedback. This
+section documents the callable checks and the manifest contract.
+
+**Backend direct layer direction (`tests/test_api_layering.py`).** The module
+resolves `src/mkobi` and the route/services/repository directories from
+`Path(__file__)` and imports no `mkobi` module. It keeps the route raw-SQL call
+and SQLAlchemy-constructor bans, the request-boundary `await db.commit()` check
+and the anti-vacuity floor, and adds direct-only rules:
+
+| Rule | Forbidden direct imports |
+| --- | --- |
+| `route-imports-db` | `src/mkobi/api/routes/*.py` must not import `mkobi.db` |
+| `service-imports-api-or-fastapi` | `src/mkobi/services/*.py` must not import `mkobi.api` or `fastapi` |
+| `repository-imports-services-or-api` | `src/mkobi/db/repositories/*.py` must not import `mkobi.services` or `mkobi.api` |
+
+Only direct imports are checked; a path through `api/deps.py` or a helper is not
+a violation. The two accepted route-to-repository debts
+(`api/routes/admin.py`, `api/routes/auth.py`), the `api/deps.py` DI composition
+root and the documented lazy enqueue/seeding boundaries
+(`services/file_processing.py` → workers, `db/seeders/demo_dashboard.py` →
+services, `utils/staging_capacity.py` → services, `utils/exceptions.py` →
+FastAPI, `models/auth.py` → core security) are recorded in the manifest; an
+unlisted edge fails and an entry that no longer matches an observed edge fails
+as stale.
+
+**Hygiene census (`tests/test_architecture_hygiene.py`).** Pure `ast` plus
+`tomllib` over the repository:
+
+- **Unimported modules:** every `src/mkobi/**/*.py` module must be imported
+  (statically or through a dynamic reference), an entrypoint, or an owned
+  manifest exception. Reviewed baseline: two unimported docstring-only
+  placeholders — `mkobi.api.routes.filters` (not in the app routers) and
+  `mkobi.data.processing.registry` (left after the dead DataPipeline removal;
+  the 513 leaf-name text filter masked it because another test mentions
+  `registry.py`). Both are retained and recorded rather than deleted here.
+- **Zero-reference top-level symbols:** undecorated top-level functions/classes
+  in `src/mkobi` with no identifier occurrence outside their definition across
+  `src/`, `tests/`, `alembic/` and `.ai/tools/`. Reviewed baseline: 16
+  individually reviewed signals (`theiss/preprocessing.py:metrics_definition`,
+  `db/repositories/dashboard_query_repo.py:_measure_text`,
+  `interfaces/service_interfaces.py:IDashboardQueryService`,
+  `models/dashboard_query.py:QueryChartSelection`, eight vocabulary models in
+  `models/types.py`, `services/file_processing.py:get_and_validate_processing_log`
+  and three exception subclasses in `utils/exceptions.py`). These are signals,
+  not proof of behavioral deadness; each has its own rationale and re-entry.
+- **Declared dependencies:** `[project].dependencies` from `pyproject.toml`
+  compared with top-level imports in production source using an explicit
+  distribution-to-import map (`python-jose`→`jose`,
+  `python-multipart`→`multipart`, `python-magic`→`magic`,
+  `email-validator`→`email_validator`, `pydantic-settings`→`pydantic_settings`).
+  Reviewed baseline: **0** unused Python dependencies; the four implicit runtime
+  uses (`uvicorn`, `aiofiles`, `email-validator`, `python-multipart`) are owned
+  exceptions. Missing-distribution (`DEP001`-style) noise is not gated.
+
+**One exception manifest and the shrink-only ratchet.**
+`tests/fixtures/static_quality_exceptions.json` is the single committed
+machine-readable manifest for every static-quality gate
+(`backend-layering`, `architecture-hygiene`, `dependency-declaration-census`,
+`frontend-static-quality`). Every entry carries `gate`, `rule`, its exact
+target identity (`path`, `module`, `target`, or the normalized clone
+`fingerprint` with `paths`), `owner`, `rationale` and `reentry`
+(`condition` + ISO `expires` date). The checkers fail on an unlisted finding, a
+stale or unmatched entry, missing metadata, duplicate entries, malformed
+targets/fingerprints, or an expired `reentry`. There are no blanket
+suppressions and no line-count targets. The checked-in baseline may only
+shrink: removing a fixed finding requires removing its stale entry, while
+growing the baseline requires an explicit manifest change with owner,
+rationale, re-entry metadata and independent review (see the batch rules in
+[development process](../00-overview/development-process.md#execution-batches)).
+Backend layering matching lives in `test_api_layering.py`, Python census
+matching and manifest schema/expiry validation in
+`test_architecture_hygiene.py`, and frontend tool entries are compared by the
+canonical static-quality command that runs knip and jscpd.
+
+**Negative controls.** Each guard proves its failure mechanism without
+mutating production artifacts:
+
+- pure `tmp_path` mini-trees build a violating route/service/repository import,
+  an unimported module, a zero-reference symbol, a stale/expired/missing-field
+  manifest entry or an unused declared dependency and assert the exact failure;
+- the existing off-by-default `MKOBI_TEMPLATE_COMPLIANCE_CONTROL` seam injects
+  the six template compliance fault classes; `forbidden-dependency` still fails
+  the gate after the single-owner consolidation;
+- knip and jscpd run against a tiny isolated fixture directory with a
+  deliberate unused file/dependency or clone and fail non-zero, never by editing
+  production files; the normal repository run is the positive control.
+
+**Frontend static quality (PO-approved 2026-12-21).** Two pinned dev
+dependencies are declared in `frontend/package.json` and
+`frontend/package-lock.json`:
+
+- **knip `6.57.0`** — config `frontend/knip.json`; blocking issue types are
+  `files`, `dependencies` and `devDependencies` (`error`), while `exports` and
+  `types` are advisory (`warn`) so the 83-entry export/type baseline cannot fail
+  the gate. Generated API (`src/shared/api/generated`) and dynamic test fixture
+  sources (`src/test`) are ignored. Canonical command:
+  `npm --prefix frontend run static:knip`. Reviewed baseline: 1 unused file
+  (`frontend/src/shared/hooks/useApiError.ts`), 0 unused dependencies/devDependencies.
+- **jscpd `5.4.4`** — config `frontend/.jscpd.json`; `minLines: 20`,
+  `minTokens: 100`, scans `src/mkobi` and `frontend/src`, ignores generated and
+  test paths. Canonical command: `npm --prefix frontend run static:jscpd`.
+  Reviewed baseline: 3 clone pairs recorded by normalized jscpd fingerprint in
+  the manifest — two admin dialogs (`RegistrationRequests.tsx` ↔
+  `UserManagement.tsx`), an intra-file pair in `src/mkobi/core/security.py`, and
+  an intra-file pair in `src/mkobi/db/repositories/ingestion_batch_repo.py`.
+
+Clone signals are **not** proven behavioral duplicates: any new pair requires
+human/agent semantic review before it may be accepted or refactored, and the
+three reviewed pairs remain explicit baseline entries. The rejected tools
+(`import-linter`, `vulture`, `deptry`, `pylint duplicate-code`, custom ESLint
+layer rules) are not adopted. Root `package.json` toolchain
+(`ts-morph`, `ts-node`, `tsx`, `js-yaml`) is outside this scope and remains the
+pending tech-lead decision `R513-ROOT-NODE-TOOLCHAIN`; it is neither deleted nor
+given a manifest exception.
+
 ### Fast local checks
 
 Run `.\Makefile.ps1 uv-sync` once to install the locked Python dependencies and
@@ -589,7 +735,9 @@ below for edit-loop feedback without Docker, PostgreSQL, Redis or coverage.
 ```
 
 `test-fast` runs the reviewed files for time utilities, validators, Pydantic models,
-graph services and layout services. `fe-test-fast` defaults to the shared enum tests
+graph services and layout services, plus the pure-AST architecture/hygiene guards
+(`tests/test_api_layering.py`, `tests/test_architecture_hygiene.py`).
+`fe-test-fast` defaults to the shared enum tests
 and accepts Vitest filename filters. An unmatched selection fails.
 For changed API, database or worker contracts, start the test stack with
 `.\Makefile.ps1 test-up` and use `.\Makefile.ps1 test-select <pytest-args>`.
@@ -961,59 +1109,110 @@ smoke in plan 09.
 
 ## Hosted performance qualification lane
 
-PERF-03 / OBJ-032 has one Product Owner-owned manual qualification lane. The
-binding authority and scope are the [519 PO decision](../../.ai/research/519-po-capacity-decision.md)
-and its 2026-12-20 correction: the **corrected revision alone** runs on a
-standard GitHub-hosted `ubuntu-24.04` runner after a short suitability check,
-started only by the Product Owner through manual `workflow_dispatch`. There is
-no push, pull request or schedule trigger, no automatic expensive run, no
-dedicated/self-hosted runner, no workflow dispatch through `GH_READ_TOKEN` and
-no retry loop. Agents never push, dispatch or rerun hosted jobs; read-only
-evidence retrieval belongs to task 521 and the
+PERF-03 / OBJ-032 and PERF-04 / OBJ-033 have one Product Owner-owned
+qualification lane. The binding authority and scope are the
+[519 PO decision](../../.ai/research/519-po-capacity-decision.md) and its
+2026-12-20 correction for the manual lane (task 520), and the Product Owner
+final decision of 2026-12-21 (`R513-SCHEDULE-AUTHORITY`, task 522) for the
+approved scheduled/release authority: the **corrected revision alone** runs on
+a standard GitHub-hosted `ubuntu-24.04` runner after a short suitability check,
+started through manual `workflow_dispatch` on an approved revision (pre-release
+check) or the approved weekly schedule (Monday **06:17 UTC**, cron
+`17 6 * * 1`). There is no push, pull request or release trigger, no automatic
+expensive run, no dedicated/self-hosted runner, no workflow dispatch through
+`GH_READ_TOKEN` and no retry loop. Agents never push, dispatch or rerun hosted
+jobs; read-only evidence retrieval belongs to task 521 and the
 [agent verification playbook](../99-reference/agent-verification-playbook.md).
 
 The lane is deliberately small and reusable by task 515: the regression
 comparison suite owns multi-revision comparison, not this workflow. Task 520
-provides the lane and its bounded synthetic suitability smoke; task 510 owns
-the approved 60-90 minute first-stage campaign and harness. Full-matrix and
-10x/30 s capacity claims remain unauthorized, and an unmet target is reported,
-never tuned away. The 200 ms p95 filter target, OBJ-011/C1 10x/30 s requirement,
-OBJ-011/C2 exact cardinality refusal and task 362's block are unchanged.
+provides the lane and its bounded synthetic suitability smoke; task 522 adds
+the approved scheduled/release trigger without a new workflow file; task 510
+owns the approved 60-90 minute first-stage campaign and harness. Full-matrix
+and 10x/30 s capacity claims remain unauthorized, and an unmet target is
+reported, never tuned away. The 200 ms p95 filter target, OBJ-011/C1 10x/30 s
+requirement, OBJ-011/C2 exact cardinality refusal and task 362's block are
+unchanged.
+
+### Scheduled/release qualification versus the PR lane
+
+The scheduled/release lane (task 522, `performance-qualification.yml`) and the
+bounded PR assurance gates (task 516, `ci.yml`) share the single callable
+runner [`.ai/tools/qualification_runner.py`](../../.ai/tools/qualification_runner.py),
+the approved manifest and the protected reference (`PERF-R15`); there is no
+separate periodic-testing framework.
+
+| Lane | Trigger | Scope/envelope | Budget | Retention |
+| --- | --- | --- | --- | --- |
+| Bounded PR assurance (`ci-assurance-performance`) | `pull_request` (+ `workflow_dispatch`) | `pr_bounded`: `baseline_1x`/`read_3x` matched base+candidate arms, at most 1 confirmation rerun | 15-minute job, scratch <= 3 GiB | 7 days |
+| Scheduled/release qualification (`performance-qualification`) | Weekly Monday 06:17 UTC schedule + manual `workflow_dispatch` on an approved revision | Only the five previously approved first-stage scenarios (`baseline_1x`, `read_3x`, `fresh`, `append`, `concurrent_load`) on the approved manifest, standard `ubuntu-24.04` hosted runner | 120-minute workflow timeout, measurement at most 90 minutes (5400 s manifest budget) | 30 days for small sanitized reports, 7 days for bulky artifacts (the approved lane produces no bulky artifact today) |
+
+The scheduled/release lane keeps the existing testing mechanism and the
+reliable protected baseline: it does not create a separate framework, expand
+the matrix, run heavier cells without explicit Product Owner approval or
+update the baseline automatically; the PR-lane 7-day retention is unchanged.
+An unavailable, inconclusive, missed, skipped, failed, cancelled or wrong-SHA
+run is never a pass. GitHub automatically disables a schedule after 60 days of
+repository inactivity on public repositories; this repository is public.
+
+**Owner, notification and re-entry.** The owner is the **Maintainer**, with
+verification that they actually receive the failure notifications; a missed
+notification is an owned gap, not a pass. Periodic and manual failures are
+re-entered by the Maintainer/Product Owner through a documented manual
+`workflow_dispatch` on an approved revision with the exact `revision_sha` and
+`manifest_path`, followed by read-only 521 evidence retrieval at the matching
+repository, workflow, event, exact SHA, run ID, attempt and artifact digest.
+Hosted scheduled/manual runs exist only after the Product Owner merges the
+reviewed workflow to the default branch and acts on `R513-HOSTED-ACTIONS`;
+until then the absence of hosted scheduled/manual evidence is a visible
+acceptance blocker and is never substituted by local tests or claimed as
+hosted success.
 
 ### Workflow, trigger and inputs
 
 The workflow is [performance-qualification.yml](../../.github/workflows/performance-qualification.yml):
 
-- **Trigger:** `workflow_dispatch` only. Inputs are `mode` (`smoke` by default,
-  or `first-stage`), an exact 40-character lowercase `revision_sha` that must
-  equal the dispatched `GITHUB_SHA`, and `manifest_path` (repo-relative,
-  first-stage only; empty for smoke). Invalid mode, SHA or manifest shape is
-  rejected before checkout or tool setup. Raw dispatch inputs are read from the
-  workflow event payload inside the validator, never interpolated into step
-  environment or commands; only validated values are emitted as step outputs
-  and consumed by checkout, suitability, run, cleanup and artifact naming. The
-  validator also generates a fresh 64-hex per-invocation random token and emits
-  it as a validated output passed to `suitability`, `run` and `cleanup`; the
-  uploaded `dispatch.json` then carries only bounded error codes/messages,
-  boolean validation checks and the generated token, never rejected raw input
-  values.
+- **Trigger:** the preserved manual `workflow_dispatch` and the approved weekly
+  `schedule` (Monday 06:17 UTC, cron `17 6 * * 1`; the 17-minute offset avoids
+  the GitHub Actions top-of-hour load warning). Manual inputs are `mode`
+  (`smoke` by default, or `first-stage`), an exact 40-character lowercase
+  `revision_sha` that must equal the dispatched `GITHUB_SHA`, and
+  `manifest_path` (repo-relative, first-stage only; empty for smoke). The
+  scheduled run accepts no inputs and always runs `first-stage` on the
+  approved manifest
+  `tests/dashboard_packages/fixtures/qualification-first-stage.manifest.yml`
+  from the default-branch ref `refs/heads/main` at `GITHUB_SHA`. Invalid
+  event, mode, SHA, ref or manifest shape is rejected before checkout or tool
+  setup. Raw dispatch inputs are read from the workflow event payload inside
+  the validator, never interpolated into step environment or commands; only
+  validated values (including the declared `manual_dispatch` or `schedule`
+  lane identity and lane ref) are emitted as step outputs and consumed by
+  checkout, suitability, run, cleanup and artifact naming. The validator also
+  generates a fresh 64-hex per-invocation random token and emits it as a
+  validated output passed to `suitability`, `run` and `cleanup`; the uploaded
+  `dispatch.json` then carries only bounded error codes/messages, boolean
+  validation checks and the generated token, never rejected raw input values.
   For `first-stage`, the validated manifest path is passed to both
   `suitability` and `run`.
 - **Runner and permissions:** `ubuntu-24.04`, workflow-level
   `permissions: contents: read`, pinned action SHAs copied from `ci.yml`,
   `persist-credentials: false` on every checkout, a bounded `concurrency`
-  group with no cancellation, and a 120-minute job timeout covering the
-  approved 60-90 minute first-stage budget plus setup and cleanup overhead.
+  group with no cancellation (serialized heavyweight measurements) and a
+  120-minute job timeout with the measurement itself at most 90 minutes
+  (5400 s manifest budget) plus setup and cleanup overhead.
 - **Revision identity:** separate checkouts provide the workflow runner and a
   disposable origin pinned to `revision_sha`. The origin HEAD is verified
   against the requested SHA before any service starts. No previous revision is
   checked out or compared. A first-stage manifest path is resolved in that
   exact checkout; the manifest does **not** embed its own commit SHA, and run
   evidence binds the checked-out revision SHA, `manifest_path` and the
-  manifest file's SHA-256 digest.
-- **Artifacts:** a single always-uploaded artifact with 7-day retention holds
-  only sanitized `dispatch.json`, `suitability.json`, `result.json` and
-  `cleanup.json`. No credential, raw response body, private dataset or `.env`
+  manifest file's SHA-256 digest. No deploy side effect or production mutation
+  exists.
+- **Artifacts:** a single always-uploaded artifact holds only the sanitized
+  small reports `dispatch.json`, `suitability.json`, `result.json` and
+  `cleanup.json`, retained **30 days** on this scheduled/release lane; bulky
+  artifacts (none produced by the approved lane today) stay within the
+  **7-day** cap. No credential, raw response body, private dataset or `.env`
   file enters an artifact. A failed cleanup proof fails the run.
 
 ### Canonical runner and exit contract
@@ -1202,8 +1401,19 @@ The suitability step records, before any service runs:
   [docker-compose.qualification.yml](../../docker/docker-compose.qualification.yml)
   override only redirects secret mounts to a run-scoped synthetic directory
   and adds ownership labels; it never changes an image pin, build target or
-  resource limit, and the origin's production compose must match the workflow
-  checkout.
+  resource limit. On `manual_dispatch` and same-revision runs the origin's
+  `docker/docker-compose.yml` must match the workflow checkout byte for byte.
+  On a declared matched cross-revision `pull_request` lane (where the arm's
+  declared revision differs from the workflow-checkout revision, for example
+  the base arm origin at the PR base revision while the workflow checkout is
+  the PR merge revision) the origin compose is verified independently against
+  the same approved image pins and declared db/app/rq-worker/redis limits, and
+  the origin's `docker/docker-compose.qualification.yml` must preserve image,
+  build, deploy, `mem_limit` and `memswap_limit` keys; non-pin environment
+  entries such as `APP__REVISION` may differ from the workflow checkout on that
+  lane. Missing or unparseable origin compose or override fails closed with a
+  typed static reason, and any changed approved image pin or resource limit on
+  either side fails closed on every lane.
 
 ### Bounded smoke
 
@@ -1625,6 +1835,778 @@ Local output is labelled `runner.class: local` (or the host's actual class)
 and is never hosted evidence. The Product Owner start and revision-pinned
 handoff are in the
 [agent verification playbook](../99-reference/agent-verification-playbook.md).
+
+## Matched performance regression gate (task 515)
+
+This is the continuous comparison layer for PERF-04 / OBJ-033. It consumes the
+immutable 510 first-stage reference, manifest, deterministic fixture and exact
+oracles, and reuses `.ai/tools/qualification_runner.py` as the single
+single-revision executor (called **once per revision** per attempt, base arm
+then candidate arm, never in parallel). It does **not** build on the retired
+`.ai/tools/load_profile.py`, whose request shapes target retired routes, and it
+does not fork a parallel benchmark framework. The comparison module is
+`.ai/tools/performance_regression.py`; its deterministic controls are
+`tests/test_performance_regression.py`.
+
+### Callable runner, report and exit contract
+
+```powershell
+uv run --no-sync python .ai/tools/performance_regression.py route --base-sha <40-hex> --head-sha <40-hex> --changed-paths <path>...
+uv run --no-sync python .ai/tools/performance_regression.py compare --candidate-result <json> --base-result <json> --candidate-sha <40-hex> --base-sha <40-hex> [--output <json>]
+uv run --no-sync python .ai/tools/performance_regression.py run --candidate-sha <40-hex> --base-sha <40-hex> --origin-base <origin> --origin-candidate <origin> --scratch-root <dir> --run-key <key> --invocation-token <64-hex> --lane <lane> ... [--output <json>]
+```
+
+`compare` evaluates existing runner results offline; `run` invokes the
+qualification runner once for the base revision and once for the candidate
+revision and then evaluates. The typed report is
+`mkobi.performance-regression-report/v1`; a routing decision is
+`mkobi.impact-routing/v1`. Exit codes reuse the qualification-runner vocabulary
+shape: `0` pass, `1` fail (regression, bad correctness, missing required
+evidence, invalid reference, invalid routing, resource/cleanup failure,
+timeout/budget overrun), `2` inconclusive/unavailable after the bounded
+confirmation rerun (never a pass), `3` usage/validation error. A serialized
+report is bounded (<= 16 MiB), sanitized (no credentials, no raw samples, no
+absolute host paths), written atomically and never written over the protected
+reference or manifest.
+
+`run` validates the declared lane identity with the qualification runner's own
+validator before any runner arm starts; invalid lane input is a usage error
+(exit `3`) with no process launched. `--runner-policy` is forwarded to every
+runner invocation. Runner invocation failures become typed reports instead of
+exceptions: runner usage exit `3` maps to usage exit `3`
+(`runner_usage_error`), runner unavailable (`2`) and blocked (`4`) map to
+typed `unavailable` (`2`) (`runner_unavailable`/`runner_blocked`), other
+non-zero exits map to typed `fail` (`runner_failed`, never
+`missing_required_measurement`), a runner timeout maps to `fail` /
+`runner_timeout` (`1`), and wall-budget overrun maps to `fail` /
+`wall_budget_exhausted` (`1`), preserving whatever cleanup evidence was read.
+The report records the normalized lane identity (`manual_dispatch` included)
+matching the runner's `revisions.lane_identity`.
+
+For any non-zero runner arm exit the comparison retains the captured runner
+stdout/stderr and the readable arm result document and records bounded,
+sanitized failure attribution under `runner_invocation_failure`: at minimum
+`arm`, `returncode` and `classification`, plus any parseable `failures` /
+`error_code` values from the runner stdout JSON and/or the arm result document
+and an optional bounded stderr excerpt. When the arm result document carries
+`cells`, the attribution also collects per-cell failure entries under
+`runner_invocation_failure.cell_failures`: for each cell the cell name with
+each entry of its `failures` list (for example `read_3x:scenario_exit:1`) and
+each failing `oracles.correctness.checks` entry (`passed: false`) by its name
+plus a bounded sanitized `detail` excerpt (for example
+`read_3x:failure:oracle_mismatch: ...`), bounded to the same attribution
+entry/character limits (`FAILURE_ATTRIBUTION_MAX_ENTRIES`,
+`FAILURE_ATTRIBUTION_MAX_TEXT_CHARS`) with a deterministic order and the same
+sanitizer. The attribution never contains secrets, raw measurement data or
+absolute host paths; the bounded sanitized artifact and byte caps still apply.
+The CLI gate output prints a concise runner-failure summary (including the
+per-cell failure attribution) beside the typed JSON document, while the
+verdict status, reason code and exit-code mapping for every existing failure
+class are unchanged.
+
+**Two independent verdict objects.** Every report emits:
+
+- `regression_verdict`: `pass | regression | inconclusive | unavailable |
+  skip_non_impact | invalid_reference | fail`, with reason code, noise
+  evidence, revisions, reference identity, gate flag and exit code. It reports
+  per-cell/per-scenario p95 deltas, median deltas, correctness, CPU/memory/
+  storage/SQL/queue counters, publication stage deltas, confidence/spread and
+  cold/warm (warm-ups vs measured samples), environment drift and typed missing
+  measurements (for example `sql.statement_counts` and `queue.oldest_wait_ms`
+  are recorded typed unavailable, never zero).
+- `target_verdict`: `dia_200ms_p95` (`met`/`miss`/`unmeasured` with
+  `bounded_fixture_only: true` and the 269,892-row caveat), `obj_011_c1_10x_30s`
+  (`unmeasured`), `obj_011_c2_refusal` (`unmeasured`, caps unchanged) and
+  `task_362` (`blocked`), with `affects_gate: false`. A known baseline target
+  miss stays a miss in its owning requirement; it is never converted into a
+  regression pass or a reason for an initial speedup. A regression never
+  alters a target verdict; a pre-existing target miss never fails the
+  regression gate by itself. Every report keeps `capacity_claim: none`.
+
+The overall gate fails on a real regression, bad correctness, missing/
+inconclusive/unavailable required evidence, invalid reference, unauthorized
+skip or resource/cleanup failure — not on the existence of a pre-existing
+target miss.
+
+**Fixed-reference gating and the bounded exception (task 528; Product Owner
+decision, 2026-12-21).** While the verified protected reference does not permit
+comparison (the initial, noise-rejected 510 reference, `comparison_permitted:
+false` in every cell, so `_reference_noise_permitted_by_reference` returns
+`reference_comparison_not_permitted`), the fixed-reference comparison is still
+evaluated and recorded `inconclusive` with its typed per-cell reason and
+evidence, but it is **advisory and non-gating**: it does not by itself make the
+overall `regression_verdict` non-pass. In that state the overall verdict is
+composed from the matched base/candidate comparison (exact
+oracles/correctness, cleanup, resource bounds, the approved +10 % slowdown
+boundary, the approved envelope-aware noise-rejection rule (15 % on the
+bounded PR lane, 5 % elsewhere), missing required evidence,
+invalid reference, invalid routing/unauthorised skip) and the deterministic
+guards; the relative `regression_verdict` and absolute `target_verdict` stay
+separate. **Every active regression check stays enabled**: a real
+matched-base regression still fails, matched inconclusive/unavailable/
+noise-rejected/missing-evidence is still no-pass, and an invalid or failed
+reference, correctness or cleanup failure still fails closed — nothing is
+disabled, weakened or made advisory by the exception. The comparison report
+records the exception next to the unchanged fixed-reference section
+(`comparisons.fixed_reference.gating: false` and
+`comparisons.fixed_reference.advisory_exception` with typed `status:
+advisory`, `reason_code: reference_comparison_not_permitted`, `gating: false`,
+accountable owner `tech-lead`, authorization authority `product-owner` and the
+re-entry condition), and the printed gate summary names the advisory
+fixed-reference comparison — never a silent pass. The gating state is a pure
+function of the verified protected reference state: no flag, CLI argument,
+environment variable, module constant or manifest enables or disables the
+exception. The **Tech Lead** is the accountable owner for the re-entry
+condition (organises and runs the next agreed hosted first-stage qualification
+and prepares the independently reviewed reference reseed proposal); the
+**Product Owner** is the authorization authority for the hosted load test and
+the reseed (`PERF-R12`/`PERF-R17`/`PERF-R18`). **Automatic re-entry:** as soon
+as the protected reference is reseeded with `comparison_permitted: true` after
+an independently reviewed qualification, the fixed-reference comparison becomes
+gating again automatically (a fixed-reference regression fails, a
+fixed-reference inconclusive/unavailable is no-pass) with no code toggle; when
+the reference permits comparison the advisory record is absent and `gating` is
+`true`.
+
+### Event-neutral callable entry point
+
+`.ai/tools/qualification_runner.py` accepts an explicit caller-supplied lane
+and event identity, so task 516 (bounded PR) and task 522 (scheduled/release)
+call the same runner without a second harness:
+
+| `--lane` | Identity fields | Live hosted event/ref checks |
+| --- | --- | --- |
+| `manual_dispatch` (default) | none | Unchanged original manual lane: `workflow_dispatch`, workflow `performance-qualification`, numeric run/attempt, repository and ref present. Every existing check and pin is preserved. |
+| `pull_request` | `--head-sha`, `--base-sha`, `--lane-ref refs/pull/<n>/merge`, optional `--merge-sha` | Event `pull_request`, `GITHUB_REF` equals the declared merge ref, `GITHUB_SHA` equals the declared merge SHA when present, and `--revision-sha` is one of the declared base/head/merge SHAs. |
+| `schedule` | `--lane-ref refs/heads/<branch>` | Event `schedule`, `GITHUB_REF` equals the declared scheduled ref, `--revision-sha` equals `GITHUB_SHA`. |
+| `release` | `--lane-ref refs/tags/<name>` or `refs/heads/<name>` | Event `release` (or manual `workflow_dispatch` on an approved release ref), `GITHUB_REF` equals the declared release ref. |
+
+Invalid lane identities or identity fields supplied to the wrong lane are
+refused with exit `3` before any process runs. The comparison CLI builds and
+validates this identity per lane: only `pull_request` carries
+`--base-sha`/`--head-sha`/`--merge-sha`; `schedule` and `release` carry only
+the declared ref/event; `manual_dispatch` carries no identity fields. The lane
+identity is recorded in
+`suitability.json`/`result.json` (`revisions.lane_identity`) and a reused
+suitability report is bound to the same lane (`report_lane_identity`).
+`--scenario-group read_options` selects the bounded read/options cells
+(`baseline_1x`, `read_3x`) from the unchanged approved manifest: the other
+three approved cells are reported `not_selected` with the selection recorded,
+not executed and not treated as blocked; `--scenario-group all` (default)
+keeps the full five-cell first-stage contract. Unknown groups are refused
+before any process.
+
+### Sample policy and thresholds
+
+- p95 is reported only where valid: at least `15` measured samples with the
+  510 nearest-rank convention `nearest_rank_ceil_0.95n`; any other method
+  (such as `load_profile.py`'s linear interpolation) is refused as missing
+  required evidence. Below 15 samples on a distribution cell no percentile is
+  invented and the comparison is `inconclusive` (`insufficient_samples`),
+  never a pass. The single-observation publication/concurrency cells
+  (`fresh`, `append`, `concurrent_load`) record `n == 1` with p95 not
+  computed; that is not missing evidence. Their recorded median and stage
+  values are compared under the same approved +10 % rule when the comparison
+  is noise-stable and stay inconclusive per the noise rule when not.
+- Reported confidence/spread: sample count, warm-ups vs measured samples,
+  median, spread and spread fraction, temporal A/A median drift. Improvements
+  are reported as observed deltas; they never fail the regression gate and are
+  never claimed as an effect or a capacity statement.
+- The noise-rejection threshold is **envelope-aware** (Tech Lead design
+  calibration under the Product Owner regression-detection requirement,
+  2026-12-22; `PERF-R19`/`PERF-R20`, confirmed by the User): **15 %** A/A
+  median and host duty-cycle drift (including cross-arm duty drift) on the
+  bounded PR envelope (`pr_bounded`) only, and the unchanged **5 %** rule
+  (`NOISE_MAX_DRIFT_FRACTION = 0.05`) on every other envelope
+  (`first_stage_approved`) and for the reference/qualification rule. Noise is
+  re-evaluated per comparison from the observed raw cell noise components (the
+  A/A probe median drift and the host duty-cycle / cross-arm busy drift)
+  against the active envelope's approved threshold
+  (`Envelope.noise_max_drift_fraction`); the qualification runner's
+  `NOISE_MAX_DRIFT_FRACTION = 0.05`, `evaluate_noise` default and the 510
+  first-stage reference semantics are unchanged. On the bounded PR envelope
+  (effective threshold 15 % differs from the runner/qualification 5 % rule) the
+  scenario's recorded 5%-rule rejection status is **not** honoured as a
+  rejection: the raw components are re-evaluated against the declared 15 %
+  threshold, while the recorded status (`recorded_status`,
+  `recorded_rejected`), `raw_components_available` and `re_evaluation_basis`
+  (`raw_components_at_envelope_threshold`) stay recorded in the report for
+  auditability.
+  Non-PR envelopes keep the unchanged 5 % rule, where the recorded rejection
+  equals the rule and is honoured. Raw A/A median or host/cross-arm duty drift
+  above the effective threshold (more than 15 % on `pr_bounded`, more than 5 %
+  on other envelopes) still rejects the comparison -> `inconclusive` ->
+  no-pass (exit `2`) with the existing bounded confirmation rerun; recorded
+  `unavailable` or missing raw noise evidence stays fail-closed (never treated
+  as stable, never a pass). The reference comparison semantics are unchanged:
+  `_reference_noise_permitted_by_reference` keeps the protected reference's
+  recorded status / `comparison_permitted: false` advisory under task
+  528/`PERF-R18`, and a permitted (reseeded) reference keeps its gating
+  comparison. A verdict is never derived from a rejected comparison.
+  Hosted run `51055443359` attempt 2 (head `cb453015`, artifact
+  `assurance-performance-51055443359-2` id `17548504220`) is the evidence: the
+  `read_3x` base cell recorded noise status `rejected` with
+  `aa_median_drift_fraction` 0.050634 (5.06 % > the 510 scenario's 5 % rule)
+  and busy 0.005 while `baseline_1x` already passed (medians -1.87 % / -0.40 %,
+  p95 -4.5 % / -6.2 %); under the 15 % envelope threshold the comparison is
+  permitted (shape medians +1.36 % / +5.79 % within +10 %, p95 +1.14 % /
+  -5.17 % reported only, no counter exceeded, publication stages advisory) and
+  the fixed-reference comparison stayed advisory (PERF-R18) -> matched PASS
+  exit 0.
+- On a noise-stable comparison, a slowdown **greater than +10 %**
+  (`REGRESSION_MAX_SLOWDOWN_FRACTION = 0.10`, strictly greater; exactly +10 %
+  passes) against the matched base or the fixed reference is a regression.
+  The shape timing verdict is **median-gated**: it is derived from the MEDIAN
+  delta at the unchanged +10 % boundary, while `p95_delta`, `p95_valid` and
+  `p95_regression` remain reported as supporting evidence and no longer gate
+  the regression verdict (n=30 on shared runners). The absolute
+  `dia_200ms_p95` target verdict keeps computing from the candidate p95,
+  unchanged and separate (`affects_gate: false`).
+  The same approved +10 % relative boundary applies to required work/resource
+  counters (SQL `pg_delta`, storage scratch peak, resource peaks, queue depth,
+  database bytes), to noise-stable single-observation medians and to
+  noise-stable publication/stage timing deltas; no separate numeric threshold
+  is invented. **CPU-percent counters** (`resource_peaks.<service>.
+  peak_cpu_percent`, unit `percent`) exceed the boundary only when **BOTH**
+  the relative > +10 % boundary **AND** an absolute increase strictly greater
+  than **5.0 percentage points** hold; **memory counters**
+  (`resource_peaks.<service>.peak_memory_mib`, unit `MiB`) exceed the boundary
+  only when **BOTH** the relative > +10 % boundary **AND** an absolute increase
+  strictly greater than **32 MiB** hold (4.4 -> 5.5 MiB, +1.1 MiB / +25 %, does
+  not exceed; 100 -> 140 MiB, +40 MiB / +40 %, does). Every other counter
+  (storage/database bytes, SQL `pg_delta` counts, queue depth, milliseconds)
+  keeps the relative-only boundary. The CPU-percent and memory delta records
+  state the applied `boundary_rule`, the absolute floor
+  (`absolute_floor_percentage_points` / `absolute_floor_mib`) and both
+  `relative_boundary_exceeded` / `absolute_floor_exceeded` flags. Publication
+  timings normalize both producer shapes to the same
+  stage names: the flat `fresh_1x` publication of `baseline_1x`/`read_3x`/
+  `fresh` and the nested `fresh_1x`/`append` publication of `append`/
+  `concurrent_load`. On the bounded PR envelope (`pr_bounded`) single-observation
+  publication-stage deltas remain recorded unchanged (`base`, `candidate`,
+  `delta`, `relative_delta_fraction`, `observed_boundary_exceeded`,
+  `comparison_permitted`) but are **advisory and non-gating** (`advisory: true`,
+  `advisory_status: "advisory"`, `advisory_source`, `gating: false`): a delta
+  above the unchanged +10 % boundary no longer makes the cell `regression` or
+  appears as a gating publication failure. Multi-observation shape medians,
+  required counters, exact oracles/correctness, cleanup, resource bounds and
+  noise rejection keep gating; the `first_stage_approved` envelope keeps
+  publication-stage gating unchanged. When the comparison is rejected,
+  unavailable or noise-unstable, stage deltas are `reported_only`
+  (`regression_boundary_exceeded: false`) and never drive a pass or
+  regression.
+- The effective calibration is recorded in the report: every cell `noise.rule`
+  carries the effective `max_drift_fraction`, `envelope`, `basis`
+  (`envelope:pr_bounded` / `envelope:first_stage_approved` / `reference_rule`)
+  and `source` (`PERF-R19/PERF-R20 / Tech Lead PR-lane calibration decision
+  under the Product Owner regression-detection requirement`); the report
+  `policy` block carries `noise_thresholds` (application envelope, effective and
+  reference thresholds, basis and source), `shape_timing_boundary`,
+  `resource_counter_boundary`, `cpu_percent_absolute_floor_percentage_points`,
+  `memory_mib_absolute_floor_mib`, `publication_stage_boundary`,
+  `publication_stage_advisory` and `publication_stage_advisory_source`; the
+  printed gate summary emits a `policy_calibration` line naming those effective
+  thresholds and the source rather than a single 5 % figure. The report also
+  carries the typed bounded `harness_retry` record beside `confirmation_rerun`,
+  including a bounded per-attempt/arm `records` list/count (one entry per retry
+  event) beside the latest-event fields; the printed summary surfaces every
+  retry event.
+- Live queue counters normalize `resource.queue.depth_samples` to
+  `queue.max_depth` (an explicit `max_depth` is accepted when present; with
+  neither shape the counter is typed unavailable,
+  `queue_depth_unavailable`/`queue_depth_samples_empty`). `queue.oldest_wait_ms`
+  stays typed unavailable `oldest_job_read_unavailable` when the producer
+  cannot read it.
+- Required missing evidence (`missing_required_measurement`, including a
+  missing `queue.max_depth`) is evaluated before noise rejection, so missing
+  required evidence is fail-closed and never rerun-eligible even when the
+  comparison is also noise-rejected.
+- Environment drift between the compared arms (runner image, database version,
+  limits, parity deviations, fixture/batch counts) makes the comparison
+  inconclusive.
+- Noise drift above the envelope's effective threshold (15 % on `pr_bounded`,
+  5 % on other envelopes and the reference rule) or insufficient samples is
+  `inconclusive`: at most **one** bounded confirmation rerun within the
+  approved wall budget, then no-pass (`exit 2`). A third attempt is never
+  made; a noise/inconclusive rerun is never attempted for a regression, invalid
+  reference, correctness/resource failure or a reference that does not permit
+  comparison. A matched-base boundary regression on `pr_bounded` may instead
+  use the single bounded **counterbalanced confirmation** attempt described in
+  [Counterbalanced bounded regression confirmation](#counterbalanced-bounded-regression-confirmation-perf-r22);
+  a run uses at most one of the two rerun kinds and never more than two
+  attempts total.
+
+#### PR-lane design calibrations (tasks 529/530; Tech Lead design decisions under the Product Owner regression-detection requirement, 2026-12-22; PERF-R19/PERF-R20)
+
+Attribution (corrected by the appended `PERF-R20` row): the Product Owner
+clarified that regression-gate design, statistics and thresholds are the Tech
+Lead's responsibility; the Product Owner owns the requirement (detect
+regressions, do not disable active regression checks, no thresholds from an
+unreliable baseline). The User confirmed the Tech Lead's recommendations, so
+the calibration values recorded for task 529 (`PERF-R19`) and the 2026-12-22
+pack-6 calibrations (`PERF-R20`) are **Tech Lead design decisions under the
+Product Owner regression-detection requirement**, not Product Owner decisions.
+The earlier "Product Owner PR-lane calibration decision" label on `PERF-R19`
+is corrected by the appended `PERF-R20` row without rewriting any existing
+register row or closed task record.
+
+Hosted attempt 2 of run `50866171266` (head `1ab5b02c338a4d63532a5488af09f3572dac1b2c`,
+attempt 2, artifact `assurance-performance-50866171266-2`) completed both arms
+but returned `inconclusive`/`noise_rejected`: on `baseline_1x` the only flagged
+delta was `resource_peaks.app.peak_cpu_percent` 2.68 % -> 3.13 % (+0.45
+percentage points, +16.79 %) and on `read_3x` the candidate A/A drift was
+8.2761 % (> 5 % -> comparison not permitted), while medians were +0.9-1.5 %
+against p95 deltas of -1.1 % to +13.3 % at n=30 on a shared runner (observed
+CPU-percent counters `read_3x`: app 18.88 -> 23.91, +5.03 pp, +26.6 %; db
+36.67 -> 42.2, +5.53 pp, +15.1 %; redis 4.33 -> 6.45, +2.12 pp, +49 %).
+Attempt 3 failed on the known transient hosted stack flake
+(`read_3x:stack:up_app`). The task 529 design decision (`.ai/tmp/batch-512/
+po-decisions-5.md`, recorded as `PERF-R19` in the
+[decision register](../00-overview/decision-register.md)) calibrated three
+bounded boundaries from that evidence:
+
+1. **CPU-percent counter floor:** `resource_peaks.<service>.peak_cpu_percent`
+   (unit `percent`) stays gating but exceeds only when BOTH relative > +10 %
+   AND absolute increase > 5.0 percentage points. 2.68 -> 3.13 and 4.33 -> 6.45
+   do not exceed; 18.88 -> 23.91 and 36.67 -> 42.2 still exceed (the real
+   `read_3x` regression remains flagged). Storage/database/SQL/queue/bytes
+   counters keep the relative-only boundary.
+2. **Median-gated timing verdict:** the shape regression verdict follows the
+   median delta at the unchanged +10 % boundary; p95 stays reported and
+   supporting; the absolute `dia_200ms_p95` target verdict stays computed from
+   p95 and separate (`affects_gate: false`).
+3. **Envelope-aware noise threshold (superseded for `pr_bounded` by 15 %
+   below):** originally 10 % A/A median and host duty-cycle drift on
+   `pr_bounded`, 5 % on every other envelope and for the reference/qualification
+   rule. The 5 % reference/qualification rule and `first_stage_approved`
+   envelope remain unchanged.
+
+Hosted run `51024102254` (head `8bea2074d435af69a590562d6ad8731e6f67657b`)
+supplied the second calibration evidence: attempt 1 (artifact
+`assurance-performance-51024102254-1`, id `17530524867`) and attempt 2
+(artifact id `17535082335`) failed on the transient hosted-harness
+`stack:up_app` health flake (`runner_failed`, no container logs captured);
+attempt 3 (artifact `assurance-performance-51024102254-3`, id `17540146966`)
+completed both arms (correctness/cleanup passed) but returned overall
+`inconclusive`/`noise_rejected` (exit 2) for three noise-driven reasons:
+`baseline_1x` noise was stable (A/A 2.77 % / 1.70 %) with shape medians
+-1.17 % / -4.56 % and p95 flat, yet single-observation publication stages
+gated the cell (`fresh_1x.publish_ms` 2996.446 -> 4169.028 ms, +39.13 %;
+`fresh_1x.queue_wait_ms` +39.13 %, +1.17 s worker scheduling wait);
+`resource_peaks.db.peak_cpu_percent` 18.35 -> 23.16 (+4.81 pp) was correctly
+not flagged below the 5.0 pp floor; `read_3x` candidate A/A drift 11.82 %
+exceeded the 10 % PR-lane threshold while medians were flat (+0.47 % / -0.10 %);
+and `resource_peaks.redis.peak_memory_mib` 4.4 -> 5.5 MiB (+1.1 MiB, +25 %)
+was flagged because memory counters had no absolute floor. The fixed-reference
+advisory exception (`PERF-R18`) worked as recorded. The task 530 Tech Lead
+design decisions (`.ai/tmp/batch-512/po-decisions-6.md` — Tech Lead design
+decisions, confirmed by the User; recorded as `PERF-R20`) are:
+
+1. **Advisory publication stages on `pr_bounded`:** single-observation
+   publication stage timings (`create_ms`, `finalize_ms`, `publish_ms`,
+   `queue_wait_ms`, `upload_ms`) remain recorded unchanged
+   (`observed_boundary_exceeded`, `comparison_permitted`) but are
+   advisory/non-gating on `pr_bounded` (n=1 scheduling noise). Multi-observation
+   shape medians, required counters, exact oracles/correctness, cleanup,
+   resource bounds and noise rejection keep gating; `first_stage_approved`
+   keeps publication-stage gating unchanged. The advisory state derives only
+   from the declared envelope (no toggle, flag, argument, environment variable
+   or enable/disable constant).
+2. **Memory counter floor:** `resource_peaks.<service>.peak_memory_mib` (unit
+   `MiB`) exceeds only when BOTH relative > +10 % AND an absolute increase
+   strictly greater than **32 MiB** hold; 4.4 -> 5.5 MiB does not exceed and
+   100 -> 140 MiB (+40 MiB, +40 %) does. The CPU-percent 5.0 pp floor is
+   unchanged; storage/database bytes, SQL counts, queue depth and milliseconds
+   keep the relative-only boundary; missing required counters stay fail-closed.
+3. **PR-lane noise threshold 15 %:** `pr_bounded` uses 15 %
+   (`PR_ENVELOPE_NOISE_MAX_DRIFT_FRACTION = 0.15`) for A/A median drift and
+   host/cross-arm duty-cycle drift; the observed 11.82 % is admitted while
+   drift > 15 % is still rejected -> inconclusive -> no-pass (exit 2) with at
+   most one bounded confirmation rerun. `NOISE_MAX_DRIFT_FRACTION = 0.05`, the
+   qualification runner and the 510 first-stage reference semantics are
+   unchanged. `noise.rule.source`, the policy block and the printed summary
+   carry the Tech Lead design source (`PERF-R19/PERF-R20 / Tech Lead PR-lane
+   calibration decision under the Product Owner regression-detection
+   requirement`).
+4. **Bounded sanitized stack-up diagnostics:** when `stack:up_app` fails the
+   scenario captures `docker compose ps` status/state/health/exit summaries
+   and capped `docker compose logs --tail N` excerpts for `app` and
+   `rq-worker` (bounded line/character caps, short timeouts, bounded command
+   count) into the failed `stack:up_app` check detail, so the cell result and
+   per-cell runner failure attribution surface them. The detail is sanitized
+   (shadow-secret redaction plus absolute host path, bearer token, credential
+   assignment and JWT/API-token scrubbing) so no secrets, tokens, raw data or
+   absolute host paths appear. Diagnostic command failures are swallowed and
+   never mask the original failure; no diagnostic command runs and no result
+   field changes on success. **Honest base-arm limitation:** the 530
+   diagnostics live in the measured origin's scenario
+   (`tests/dashboard_packages/qualification_first_stage_scenario.py`); the base
+   arm runs the base revision, whose scenario predates them, so base-arm
+   `stack:up_app` failures cannot show the diagnostics until the base includes
+   the scenario change (after merge). The candidate side and the transient
+   retry cover the lane (this limitation is documented only; the scenario
+   behaviour is not changed).
+5. **D5 bounded automatic harness retry (per comparison attempt; task 531
+   correction):** when an arm's runner result is a runner failure
+   (`runner_failed` or otherwise unavailable) and the bounded
+   attribution/`cell_failures` identifies the transient hosted-harness
+   `stack:up_app` health failure (`stack:up_app: app/rq-worker failed to become
+   healthy`), `execute_comparison` retries that arm once per arm per comparison
+   attempt on `pr_bounded` within the remaining envelope wall budget. The
+   per-arm transient retry allowance resets for each comparison attempt (the
+   initial attempt and the bounded confirmation rerun), still at most 1 retry
+   per arm per attempt; the envelope wall budget (`max_wall_seconds` 900 s) is
+   unchanged and never extended or reset, so insufficient remaining budget
+   records a skip marker and fails with the existing typed reason on whichever
+   attempt. No retry occurs on any attempt for correctness/oracle mismatch,
+   regression-boundary, invalid-reference, missing-evidence, deterministic
+   guard, usage/blocked or any other failure; the successful arm's already-read
+   result is kept. The report records the typed bounded `harness_retry` object
+   with a bounded `records` list/count of per-attempt/arm events (attempt, arm,
+   reason/transient reason, `attempted`, `attempts`, performed/skipped and skip
+   reason, outcome, remaining budget and the unchanged `max_wall_seconds`)
+   instead of one overwritten record, beside the latest-event fields, and the
+   printed summary/failure path surfaces every retry event. The verdict rules
+   and exit mapping are unchanged; `first_stage_approved` keeps
+   single-invocation-per-arm behaviour. Evidence: hosted run `51055443359`
+   attempt 1 (artifact `assurance-performance-51055443359-1` id `17546118530`)
+   had the first base-arm transient `stack:up_app` retry succeed (outcome
+   `succeeded`, 732.848 s remaining wall budget), then the bounded confirmation
+   rerun hit the transient again and refused it as `retry_limit_reached` because
+   the old allowance was job-scoped (defect fixed by 531); the second transient
+   on the rerun is now retried once for that arm in that attempt.
+
+All active checks stay enabled: matched base/candidate comparison, exact
+oracles/correctness, cleanup, resource bounds, noise rejection, missing
+required evidence, invalid reference, invalid routing, unauthorised
+skip/envelope, the fixed-reference bounded exception of task 528 (`PERF-R18`)
+and the no-pass rules. No other threshold, pin, limit, protected reference,
+manifest, dependency or CI wiring is changed; the effective thresholds are
+reported in `noise.rule` and the report `policy` block/printed summary.
+
+#### Counterbalanced bounded regression confirmation (PERF-R22)
+
+Hosted run `51108263066` (head `9529416e`, job `ci-assurance-performance` id
+`157821397396`, artifact `assurance-performance-51108263066-1`) returned a
+false `regression_boundary_exceeded` on runtime-identical code: `src/` and
+`.ai/tools/` were byte-identical to the passing run `51073570970` at
+`ff4f1b7c` (attempt 2 passed with medians -3.4 %/-3.5 % on `baseline_1x` and
+-2.5 %/+0.2 % on `read_3x`), while run `51108263066` measured every candidate
+shape 21-49 % slower with identical SQL work in `baseline_1x` (706,592 vs
+706,600 tuples) and lower candidate app CPU. The sequential base-then-candidate
+arms on a shared hosted runner can shift host speed between arms; within-arm
+A/A drift and the duty-cycle/utilization probes cannot see that cross-arm
+level shift. The Tech Lead design ruling (`PERF-R22`, tasks 539) adds **one
+bounded counterbalanced confirmation** on the `pr_bounded` matched-base
+comparison only:
+
+- **Trigger and bounds.** Attempt 1 is unchanged (base then candidate). Attempt
+  2 is triggered only when attempt 1's overall verdict is `regression` from a
+  matched-base boundary exceedance (shape median boundary and/or gated counter
+  boundary) with noise stable and every hard check passing (correctness/oracles,
+  cleanup, missing evidence, invalid reference/routing, unauthorized
+  skip/envelope, environment comparison), and only when the remaining
+  **900 s** envelope wall budget covers attempt 1's elapsed wall time plus a
+  30 s safety margin. Never more than **two** attempts total; a run uses at
+  most one rerun kind (the existing noise/inconclusive confirmation rerun stays
+  unchanged). A pass makes no second attempt. If the budget cannot cover
+  confirmation the gate fails closed with typed no-pass reason
+  `confirmation_wall_budget_insufficient` (`inconclusive`, exit `2`) — never a
+  pass, never a third attempt, and the budget is never reset or extended.
+- **Reversed arm order.** Attempt 2 runs `[candidate, base]` (candidate arm
+  first, base second) on fresh stacks with the same revisions, same
+  comparisons, policy and thresholds; attempt 2 uses distinct run keys and
+  records its arm order. The per-arm transient retry allowance resets per
+  attempt; the wall budget does not.
+- **Adjudication.** For each cell/shape combine the two within-attempt relative
+  median deltas `r1`, `r2` as
+  `combined_ratio = sqrt((1+r1)*(1+r2))` and compare exactly in `Decimal`
+  against the **unchanged strict `> +10 %` boundary** (exactly +10 % is within;
+  the boundary itself is unchanged). p95 stays reported/non-gating and the
+  absolute `dia_200ms_p95` target stays separate. For gated counters (CPU
+  percent with the unchanged 5.0 percentage-point floor, memory MiB with the
+  unchanged 32 MiB floor, relative-only counters) a regression is confirmed
+  only when the same counter exceeds its unchanged boundary in **both**
+  attempts; a single-attempt counter flag is not confirmed. Any confirmed shape
+  or counter yields `regression` (exit `1`); if every attempt-1 exceedance is
+  rescinded by attempt 2 with no confirmed exceedance and both attempts pass
+  all hard checks, the verdict is `pass` (exit `0`) with the rescission
+  recorded. An invalid, noise-rejected, unavailable, missing-evidence,
+  environment-drift, invalid-routing, budget-insufficient or otherwise
+  hard-check-failing attempt 2 is a typed no-pass (`inconclusive`, exit `2`)
+  and is never rescued; hard failures on attempt 1 never trigger confirmation.
+  `first_stage_approved` keeps its exact prior behaviour (no regression
+  confirmation; pure function of the declared envelope, no toggle).
+- **Typed bounded confirmation report.** The report carries
+  `regression_confirmation` beside the unchanged `confirmation_rerun` field:
+  `allowed`, `envelope`, `source`, `trigger`, `triggered`, `attempted`,
+  `outcome`, `reason`, `no_pass_reason`, `max_attempts`, `budget` (900 s maximum,
+  30 s margin, attempt-1 elapsed/remaining and sufficiency), `attempts` (at
+  most two: attempt number, `arm_order`, elapsed wall seconds, remaining wall
+  seconds, verdict/reason, noise status and per-cell noise statuses, and
+  report-only host probe summary), `shapes` (per cell/shape: each attempt's
+  relative delta and boundary flag, combined ratio, combined boundary flag,
+  disposition `confirmed_regression` / `rescinded` / `within_boundary`),
+  `counters` (per gated cell/counter: each attempt's relative/absolute delta
+  and boundary flag, `boundary_exceeded_in_both`, disposition) and
+  `adjudication` summary (confirmed/rescinded lists, attempt-2 validity and
+  invalid reason). No raw per-sample arrays (`raw_ms`), secrets or absolute
+  host paths are emitted; the artifact stays bounded and sanitized
+  (`find_sanitization_problems == []`).
+- **Report-only diagnostics.** The confirmation record carries a non-gating
+  `diagnostics` block (`gating: false`, `report_only: true`) with arm order and
+  attempt elapsed wall time, plus a small host-side throughput probe measured
+  symmetrically by the qualification runner around each cell scenario
+  (`host_probe.before`/`after`: `available`, `unavailable_reason`, `method`,
+  `iterations`, `elapsed_ms`, `ops_per_second`, `gating: false`,
+  `report_only: true`). The probe is cheap and bounded (50,000-iteration integer
+  loop plus a `/proc/stat` sanity read); a missing/malformed `/proc/stat` or any
+  probe failure becomes a typed unavailable record and never fails the cell,
+  gates a comparison, changes the runner's 5 % reference/qualification rule or
+  changes the scenario/fixture modules. The probe is stored on clean cell
+  results only, preserving failed-cell artifact size bounds.
+- **Unchanged invariants.** The +10 % boundary, 15 % `pr_bounded` noise rule,
+  5 % reference/qualification rule and qualification runner semantics, CPU 5.0
+  pp floor, memory 32 MiB floor, relative-only counters, publication-stage
+  advisory, `PERF-R18` fixed-reference bounded exception and gating state
+  (protected reference unchanged), `first_stage_approved` behaviour,
+  routing/envelope/no-pass rules, workflow handles/triggers/permissions/action
+  pins/retention and the 15-minute `ci-assurance-performance` timeout are
+  unchanged; no dependency or service is added and active regression checks
+  stay enabled. `regression_confirmation` is recorded on every report (default
+  `not_triggered` when the confirmation does not apply); the policy block
+  carries its source (`PERF-R22`) and unchanged threshold/arm-order contract,
+  and the printed policy line names `PERF-R22`.
+
+### Reference identity and digest protection
+
+The protected reference identity tuple is pinned in both the deterministic
+guard test (`tests/dashboard_packages/test_qualification_first_stage_reference.py`)
+and the runtime module: path, content SHA-256, schema, `fixture_id`, recipe
+name/SHA-256, canonical oracle digest, fixture/oracle module digest, linked
+manifest path/SHA-256/schema/recipe, and the recorded hosted provenance
+(revision `20d87c24…`, workflow `performance-qualification`, run `50674529338`
+attempt `2`, attempt-1 caveat, `reference_status: completed`,
+`capacity_claim: none`).
+
+Digests are **canonical-LF** (`bytes.replace(b"\r\n", b"\n")`): on a Windows
+checkout with `core.autocrlf=true` the working-tree manifest and reference are
+CRLF while the recorded manifest digest (and the git blob) is the LF digest
+`780cab45…`. Canonical-LF hashing makes the identity independent of checkout
+line endings; the recorded reference and manifest values are never changed.
+The runtime verifies the tuple at run start for both arms and fails closed with
+a typed `invalid_reference` (exit `1`) before any runner process when the
+reference or manifest is missing, malformed or mismatched; reading/verifying
+never writes the reference. Both matched and fixed-reference cell comparisons
+share the same measurement core and apply the same correctness/cleanup checks
+to their baseline side; a reference-side failure is a typed `invalid_reference`.
+The 510 reference is **initial and
+noise-rejected** (`comparison_permitted: false` everywhere, 4 of 5 cells
+rejected, raw samples absent): noise is re-evaluated per comparison and the
+fixed-reference comparison returns `inconclusive` while comparison is not
+permitted. Under the Product Owner bounded exception of 2026-12-21 (`PERF-R18`,
+task 528; see *Fixed-reference gating and the bounded exception* above) that
+inconclusive fixed-reference comparison is **advisory and non-gating** while
+the reference does not permit comparison: the overall verdict is driven by the
+matched base/candidate comparison and the deterministic guards, every active
+regression check stays enabled, and the report and printed gate summary record
+the exception (`gating: false`, typed advisory status/reason, accountable owner
+Tech Lead, authorization authority Product Owner, re-entry condition). The
+fixed-reference comparison becomes **gating again automatically** once an
+independently reviewed reseed records `comparison_permitted: true` (no code
+toggle). The reference's recorded values are never treated as calibrated
+thresholds. Reseeding or adding a scale reference requires an attributed
+Product Owner decision, independent review and a recorded new identity/digest
+(`PERF-R12`); no agent or CI may rewrite, regenerate, ratchet or auto-update
+the reference or lower a threshold to obtain a green check.
+
+### Conservative impact routing
+
+`route_impact(base_sha, candidate_sha, changed_paths, envelope)` is the pure
+callable selector for task 516; `validate_routing_document` validates a
+serialized decision and fails closed (`invalid_routing`) on a malformed or
+missing shape. Deterministic architecture/quality guards run on **every PR**
+regardless (`deterministic_checks: "required"`), and `test-shadow` stays
+advisory and unchanged (`test_shadow: "advisory_unchanged"`).
+
+- `runtime_required`: a performance-relevant change (`src/mkobi/**`,
+  `alembic/**`, dependencies/configuration/limits, frontend runtime, generated
+  API contracts, assurance tooling/reference/selector itself) or any
+  shared/cross-cutting/unknown/empty/missing/unresolvable scope. A path may
+  match more than one class and the selector takes the **union** of all
+  matching classes, so a specific class such as `ingestion-publication-path`
+  is never shadowed by a broader prefix (`query-read-path`, `backend-runtime`).
+  In the full first-stage envelope ingestion service/repository/worker changes
+  therefore select all five cells including `fresh`, `append` and
+  `concurrent_load`. Empty, missing, unknown or unresolvable scope escalates
+  to **all bounded relevant scenarios** rather than skipping.
+- `runtime_skip_non_impact`: only when every changed path matches the reviewed
+  non-impact allowlist (documentation `docs/**` and root `*.md`, planning
+  metadata under `.ai/`), with the rule id, owner, rationale and re-entry
+  recorded. A mixed path set containing any performance-relevant or unknown
+  path is never skipped. The allowlist is disjoint from the performance
+  classes (guarded by tests). A skip never skips deterministic guards: a
+  failed deterministic check turns it into `fail`.
+- `invalid_routing`: invalid or missing revision identities (`--base-sha`/
+  `--head-sha` must be validated 40-hex SHAs), a `changed_paths` value that is
+  not a list/tuple (`invalid_changed_paths_shape`) or an invalid selector
+  output shape; the gate fails closed. `validate_routing_document` fails
+  closed: a `runtime_required` document must carry a non-empty scenario set,
+  and the escalation reason codes (`missing_scope_escalated`,
+  `empty_scope_escalated`, `unmapped_or_cross_cutting`, `unresolvable_path`)
+  must carry every bounded envelope scenario. An unauthorised envelope
+  selection fails closed (`envelope_not_authorized`, exit `2`).
+
+No GitHub `paths:` filter and no job-level `if` may replace the selector for a
+required gate (task 516 wiring).
+
+### Bounded PR envelope, coverage and retention
+
+The approved bounded PR envelope (`BOUNDED_PR_ENVELOPE`) is a maximum
+**15-minute** job (`900 s`), matched base+candidate arms on the bounded
+read/options scenario group (`baseline_1x`, `read_3x`), at most **1**
+confirmation rerun within budget, scratch **<= 3 GiB**, and **7-day** sanitized
+artifact retention (bounded size, no credentials, no raw samples, no absolute
+host paths). Coverage is API-first and reuses the 510 scenario/fixture:
+
+| Surface | Bounded PR coverage |
+| --- | --- |
+| Ingestion/FRESH publication | `baseline_1x` (fresh_1x publication inside the read cell) |
+| Ingestion/APPEND publication | `append` in the full approved first-stage lane; typed not-selected in the bounded PR envelope |
+| Full-dashboard read | `baseline_1x`, `read_3x` (30-sample nearest-rank p95) |
+| Options read | `baseline_1x`, `read_3x` (200 ms target caveat below) |
+| Contractual counters | exact-oracle correctness, SQL `pg_delta`, storage, resource peaks, queue depth, database bytes |
+| Apply/render/export (browser) | **unmeasured** — the 510 reference records it unmeasured; re-entry requires a separately authorized scenario |
+| 10x, cardinality/period growth, concurrency/sustained | **unmeasured** — requires a separately PO-authorized envelope; missing authorization is not capacity proof |
+
+Heavier scale/cardinality/concurrency/sustained coverage runs only within a
+separately PO-authorized envelope (`first_stage_approved` is refused for the
+bounded PR lane without that decision). The existing 10×/30 s OBJ-011/C1
+target, the exact-cardinality refusal target, the 200 ms p95 options target and
+the `capacity_claim: none`/bounded-fixture caveat remain unchanged. Local
+Windows timings (and any local `--runner-policy local` output) are
+**non-capacity** and never substitute for hosted evidence.
+
+Tests:
+
+```powershell
+uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py tests/test_qualification_runner.py
+uv run --no-sync pytest tests/dashboard_packages/test_qualification_first_stage_reference.py tests/dashboard_packages/test_qualification_first_stage_scenario.py -q --no-cov
+```
+
+## PR assurance gates (task 516)
+
+`.github/workflows/ci.yml` runs two always-reporting PR assurance jobs beside the
+six preserved job handles (`ci-static-and-frontend`, `ci-backend-tests`,
+`ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`,
+`ci-host-contracts`):
+
+- **`ci-assurance-static`** runs the canonical deterministic static-quality entry
+  `.\Makefile.ps1 static-quality` on every `pull_request` (and
+  `workflow_dispatch`), plus the contract tests
+  `tests/test_ci_assurance_workflow.py`. The existing jobs keep their canonical
+  entries for template compliance, frontend lint/tests and the full backend
+  suite.
+- **`ci-assurance-performance`** runs the canonical bounded performance entry
+  `.\Makefile.ps1 performance-gate` with the approved PR envelope. Its job
+  timeout is at most 15 minutes; the runner uses an isolated
+  `mkobi-qual-<run_key>` Compose project and run-scoped scratch, cleans up with
+  `if: always()`, and uploads sanitized artifacts retained 7 days.
+
+`ci-assurance-static` and `ci-assurance-performance` are **new handles**, not
+configured required checks: `main` has no branch protection or ruleset today,
+so the Product Owner must add the new required handles outside the repository
+file. Before that action no required-status enforcement is claimed. The six
+existing handles, triggers (`pull_request`, `workflow_dispatch`), `contents:
+read` permission, concurrency group, pinned action SHAs and per-job timeouts
+are unchanged; there is no `push` trigger, no workflow `paths:` filter and no
+job-level `if` skip for a required gate.
+
+### Canonical static-quality entry
+
+```powershell
+.\Makefile.ps1 static-quality
+```
+
+`.\Makefile.ps1 static-quality` is host-only and accumulates failures: it runs
+`tests/test_api_layering.py` and `tests/test_architecture_hygiene.py` (pure-AST
+guards, no `mkobi` import), then `npm --prefix frontend run --silent static:knip
+-- --reporter json` (blocking `files`, `dependencies` and `devDependencies`;
+`exports`/`types` counted as advisory; generated API and test fixtures ignored
+by `frontend/knip.json`) and `npm --prefix frontend run --silent static:jscpd --
+--reporters json` (20 lines / 100 tokens via `frontend/.jscpd.json`). Tool
+reports go to a temporary directory that is removed on exit; no production file
+is mutated. The temporary reports are compared with the single manifest
+`tests/fixtures/static_quality_exceptions.json` by
+`.ai/tools/static_quality_gate.py`, which reuses the 514 manifest
+schema/expiry metadata validation.
+
+- **Matching:** knip unused files are matched by repository-relative path
+  (`frontend/...`); jscpd clone pairs are matched by the normalized sorted set
+  of involved repository-relative paths (stable under line drift, with the
+  entry's fingerprint and owner/rationale/re-entry metadata validated). Any
+  unused dependency/devDependency is an unlisted violation because the reviewed
+  baseline is zero.
+- **Ratchet:** an observed blocking finding absent from the manifest, a manifest
+  entry with no observed finding (stale), missing metadata, an expired re-entry,
+  or a malformed/missing tool report fails non-zero. Exit codes are `0` clean,
+  `1` findings, `2` unavailable/invalid tool report, `3` usage.
+- **Controls:** the committed repository is the positive control when its
+  reviewed baseline matches the tool reports; isolated `tmp_path` fixtures run
+  the real pinned knip and jscpd tools with a deliberate unused file/dependency
+  or clone and assert the unlisted failure. The pure-AST manifest negative
+  controls remain in `tests/test_architecture_hygiene.py`.
+
+`tests/test_ci_assurance_workflow.py` pins the workflow contract (six preserved
+handles and their pre-516 shape, triggers, permissions, pinned actions,
+always-reporting jobs, cleanup, 7-day artifacts) and the selection logic below.
+
+### Canonical bounded performance entry
+
+```powershell
+.\Makefile.ps1 performance-gate --route-only --base-sha <40-hex> --candidate-sha <40-hex> --changed-paths-file <json>
+.\Makefile.ps1 performance-gate    # reads the PERF_* environment from the CI job
+```
+
+`.\Makefile.ps1 performance-gate` never measures anything itself: it calls
+`.ai/tools/performance_regression.py route` (typed `mkobi.impact-routing/v1`
+decision written to `routing.json`) and then `run` (matched base/candidate plus
+fixed reference comparison, written to `report.json`), reusing
+`.ai/tools/qualification_runner.py` as the single-revision executor. It
+materializes disposable base/candidate origin worktrees (`git worktree add
+--detach`) only when the typed decision is `runtime_required`, and removes them
+with `git worktree remove --force` in a `finally` block. `--route-only` writes
+only the routing decision for local evidence.
+
+The CI job passes `github.event.pull_request.base.sha` and
+`github.event.pull_request.head.sha` as `PERF_BASE_SHA`/`PERF_CANDIDATE_SHA`,
+the merge commit `github.sha` as `PERF_MERGE_SHA` (and `--workflow-sha`), and
+`github.ref` as `PERF_LANE_REF`; the job checkout uses `fetch-depth: 0` only for
+this lane so both PR revisions are available for the origin worktrees. The
+bounded envelope (`pr_bounded`) is the approved maximum 15-minute wall,
+`baseline_1x`/`read_3x` read/options cells, at most 1 confirmation rerun,
+scratch <= 3 GiB and 7-day sanitized artifact retention. Artifacts are
+`assurance-performance-<run_id>-<run_attempt>` containing `event.json`,
+`routing.json`, `report.json` and `cleanup.json`; a verification step fails the
+job if a required file is absent or above the 16 MiB bound, and cleanup/upload
+run with `if: always()`.
+
+Selection is 515's conservative typed decision: deterministic checks always run
+on every PR; runtime comparison is `runtime_required` for performance-relevant
+changes and for shared/cross-cutting/unknown/empty/missing scope (all bounded
+relevant scenarios); only the reviewed non-impact allowlist (for example
+documentation-only or planning metadata) records `runtime_skip_non_impact` with
+a reason, never skipping deterministic checks; invalid routing fails.
+Detected regression (median-gated greater than +10 % slowdown on a
+noise-stable comparison, with the approved CPU-percent 5.0 pp floor, memory
+32 MiB floor, advisory single-observation publication stages on `pr_bounded`
+and the envelope-aware noise threshold of 15 % on `pr_bounded` and 5 %
+elsewhere; `PERF-R19`/`PERF-R20`), missing/inconclusive/unavailable required
+evidence, invalid reference, invalid routing, an unauthorized skip or a
+resource/cleanup failure fails the gate non-zero (`1` fail/regression/invalid
+reference, `2` inconclusive/unavailable no-pass, `3` usage). Hosted PR evidence
+is read-only via the 521 protocol after the Product Owner pushes the branch and
+opens the PR; no agent pushes or dispatches.
 
 ## Coverage Areas
 

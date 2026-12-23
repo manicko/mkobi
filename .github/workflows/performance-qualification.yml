@@ -1,18 +1,42 @@
-# Manual performance qualification lane for mkobi (task 520, PERF-03).
+# Performance qualification lane for mkobi (tasks 520/522, PERF-03/PERF-04).
 #
-# Authority: Product Owner decision 519 and its 2026-12-20 correction.
+# Authority: Product Owner decision 519 and its 2026-12-20 correction (manual
+# lane, task 520), and the final Product Owner decision of 2026-12-21
+# (R513-SCHEDULE-AUTHORITY, task 522):
 #  - Standard GitHub-hosted ubuntu-24.04 runner only; no dedicated runner.
-#  - Manual `workflow_dispatch` by the Product Owner only. There is no push,
-#    pull_request or schedule trigger; agents never push or dispatch.
+#  - Triggers are manual `workflow_dispatch` (pre-release check on an approved
+#    revision) and the approved weekly schedule every Monday 06:17 UTC
+#    (`17 6 * * 1`; the 17-minute offset avoids the GitHub Actions top-of-hour
+#    load warning). There is no push, pull_request, release or other trigger;
+#    agents never push or dispatch.
+#  - Scheduled/manual qualification covers only the five approved first-stage
+#    scenarios and the reliable protected baseline, using the existing runner
+#    and manifest; there is no separate periodic-testing framework, no matrix
+#    expansion and no automatic baseline update. Mode `smoke` (default on
+#    manual dispatch) is a bounded synthetic suitability smoke; mode
+#    `first-stage` carries the approved 60-90 minute contract; the scheduled
+#    run is always `first-stage` on the approved manifest. The four-hour full
+#    campaign is not authorized.
+#  - Timeout: 120-minute workflow timeout with the measurement itself at most
+#    90 minutes (manifest budget 5400 s).
+#  - Retention on this scheduled/release lane: 30 days for small sanitized
+#    reports and 7 days for bulky artifacts (none produced by the approved
+#    five-scenario lane today; the PR lane's 7-day retention is unchanged).
+#  - Owner: Maintainer, with verification that failure notifications are
+#    actually received; re-entry is a manual workflow_dispatch on an approved
+#    revision (see docs/06-backend/testing.md and
+#    docs/10-deployment/deployment.md).
 #  - The dispatched SHA is the corrected revision; no previous revision is
 #    checked out or compared here (task 515 owns regression comparison).
-#  - Mode `smoke` (default) is a bounded synthetic suitability smoke. Mode
-#    `first-stage` carries the approved 60-90 minute contract; task 510 owns
-#    the harness/fixture cells.
+#  - Hosted schedule/manual runs exist only after the Product Owner merges the
+#    reviewed workflow to the default branch and acts on R513-HOSTED-ACTIONS;
+#    agents read hosted evidence read-only through protocol 521. GitHub
+#    disables a schedule after 60 days of repository inactivity on public
+#    repositories (this repository is public).
 #  - Read-only publisher permission (`contents: read`), all checkouts disable
 #    persisted credentials, no repository secret is referenced or printed,
 #    artifacts are sanitized and have bounded retention, and the owned
-#    namespace is cleaned up on every exit path.
+#    namespace is cleaned up on every exit path. No deploy side effect.
 name: performance-qualification
 
 on:
@@ -35,6 +59,8 @@ on:
         required: false
         default: ""
         type: string
+  schedule:
+    - cron: "17 6 * * 1"
 
 permissions:
   contents: read
@@ -52,6 +78,12 @@ env:
   COMPOSE_PROFILES: ""
   COMPOSE_ENV_FILES: ""
   QUALIFICATION_RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
+  # Approved retention for this scheduled/release lane (R513-SCHEDULE-AUTHORITY):
+  # 30 days for small sanitized reports, 7 days for bulky artifacts. The
+  # approved five-scenario lane uploads only the small JSON reports today; any
+  # future bulky upload must stay within the 7-day cap.
+  QUALIFICATION_SMALL_REPORT_RETENTION_DAYS: "30"
+  QUALIFICATION_BULKY_ARTIFACT_RETENTION_DAYS: "7"
 
 defaults:
   run:
@@ -61,16 +93,20 @@ jobs:
   performance-qualification:
     name: performance-qualification
     runs-on: ubuntu-24.04
-    # Bounded for the approved 60-90 minute first-stage budget plus setup and
-    # cleanup overhead. The four-hour full campaign is not authorized.
+    # Approved timeout: 120-minute workflow timeout with the measurement itself
+    # at most 90 minutes (manifest budget 5400 s) plus setup and cleanup
+    # overhead. The four-hour full campaign is not authorized.
     timeout-minutes: 120
     steps:
-      # Runs before checkout or tool setup so an invalid mode/SHA/manifest shape
-      # can never consume a hosted runner slot. Raw dispatch inputs are read
-      # from the workflow event payload inside this validator, never
-      # interpolated into step env/run. Only validated values are emitted as
-      # step outputs for downstream steps. The sanitized dispatch record is
-      # always written so the always-uploaded artifact explains early exits.
+      # Runs before checkout or tool setup so an invalid event, mode, SHA or
+      # manifest shape can never consume a hosted runner slot. Only the two
+      # approved events are accepted: manual workflow_dispatch (raw inputs are
+      # read from the workflow event payload inside this validator, never
+      # interpolated into step env/run) and the approved weekly schedule (fixed
+      # first-stage mode, approved manifest and default-branch ref). Only
+      # validated values are emitted as step outputs for downstream steps. The
+      # sanitized dispatch record is always written so the always-uploaded
+      # artifact explains early exits.
       - name: Validate dispatch inputs
         id: dispatch
         run: |
@@ -89,47 +125,24 @@ jobs:
           errors = []
           error_codes = []
           inputs = {}
-          try:
-              event_path = os.environ.get("GITHUB_EVENT_PATH", "")
-              payload = json.loads(Path(event_path).read_text(encoding="utf-8"))
-              if not isinstance(payload, dict):
-                  raise ValueError("event payload is not a mapping")
-              raw_inputs = payload.get("inputs")
-              if isinstance(raw_inputs, dict):
-                  inputs = raw_inputs
-          except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError):
-              error_codes.append("event_payload_unavailable")
-              errors.append("dispatch event payload is unavailable")
 
-          raw_mode = inputs.get("mode")
-          mode_ok = (
-              isinstance(raw_mode, str)
-              and len(raw_mode) <= 64
-              and raw_mode.strip() in ("smoke", "first-stage")
-          )
-          mode = raw_mode.strip() if mode_ok else ""
-          if not mode_ok:
-              error_codes.append("mode_invalid")
-              errors.append("mode must be smoke or first-stage")
-
-          raw_revision = inputs.get("revision_sha")
-          revision_ok = (
-              isinstance(raw_revision, str)
-              and len(raw_revision) <= 4096
-              and bool(re.fullmatch(r"[0-9a-f]{40}", raw_revision.strip()))
-          )
-          revision_sha = raw_revision.strip() if revision_ok else ""
-          if not revision_ok:
-              error_codes.append("revision_sha_invalid")
-              errors.append("revision_sha must be an exact 40-character lowercase SHA")
-
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "").strip()
           dispatch_sha = os.environ.get("GITHUB_SHA", "").strip().lower()
           dispatch_ok = bool(re.fullmatch(r"[0-9a-f]{40}", dispatch_sha))
-          if not dispatch_ok:
-              error_codes.append("dispatch_sha_invalid")
-              errors.append(
-                  "dispatched GITHUB_SHA is not an exact 40-character lowercase SHA"
-              )
+          lane = ""
+          lane_ref = ""
+          mode = ""
+          mode_ok = False
+          revision_sha = ""
+          revision_ok = False
+          manifest_path = ""
+          manifest_ok = False
+
+          approved_schedule_ref = "refs/heads/main"
+          approved_schedule_manifest = (
+              "tests/dashboard_packages/fixtures/"
+              "qualification-first-stage.manifest.yml"
+          )
 
           def manifest_path_ok(path):
               if not path or len(path) > 1024:
@@ -156,37 +169,112 @@ jobs:
               )
               return suffix is not None and len(filename) > len(suffix)
 
-          raw_manifest = inputs.get("manifest_path", "")
-          manifest_raw_ok = (
-              isinstance(raw_manifest, str) and len(raw_manifest) <= 4096
-          )
-          manifest_path = raw_manifest.strip() if manifest_raw_ok else ""
-          manifest_trim_ok = manifest_raw_ok and len(manifest_path) <= 1024
-          manifest_ok = True
-          if not manifest_raw_ok or not manifest_trim_ok:
-              manifest_ok = False
-              error_codes.append("manifest_path_invalid")
-              errors.append(
-                  "manifest_path exceeds the bounded raw or trimmed input length"
+          if event_name == "workflow_dispatch":
+              lane = "manual_dispatch"
+              try:
+                  event_path = os.environ.get("GITHUB_EVENT_PATH", "")
+                  payload = json.loads(Path(event_path).read_text(encoding="utf-8"))
+                  if not isinstance(payload, dict):
+                      raise ValueError("event payload is not a mapping")
+                  raw_inputs = payload.get("inputs")
+                  if isinstance(raw_inputs, dict):
+                      inputs = raw_inputs
+              except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError):
+                  error_codes.append("event_payload_unavailable")
+                  errors.append("dispatch event payload is unavailable")
+
+              raw_mode = inputs.get("mode")
+              mode_ok = (
+                  isinstance(raw_mode, str)
+                  and len(raw_mode) <= 64
+                  and raw_mode.strip() in ("smoke", "first-stage")
               )
-          elif mode_ok and mode == "smoke":
-              if manifest_path:
+              mode = raw_mode.strip() if mode_ok else ""
+              if not mode_ok:
+                  error_codes.append("mode_invalid")
+                  errors.append("mode must be smoke or first-stage")
+
+              raw_revision = inputs.get("revision_sha")
+              revision_ok = (
+                  isinstance(raw_revision, str)
+                  and len(raw_revision) <= 4096
+                  and bool(re.fullmatch(r"[0-9a-f]{40}", raw_revision.strip()))
+              )
+              revision_sha = raw_revision.strip() if revision_ok else ""
+              if not revision_ok:
+                  error_codes.append("revision_sha_invalid")
+                  errors.append("revision_sha must be an exact 40-character lowercase SHA")
+
+              if not dispatch_ok:
+                  error_codes.append("dispatch_sha_invalid")
+                  errors.append(
+                      "dispatched GITHUB_SHA is not an exact 40-character lowercase SHA"
+                  )
+
+              raw_manifest = inputs.get("manifest_path", "")
+              manifest_raw_ok = (
+                  isinstance(raw_manifest, str) and len(raw_manifest) <= 4096
+              )
+              manifest_path = raw_manifest.strip() if manifest_raw_ok else ""
+              manifest_trim_ok = manifest_raw_ok and len(manifest_path) <= 1024
+              manifest_ok = True
+              if not manifest_raw_ok or not manifest_trim_ok:
                   manifest_ok = False
-                  error_codes.append("manifest_path_unexpected")
-                  errors.append("manifest_path is only valid for first-stage")
-          elif mode_ok and mode == "first-stage":
-              manifest_ok = bool(manifest_path) and manifest_path_ok(manifest_path)
-              if not manifest_ok:
                   error_codes.append("manifest_path_invalid")
                   errors.append(
-                      "manifest_path must be a bounded repo-relative "
-                      ".json/.yaml/.yml path with ordinary non-hidden segments"
+                      "manifest_path exceeds the bounded raw or trimmed input length"
+                  )
+              elif mode_ok and mode == "smoke":
+                  if manifest_path:
+                      manifest_ok = False
+                      error_codes.append("manifest_path_unexpected")
+                      errors.append("manifest_path is only valid for first-stage")
+              elif mode_ok and mode == "first-stage":
+                  manifest_ok = bool(manifest_path) and manifest_path_ok(manifest_path)
+                  if not manifest_ok:
+                      error_codes.append("manifest_path_invalid")
+                      errors.append(
+                          "manifest_path must be a bounded repo-relative "
+                          ".json/.yaml/.yml path with ordinary non-hidden segments"
+                      )
+              else:
+                  manifest_ok = not manifest_path
+              if revision_ok and dispatch_ok and revision_sha != dispatch_sha:
+                  error_codes.append("revision_dispatch_mismatch")
+                  errors.append("revision_sha must equal the dispatched GITHUB_SHA")
+          elif event_name == "schedule":
+              lane = "schedule"
+              lane_ref = approved_schedule_ref
+              mode_ok = True
+              mode = "first-stage"
+              manifest_path = approved_schedule_manifest
+              manifest_ok = manifest_path_ok(manifest_path)
+              if not manifest_ok:
+                  error_codes.append("manifest_path_invalid")
+                  errors.append("approved first-stage manifest path is invalid")
+              revision_ok = dispatch_ok
+              revision_sha = dispatch_sha if dispatch_ok else ""
+              if not dispatch_ok:
+                  error_codes.append("dispatch_sha_invalid")
+                  errors.append(
+                      "dispatched GITHUB_SHA is not an exact 40-character lowercase SHA"
+                  )
+                  error_codes.append("revision_sha_invalid")
+                  errors.append(
+                      "scheduled revision must be an exact 40-character lowercase SHA"
+                  )
+              observed_ref = os.environ.get("GITHUB_REF", "").strip()
+              if observed_ref != approved_schedule_ref:
+                  error_codes.append("schedule_ref_invalid")
+                  errors.append(
+                      "the approved weekly schedule runs only from refs/heads/main"
                   )
           else:
-              manifest_ok = not manifest_path
-          if revision_ok and dispatch_ok and revision_sha != dispatch_sha:
-              error_codes.append("revision_dispatch_mismatch")
-              errors.append("revision_sha must equal the dispatched GITHUB_SHA")
+              error_codes.append("event_name_invalid")
+              errors.append(
+                  "event must be workflow_dispatch or the approved schedule"
+              )
+
           valid = not errors
           invocation_token = token_hex(32)
           document = {
@@ -197,6 +285,9 @@ jobs:
           }
           if valid:
               document.update({
+                  "event_name": event_name,
+                  "lane": lane,
+                  "lane_ref": lane_ref,
                   "mode": mode,
                   "revision_sha": revision_sha,
                   "manifest_path": manifest_path,
@@ -222,14 +313,17 @@ jobs:
               output_path = os.environ.get("GITHUB_OUTPUT")
               if output_path:
                   with open(output_path, "a", encoding="utf-8") as handle:
+                      handle.write(f"event_name={event_name}\n")
+                      handle.write(f"lane={lane}\n")
+                      handle.write(f"lane_ref={lane_ref}\n")
                       handle.write(f"mode={mode}\n")
                       handle.write(f"revision_sha={revision_sha}\n")
                       handle.write(f"manifest_path={manifest_path}\n")
                       handle.write(f"dispatch_sha={dispatch_sha}\n")
                       handle.write(f"invocation_token={invocation_token}\n")
               print(
-                  f"Qualification dispatch accepted: mode={mode} "
-                  f"revision={revision_sha}"
+                  f"Qualification {event_name} accepted: lane={lane} "
+                  f"mode={mode} revision={revision_sha}"
               )
           else:
               for error in errors:
@@ -290,11 +384,16 @@ jobs:
           QUALIFICATION_REVISION_SHA: ${{ steps.dispatch.outputs.revision_sha }}
           QUALIFICATION_MANIFEST_PATH: ${{ steps.dispatch.outputs.manifest_path }}
           QUALIFICATION_INVOCATION_TOKEN: ${{ steps.dispatch.outputs.invocation_token }}
+          QUALIFICATION_LANE: ${{ steps.dispatch.outputs.lane }}
+          QUALIFICATION_EVENT_NAME: ${{ steps.dispatch.outputs.event_name }}
+          QUALIFICATION_LANE_REF: ${{ steps.dispatch.outputs.lane_ref }}
         run: |
           set -euo pipefail
           args=(
             --mode "${QUALIFICATION_MODE}"
             --revision-sha "${QUALIFICATION_REVISION_SHA}"
+            --lane "${QUALIFICATION_LANE}"
+            --event-name "${QUALIFICATION_EVENT_NAME}"
             --workflow-sha "${GITHUB_SHA}"
             --invocation-token "${QUALIFICATION_INVOCATION_TOKEN}"
             --origin qualification-origin
@@ -304,6 +403,9 @@ jobs:
             --run-key "${QUALIFICATION_RUN_KEY}"
             --output "${RUNNER_TEMP}/qualification/suitability.json"
           )
+          if [ -n "${QUALIFICATION_LANE_REF}" ]; then
+            args+=(--lane-ref "${QUALIFICATION_LANE_REF}")
+          fi
           if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then
             args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")
           fi
@@ -315,11 +417,16 @@ jobs:
           QUALIFICATION_REVISION_SHA: ${{ steps.dispatch.outputs.revision_sha }}
           QUALIFICATION_MANIFEST_PATH: ${{ steps.dispatch.outputs.manifest_path }}
           QUALIFICATION_INVOCATION_TOKEN: ${{ steps.dispatch.outputs.invocation_token }}
+          QUALIFICATION_LANE: ${{ steps.dispatch.outputs.lane }}
+          QUALIFICATION_EVENT_NAME: ${{ steps.dispatch.outputs.event_name }}
+          QUALIFICATION_LANE_REF: ${{ steps.dispatch.outputs.lane_ref }}
         run: |
           set -euo pipefail
           args=(
             --mode "${QUALIFICATION_MODE}"
             --revision-sha "${QUALIFICATION_REVISION_SHA}"
+            --lane "${QUALIFICATION_LANE}"
+            --event-name "${QUALIFICATION_EVENT_NAME}"
             --workflow-sha "${GITHUB_SHA}"
             --invocation-token "${QUALIFICATION_INVOCATION_TOKEN}"
             --origin qualification-origin
@@ -330,6 +437,9 @@ jobs:
             --suitability "${RUNNER_TEMP}/qualification/suitability.json"
             --output "${RUNNER_TEMP}/qualification/result.json"
           )
+          if [ -n "${QUALIFICATION_LANE_REF}" ]; then
+            args+=(--lane-ref "${QUALIFICATION_LANE_REF}")
+          fi
           if [ -n "${QUALIFICATION_MANIFEST_PATH}" ]; then
             args+=(--manifest "${QUALIFICATION_MANIFEST_PATH}")
           fi
@@ -359,6 +469,10 @@ jobs:
             echo "no invocation-owned qualification namespace marker; cleanup skipped"
           fi
 
+      # Small sanitized reports only (no bulky artifacts are produced by the
+      # approved five-scenario lane). R513-SCHEDULE-AUTHORITY retention for
+      # this scheduled/release lane: 30 days for small reports, 7 days for
+      # bulky artifacts; the PR-lane 7-day retention is unchanged.
       - name: Upload sanitized qualification artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -370,4 +484,4 @@ jobs:
             ${{ runner.temp }}/qualification/result.json
             ${{ runner.temp }}/qualification/cleanup.json
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 30

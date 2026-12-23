@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mkobi.config import Settings, get_config
+from mkobi.core.operational_metrics import observe_stage_duration
 from mkobi.core.task_queue import effective_deadline
 from mkobi.dashboard_packages.models import resolve_period_source_chart
 from mkobi.data.processing.package_batch import (
@@ -783,6 +784,45 @@ async def mark_finalizing_best_effort(
         )
 
 
+@dataclass(frozen=True)
+class FailureClassification:
+    """How a stopped managed batch execution must be settled."""
+
+    deadline_expired: bool
+    external_cancel: bool
+
+
+def classify_failure(
+    exc: BaseException,
+    *,
+    scope_expired: bool,
+    deadline: float | None,
+    now: float | None = None,
+) -> FailureClassification:
+    """Classify a stopped managed execution as the owned deadline or not.
+
+    A ``CancelledError`` reaching the worker's handler is an external
+    cancellation, even when the owned ``asyncio.timeout`` scope reports
+    ``expired()``. ``Timeout.expired()`` is true in both ``EXPIRING`` and
+    ``EXPIRED``, and an overlapping outer cancellation makes the scope decline
+    conversion to ``TimeoutError`` (it converts only when its own cancellation
+    is the sole outstanding one), so an expired flag cannot prove ownership.
+    The owned deadline still classifies the ``TimeoutError`` its scope raises
+    or a passed monotonic deadline for a non-cancellation failure. An external
+    cancellation is never the deadline.
+    """
+    external_cancel = isinstance(exc, asyncio.CancelledError)
+    current = time.monotonic() if now is None else now
+    deadline_expired = not external_cancel and (
+        (scope_expired and isinstance(exc, TimeoutError))
+        or (deadline is not None and current >= deadline)
+    )
+    return FailureClassification(
+        deadline_expired=deadline_expired,
+        external_cancel=external_cancel,
+    )
+
+
 async def run_ingestion_batch(
     batch_id: UUID,
     generation: int,
@@ -925,6 +965,12 @@ async def run_ingestion_batch(
                 if member is not None and index >= len(admission.members):
                     # Emitted after this member's commit, so the event names a
                     # preparation that is durably recorded for this attempt.
+                    duration_ms = round(
+                        (time.perf_counter() - preparation_started) * 1000.0, 3
+                    )
+                    observe_stage_duration(
+                        stage="preparation_completed", duration_ms=duration_ms
+                    )
                     logger.info(
                         "managed_batch_stage",
                         extra={
@@ -934,9 +980,7 @@ async def run_ingestion_batch(
                             "attempt": attempt,
                             "execution_token": str(claim.token),
                             "prepared_members": index,
-                            "duration_ms": round(
-                                (time.perf_counter() - preparation_started) * 1000.0, 3
-                            ),
+                            "duration_ms": duration_ms,
                             **prepared_totals,
                         },
                     )
@@ -1064,19 +1108,24 @@ async def run_ingestion_batch(
             "Managed batch execution stopped: batch_id=%s", batch_id, exc_info=True
         )
         # The expired-claim settlement is only for this worker's own managed
-        # deadline. The owned scope proves it for a ``TimeoutError`` it raised
-        # (``expired()`` is true only when the scope itself fired); a passed
-        # monotonic deadline also covers the cooperative ``check_cancelled``
-        # raise inside preparation, which is an ``AppException`` and not a
-        # timeout. Every other failure -- a real processing error, a stalled
-        # progress write, a heartbeat fault, or an external cancellation -- keeps
-        # the live-lease failure and the reconciler redelivery fallback.
-        deadline_expired = (
-            scope is not None and scope.expired() and isinstance(exc, TimeoutError)
-        ) or (deadline is not None and time.monotonic() >= deadline)
-        external_cancel = isinstance(exc, asyncio.CancelledError) and not (
-            scope is not None and scope.expired()
+        # deadline. The owned scope proves it for a ``TimeoutError`` it raised;
+        # ``expired()`` is true while the scope is ``EXPIRING`` or ``EXPIRED``,
+        # but an external cancellation overlapping an expired scope keeps
+        # ``CancelledError`` (the scope declines conversion when another
+        # cancellation is outstanding), so a ``CancelledError`` here is always
+        # external. A passed monotonic deadline also covers the cooperative
+        # ``check_cancelled`` raise inside preparation, which is an
+        # ``AppException`` and not a timeout. Every other failure -- a real
+        # processing error, a stalled progress write, a heartbeat fault, or an
+        # external cancellation -- keeps the live-lease failure and the
+        # reconciler redelivery fallback.
+        classification = classify_failure(
+            exc,
+            scope_expired=scope is not None and scope.expired(),
+            deadline=deadline,
         )
+        deadline_expired = classification.deadline_expired
+        external_cancel = classification.external_cancel
         async with maker() as db:
             await install_timeouts(db, config)
             batch = await repo.get(batch_id, db)

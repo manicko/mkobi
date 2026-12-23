@@ -528,6 +528,15 @@ The application record deliberately does **not** carry edge timing. Adding
 `log_format` is plan 10's change; this middleware exists so latency evidence is
 available before that lands.
 
+The same middleware also updates the bounded operational metrics registry
+(`core/operational_metrics.py`) with a route-template request-duration
+histogram and status-class counters (`route`, allowlisted `method`,
+`status_class` only; never a concrete path, query string, credential or
+per-request identifier). The log record's four fields are unchanged, and a
+metrics observation failure cannot break the served response. See
+[Health API](../05-health/health-api.md#operational-metrics-revision-and-alert-classification)
+for the metric schema, absence semantics and the deployed-revision correlation.
+
 ### Load profile
 
 `.ai/tools/load_profile.py` is the reproducible, sanitized workload behind the

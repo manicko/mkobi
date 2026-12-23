@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-18T14:05:47Z",
+  "generated_at": "2026-12-21T12:56:41Z",
   "generator": ".ai/tools/generate_config_catalog.py",
   "source": "src/mkobi/config.py",
   "compose_files": [
@@ -371,6 +371,46 @@
       "compose": {
         "services": [],
         "files": []
+      }
+    },
+    {
+      "concept": "app.revision",
+      "env": "APP__REVISION",
+      "classification": "operational",
+      "type": "string",
+      "unit": "identifier",
+      "default": "local",
+      "default_kind": "literal",
+      "default_expression": "",
+      "constraints": {},
+      "valid_range": "1..128 characters from [A-Za-z0-9._:+-] (bounded deployment identity)",
+      "visibility": "operator",
+      "owner": "mkobi.config.AppSettings",
+      "source": "src/mkobi/config.py#AppSettings.revision",
+      "restart": "service",
+      "sources": [
+        "environment",
+        ".env",
+        "constructor",
+        "code_default"
+      ],
+      "dependencies": [],
+      "consumers": [
+        "app.py",
+        "queue_exporter.py",
+        "core/logging_config.py",
+        "core/operational_metrics.py",
+        "rq_worker_wrapper.py"
+      ],
+      "compose": {
+        "services": [
+          "app",
+          "queue-metrics",
+          "rq-worker"
+        ],
+        "files": [
+          "docker/docker-compose.yml"
+        ]
       }
     },
     {

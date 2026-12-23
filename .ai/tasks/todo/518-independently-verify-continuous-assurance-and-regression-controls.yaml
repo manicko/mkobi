@@ -11,6 +11,21 @@ depends_on:
 - '516'
 - '517'
 - '522'
+- '525'
+- '526'
+- '527'
+- '528'
+- '529'
+- '530'
+- '531'
+- '532'
+- '533'
+- '534'
+- '535'
+- '536'
+- '537'
+- '538'
+- '539'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings: []
@@ -58,6 +73,21 @@ verifies:
 - '516'
 - '517'
 - '522'
+- '525'
+- '526'
+- '527'
+- '528'
+- '529'
+- '530'
+- '531'
+- '532'
+- '533'
+- '534'
+- '535'
+- '536'
+- '537'
+- '538'
+- '539'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -67,3 +97,422 @@ amendments:
     Original text preserved for traceability:
     - Verify candidate/base/approved-reference comparison, deterministic and noisy timing behavior, approval/exception
       policy, full workload scheduling and resource lifecycle. Separate structural proof from measured throughput.
+- actor: planner
+  date: '2026-12-21'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R516-STATIC-CLONE-01; observed HEAD 7e56f9ba): append '525', the rework of
+    closed 517 that removes the unlisted jscpd clone pair between src/mkobi/core/operational_metrics.py and
+    src/mkobi/queue_exporter.py while keeping 514's reviewed manifest byte-identical, so the integrated
+    verification covers the remediation as well. The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R516-STATIC-CLONE-01; observed HEAD 7e56f9ba): add '525' so 518 cannot run
+    before the 517 rework is terminal (525 itself depends only on closed 517). The original list stays
+    verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
+    unchanged.
+- actor: planner
+  date: '2026-12-21'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R516-ASSURANCE-PARITY-01; observed HEAD b9c9e5ee): append '526', the rework
+    of closed 515 that repairs cross-revision production parity and surfaces bounded runner failure
+    attribution, so the integrated verification covers the remediation as well. The original list stays
+    verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R516-ASSURANCE-PARITY-01; observed HEAD b9c9e5ee): add '526' so 518 cannot run
+    before the 515 rework is terminal (526 itself depends only on closed 515). The original list stays
+    verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
+    unchanged.
+- actor: planner
+  date: '2026-12-21'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R526-CELL-FAILURE-DETAIL-01; observed HEAD 99c335d0): append '527', the
+    rework of closed 526 that extends the bounded sanitized runner failure attribution with per-cell
+    failure entries from the arm result document (cell failures and failing oracles.correctness.checks
+    names plus a bounded sanitized detail excerpt), so the integrated verification covers the
+    remediation as well. The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R526-CELL-FAILURE-DETAIL-01; observed HEAD 99c335d0): add '527' so 518 cannot
+    run before the 526 rework is terminal (527 itself depends only on closed 526). The original list stays
+    verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
+    unchanged.
+- actor: planner
+  date: '2026-12-21'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R516-REFERENCE-GATING-01; observed HEAD 6bc9ca8f): append '528', the
+    Product-Owner-authorized bounded exception for the fixed-reference comparison while the protected
+    reference is initial/noise-rejected and does not permit comparison (advisory, non-gating, typed
+    status/owner/re-entry, automatic gating restoration when the reseeded reference permits it), so the
+    integrated verification covers the exception as well and confirms no active regression check was
+    disabled. The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  rationale: >-
+    EXTEND 2026-12-21 (finding R516-REFERENCE-GATING-01; observed HEAD 6bc9ca8f): add '528' so 518 cannot
+    run before the reference-gating bounded exception is terminal (528 itself depends only on closed 527).
+    The original list stays verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and
+    documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-22'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R516-PR-LANE-CALIBRATION-01; observed HEAD 1ab5b02c): append '529', the
+    Product-Owner-approved PR-lane evidence calibration (CPU-percent absolute floor with every other
+    counter unchanged; median-gated timing regression verdict with p95 reported and the absolute
+    200 ms p95 target separate; envelope-aware noise threshold 10% on pr_bounded versus the 5%
+    reference/qualification rule), so the integrated verification covers the calibration as well and
+    confirms no active regression check was disabled. The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-22'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R516-PR-LANE-CALIBRATION-01; observed HEAD 1ab5b02c): add '529' so 518
+    cannot run before the PR-lane evidence calibration is terminal (529 itself depends only on closed
+    528). The original list stays verbatim in superseded; executor, criteria, steps, evidence,
+    tests_to_run and documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-22'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R516-PR-LANE-CALIBRATION-02; observed HEAD 8bea2074): append '530', the
+    Tech Lead design decisions taken under the Product Owner regression-detection requirement and
+    confirmed by the User (Tech Lead owns regression-gate design, statistics and thresholds; the PO
+    owns the requirement) — four calibrated boundaries plus bounded stack-up diagnostics and D5
+    (advisory/non-gating single-observation publication stages on pr_bounded while every other check
+    keeps gating; memory resource counters require BOTH relative > +10% AND absolute > 32 MiB with
+    every other counter boundary unchanged; pr_bounded noise threshold 15% versus the 5%
+    reference/qualification rule; bounded sanitized docker compose ps/status and capped compose logs
+    --tail excerpts attached to a failed stack:up_app check detail with no behavior change on
+    success; bounded one-shot automatic harness retry for the transient stack:up_app runner health
+    failure within the remaining envelope wall budget, never for real failures and with verdict rules
+    unchanged). 518 verifies the Tech Lead-owned calibration values and their corrected attribution
+    (PERF-R19/PERF-R20 Tech Lead design ruling, owner tech-lead), confirms the bounded auto-retry is
+    limited to the transient stack class and does not mask regression/correctness failures, that no
+    active regression check was disabled, and that the scheduled/release publication gating and
+    retry behaviour were not silently changed. The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-22'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R516-PR-LANE-CALIBRATION-02; observed HEAD 8bea2074): add '530' so 518
+    cannot run before the Tech Lead design calibration, bounded stack-up diagnostics and transient
+    harness retry work is terminal (530 itself depends only on closed 529). The original list stays
+    verbatim in superseded; executor, criteria, steps, evidence, tests_to_run and
+    documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-22'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R516-PR-LANE-EVIDENCE-03; observed HEAD cb453015): append '531', the
+    rework of closed 530 that (1) re-evaluates the raw cell noise components (A/A median drift and
+    host duty-cycle drift) against the declared 15% `pr_bounded` envelope threshold instead of
+    honouring the scenario's recorded 5%-rule rejection status, keeping the reference comparison
+    semantics (`_reference_noise_permitted_by_reference` unchanged; 528/PERF-R18 advisory), the 5%
+    rule for non-PR envelopes and the reference/qualification rule, the fail-closed
+    unavailable/missing handling and >15% still rejected -> inconclusive -> no-pass, and (2)
+    resets the per-arm transient `stack:up_app` retry allowance for each comparison attempt in the
+    bounded PR envelope within the unchanged 900 s wall budget (at most one retry per arm per
+    attempt, transient stack health class only, never other failure classes) with per-attempt/arm
+    retry records instead of one overwritten record, so the integrated verification covers the
+    remediation as well and confirms the reference advisory exception, the no-pass rules and every
+    active regression check are unchanged. The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-22'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R516-PR-LANE-EVIDENCE-03; observed HEAD cb453015): add '531' so 518
+    cannot run before the noise re-evaluation and per-attempt transient retry rework is terminal
+    (531 itself depends only on closed 530). The original list stays verbatim in superseded;
+    executor, criteria, steps, evidence, tests_to_run and documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-22'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  rationale: >-
+    EXTEND 2026-12-22 (findings R516-PREEXISTING-PLANNING-GRAPH-TESTS-01,
+    R516-PREEXISTING-CI-COMPOSE-VERSION-02 and R516-PREEXISTING-NGINX-EXEC-BIT-03; observed
+    HEAD 02923feefe0fb99e874da70c10ccaefa7c9d7b19): append '532' (test-only planning-graph
+    finding derivation for stale planned stages/overdue continuations), '533' (checksum-verified
+    Docker Compose v5.8.1 pin for compose-invoking PR CI jobs) and '534' (nginx render
+    entrypoint executable git mode and guard), so the integrated verification covers the three
+    pre-existing hosted CI remediations and confirms the required PR jobs are honest and green.
+    The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-22'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  rationale: >-
+    EXTEND 2026-12-22 (findings R516-PREEXISTING-PLANNING-GRAPH-TESTS-01,
+    R516-PREEXISTING-CI-COMPOSE-VERSION-02 and R516-PREEXISTING-NGINX-EXEC-BIT-03; observed
+    HEAD 02923feefe0fb99e874da70c10ccaefa7c9d7b19): add '532', '533' and '534' so 518 cannot
+    run before the three pre-existing CI remediations are terminal (533 itself depends only on
+    closed 516; 532 and 534 have no prerequisites). The original list stays verbatim in
+    superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
+    unchanged.
+- actor: planner
+  date: '2026-12-22'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R533-TL-REVIEW-PLUGIN-DIR-01; observed HEAD 9d560145): append
+    '535', the rework of closed 533 that creates the user CLI plugin directory
+    (`~/.docker/cli-plugins`) before the checksum-verified Compose v5.8.1 download in all six
+    compose-invoking PR CI jobs and extends the workflow contract test to require it, so the
+    integrated verification confirms the six install steps work on a fresh hosted runner while
+    the checksum, exact-version and fail-closed contracts stay unchanged. The original list
+    stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-22'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  rationale: >-
+    EXTEND 2026-12-22 (finding R533-TL-REVIEW-PLUGIN-DIR-01; observed HEAD 9d560145): add '535'
+    so 518 cannot run before the plugin-directory rework is terminal (535 itself depends only on
+    closed 533). The original list stays verbatim in superseded; executor, criteria, steps,
+    evidence, tests_to_run and documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-22'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  rationale: >-
+    EXTEND 2026-12-22 (findings R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01,
+    R536-TL-REVIEW-SMOKE-ENV-02, R536-TL-REVIEW-CANCELLATION-CLASS-03 and
+    R536-TL-REVIEW-PR-GATE-CROSSARM-04; observed HEAD
+    9529416ebb86caee5562278a7dcc1b7c98f93456, hosted PR #1 run 51108263066): append '536'
+    (platform-aware nginx entrypoint executable-mode guard so the test-app container lane passes
+    without mounting .git), '537' (repair the disposable production-stack smoke environment: valid
+    email ADMIN_USERNAME, throwaway per-run Redis auth material matching production compose,
+    bounded sanitized compose log diagnostics), '538' (classify external CancelledError as
+    external regardless of an expired scope and make the cancellation test deterministic with an
+    overlap control) and '539' (counterbalanced bounded confirmation for matched-base PR-lane
+    boundary regressions with reversed second attempt, adjudication ruling, typed report record,
+    report-only diagnostics, docs and the appended PERF-R22 row), so the integrated verification
+    covers the four reworks and confirms no active check was weakened. The original list stays
+    verbatim in superseded.
+- actor: planner
+  date: '2026-12-22'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  rationale: >-
+    EXTEND 2026-12-22 (findings R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01,
+    R536-TL-REVIEW-SMOKE-ENV-02, R536-TL-REVIEW-CANCELLATION-CLASS-03 and
+    R536-TL-REVIEW-PR-GATE-CROSSARM-04; observed HEAD
+    9529416ebb86caee5562278a7dcc1b7c98f93456): add '536', '537', '538' and '539' so 518 cannot
+    run before the four reworks are terminal (536 depends only on closed 534, 537 only on closed
+    516, 538 has no prerequisites and 539 only on closed 515). The original list stays verbatim
+    in superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
+    unchanged.

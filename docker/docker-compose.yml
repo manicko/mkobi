@@ -216,6 +216,11 @@ services:
       # The production tier is pinned: this file is the production deployment
       # definition and must not resolve to another tier through an env file.
       ENV: production
+      # Deployed revision identity exposed on admin /health/detailed, in the
+      # structured JSON log context (deployed_revision) and on the
+      # mkobi_build_info gauge. It follows the image tag so the image
+      # coordinate and the telemetry revision cannot disagree.
+      APP__REVISION: "${IMAGE_TAG:-local}"
       DATABASE__HOST: db
       DATABASE__PORT: 5432
       # Application role with limited privileges for runtime operations
@@ -490,6 +495,9 @@ services:
       # The production tier is pinned: this file is the production deployment
       # definition and must not resolve to another tier through an env file.
       ENV: production
+      # Same deployed revision identity as the app service, exposed on the
+      # structured log context and the internal metrics listener.
+      APP__REVISION: "${IMAGE_TAG:-local}"
       DATABASE__HOST: db
       DATABASE__PORT: 5432
       DATABASE__USER: mkobi_app
@@ -663,6 +671,9 @@ services:
       # exporter resolves the production configuration rather than a relaxed
       # one. It never opens the database: only Redis is used.
       ENV: production
+      # Same deployed revision identity as app and rq-worker, rendered on the
+      # exporter's mkobi_build_info gauge.
+      APP__REVISION: "${IMAGE_TAG:-local}"
       JWT__SECRET_KEY: ${JWT__SECRET_KEY:?JWT__SECRET_KEY is required}
       JWT__ALGORITHM: HS256
       ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME is required}

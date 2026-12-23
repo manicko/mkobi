@@ -14,6 +14,8 @@
     "fixture:pdf": "node scripts/generate-managed-pdf-fixture.mjs",
     "generate": "node scripts/generate-api-types.mjs",
     "check": "node scripts/generate-api-types.mjs --check",
+    "static:knip": "knip",
+    "static:jscpd": "jscpd ../src/mkobi src --config .jscpd.json",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -54,7 +56,9 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.5.0",
+    "jscpd": "5.4.4",
     "jsdom": "^29.1.1",
+    "knip": "6.57.0",
     "openapi-typescript": "6.7.0",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.58.2",

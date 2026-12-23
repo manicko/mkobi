@@ -1,7 +1,7 @@
 id: '512'
 title: Continuous Architecture and Performance Assurance
 type: batch
-status: pending
+status: in-progress
 priority: high
 risk: high
 roadmap_milestone: PERF-04
@@ -116,6 +116,607 @@ batch_context:
       is removed; depends_on 505 stays recorded and satisfied. 512 is ready for its coordinated
       Tech Lead to dispatch its first member; no member is dispatched and the parent is not
       in-progress. 362 keeps its Product Owner gate; PERF-04 stays planned and unaccepted.
+  - revision: b83fad68f1f28ff62d74ce9f88051c0970114a0b
+    note: >-
+      REPLAN 2026-12-21 after closed research 513 (go at b83fad68; report
+      .ai/research/513-assurance-tool-selection.md; 20 residual items disposed). Product Owner
+      decisions of 2026-12-21 recorded verbatim in the report: approve both knip 6.57.0 and jscpd
+      5.4.4 pinned frontend dev dependencies; jscpd threshold 20 lines / 100 tokens with the 3
+      reviewed baseline clone pairs; regression rule +10% slowdown = regression with the approved
+      5% noise-rejection rule unchanged; bounded per-PR runtime envelope 15-minute job, matched
+      base+candidate on the bounded read/options scenario group, max 1 confirmation rerun within
+      budget, scratch <=3 GiB; artifact retention 7 days. Attributed amendments to unstarted
+      members 514, 515, 516, 517 and 522; 513 and 518 unchanged. Ownership: 514 owns
+      frontend/package.json and frontend/package-lock.json, one tool-config location under
+      frontend/ (knip.json, .jscpd.json), tests/test_architecture_hygiene.py and one machine-readable
+      exception manifest tests/fixtures/static_quality_exceptions.json; 516 owns Makefile.ps1 and
+      .github/workflows/ci.yml wiring plus tests/test_ci_assurance_workflow.py; 515 owns
+      .ai/tools/performance_regression.py and the event-neutral entry point in
+      .ai/tools/qualification_runner.py, replacing the stale .ai/tools/load_profile.py target with
+      the real 510 runner/scenario paths; 517 owns its telemetry seams/docs; 522 owns
+      .github/workflows/performance-qualification.yml and tests/test_performance_qualification_workflow.py.
+      Pending decisions left pending with nothing authored against them (R513-ROOT-NODE-TOOLCHAIN
+      owner tech-lead; R513-TELEMETRY-THRESHOLDS and R513-TELEMETRY-SCOPE owner Product Owner), and
+      PO-owned blockers recorded on 516/517/522 (R513-HOSTED-ACTIONS, R513-SCHEDULE-AUTHORITY).
+      No statuses, milestone state, closed records, new tasks or dependency edges changed.
+  - revision: 9668a98bfc5badbd56d641535fa202ef0b68875c
+    note: >-
+      REPLAN 2026-12-21 (observed HEAD 9668a98b; 514/515 closed done): Product Owner decision pack 2
+      (.ai/tmp/batch-512/po-decisions-2.md) answered the two pending decisions R513-TELEMETRY-THRESHOLDS and
+      R513-TELEMETRY-SCOPE for member 517. Approved alert threshold set: capacity_refusal any typed 503
+      storage/queue refusal in 5 min (normal refusals at configured limits are not critical failures);
+      correctness_failure any non-refusal 5xx or failed settled batch in 5 min; missing_data scrape_up 0 or a
+      required series absent > 5 min (never zero, never a pass); slo_regression options/filter p95 > 200 ms
+      over 5 min when telemetry is healthy and no correctness failure takes precedence; queue admission depth
+      at limit 4 sustained 5 min, oldest job age > 4500 s worst-case wall or admission refusal > 0 in 5 min;
+      storage free headroom below the 4 GiB reserve or budget refusal > 0; resources service memory > 80% of
+      the declared container limit or CPU throttling > 25% sustained 5 min (preliminary warning thresholds
+      calibratable from real operation); stage/throughput trends only with no threshold from the noise-rejected
+      reference; no automatic limits, stops or restarts; no performance threshold from an unreliable baseline.
+      Ownership: maintainer (manicko) alert/escalation owner; Tech Lead runbook and diagnostic-command owner;
+      receiver provisioning stays operator-gated until real deployment. Mechanism: bounded stdlib metrics
+      extension reusing the existing internal exposition pattern (route-template histogram plus status-class
+      counters, stage durations, one build-info gauge), no new stack or dependency. Scope: deployed revision
+      identifier on admin /health/detailed, structured log context and build-info gauge; bounded CPU/memory
+      headroom signal (cgroup where available, absent-not-zero elsewhere); T2 query cost typed unmeasured with
+      owner and re-entry (no pg_stat_statements extension); isolated staging/synthetic alert-recovery exercise
+      approved (explicitly staged, never a production telemetry claim); client-errors-only frontend boundary
+      kept with frontend performance documented as unmeasured (515/516 own frontend performance regression
+      checks with existing browser testing tools). 517 record amended: both satisfied blocked_by entries
+      removed, description/acceptance_criteria/source_findings updated with the replaced text kept in
+      superseded, verbatim PO answers appended in amendments; files, tests_to_run, acceptance_evidence,
+      out_of_scope and documentation_impact unchanged. No status, milestone state, closed record, new task or
+      dependency edge changed; 516/518/522 and R513-ROOT-NODE-TOOLCHAIN untouched.
+  - revision: 1154bf87975720e058b9eb285c5438a39c7e11e2
+    note: >-
+      REPLAN 2026-12-21 (observed HEAD 1154bf87; 513/514/515/517 closed done): Product Owner decision pack 3
+      (.ai/tmp/batch-512/po-decisions-3.md, final) answered R513-SCHEDULE-AUTHORITY; the tech-lead closed
+      R513-ROOT-NODE-TOOLCHAIN. Approved schedule/release authority for 522 (Russian original and English
+      rendering recorded verbatim in 522's amendments): weekly schedule every Monday 06:17 UTC (cron
+      17 6 * * 1; avoids the GitHub Actions top-of-hour load warning); manual workflow_dispatch on an approved
+      revision as the pre-release check; only the five previously approved first-stage scenarios; standard
+      ubuntu-24.04 hosted runner; workflow timeout 120 minutes with the measurement itself at most 90 minutes
+      (manifest budget 5400 s); result retention 30 days for small reports and 7 days for bulky artifacts
+      (this scheduled/release lane; PR-lane 7-day retention unchanged); Maintainer as owner with verification
+      that they actually receive the failure notifications; use the existing testing mechanism and the
+      reliable protected baseline, no separate periodic-testing framework, no matrix expansion, no automatic
+      baseline update; GitHub auto-disables a schedule after 60 days of repository inactivity on public
+      repositories (this repository is public). Tech-lead decision R513-ROOT-NODE-TOOLCHAIN: retain the root
+      package.json/package-lock.json toolchain unchanged (ts-morph, ts-node, tsx, js-yaml, typescript,
+      @types/*); it is unexercised, no adopted gate scans the repository root (knip is scoped to frontend/),
+      it is excluded from 514's dead-dependency scope, no exception entry is added, and it is revisited only
+      if a future gate adopts the root toolchain (closed 514 is not edited). 516 amended: the
+      dispatch-blocking blocked_by entry is removed (depends_on 514 and 515 are closed done, 84534dc0 and
+      9668a98b) and R513-HOSTED-ACTIONS is recorded as an explicit outstanding acceptance prerequisite in
+      description, unblocked and an attributed amendment; acceptance criteria, evidence, files and
+      tests_to_run are unchanged. 522 amended: R513-SCHEDULE-AUTHORITY and R513-HOSTED-ACTIONS removed from
+      blocked_by; description, files, acceptance criteria, acceptance evidence, documentation_impact and
+      out_of_scope encode the approved decision and source_findings appends R513-SCHEDULE-AUTHORITY;
+      R513-HOSTED-ACTIONS is an explicit outstanding acceptance prerequisite, not a dispatch block, and 522
+      stays depends_on 516 and 515 (no edge changed). Only R513-HOSTED-ACTIONS remains open (owner Product
+      Owner: candidate push/open PR, branch protection/ruleset requiring the new gate handle(s),
+      default-branch merge of the reviewed qualification workflow, authorized dispatches and read-only
+      GH_READ_TOKEN); 516 (local implementation) is dispatchable now and 522 after 516 closes; 518 waits on
+      516/517/522. No status, milestone state, closed record, new task or dependency edge changed.
+  - revision: 7e56f9bacc0f1ad43e7595841c7e6dfd322a2232
+    note: >-
+      EXTEND 2026-12-21 (observed HEAD 7e56f9ba; 516 committed locally at 7e56f9ba and still pending hosted
+      acceptance R513-HOSTED-ACTIONS): new finding R516-STATIC-CLONE-01 from the canonical
+      `.\Makefile.ps1 static-quality` gate: "[FAIL] static-quality: unlisted jscpd clone pair:
+      src/mkobi/core/operational_metrics.py <-> src/mkobi/queue_exporter.py (22 lines, 128 tokens)", exit 1
+      (manifest-comparison). The pair is new code from closed 517 (1154bf87) and is not in 514's reviewed
+      baseline tests/fixtures/static_quality_exceptions.json; 516's implementor correctly did not weaken
+      the gate or grow the manifest. Disposition: the closed 517 record cannot be reopened, so 517 is cited
+      by new member 525 (rework: extract one shared internal metrics HTTP helper reused by
+      core/operational_metrics.py and queue_exporter.py, with the reviewed manifest byte-identical and no
+      baseline growth; an independently reviewed owned manifest entry may only be proposed, never silently
+      added). Created member 525 (implementation, DeepSeek, priority high, risk medium, depends_on 517,
+      batch_parent 512, objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R516-STATIC-CLONE-01). Edges: 517 -> 525 added; 518 amended to add 525 to verifies and depends_on
+      (original lists kept in superseded; executor, criteria, steps and evidence unchanged). The Product
+      Owner decisions of 2026-12-21 (jscpd 20 lines/100 tokens; 3 reviewed baseline clone pairs; exceptions
+      cannot silently grow) and the 513 toolchain selection stand and are not reopened. Closed
+      513/514/515/517 records, 516 and 522 are not edited; no status or milestone state changed; plan 112
+      records the same EXTEND.
+  - revision: b9c9e5eee257696dd596406aa1721baeb5ab4be3
+    note: >-
+      EXTEND 2026-12-21 (observed HEAD b9c9e5ee; 525 closed done at 1563453a; 516 local implementation at
+      b9c9e5ee and still pending hosted acceptance R513-HOSTED-ACTIONS): new finding
+      R516-ASSURANCE-PARITY-01 from the first hosted execution of the 516 PR gate (run 50841492612, attempt
+      1, event pull_request, head b9c9e5ee, merge a366bc73; job ci-assurance-performance id 156914568769,
+      artifact assurance-performance-50841492612-1 id 17455452582): exit 2 with regression_verdict
+      unavailable/runner_unavailable ("base arm: qualification runner reported an unavailable
+      prerequisite"; runner_invocation_failure arm=base classification=runner_unavailable returncode=2;
+      routing runtime_required with scenarios baseline_1x and read_3x). Root cause: closed 515's
+      qualification_runner._production_parity byte-compares the origin checkout's docker/docker-compose.yml
+      SHA-256 with the workflow checkout's compose SHA-256; on the matched PR lane the base arm origin is
+      the PR base revision 4cec23eb while the workflow checkout is the PR merge commit a366bc73, differing
+      only by closed 517's benign APP__REVISION: "${IMAGE_TAG:-local}" env additions on app/rq-worker/
+      queue-metrics (approved postgres/redis image pins and db/app/rq-worker/redis limits unchanged).
+      Secondary gap: performance_regression discards the runner's captured stdout/stderr, so typed
+      failures/error_code never reach the comparison report or gate output. Disposition: closed 515 cannot
+      be reopened, so it is cited by new member 526 (implementation, DeepSeek, priority high, risk medium,
+      depends_on 515, batch_parent 512, objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R516-ASSURANCE-PARITY-01). 526 makes production parity verify each arm origin's production
+      pins/limits independently against the approved constants on declared cross-revision pull_request
+      lanes (and checks the origin qualification override preserves pins), while keeping the existing
+      byte-equality contract and every existing test/behaviour for manual_dispatch/same-revision runs and
+      failing closed on any changed image pin or resource limit; it also surfaces bounded sanitized
+      runner failure attribution (failures/error_code and optional bounded stderr excerpt) under
+      runner_invocation_failure in the comparison report and gate output, never secrets/raw data/absolute
+      paths. Edges: 515 -> 526 added; 518 amended to add 526 to verifies and depends_on (original lists
+      kept verbatim in superseded; executor, criteria, steps and evidence unchanged). The Product Owner
+      decisions of 2026-12-21 (5% noise rule, +10% regression boundary, protected immutable reference, no
+      threshold/pin/limit relaxation), the 513 toolchain selection and batch constraints stand and are not
+      reopened. Closed 513/514/515/517/525 records, 516/522 fields, statuses and milestone state are not
+      edited; plan 112 records the same EXTEND.
+  - revision: 99c335d0e67a802ea56a6cdea73bab7f05d339b3
+    note: >-
+      EXTEND 2026-12-21 (observed HEAD 99c335d0; 526 closed done with its record in done/ and its
+      implementation landed at 99c335d0; 516 local implementation and hosted acceptance
+      R513-HOSTED-ACTIONS still pending): new finding R526-CELL-FAILURE-DETAIL-01 from the second
+      hosted execution of the 516 PR gate (run 50850903884, attempt 1, event pull_request, head
+      99c335d0e67a802ea56a6cdea73bab7f05d339b3, merge 3523fb33bc628c9ebd898b9a3b690b3baf1502b1, job
+      ci-assurance-performance id 156947359079, artifact assurance-performance-50850903884-1 id
+      17460402012): the runner parity/suitability and the base arm now pass (cleanup base_passed
+      true, candidate cleanup passed), but the candidate arm exited 1 with report
+      regression_verdict {status: fail, reason_code: runner_failed, reason: "candidate arm:
+      qualification runner exited with code 1"} and runner_invocation_failure {arm: candidate,
+      returncode: 1, failures: ["read_3x:failed"]}. Closed 526's attribution stops at the top-level
+      failures/error_code fields of the runner result document; the arm result document (candidate
+      arm doc) carries cells with per-cell failures (scenario_exit:*, scenario_result_failure
+      codes) and oracles.correctness.checks entries where a failed check is named failure:<code>
+      (e.g. failure:oracle_mismatch, failure:response_failure, failure:unexpected_http_status)
+      with a detail text, so the typed per-cell code/detail that would attribute the read_3x
+      failure is not surfaced. Disposition: closed 526 cannot be reopened, so it is cited by new
+      member 527 (implementation, DeepSeek, priority high, risk medium, depends_on 526,
+      batch_parent 512, objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R526-CELL-FAILURE-DETAIL-01). 527 extends performance_regression's bounded sanitized
+      runner failure attribution to collect per-cell failure entries from the arm result document
+      (cell name + its failures entries + failing oracles.correctness.checks names plus a bounded
+      sanitized detail excerpt, e.g. read_3x:failure:oracle_mismatch) within the existing
+      entry/character limits and sanitizer, surfaced under runner_invocation_failure and in the
+      printed gate summary while keeping existing fields/behaviour; tests add positive and
+      negative controls in tests/test_performance_regression.py; the attribution contract in
+      docs/06-backend/testing.md is updated. Edges: 526 -> 527 added; 518 amended to add 527 to
+      verifies and depends_on (original lists kept verbatim in superseded; executor, criteria,
+      steps and evidence unchanged). The Product Owner decisions of 2026-12-21 (5% noise rule,
+      +10% regression boundary, protected immutable reference, no threshold/pin/limit
+      relaxation), the 513 toolchain selection and the batch constraints stand and are not
+      reopened. No pin/limit/threshold/reference/manifest change; the actual read_3x defect
+      remediation is a later step informed by the surfaced code. Closed 513/514/515/517/525/526
+      records, 516/522 fields, statuses and milestone state are not edited; plan 112 records the
+      same EXTEND.
+  - revision: 6bc9ca8f950b271ff0cbc1b2ec3177df9b2d4c55
+    note: >-
+      EXTEND 2026-12-21 (observed HEAD 6bc9ca8f950b271ff0cbc1b2ec3177df9b2d4c55; 527 closed done at
+      6bc9ca8f with its record in done/; 516 local implementation and hosted acceptance
+      R513-HOSTED-ACTIONS still pending; 522 and 518 open): new finding R516-REFERENCE-GATING-01 —
+      under the approved no-pass policy the fixed-reference (cumulative drift) comparison is
+      inconclusive because the only protected reference is the initial, noise-rejected 510 reference
+      (measured_reference.comparison_permitted false in every cell; performance_regression
+      _reference_noise_permitted_by_reference returns reference_comparison_not_permitted), so every
+      runtime-required PR fails the gate even when the matched base/candidate comparison passes.
+      Hosted run 50859332041 job 156976686741 failed first on the known transient hosted-harness
+      flake (baseline_1x:stack:up_app: app/rq-worker failed to become healthy, as in 510 attempt 1),
+      but a fully passing arms run would still yield overall inconclusive and a non-zero exit.
+      Product Owner decision of 2026-12-21 recorded verbatim in .ai/tmp/batch-512/po-decisions-4.md
+      (bounded exception with mandatory conditions: do not disable the active regression checks; at
+      the next agreed load test obtain a reliable baseline; after independent verification of that
+      baseline automatically restore the mandatory comparison with it; assign an owner responsible
+      for the condition). Tech Lead assignment in the same file: accountable owner for the re-entry
+      condition is the Tech Lead (organises and runs the next agreed hosted first-stage
+      qualification and prepares the independently reviewed reference reseed proposal);
+      authorization authority for the hosted load test and the reseed is the Product Owner (per
+      PERF-R12 / PERF-R17: no automatic reuse, explicit PO decision and independent review);
+      re-entry trigger is the protected reference reseeded with comparison_permitted true after an
+      independently reviewed qualification. Created member 528
+      (.ai/tasks/todo/528-bound-fixed-reference-comparison-until-reference-reseeded.yaml,
+      implementation, DeepSeek, priority high, risk medium, depends_on 527, batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings R516-REFERENCE-GATING-01): while
+      the protected reference does not permit comparison, the fixed-reference comparison is still
+      evaluated and recorded inconclusive/advisory and is non-gating with a typed status/reason,
+      gating false, owner tech-lead, authorization authority product-owner and the re-entry
+      condition; the overall verdict is driven by the matched base/candidate comparison (exact
+      oracles/correctness, cleanup, +10% slowdown boundary, 5% noise-rejection rule, missing
+      required evidence, invalid reference, invalid routing/unauthorised skip) and deterministic
+      guards; relative and absolute target verdicts stay separate; all active regression checks
+      remain enabled; the fixed-reference comparison becomes gating automatically once the
+      reference is reseeded with comparison_permitted true, with no code toggle; the report and
+      gate summary record the exception (no silent passing); docs/06-backend/testing.md and one
+      appended decision-register row (PERF-R18, rejected alternative: blocking all PRs until a
+      reseed) record it. Tests prove both reference states (initial: clean matched run PASS exit 0,
+      matched regression FAIL, matched inconclusive/missing/noise rejected no-pass; permitted
+      reference: reference regression FAIL, reference inconclusive no-pass; unchanged
+      invalid-reference/correctness/cleanup failures). Edges: 527 -> 528 added; 518 amended to add
+      528 to verifies and depends_on (original lists kept verbatim in superseded; executor,
+      criteria, steps and evidence unchanged). No threshold/pin/limit/noise-rule/protected-reference/
+      manifest change, no automatic reseed, no new dependency, no code toggle. The Product Owner
+      decisions of 2026-12-21 (5% noise rule, +10% regression boundary, protected immutable
+      reference, threshold authority, no threshold/pin/limit relaxation) stand and are not
+      reopened. Closed 513/514/515/517/525/526/527 records, 516/522 fields, statuses and milestone
+      state are not edited; plan 112 records the same EXTEND and the re-entry obligation owner
+      (Tech Lead, PO authorization).
+  - revision: 1ab5b02c338a4d63532a5488af09f3572dac1b2c
+    note: >-
+      EXTEND 2026-12-22 (observed HEAD 1ab5b02c338a4d63532a5488af09f3572dac1b2c; 528 closed done at
+      1ab5b02c with its record in done/; 516 local implementation and hosted acceptance
+      R513-HOSTED-ACTIONS still pending; 522 and 518 open): new finding
+      R516-PR-LANE-CALIBRATION-01 — hosted attempt 2 of run 50866171266 (head 1ab5b02c, attempt 2,
+      artifact assurance-performance-50866171266-2 id 17518870288) completed both arms (cleanup
+      passed) but returned overall `inconclusive` / `noise_rejected` (exit 2): on baseline_1x
+      `resource_peaks.app.peak_cpu_percent` 2.68% -> 3.13% (+0.45 pp, +16.79%) was the sole
+      `regression_boundary_exceeded` flag while medians were +0.9%/+1.5% and p95 +0.7%/-7.4%, and on
+      read_3x the candidate A/A drift 8.2761% exceeded the approved 5% noise rule (comparison not
+      permitted) while medians were +1.5%/+1.1% and p95 -1.1%/+13.3% at n=30 on a shared runner
+      (CPU-percent app 18.88 -> 23.91 +5.03 pp, db 36.67 -> 42.2 +5.53 pp, redis 4.33 -> 6.45
+      +2.12 pp); observed A/A drift across arms 2.6-8.3%; attempt 3 (artifact
+      assurance-performance-50866171266-3 id 17519373524) failed on the known transient hosted
+      stack flake (read_3x stack:up_app); the 528/PERF-R18 fixed-reference bounded exception worked
+      as approved (advisory, non-gating). Product Owner decision of 2026-12-22 recorded verbatim in
+      `.ai/tmp/batch-512/po-decisions-5.md` (selected option "Evidence-calibrated PR lane
+      (Recommended)"): three bounded calibrations — (1) CPU-percent resource counters stay gating
+      but require BOTH relative >+10% AND absolute delta >5 percentage points while
+      memory/storage/SQL/queue/bytes counters are unchanged; (2) the timing regression verdict uses
+      the robust MEDIAN delta with the +10% boundary while p95 remains reported and the absolute
+      200 ms p95 target stays separate and unchanged (p95 no longer gates regression at n=30 on
+      shared runners); (3) bounded PR-lane noise rejection threshold 10% A/A or host-drift on the
+      pr_bounded envelope only (>10% still rejected/inconclusive/no-pass; the first-stage reference
+      and qualification rule keeps 5%). Conditions retained: all active correctness/regression
+      checks stay enabled; the 528 fixed-reference bounded exception and no-pass rules remain;
+      decision row records evidence, owner (Tech Lead), authorization authority (Product Owner) and
+      review/re-entry. Created member 529
+      (.ai/tasks/todo/529-calibrate-pr-lane-evidence-boundaries.yaml, implementation, DeepSeek,
+      priority high, risk medium, depends_on 528, batch_parent 512, objective OBJ-033,
+      roadmap_milestone PERF-04, source_findings R516-PR-LANE-CALIBRATION-01): implements the three
+      calibrations in .ai/tools/performance_regression.py (CPU-percent counters require relative
+      and absolute bounds, every other counter keeps the relative-only boundary; shape regression
+      verdict derived from the median delta with p95 reported/supporting and the absolute target
+      verdict still computed from p95; envelope-aware noise threshold 10% on pr_bounded versus 5%
+      on other envelopes and in the runner/reference qualification rule, with the effective
+      threshold/source recorded in noise.rule and the report policy block), tests in
+      tests/test_performance_regression.py with positive and negative controls (existing tests
+      deliberately updated under the PO calibration are enumerated in closure evidence), and docs
+      (docs/06-backend/testing.md calibration section; one appended PERF-R19 decision-register row
+      with the rejected alternatives: keep the 5% rule + p95 gating + relative-only CPU counters,
+      or a docs-only passing control; evidence run 50866171268/50866171266 attempt 2, owner Tech
+      Lead, authorization authority Product Owner, review/re-entry). Edges: 528 -> 529 added; 518
+      amended to add 529 to verifies and depends_on (original lists kept verbatim in superseded;
+      executor, criteria, steps and evidence unchanged). No other threshold/pin/limit/reference/
+      manifest change, no new dependency, no code toggle. Note: under the calibrated CPU-percent
+      rule the observed read_3x counters (app +5.03 pp, db +5.53 pp, both also > +10% relative)
+      still exceed the boundary, so the real read_3x regression remains flagged and its remediation
+      is not part of 529. Closed 513/514/515/517/525/526/527/528 records, 516/522 fields, statuses
+      and milestone state are not edited; plan 112 records the same EXTEND.
+  - revision: 8bea2074d435af69a590562d6ad8731e6f67657b
+    note: >-
+      EXTEND 2026-12-22 (observed HEAD 8bea2074d435af69a590562d6ad8731e6f67657b; 529 closed done at
+      that revision with its record in done/; 516 local implementation and hosted acceptance
+      R513-HOSTED-ACTIONS still pending; 522 and 518 open): new finding
+      R516-PR-LANE-CALIBRATION-02 — hosted run 51024102254 (head 8bea2074) attempt 1 (artifact
+      assurance-performance-51024102254-1 id 17530524867) and attempt 2 (artifact id 17535082335)
+      failed on the known transient hosted-harness flake (`stack:up_app`, no container logs
+      captured); attempt 3 (artifact assurance-performance-51024102254-3 id 17540146966) completed
+      both arms (correctness/cleanup passed) but returned overall `inconclusive` /
+      `noise_rejected` (exit 2) for three noise-driven reasons: (a) single-observation publication
+      stages gate the baseline_1x cell verdict while read medians were within -4.6%..+0.5%
+      (`fresh_1x.publish_ms` 2996.446 -> 4169.028 ms +39.13%, `fresh_1x.queue_wait_ms` 2996.446 ->
+      4169.027 ms +39.13%, +1.17 s worker scheduling wait; db.peak_cpu_percent 18.35 -> 23.16
+      +4.81 pp correctly below the 5 pp floor not flagged); (b) `resource_peaks.redis.
+      peak_memory_mib` 4.4 -> 5.5 MiB (+1.1 MiB, +25%) flagged because memory counters had no
+      absolute floor; (c) read_3x candidate A/A drift 11.82% exceeded the 10% PR-lane threshold
+      (observed A/A drifts 0.1%..11.82%) so the cell was noise-rejected while medians were flat
+      (+0.47%, -0.10%) and p95 +1.53%/+22.95% (not gating). The 528/PERF-R18 fixed-reference
+      advisory exception and the 529/PERF-R19 calibration values worked as recorded. Attribution
+      (2026-12-22): the Product Owner clarified that regression-gate design, statistics and
+      thresholds are the Tech Lead's responsibility; the Product Owner owns the requirement
+      (detect regressions, do not disable active regression checks, no thresholds from an
+      unreliable baseline). The User confirmed the Tech Lead's recommendations. The answers below
+      are therefore Tech Lead design decisions taken under that Product Owner requirement and
+      confirmed by the User, recorded verbatim in the retitled
+      `.ai/tmp/batch-512/po-decisions-6.md` ("Tech Lead design decisions - pack 6 (second PR-lane
+      calibration + stack diagnostics), 2026-12-22") — NOT Product Owner decisions; the recorded
+      pack-5 calibrations (`PERF-R19`, owner label) are Tech Lead design decisions too, and the
+      `PERF-R19` "Product Owner PR-lane calibration decision" label is corrected by the appended
+      `PERF-R20` row without rewriting any existing register row (append-only) or editing the
+      closed 529 record: (1) single-observation publication stage timings are
+      advisory/non-gating on `pr_bounded` (still reported; multi-observation shape medians,
+      counters, correctness and cleanup keep gating; scheduled/release keeps its gating under
+      separate authorization); (2) memory counters `resource_peaks.*.peak_memory_mib` gate only
+      when BOTH relative > +10% AND absolute delta > 32 MiB (database_bytes/SQL/queue counters
+      unchanged); (3) PR-lane noise threshold 15% (reference/qualification keeps 5%; >15% still
+      rejected/inconclusive/no-pass); (4) bounded sanitized `docker compose ps` + capped
+      `docker compose logs --tail` excerpts for app/rq-worker on `stack:up_app` failure into the
+      cell failure detail/report (no behavior change on success); (D5) a bounded automatic
+      harness retry: when an arm's runner result is `runner_failed` and the attribution /
+      `cell_failures` identifies the transient `stack:up_app` health failure, retry that arm once
+      within the remaining envelope wall budget on `pr_bounded` (900 s unchanged; no retry when
+      the remaining budget is insufficient; no retry for correctness/oracle mismatch,
+      regression-boundary, invalid-reference, missing-evidence or other failures), recorded in
+      the report and failure/verdict path with the verdict rules unchanged. Created member 530
+      (.ai/tasks/todo/530-calibrate-pr-lane-advisory-boundaries-and-stack-up-diagnostics.yaml,
+      implementation, DeepSeek, priority high, risk medium, depends_on 529, batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings R516-PR-LANE-CALIBRATION-02):
+      implements the bounded changes in .ai/tools/performance_regression.py (envelope-aware
+      advisory publication-stage boundary on `pr_bounded`; memory MiB absolute floor of 32 MiB with
+      the CPU-percent 5.0 pp floor and relative-only other counters unchanged; `pr_bounded` noise
+      threshold 0.15 versus the 5% reference/qualification rule; effective thresholds and the
+      Tech Lead design source recorded in noise.rule and the policy block/summary, changing the
+      attribution string from "PERF-R19 / Product Owner PR-lane calibration decision 2026-12-22";
+      D5 bounded automatic harness retry within the remaining envelope wall budget) and
+      tests/dashboard_packages/qualification_first_stage_scenario.py (bounded sanitized stack-up
+      diagnostics attached to the failed `stack:up_app` check detail, surfaced through the cell
+      result and 527 per-cell attribution), tests in tests/test_performance_regression.py and
+      tests/dashboard_packages/test_qualification_first_stage_scenario.py (existing tests
+      deliberately updated under the approved decisions are enumerated in closure evidence), and
+      docs (docs/06-backend/testing.md with the corrected attribution and D5; one appended
+      PERF-R20 decision-register row as a Tech Lead design ruling — owner `tech-lead`, authority:
+      Tech Lead design authority under the Product Owner regression-detection requirement, no
+      Product Owner authorization authority named — with the attribution correction for PERF-R19
+      and rejected alternatives: keep publication stages gating; keep the 10% PR-lane noise
+      threshold; relative-only memory counters; no diagnostics; no bounded retry — evidence run
+      51024102254 attempts 1-3, review/re-entry). Edges: 529 -> 530 added; 518 amended to add 530
+      to verifies and depends_on (original lists kept verbatim in superseded; executor, criteria,
+      steps and evidence unchanged; 518 also verifies the Tech Lead-owned calibration
+      values/attribution and the bounded auto-retry behaviour). No other
+      threshold/pin/limit/reference/manifest change, no new dependency, no code toggle, no
+      qualification_runner.py change. Closed 513/514/515/517/525/526/527/528/529 records, 516/522
+      fields, statuses and milestone state are not edited; plan 112 records the same EXTEND.
+  - revision: cb45301537635cf2b49a1a4a21c9e77cc5cebb66
+    note: >-
+      EXTEND 2026-12-22 (observed HEAD cb45301537635cf2b49a1a4a21c9e77cc5cebb66; 530 closed done at
+      ab2ff323 with its implementation committed at cb453015; 516 local implementation and hosted
+      acceptance R513-HOSTED-ACTIONS still pending; 522 and 518 open): new finding
+      R516-PR-LANE-EVIDENCE-03 from hosted run 51055443359 on PR #1 (head cb453015, event
+      pull_request): attempt 1 (artifact assurance-performance-51055443359-1 id 17546118530,
+      exit 1, runner_failed, arm base) and attempt 2 (artifact assurance-performance-51055443359-2
+      id 17548504220, exit 2, inconclusive/noise_rejected); reports under
+      `.ai/tmp/run-51055443359/a1/out/report.json` and `a2/out/report.json`
+      (`.ai/tmp/batch-512/finding-51055443359.md`). Two defects: (1) primary, envelope-aware noise
+      re-evaluation defect — on read_3x attempt 2 the base cell's recorded noise status was
+      `rejected` because the 510 scenario computes A/A with the runner's 5% rule
+      (`aa_median_drift_fraction: 0.050634`) and `performance_regression.re_evaluate_noise`
+      honours a recorded rejection as a rejection, so the approved `pr_bounded` envelope
+      threshold 15% (`PERF-R19`/`PERF-R20` Tech Lead design under the Product Owner
+      regression-detection requirement) never takes effect on such cells; under 15% the comparison
+      is permitted (shape medians +1.36% full_dashboard / +5.79% options_only within +10%, p95
+      +1.14% / -5.17% reported only, no counter exceeded, publication stages advisory;
+      baseline_1x already PASS); (2) secondary, transient stack retry budget per comparison
+      attempt — attempt 1 showed the base-arm automatic `stack:up_app` retry succeeded, the
+      comparison ran and the bounded confirmation rerun started, and in that second attempt the
+      base arm hit the transient stack flake again, but the retry allowance was already consumed
+      at the job level (`retried_arms` persists across confirmation attempts), so the second
+      transient was refused (`retry_limit_reached`) -> runner_failed. Required fixes: for the
+      bounded PR envelope (effective threshold != the runner/qualification 5% rule) re-evaluate
+      the raw cell noise components (A/A median drift and host duty-cycle drift) against the
+      envelope threshold instead of honouring the scenario's recorded 5%-rule rejection status,
+      keeping the reference comparison semantics unchanged (`_reference_noise_permitted_by_reference`
+      as is; the protected reference recorded status / comparison_permitted false still makes the
+      fixed-reference comparison advisory under 528/PERF-R18), non-PR envelopes on the 5% rule,
+      unavailable/missing noise fail-closed, and >15% still rejected/inconclusive/no-pass with the
+      existing bounded confirmation rerun; and reset the per-arm transient retry allowance for
+      each comparison attempt in the bounded PR envelope (at most 1 retry per arm per attempt;
+      wall budget 900 s unchanged and never extended or reset; retry only the transient
+      `stack:up_app` harness health class; never retry correctness/regression/invalid-reference/
+      missing-evidence/other failures; record the retry attempts per attempt/arm clearly, e.g. a
+      list/count rather than a single overwritten record). Documentation note (no code change):
+      the 530 stack-up diagnostics live in the measured origin's scenario, so the base arm (which
+      runs the base revision predating them) cannot show them until the base includes the
+      scenario change (after merge); the candidate side and the retry cover the lane. Created
+      member 531
+      (.ai/tasks/todo/531-re-evaluate-pr-lane-noise-and-reset-transient-stack-retry-per-attempt.yaml,
+      implementation, DeepSeek, priority high, risk medium, depends_on 530, batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings R516-PR-LANE-EVIDENCE-03).
+      Edges: 530 -> 531 added; 518 amended to add 531 to verifies and depends_on (original lists
+      kept verbatim in superseded; executor, criteria, steps and evidence unchanged). Decided and
+      not reopened: PERF-R19/PERF-R20 Tech Lead design decisions (15% PR-lane threshold,
+      median-gated timing, publication advisory, memory 32 MiB floor, sound floors), PERF-R18
+      bounded fixed-reference exception, 5% rule for reference/qualification/first-stage; all
+      active regression checks stay enabled; no other threshold/pin/limit/reference/manifest
+      change; no new dependency; no code toggle; no decision-register row (bug fixes to
+      PERF-R20's implementation). Closed 513/514/515/517/525/526/527/528/529/530 records, 516/522
+      fields, statuses and milestone state are not edited; plan 112 records the same EXTEND.
+  - revision: 02923feefe0fb99e874da70c10ccaefa7c9d7b19
+    note: >-
+      EXTEND 2026-12-22 (observed HEAD 02923feefe0fb99e874da70c10ccaefa7c9d7b19; 516 closed done
+      at 02923fee with hosted control evidence on PR #1 run 51073570970: ci-assurance-static and
+      ci-assurance-performance succeeded; ruleset in-required-ci requires all eight handles; 522
+      and 518 open): three pre-existing hosted CI findings first exercised on PR #1
+      (`.ai/tmp/batch-512/finding-pre-existing-ci.md`). F1 R516-PREEXISTING-PLANNING-GRAPH-TESTS-01:
+      ci-backend-tests job 157725175956 failed test-all (2 failed, 6073 passed) on
+      tests/test_planning_graph.py::test_live_graph_findings_are_derived_from_the_corpus and
+      ::test_the_derived_expectation_cannot_tolerate_a_missing_finding because _derived_findings
+      omits the engine's stale planned-stage continuity findings for active objectives OBJ-032
+      and OBJ-033 (trigger 505 met) - the docstring explicitly anticipates "a stale planned stage,
+      an overdue deferral". Created member 532
+      (.ai/tasks/todo/532-derive-live-planning-graph-findings-for-stale-stages-and-overdue-continuations.yaml,
+      implementation, DeepSeek, priority high, risk medium, depends_on [], batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R516-PREEXISTING-PLANNING-GRAPH-TESTS-01): extend _derived_findings to derive every class
+      the live corpus publishes per engine semantics (stale planned stage when trigger_met,
+      overdue continuation due date, deferred review_by elapsed, plus existing classes) from
+      authoritative corpus facts without hardcoding live ids/counts, keeping the equality and
+      missing-finding control and no suppression; test-only, engine/objectives/roadmap untouched;
+      a genuinely stale corpus row is reported for planning repair rather than hidden. F2
+      R516-PREEXISTING-CI-COMPOSE-VERSION-02: ci-config job 157725175341 ("Render the deployment
+      configuration (synthetic inputs)": docker compose config exited 1) and ci-static-and-frontend
+      job 157725175779 ("Build the checked-out tools image"/"Backend type check") fail because the
+      hosted runner Compose v2.38.2 rejects services.frontend.develop.watch.0 initial_sync while
+      the repository documents/requires Compose v5.8.1 (dev Compose Watch rules). Created member
+      533 (.ai/tasks/todo/533-pin-checksum-verified-docker-compose-release-in-pr-ci.yaml,
+      implementation, DeepSeek, priority high, risk medium, depends_on 516, batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R516-PREEXISTING-CI-COMPOSE-VERSION-02): verify official v5.8.1 Linux x86-64 asset and
+      SHA-256 read-only first, then pin checksum-verified Docker Compose v5.8.1 in ci.yml with
+      exact-version assertion before compose use in every compose-invoking PR job (preserving
+      six handles, triggers, permissions, concurrency, both 516 assurance handles, gates and
+      initial_sync dev behavior; no unverified download; no dev override change); update
+      tests/test_ci_assurance_workflow.py deliberately for the Compose pin contract and
+      docs/11-guides/docker.md. F3 R516-PREEXISTING-NGINX-EXEC-BIT-03: ci-deployable-images job
+      157725175851 "Render the edge configuration and run nginx -t" fails exit 126
+      exec "/etc/nginx/entrypoint-render.sh": permission denied; git ls-files -s shows 100644.
+      Created member 534
+      (.ai/tasks/todo/534-make-nginx-render-entrypoint-executable-in-the-repository.yaml,
+      implementation, DeepSeek, priority high, risk medium, depends_on [], batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R516-PREEXISTING-NGINX-EXEC-BIT-03): set executable git mode 100755 for
+      docker/nginx/entrypoint-render.sh (content unchanged), optionally add additive
+      COPY --chmod=755 docker/nginx/entrypoint-render.sh in the frontend-nginx Dockerfile stage
+      (not a substitute for git mode), and add a cheap platform-independent guard test asserting
+      git index mode 100755 (no Docker daemon). Edges: 516 -> 533 added (the only new task
+      dependency; 532 and 534 have no prerequisites); 518 amended to add 532, 533 and 534 to
+      verifies and depends_on (original lists kept verbatim in superseded; executor, criteria,
+      steps, tests_to_run and evidence unchanged). Decisions and previous findings stand and
+      are not reopened: batch constraints (no new dependency/service without justification;
+      pinned tool downloads with checksum are acceptable CI toolchain pinning for F2; no gate
+      weakening), 516's six preserved handles/triggers/permissions/assurance jobs, the
+      in-required-ci ruleset facts and the Product Owner requirement that all required gates be
+      green and honest; R513-HOSTED-ACTIONS remains the only open Product Owner action and the
+      528 re-entry obligation remains. Closed 513/514/515/516/517/525/526/527/528/529/530/531
+      records, 522 fields, statuses and milestone state are not edited; plan 112 records the
+      same EXTEND.
+  - revision: 9d5601455895f799b466e005e0b7bc0f56b2a835
+    note: >-
+      EXTEND 2026-12-22 (observed HEAD 9d5601455895f799b466e005e0b7bc0f56b2a835; 533 closed done
+      with its implementation at 9d560145; 532 and 534 also closed done; 522 and 518 open): Tech
+      Lead review finding R533-TL-REVIEW-PLUGIN-DIR-01 on closed 533
+      (`.ai/tmp/batch-512/finding-533-plugin-dir.md`). The six identical `Install the
+      checksum-verified Docker Compose release` steps in `.github/workflows/ci.yml` compute
+      plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins" and
+      plugin="${plugin_dir}/docker-compose" and run `curl ... --output "${plugin}.download"
+      "${asset_url}"` but never create ${plugin_dir}. On a fresh GitHub-hosted `ubuntu-24.04`
+      runner ~/.docker/cli-plugins is not guaranteed to exist (the runner ships Compose as a
+      system plugin under /usr/libexec/docker/cli-plugins); the download then fails with "Failed
+      to create the file ... No such file or directory", the step exits 1 via the fail-closed
+      branch and all six compose-invoking jobs (`ci-static-and-frontend`, `ci-backend-tests`,
+      `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`,
+      `ci-assurance-performance`) would fail before any test runs on PR #1. The fail-closed
+      behaviour is correct; the missing directory creation is the defect. The contract test
+      `test_compose_invoking_jobs_install_and_verify_the_pinned_release_before_compose` in
+      `tests/test_ci_assurance_workflow.py` pins the install step's run body but did not assert
+      the directory creation, so the omission passed the suite. Disposition: closed 533 cannot be
+      reopened or edited, so it is cited by new member 535
+      (.ai/tasks/todo/535-create-the-docker-cli-plugin-directory-before-the-compose-download.yaml,
+      implementation, DeepSeek, priority high, risk low, depends_on 533, batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R533-TL-REVIEW-PLUGIN-DIR-01): in every one of the six install steps run
+      `mkdir -p "${plugin_dir}"` before the curl download, keeping the checksum verification,
+      exact 5.8.1 version assertion and fail-closed handling unchanged, and extend the workflow
+      contract assertion to require the directory creation before the download in every
+      compose-invoking job; code/test-only fix, `docs/11-guides/docker.md` already states
+      ~/.docker/cli-plugins and needs no change. Edges: 533 -> 535 added; 518 amended to add 535
+      to verifies and depends_on (original lists kept verbatim in superseded; executor,
+      criteria, steps and evidence unchanged). Approved decisions stand and are not reopened:
+      the pinned official v5.8.1 digest
+      cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359, user plugin precedence,
+      fail-closed handling, no new external Actions dependency, no new workflow file, all six
+      handles/triggers/permissions/action pins/constants and docker/docker-compose.override.yml
+      unchanged, and the batch 512 constraints. Closed
+      513/514/515/516/517/525/526/527/528/529/530/531/532/533/534 records, 522 fields, statuses
+      and milestone state are not edited; plan 112 records the same EXTEND.
+  - revision: 9529416ebb86caee5562278a7dcc1b7c98f93456
+    note: >-
+      EXTEND 2026-12-22 (observed HEAD 9529416ebb86caee5562278a7dcc1b7c98f93456, working tree
+      clean, hosted PR #1 run 51108263066 head 9529416e base 4cec23eb; findings in
+      `.ai/tmp/batch-512/finding-run-51108263066.md`; passing handles `ci-assurance-static`,
+      `ci-config`, `ci-static-and-frontend`, `ci-postgresql18-parity`, `ci-host-contracts`;
+      failing `ci-assurance-performance` job 157821397396, `ci-backend-tests` job 157821397916,
+      `ci-deployable-images` job 157821398019; 522 implementation landed at 9529416e and stays
+      open pending `R513-HOSTED-ACTIONS`; 518 open): four Tech Lead review findings for the batch.
+      F1 `R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01`: closed 534's git-index guard test
+      `tests/test_nginx_edge_listener.py::test_tracked_entrypoint_mode_is_executable_in_git`
+      fails hosted in `ci-backend-tests` because the `test-app` container has no `.git` mount and
+      `.dockerignore` excludes it (`git ls-files` exit 128 at `/app`). Approved ruling (may not be
+      reopened): do NOT mount `.git` (that would change other git-dependent tests such as the
+      `tests/test_config.py` git check-ignore test that currently skip without `.git`); make the
+      guard platform-aware in `tests/test_nginx_edge_listener.py` only - POSIX asserts the
+      executable filesystem mode (exec bits) of the checkout/mounted
+      `docker/nginx/entrypoint-render.sh`, Windows (`os.name == 'nt'`) asserts the git index mode
+      `100755` via `git ls-files -s`, keeping the Dockerfile `COPY --chmod=755` assertion and the
+      entrypoint/Dockerfile/mounts unchanged. Created member 536
+      (`.ai/tasks/todo/536-make-the-nginx-entrypoint-mode-guard-platform-aware.yaml`,
+      implementation, DeepSeek, priority low, risk medium, `depends_on: ['534']`,
+      `batch_parent: '512'`, objective `OBJ-033`, `roadmap_milestone: PERF-04`,
+      `source_findings: [R536-TL-REVIEW-NGINX-GUARD-CONTAINER-01]`, evidenced
+      `no_impact_reason`). F2 `R536-TL-REVIEW-SMOKE-ENV-02`: `ci-deployable-images` "Smoke the
+      disposable production stack" fails with `migrate` exit 1; the synthetic env writes
+      `ADMIN_USERNAME=ci-smoke-operator`, rejected by the settings email validation (accepts
+      e.g. `ci-smoke-operator@ci-smoke.example`, rejects `.invalid`/`.test`), and a clean checkout
+      lacks the gitignored `docker/secrets/redis.conf` and `docker/secrets/redis_password`, so
+      Compose creates directories, Redis starts WITHOUT `requirepass` and `REDIS__PASSWORD_FILE`
+      resolves to a directory. Required fix in `.github/workflows/ci.yml` (and
+      `tests/test_ci_assurance_workflow.py` if it pins the step shape): valid-email
+      `ADMIN_USERNAME`; throwaway per-run equal Redis auth material exactly as production compose
+      expects (`docker/secrets/redis_password` raw secret and `docker/secrets/redis.conf` with
+      `dir /data` and `requirepass <secret>`, never printed/logged/committed, gitignored
+      disposable checkout); bounded sanitized `docker compose logs` tail diagnostics on smoke
+      failure; verify the whole smoke step locally against production-target images built from
+      the candidate revision with the exact synthetic env/override and TLS certs (`migrate` exit
+      0, app/nginx healthy, TLS/redirect/health probes work); fix any additional pre-existing
+      smoke-env defect only if needed for the step to pass honestly; do NOT weaken production
+      compose, image pins, probes or gates. Created member 537
+      (`.ai/tasks/todo/537-repair-the-disposable-production-stack-smoke-environment.yaml`,
+      implementation, DeepSeek, priority medium, risk high, `depends_on: ['516']`,
+      `batch_parent: '512'`, objective `OBJ-033`, `roadmap_milestone: PERF-04`,
+      `source_findings: [R536-TL-REVIEW-SMOKE-ENV-02]`, evidenced `no_impact_reason`:
+      `docs/11-guides/docker.md` already documents valid-email `ADMIN_USERNAME` and the
+      `redis_password`/`redis.conf` auth contract and `docs/10-deployment/deployment.md` records
+      the generated files must exist before compose; no operator procedure changes). F3
+      `R536-TL-REVIEW-CANCELLATION-CLASS-03`: `tests/dashboard_packages/test_batch_publication.py::test_external_cancellation_is_not_settled`
+      intermittently failed (`State.FAILED` committed while `CancelledError` propagated);
+      research `.ai/tmp/batch-512/research-cancellation-flake.md` found a real pre-existing
+      production misclassification in `src/mkobi/workers/ingestion_batch_worker.py` (an external
+      `CancelledError` overlapping an expired `asyncio.Timeout` scope makes `external_cancel`
+      False, so the handler takes `settle_deadline_failure` and commits `FAILED`, then re-raises
+      `CancelledError`) plus a structurally flaky test (the row-lock-contending `UPDATE` makes
+      `task.cancel()` always follow the worker's 60 s deadline). Tech Lead ruling: treat an
+      external `CancelledError` as external regardless of `scope.expired()` (owned scope expiry
+      converts to `TimeoutError`), preserve deadline settlement and live-lease `repo.fail`
+      behaviour; rewrite the test deterministically (comfortably larger `job_timeout_seconds`
+      e.g. 300, event-gated writer instead of `sleep(60)`, no row-lock `UPDATE`, poll/wait via a
+      separate read-only session for committed lease expiry, cancel -> `CancelledError` and
+      `State.PREPARING`); add a deterministic positive/negative overlap control; keep existing
+      deadline tests unchanged. Created member 538
+      (`.ai/tasks/todo/538-classify-external-cancellation-and-make-batch-cancellation-test-deterministic.yaml`,
+      implementation, DeepSeek, priority medium, risk high, `depends_on: []`,
+      `batch_parent: '512'`, objective `OBJ-033`, `roadmap_milestone: PERF-04`,
+      `source_findings: [R536-TL-REVIEW-CANCELLATION-CLASS-03]`, evidenced
+      `no_impact_reason`). F4 `R536-TL-REVIEW-PR-GATE-CROSSARM-04`: `ci-assurance-performance`
+      returned a false `regression_boundary_exceeded` on runtime-identical code (run 51073570970
+      pass vs run 51108263066 fail; `src/` and `.ai/tools/` identical); approved Tech Lead design
+      ruling (may not be reopened): counterbalanced bounded confirmation on envelope `pr_bounded`
+      for the matched-base comparison only - attempt 1 unchanged; attempt 2 only on
+      matched-boundary regression with noise stable, all hard checks passing and the remaining
+      900 s budget covering attempt-1 elapsed plus a small margin; at most two attempts total and
+      one rerun kind per run; reversed arm order (candidate then base); shape regression
+      confirmed only when `combined_ratio = sqrt((1+r1)*(1+r2))` exceeds the unchanged strict
+      +10 % boundary, otherwise the single-attempt shape exceedance is rescinded and recorded;
+      gated counters (CPU 5 pp floor, memory 32 MiB floor, relative-only counters) confirmed only
+      when the same counter exceeds its unchanged boundary in BOTH attempts; confirmed regression
+      -> `regression` exit 1, all attempt-1 exceedances rescinded with both attempts valid and
+      hard checks passing -> `pass` exit 0 with the confirmation recorded, attempt 2 invalid/
+      noise-rejected/unavailable/missing-evidence/environment-drift/invalid-routing/budget-insufficient
+      or any hard-check failure -> no-pass (inconclusive exit 2) typed, never a pass; typed
+      bounded sanitized confirmation record without breaking `confirmation_rerun`; report-only
+      non-gating arm order, attempt elapsed wall time and small host-side throughput probe;
+      scenario module unchanged because it executes from each arm's origin revision; unchanged
+      +10 % boundary, 15 % `pr_bounded` noise threshold, 5 % reference/qualification rule, floors,
+      publication advisory, `PERF-R18`, `first_stage_approved`, routing/envelope/no-pass rules,
+      workflow/timeout and no new dependency/service. Created member 539
+      (`.ai/tasks/todo/539-counterbalance-the-pr-lane-matched-base-performance-confirmation.yaml`,
+      implementation, DeepSeek, priority high, risk high, `depends_on: ['515']`,
+      `batch_parent: '512'`, objective `OBJ-033`, `roadmap_milestone: PERF-04`,
+      `source_findings: [R536-TL-REVIEW-PR-GATE-CROSSARM-04]`; affected docs
+      `docs/06-backend/testing.md` and a NEW append-only decision-register row expected
+      `PERF-R22`). Edges: `534 -> 536`, `516 -> 537`, `515 -> 539` added (538 has no
+      prerequisites); 518 amended to add 536, 537, 538 and 539 to `verifies` and `depends_on`
+      (original lists kept verbatim in `superseded`; executor, criteria, steps and evidence
+      unchanged). Approved decisions stand and are not reopened: batch 512 constraints (no new
+      external dependency/service without justification; pinned tool downloads ok; no gate
+      weakening; production code is king; test-only platform guard per F1; `R513-HOSTED-ACTIONS`
+      remains the Product Owner action via 521; agents never push/dispatch); the Tech Lead
+      rulings above; closed 513-535 records and open 522/518 requirement fields are not edited;
+      no status or milestone state changed; nothing reopened; plan 112 records the same EXTEND.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

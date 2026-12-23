@@ -535,9 +535,29 @@ no global prune is called (ruling `DRL-2`).
 ## Prerequisites
 
 - Docker Engine 20.10+
-- Docker Compose 2.0+ — the `docker compose` v2 subcommand, not `docker-compose`
+- Docker Compose v5.8.1 — the `docker compose` plugin, not the legacy
+  `docker-compose` binary. The dev Compose Watch rules in
+  `docker/docker-compose.override.yml` use `develop.watch.*.initial_sync: true`,
+  which Compose v5.8.1 accepts; older releases (including the hosted runner's
+  default v2.x plugin) reject `initial_sync` as an additional property.
 - PowerShell 7+ — `.\Makefile.ps1` refuses to run on Windows PowerShell 5.1
 - uv — host-native Python work only
+
+> **CI Compose pin:** every PR CI job in `.github/workflows/ci.yml` that invokes
+> `docker compose` (`ci-static-and-frontend`, `ci-backend-tests`,
+> `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images` and
+> `ci-assurance-performance`) downloads the official Docker Compose v5.8.1
+> Linux x86-64 release binary from
+> `https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64`,
+> verifies its pinned SHA-256 before use (`COMPOSE_VERSION` and
+> `COMPOSE_LINUX_X86_64_SHA256` in the workflow's top-level `env`), installs it
+> into the Docker CLI user plugin directory (`~/.docker/cli-plugins`, which
+> takes precedence over the runner's system plugin), and asserts
+> `docker compose version` reports v5.8.1 before its first compose invocation.
+> A missing download, checksum mismatch or unexpected version fails the job
+> closed. The hosted runner's older default Compose is therefore not used by
+> those pinned CI jobs. `ci-assurance-static` and `ci-host-contracts` do not
+> invoke Compose and do not install it.
 
 ## Quick Start
 
@@ -1013,7 +1033,8 @@ teardown and is never modified. The additive lifecycle/audit commands are in
   as narrow `sync` rules for `src`, `public`, `index.html`, `tsconfig*.json` and
   `eslint.config.js`, `sync+restart` for `vite.config.ts`, and `rebuild` rules
   for `package.json` and `package-lock.json`. Each sync rule uses
-  `initial_sync: true`, the directory rules ignore `**/coverage/**`,
+  `initial_sync: true` (Compose v5.8.1; older releases reject the key), the
+  directory rules ignore `**/coverage/**`,
   `**/dist/**` and `**/.ai/**`, and no broad `../frontend` initial sync is
   declared. The eight host source bind mounts are removed so synced files land
   on the container filesystem (the copied image tree), where kernel inotify

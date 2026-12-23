@@ -126,6 +126,7 @@ class JSONFormatter(logging.Formatter):
         self,
         *args: Any,
         service: str = DEFAULT_SERVICE_NAME,
+        revision: str | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the formatter.
@@ -135,10 +136,13 @@ class JSONFormatter(logging.Formatter):
             service: Service label written to every event. The API process and
                 the worker use ``"mkobi"``; the deployed migration CLI uses
                 ``"migrate"``.
+            revision: Optional bounded deployment revision identity written to
+                every event as ``deployed_revision``. ``None`` omits the field.
             **kwargs: Keyword arguments forwarded to ``logging.Formatter``.
         """
         super().__init__(*args, **kwargs)
         self._service = service
+        self._revision = revision
 
     def format(self, record: logging.LogRecord) -> str:
         """Format log record as JSON.
@@ -158,6 +162,11 @@ class JSONFormatter(logging.Formatter):
             "module": record.module,
             "function": record.funcName,
         }
+        if self._revision is not None:
+            # Constant deployment context: one bounded identity on every
+            # structured event, correlated with the build-info gauge and the
+            # admin /health/detailed revision field.
+            log_record["deployed_revision"] = self._revision
         # Add extra fields from record (for structured logging)
         # Extra fields are set via logger.info("msg", extra={"key": "value"})
         if hasattr(record, "__dict__"):
@@ -230,6 +239,7 @@ def build_logging_config(
     *,
     stream: str = STDOUT_STREAM,
     service: str = DEFAULT_SERVICE_NAME,
+    revision: str | None = None,
     file_max_bytes: int = DEFAULT_FILE_MAX_BYTES,
     file_backup_count: int = DEFAULT_FILE_BACKUP_COUNT,
 ) -> dict[str, Any]:
@@ -246,6 +256,8 @@ def build_logging_config(
         stream: Console handler stream. Defaults to stdout, where the API
             process and the RQ worker have always written their events.
         service: Service label written to every JSON event.
+        revision: Optional deployment revision identity written as structured
+            ``deployed_revision`` context on every JSON event.
         file_max_bytes: Rotate the active file at this size. Defaults to the
             previous hardcoded 10 MiB; a configured value reaches the live
             handler through :func:`setup_logging`.
@@ -263,6 +275,7 @@ def build_logging_config(
                 "()": JSONFormatter,
                 "datefmt": "%Y-%m-%d %H:%M:%S",
                 "service": service,
+                "revision": revision,
             },
         }
     else:
@@ -379,6 +392,7 @@ def setup_logging(
     *,
     stream: str = STDOUT_STREAM,
     service: str = DEFAULT_SERVICE_NAME,
+    revision: str | None = None,
     file_max_bytes: int = DEFAULT_FILE_MAX_BYTES,
     file_backup_count: int = DEFAULT_FILE_BACKUP_COUNT,
 ) -> None:
@@ -396,6 +410,8 @@ def setup_logging(
         stream: Console handler stream. Defaults to stdout, where the API
             process and the RQ worker have always written their events.
         service: Service label written to every JSON event.
+        revision: Optional deployment revision identity written as structured
+            ``deployed_revision`` context on every JSON event.
         file_max_bytes: Rotate the active file at this size.
         file_backup_count: Number of rolled files kept beside the active one.
     """
@@ -408,6 +424,7 @@ def setup_logging(
             json_logging=json_logging,
             stream=stream,
             service=service,
+            revision=revision,
             file_max_bytes=file_max_bytes,
             file_backup_count=file_backup_count,
         )

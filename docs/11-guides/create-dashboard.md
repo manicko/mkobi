@@ -481,6 +481,46 @@ The resource model and release obligations are documented in
 authoring entry point; there is no runtime endpoint that creates a blank dashboard or
 edits template structure.
 
+### Common invariants and fixture evidence for every template
+
+A new or changed template is accepted only when it satisfies the common
+invariants for **every registered template**, not only the Theiss fixture, and
+carries fixture evidence produced without assuming historical scratch scripts
+(`SERVICE_FLOW_OK`, `STATEMENT_SHAPES_OK`) are available:
+
+- **Registry-wide Template Compliance.** Register the package under
+  `TRUSTED_PACKAGES` and run `.\Makefile.ps1 template-compliance` (and
+  `uv run --no-sync pytest -q --no-cov tests/test_api_layering.py tests/test_architecture_hygiene.py`
+  on the host). Template Compliance parameterizes admission, resources,
+  capabilities, processor controls, first-write binding, the forbidden-package
+  transitive guard and the canonical preparation witness over `REGISTERED_KEYS`,
+  so the new template must declare a row from its own `processing.json` whose
+  preprocessor yields exactly the declared canonical fields plus derived fields,
+  run the canonical transformation once per member, bind each chart's
+  dimension/measure into that frame, and publish one stored-graph template per
+  distinct `stored_graph_key`. Do not invent Theiss-only semantics for a
+  different template; build the fixture from the template's own declaration or
+  its declared sample.
+- **Common invariants.** The template must keep the direct backend layer rules
+  (`route-imports-db`, `service-imports-api-or-fastapi`,
+  `repository-imports-services-or-api`), the shared package leaf boundary, the
+  DIA draft/Apply isolation checklist above, the single-pass/derived
+  completeness plan above, and parity/resource bounds. Adding a template may
+  not introduce an unlisted unimported module, zero-reference top-level symbol
+  or unused Python dependency; any reviewed baseline exception must carry
+  owner, rationale and re-entry in `tests/fixtures/static_quality_exceptions.json`
+  and pass independent review (the baseline only shrinks otherwise).
+- **Fixture evidence.** Provide deterministic fixture rows/sample data in the
+  template package and tests that prove the canonical schema, derived coverage,
+  single transformation per member, chart reduction coverage, options/Apply
+  behavior and APPEND/overlap behavior for that template. Existing
+  single-pass/EXPLAIN/options/coverage/DIA tests remain the base; the new
+  template is not covered by citing only Theiss results.
+- **Frontend/package static quality.** Keep the pinned `knip` and `jscpd`
+  baselines in the manifest unchanged unless the change is explicitly reviewed;
+  new clone pairs are signals requiring human/agent semantic review, not
+  automatic acceptance, and generated API/test fixture paths remain ignored.
+
 ### Processing settings reference
 
 A template's processing definition carries its `settings` object; the shared

@@ -1,0 +1,169 @@
+id: '534'
+title: Make the nginx render entrypoint executable in the repository
+type: implementation
+status: done
+priority: high
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on: []
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: CI integration
+source_findings:
+- R516-PREEXISTING-NGINX-EXEC-BIT-03
+description: >-
+  Finding R516-PREEXISTING-NGINX-EXEC-BIT-03 (observed at HEAD
+  02923feefe0fb99e874da70c10ccaefa7c9d7b19, working tree clean): hosted PR #1 run 51073570970
+  attempt 2, job `ci-deployable-images` id 157725175851, step "Render the edge configuration
+  and run nginx -t" fails with `exec: "/etc/nginx/entrypoint-render.sh": permission denied`
+  (`Process completed with exit code 126`). `git ls-files -s
+  docker/nginx/entrypoint-render.sh` reports mode `100644`; on a Linux checkout the compose
+  and CI bind mount preserves that mode and the nginx image cannot execute the render
+  entrypoint. Required fix: mark the tracked script executable in git as mode `100755` (use
+  `git update-index --chmod=+x docker/nginx/entrypoint-render.sh` in the implementation/commit
+  path; the committed tree/index must record `100755`, verified with `git ls-files -s` and
+  `git ls-tree HEAD:docker/nginx/entrypoint-render.sh`). Script content, LF line endings,
+  fail-fast diagnostics, envsubst placeholder list and runtime behavior stay unchanged. As
+  additive defense in depth, bake the same script into the `frontend-nginx` stage of
+  `docker/Dockerfile` with `COPY --chmod=755 docker/nginx/entrypoint-render.sh
+  /etc/nginx/entrypoint-render.sh` (preserving the existing compose bind-mount contract and
+  every Dockerfile efficiency/base-pin test); this is additive only and never a substitute
+  for the git executable mode because the hosted CI/compose bind mount overlays the host
+  file at `/etc/nginx/entrypoint-render.sh`. Add a cheap platform-independent guard test
+  (e.g. in `tests/test_nginx_edge_listener.py`) that asserts the tracked entrypoint's git
+  index mode is `100755` via `git ls-files -s` (not filesystem `os.access`, which is unreliable
+  on Windows with `core.filemode=false`) and, if the Dockerfile copy is added, asserts its
+  `--chmod=755`; the guard must need no Docker daemon and no live container.
+batch_parent: '512'
+files:
+- path: docker/nginx/entrypoint-render.sh
+  targets:
+  - type: contract
+    name: Tracked git mode 100755 (executable) for the nginx render entrypoint; content and LF line endings unchanged
+- path: docker/Dockerfile
+  targets:
+  - type: contract
+    name: Optional additive frontend-nginx stage COPY --chmod=755 docker/nginx/entrypoint-render.sh /etc/nginx/entrypoint-render.sh; existing base pin, stage contracts, dist copy and build-context rules preserved
+- path: tests/test_nginx_edge_listener.py
+  targets:
+  - type: contract
+    name: Cheap platform-independent guard asserting executable git mode 100755 on the tracked nginx entrypoint (and Dockerfile --chmod=755 if the copy is added), no Docker daemon required
+acceptance_criteria:
+- >-
+  `docker/nginx/entrypoint-render.sh` is recorded with executable mode `100755` in the git
+  index and in the committed tree (before: `100644`); the mode change is the primary fix and
+  the script bytes/content are unchanged (no shebang, fail-fast, envsubst or execution-logic
+  change). Verification uses `git ls-files -s docker/nginx/entrypoint-render.sh` (and the
+  committed tree entry) and shows `100755`.
+- >-
+  If the additive Dockerfile bake is included, the `frontend-nginx` stage copies
+  `docker/nginx/entrypoint-render.sh` to `/etc/nginx/entrypoint-render.sh` with
+  `--chmod=755`; no other stage, base image pin, dist copy, build-context rule or compose
+  bind mount changes, and the existing Dockerfile efficiency tests pass. Omitting the
+  additive copy is acceptable only because the git mode fix alone resolves the hosted bind
+  mount; it must never be used as a substitute for the git executable mode.
+- >-
+  A cheap guard test asserts the executable git mode `100755` for the tracked entrypoint in a
+  platform-independent way (git index, not host filesystem permissions) and passes without a
+  Docker daemon; if the Dockerfile copy is added, it also asserts `COPY --chmod=755` is
+  present. The guard is in `tests/test_nginx_edge_listener.py` (or an equally cheap existing
+  Docker/nginx contract test) and does not duplicate the live Docker tests.
+- >-
+  Runtime and deployment contracts are preserved: read-only root filesystem, tmpfs paths,
+  mounted template/script paths, `entrypoint: ["/etc/nginx/entrypoint-render.sh"]`, nginx
+  base image digest pin and all existing nginx/edge/TLS tests remain valid. No script,
+  config, compose, image-pin, security or behavior weakening. The listed `tests_to_run` pass;
+  hosted `ci-deployable-images` green evidence for the nginx step is recorded through 521
+  when the Product Owner acts on `R513-HOSTED-ACTIONS`, never assumed from a local proxy.
+acceptance_evidence:
+- >-
+  Hosted failure evidence at the observed revision: run 51073570970 attempt 2, job
+  `ci-deployable-images` id 157725175851, step "Render the edge configuration and run nginx
+  -t": `exec: "/etc/nginx/entrypoint-render.sh": permission denied`, exit code 126; before
+  fix `git ls-files -s docker/nginx/entrypoint-render.sh` mode `100644`.
+- >-
+  After-fix git evidence: `git ls-files -s docker/nginx/entrypoint-render.sh` shows mode
+  `100755` and the committed tree (after the Implementor's commit) shows `100755`; the diff
+  for the script is mode-only (content unchanged, LF preserved). If the additive Dockerfile
+  bake is included, the diff shows only the `frontend-nginx` stage
+  `COPY --chmod=755 docker/nginx/entrypoint-render.sh
+  /etc/nginx/entrypoint-render.sh` and no other Dockerfile contract change.
+- >-
+  Guard and regression evidence: `uv run --no-sync pytest -q --no-cov
+  tests/test_nginx_edge_listener.py` (including the new git-mode guard without Docker) and
+  `uv run --no-sync pytest -q --no-cov tests/test_docker_build_efficiency.py` passing;
+  `.\Makefile.ps1 static-quality` and scoped ruff check/format on the modified test file
+  passing; `git diff` limited to the listed files plus the task record move and re-rendered
+  roadmap. Hosted `ci-deployable-images` `nginx -t` success evidence via 521 is recorded by
+  518 after the Product Owner's `R513-HOSTED-ACTIONS` push/PR action.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_nginx_edge_listener.py
+- uv run --no-sync pytest -q --no-cov tests/test_docker_build_efficiency.py
+- .\Makefile.ps1 static-quality
+- uv run --no-sync ruff check tests/test_nginx_edge_listener.py
+- uv run --no-sync ruff format --check tests/test_nginx_edge_listener.py
+out_of_scope:
+- >-
+  Changing the entrypoint script content, shebang, fail-fast checks, envsubst placeholders,
+  TLS/nginx configuration, compose mounts, nginx base image digest pin, read-only root
+  filesystem/tmpfs posture, healthchecks or production behavior; replacing the git mode fix
+  with a CI-only `chmod` hack on a mounted read-only file or removing the bind mount.
+- >-
+  Adding unrelated Dockerfile stages/instructions, changing build-context rules or image
+  layer/dependency policy, or weakening/removing the existing live nginx tests; adding new
+  dependencies or runtime services.
+- >-
+  Editing closed 513/514/515/516/517/525/526/527/528/529/530/531 records, open 522 or 518
+  requirement fields, any task status, milestone state, `tests/test_roadmap_render.py`
+  (re-pinned by the Implementor), decision register, documentation or CI workflow files;
+  hosted runs/dispatches (`R513-HOSTED-ACTIONS` is the Product Owner's action).
+documentation_impact:
+  no_impact_reason: >-
+    Restores the intended executable mode of an existing tracked nginx entrypoint and adds a
+    cheap test guard; no command, configuration, documented behavior or operator procedure
+    changes.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-22
+  revision: 76ac04a370da329b5b6ec46b5675acf9ccee23e4
+  evidence:
+  - >-
+    Hosted failure evidence (observed at HEAD 02923feefe0fb99e874da70c10ccaefa7c9d7b19,
+    working tree clean): hosted PR #1 run 51073570970 attempt 2, job `ci-deployable-images`
+    id 157725175851, step "Render the edge configuration and run nginx -t" failed with
+    `exec: "/etc/nginx/entrypoint-render.sh": permission denied` (exit code 126). Before the
+    fix `git ls-files -s docker/nginx/entrypoint-render.sh` reported mode `100644`.
+  - >-
+    Mode change: `git update-index --chmod=+x docker/nginx/entrypoint-render.sh` changed the
+    tracked git mode from `100644` to `100755`
+    (`git ls-files -s` -> `100755 cfc75aff3263a7c9cf0846a4f9e663307cd0ca0c 0
+    docker/nginx/entrypoint-render.sh`; `git diff --cached --summary` -> `mode change 100644 =>
+    100755 docker/nginx/entrypoint-render.sh`). Script bytes, LF line endings, placeholders,
+    fail-fast diagnostics and runtime behavior are unchanged (mode-only diff).
+  - >-
+    Additive defense in depth in `docker/Dockerfile` `frontend-nginx` stage only:
+    `COPY --chmod=755 docker/nginx/entrypoint-render.sh /etc/nginx/entrypoint-render.sh`,
+    with an explanatory comment that the git mode is the primary fix because Compose
+    bind-mounts the host file over that path. No other stage, base pin, dist copy, build
+    context or compose contract changed.
+  - >-
+    Guard test added in `tests/test_nginx_edge_listener.py`:
+    `test_tracked_entrypoint_mode_is_executable_in_git` parses
+    `git ls-files -s -- docker/nginx/entrypoint-render.sh` and asserts mode `100755`
+    (platform-independent, no filesystem permission check, no Docker daemon or live
+    container); `test_edge_stage_bakes_the_entrypoint_executable` asserts the Dockerfile
+    `COPY --chmod=755` line.
+  - >-
+    Checks: `uv run --no-sync pytest -q --no-cov tests/test_nginx_edge_listener.py` -> 42
+    passed, 5 skipped (2 operator-local CSP provenance skips, 3 live-tier openssl skips);
+    `uv run --no-sync pytest -q --no-cov tests/test_docker_build_efficiency.py` -> 24
+    passed; `.\Makefile.ps1 static-quality` -> 19 passed, verdict 0 fail (knip unused_files=1
+    unused_dependencies=0, jscpd clone_pairs=3 matched_manifest_entries=4);
+    `uv run --no-sync ruff check tests/test_nginx_edge_listener.py` -> All checks passed;
+    `uv run --no-sync ruff format --check tests/test_nginx_edge_listener.py` -> 1 file
+    already formatted. Task record moved to done/ as `*_DONE.yaml`; `docs/ROADMAP.md`
+    re-rendered and `tests/test_roadmap_render.py` `LIVE_REGION_SHA256` re-pinned in the
+    same commit. Hosted `ci-deployable-images` green evidence for the nginx step remains
+    with the Product Owner's `R513-HOSTED-ACTIONS` push/PR action and 521 recording.

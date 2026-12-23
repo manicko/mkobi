@@ -1,0 +1,353 @@
+id: '516'
+title: Require bounded assurance gates in PR CI
+type: implementation
+status: done
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on:
+- '514'
+- '515'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: CI integration
+source_findings:
+- R513-WORKFLOW-REUSE
+- R513-NEW-DEPS
+description: >-
+  Wire the 513-selected deterministic architecture/code-quality gates (514 guards, knip 6.57.0, jscpd 5.4.4,
+  exception manifest) and the bounded performance lane (515 event-neutral runner and selector) into existing
+  required PR CI. Reuse .github/workflows/ci.yml only: no new workflow file, preserve pull_request plus
+  workflow_dispatch, contents: read, existing concurrency and all six existing job handles
+  (ci-static-and-frontend, ci-backend-tests, ci-postgresql18-parity, ci-config, ci-deployable-images,
+  ci-host-contracts); add always-reporting job handle(s) and one canonical callable entry point per gate
+  family, plus a new static-quality host target if needed. The 522 member owns separately scheduled and
+  release full qualification. Conservative impact mapping and explicit safe skip policy must default to all
+  relevant bounded scenarios for unknown/shared changes; detected regression, missing/inconclusive evidence,
+  invalid reference or unauthorized skip fails the gate. Local implementation is dispatchable because
+  depends_on 514 and 515 are closed done, and is not held for Product Owner actions; R513-HOSTED-ACTIONS
+  remains an outstanding acceptance prerequisite (not a dispatch block): closure and acceptance still cannot
+  pass without exact hosted 521 evidence at the matching SHA/run/attempt, and hosted evidence is PO-gated and
+  read via 521 only.
+batch_parent: '512'
+unblocked: >-
+  Outstanding acceptance prerequisite only (R513-HOSTED-ACTIONS, owner Product Owner); it does not block
+  dispatch of local implementation. The Product Owner pushes the candidate branch, opens a PR, configures the
+  new required check handle(s) in branch protection/ruleset, triggers the controlled failing and passing PR
+  runs, and provides read-only GH_READ_TOKEN retrieval via the 521 protocol; agents then record exact
+  repository, workflow, event, PR head SHA, run ID, attempt, conclusion and artifact digest. The unblock is the
+  matching hosted run's existence and readable evidence at the closure revision, never a favourable
+  assumption.
+files:
+- path: .github/workflows/ci.yml
+  targets:
+  - type: contract
+    name: Required existing PR checks, six stable handles, triggers, permissions and new always-reporting assurance job(s)
+- path: Makefile.ps1
+  targets:
+  - type: contract
+    name: One canonical host entry point per gate family (static-quality target and bounded pure-AST test selection)
+- path: tests/test_ci_assurance_workflow.py
+  targets:
+  - type: contract
+    name: Workflow contract and impact/selection wiring tests including unknown/shared-change behavior
+- path: docs/00-overview/development-process.md
+  targets:
+  - type: contract
+    name: Gate and baseline/exception authority
+acceptance_criteria:
+- >-
+  Each PR runs deterministic architecture/quality checks with no skip, invoking one canonical callable entry
+  point per gate family: 514's pure-AST guards (tests/test_api_layering.py,
+  tests/test_architecture_hygiene.py), registry/template compliance, frontend lint/tests, and the new
+  static-quality host entry for knip 6.57.0 (files/dependencies/devDependencies blocking; exports/types
+  advisory; generated API ignored) and jscpd 5.4.4 (20 lines/100 tokens; 3 reviewed baseline clone pairs)
+  against the single exception manifest. Run bounded performance comparisons only for changes that can affect
+  performance (hot paths, storage/query, shared code, dependencies, configuration or unknown impact),
+  consuming 515's event-neutral entry point and typed routing decision; unknown/shared/empty scope runs the
+  complete relevant bounded suite. Permit explicitly proven non-impact changes (for example documentation only)
+  to skip runtime with recorded reason, not to skip deterministic checks. Preserve required handles and CI
+  permissions; detected regression, missing/inconclusive required evidence, invalid reference or unauthorized
+  skip fails the gate.
+- >-
+  Workflow reuse: extend .github/workflows/ci.yml only; do not create a new workflow file, add a redundant
+  broad push trigger, use a workflow paths filter or a job-level if skip for a required gate. Keep pull_request
+  plus workflow_dispatch, contents: read, existing concurrency and the six existing job handles unchanged; add
+  always-reporting job handle(s) that run on every PR and report a typed recorded reason. No branch protection
+  or ruleset currently exists on main; the six handles are names, not configured required checks, so the
+  Product Owner must add the new required handle(s) outside the file and no claim of required enforcement is
+  made before that. A PO push is not itself proof a workflow ran.
+- >-
+  Bounded PR runtime envelope (PO 2026-12-21): maximum 15-minute runtime job, matched base+candidate arms on
+  the bounded read/options scenario group, at most 1 confirmation rerun within budget, scratch <=3 GiB;
+  deterministic guards run on every PR regardless. Retain sanitized artifacts for 7 days (typed routing
+  decision, per-scenario comparison with candidate/base/reference revisions, noise/confidence, correctness,
+  resource counters, verdict/exit, cleanup proof); required files fail the step if absent.
+- >-
+  Produce concise per-scenario comparison with candidate/base/reference identities and failure attribution,
+  require independent/maintainer authorization for baseline changes and bounded exemptions, and never let an
+  agent update the reference or thresholds merely to pass. Preserve 515's two-verdict separation (regression
+  vs absolute target) and the protected reference digest guard in required CI.
+- >-
+  Prove wiring with a controlled failing PR candidate and passing control in actual CI, verified by read-only
+  521 exact-SHA/run-attempt evidence after PO push/open PR, plus workflow/selection tests including
+  unknown/shared changes and negative controls; the listed tests_to_run must exercise the ci.yml contract and
+  selection logic. Hosted blocker, wrong SHA, or skipped/missed required job is not a pass. Full
+  schedule/release proof belongs to 522.
+- >-
+  Document required checks, independent baseline approval and no-pass policy in
+  docs/00-overview/development-process.md, PR checks/reporting and the canonical static-quality entry in
+  docs/06-backend/testing.md, and record approved decision rows PERF-R15 (single shared runner/workflow reuse
+  and read-only 521 evidence) and PERF-R17 (threshold authority and fail-closed) in
+  docs/00-overview/decision-register.md.
+acceptance_evidence:
+- 'Actual required lane evidence (positive control and controlled failing PR candidate) at exact SHA/run/attempt
+  via read-only 521, selection tests including unknown/shared/non-impact paths, tests/test_ci_assurance_workflow.py
+  passing, static-quality positive/negative evidence, 7-day retention and cleanup proof.'
+tests_to_run:
+- .\Makefile.ps1 roadmap-check
+- .\Makefile.ps1 config-check --offline
+- .\Makefile.ps1 template-compliance
+- .\Makefile.ps1 static-quality
+- .\Makefile.ps1 test-fast
+- uv run --no-sync pytest -q --no-cov tests/test_ci_assurance_workflow.py
+out_of_scope:
+- Scheduled and release full qualification, performance-qualification workflow and its policy tests belong to
+  522; creating a new workflow file, a broad push trigger, path filters or job-level skips is forbidden; branch
+  protection/ruleset changes are Product Owner external actions outside the repository file.
+documentation_impact:
+  affected:
+  - path: docs/00-overview/development-process.md
+    action: Define required checks, independent baseline approval and no-pass policy; record the six preserved handles and the new required handle PO action.
+  - path: docs/06-backend/testing.md
+    action: Document PR checks and reporting and the canonical static-quality entry point; scheduled/release commands belong to 522.
+  - path: docs/00-overview/decision-register.md
+    action: Record approved gate rows PERF-R15 (single shared runner/workflow reuse and read-only 521 evidence) and PERF-R17 (threshold authority and fail-closed).
+amendments:
+- actor: planner
+  date: '2026-12-19'
+  field: scope_and_acceptance
+  rationale: 'PO instruction to distinguish workflow responsibilities. Original scheduled/full release criterion
+    is transferred intact to 522 (same parent and integrated acceptance); existing PR requirements remain. Original
+    criterion: Schedule full-scale and release runs using the same callable suite and pinned bounded environment;
+    record teardown, runtime/storage budget, result retention and alert owner. A hosted configuration or runner
+    access blocker remains explicitly owned, not a false green.'
+- actor: planner
+  date: '2026-12-20'
+  field: scope_and_acceptance
+  rationale: |-
+    PO clarification 2026-12-20 (REPLAN PERF-03/PERF-04); 519 decision recorded at 6057cdde in tidy-circuit. Target runtime regression checks at important changes; guard all PRs cheaply and prevent hidden skips.
+    Original text preserved for traceability:
+    - Each PR runs deterministic checks and appropriate bounded regression scenarios; unknown/shared changes run complete
+      bounded suite. Preserve existing required handle names and CI permission model; actual required status is fail
+      on detected violation, missing/inconclusive evidence, invalid reference or skipped required case.
+- actor: planner
+  date: '2026-12-21'
+  field: source_findings
+  rationale: >-
+    REPLAN after 513 go verdict: append R513-WORKFLOW-REUSE (reopen 516) and R513-NEW-DEPS (514/516 implement
+    the selected gates). Original source_findings was empty.
+- actor: planner
+  date: '2026-12-21'
+  field: description
+  superseded: 'Wire selected architecture/code-quality and bounded performance checks into existing required PR
+    CI, reusing 515 and the approved 520/521 Actions contract. The 522 member owns separately scheduled and
+    release full qualification. Conservative impact mapping and explicit safe skip policy must default to all
+    relevant bounded scenarios for unknown/shared changes.'
+  rationale: >-
+    REPLAN after 513 go verdict: name the 513-selected toolchain and gates, the no-new-workflow decision, the
+    preserved six handles and the PO-gated hosted evidence. The original description stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: files
+  superseded:
+  - path: .github/workflows/ci.yml
+    targets:
+    - type: contract
+      name: Required existing PR checks and reporting
+  - path: Makefile.ps1
+    targets:
+    - type: contract
+      name: Canonical callable gate entry point if an existing target cannot be reused
+  - path: docs/00-overview/development-process.md
+    targets:
+    - type: contract
+      name: Gate and baseline/exception authority
+  rationale: >-
+    REPLAN after 513 go verdict: 516 owns Makefile.ps1 and ci.yml wiring, adds tests/test_ci_assurance_workflow.py
+    for the workflow contract and selection logic, and preserves the original three targets.
+- actor: planner
+  date: '2026-12-21'
+  field: acceptance_criteria
+  superseded:
+  - Each PR runs deterministic architecture/quality checks. Run bounded performance comparisons only for changes
+    that can affect performance (hot paths, storage/query, shared code, dependencies, configuration or unknown impact);
+    unknown/shared changes run the complete relevant bounded suite. Permit explicitly proven non-impact changes
+    (e.g. documentation only) to skip runtime with recorded reason, not to skip deterministic checks. Preserve required
+    handles and CI permissions; detected regression, missing/inconclusive required evidence, invalid reference or
+    unauthorized skip fails the gate.
+  - Use the existing pull_request trigger for an open PR, with workflow_dispatch as approved. Do not add a redundant
+    broad push trigger; if PO intends push without PR, document the narrowly scoped event/approval that actually triggers
+    it. Preserve current branch protection handles and read-only workflow permissions. A PO push is not itself proof
+    a workflow ran.
+  - Produce concise per-scenario comparison with candidate/base/reference revisions and failure attribution, retain
+    evidence, require independent/maintainer authorization for baseline changes and bounded exemptions, never let
+    an agent update reference merely to pass.
+  - Prove wiring with a controlled failing PR candidate and passing control in actual CI, verified by read-only 521
+    exact-SHA/run-attempt evidence after PO push. Hosted blocker/wrong SHA/skipped or missed required job is not a
+    pass. Full schedule/release proof belongs to 522.
+  rationale: >-
+    REPLAN after 513 go verdict (R513-WORKFLOW-REUSE, R513-NEW-DEPS, R513-API-LAYERING-HOST handoff) and PO
+    decisions of 2026-12-21: encode the one canonical entry point per gate, static-quality knip/jscpd gate,
+    no new workflow file, preservation of the six handles and triggers, absence of current branch protection,
+    bounded 15-minute PR envelope and 7-day retention, and the exact hosted 521 evidence requirement. The
+    original four criteria stay verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: acceptance_evidence
+  superseded: Actual required lane evidence, selection tests incl. unknown changes, positive/failing workflow run and retention/cleanup
+    proof.
+  rationale: >-
+    REPLAN after 513 go verdict: name the workflow contract test, static-quality evidence and exact 521 evidence.
+    Original evidence line stays in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: tests_to_run
+  superseded:
+  - .\Makefile.ps1 roadmap-check
+  - .\Makefile.ps1 config-check --offline
+  - .\Makefile.ps1 template-compliance
+  rationale: >-
+    REPLAN after 513 go verdict and audit-516 section 7.5: the three listed checks do not exercise ci.yml or the
+    selection logic, so add the canonical static-quality target, test-fast and the workflow contract pytest
+    command. Original commands stay.
+- actor: planner
+  date: '2026-12-21'
+  field: documentation_impact
+  superseded:
+    affected:
+    - path: docs/00-overview/development-process.md
+      action: Define required checks, independent baseline approval and no-pass policy.
+    - path: docs/06-backend/testing.md
+      action: Document PR checks and reporting; scheduled/release commands belong to 522.
+  rationale: >-
+    REPLAN after 513 go verdict: add the six-handle/PO-action record and the PERF-R15 and PERF-R17 decision rows
+    in docs/00-overview/decision-register.md. Original actions stay in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: blocked_by
+  rationale: >-
+    REPLAN after 513 go verdict (R513-HOSTED-ACTIONS pending Product Owner action) and audit-516 section 8:
+    record the exact hosted acceptance blocker so acceptance cannot pass by omission; local implementation may
+    still proceed. Original blocked_by was absent.
+- actor: planner
+  date: '2026-12-21'
+  field: unblocked
+  rationale: >-
+    REPLAN after 513 go verdict: name the PO actions and the 521 read-only evidence that remove the blocker.
+    Original unblocked was absent.
+- actor: planner
+  date: '2026-12-21'
+  field: out_of_scope
+  rationale: >-
+    REPLAN after 513 go verdict: keep 522's scheduled/release workflow, new workflow files and branch-protection
+    external actions out of 516. Original out_of_scope was absent.
+- actor: planner
+  date: '2026-12-21'
+  field: blocked_by
+  superseded:
+  - >-
+    Hosted acceptance evidence is blocked on Product Owner actions (R513-HOSTED-ACTIONS): push the candidate
+    branch and open the first PR to main (no PR has ever existed), configure branch protection/ruleset on main
+    requiring the new gate handle(s) (main is currently unprotected), trigger the controlled failing and passing
+    PR runs, and keep or provide GH_READ_TOKEN for read-only 521 evidence retrieval. Local implementation and
+    workflow/selection contract tests may proceed; closure and acceptance require hosted evidence at exact
+    SHA/run/attempt, and a queued, skipped, cancelled, absent, stale or wrong-SHA run, a branch-only/local proxy
+    or a push without a matching run is never a pass. Owner: Product Owner for hosted actions; DeepSeek 516
+    implementor / Tech Lead for local implementation and handoff.
+  rationale: >-
+    REPLAN 2026-12-21 (observed HEAD 1154bf87975720e058b9eb285c5438a39c7e11e2): remove the dispatch-blocking
+    blocked_by entry. depends_on 514 and 515 are closed done (84534dc0, 9668a98b), so the declared prerequisites
+    are satisfied; the free-text gate contradicted the task's own record ("Local implementation and
+    workflow/selection contract tests may proceed; closure and acceptance require hosted evidence").
+    R513-HOSTED-ACTIONS remains an explicit outstanding acceptance prerequisite recorded in description,
+    unblocked and this amendment, not a dispatch gate; closure and acceptance still cannot pass without exact
+    hosted 521 evidence at the matching SHA/run/attempt. Acceptance criteria, acceptance_evidence, files,
+    tests_to_run, documentation_impact and out_of_scope are unchanged.
+- actor: planner
+  date: '2026-12-21'
+  field: unblocked
+  superseded: >-
+    The Product Owner pushes the candidate branch, opens a PR, configures the new required check handle(s) in
+    branch protection/ruleset, triggers the controlled failing and passing PR runs, and provides read-only
+    GH_READ_TOKEN retrieval via the 521 protocol; agents then record exact repository, workflow, event, PR head
+    SHA, run ID, attempt, conclusion and artifact digest. The unblock is the matching hosted run's existence and
+    readable evidence, never a favourable assumption.
+  rationale: >-
+    REPLAN 2026-12-21: restate the text as the outstanding acceptance prerequisite it describes rather than a
+    dispatch block; the Product Owner actions and read-only 521 evidence are unchanged. Original text stays
+    verbatim in superseded.
+- actor: planner
+  date: '2026-12-21'
+  field: description
+  superseded: >-
+    Wire the 513-selected deterministic architecture/code-quality gates (514 guards, knip 6.57.0, jscpd 5.4.4,
+    exception manifest) and the bounded performance lane (515 event-neutral runner and selector) into existing
+    required PR CI. Reuse .github/workflows/ci.yml only: no new workflow file, preserve pull_request plus
+    workflow_dispatch, contents: read, existing concurrency and all six existing job handles
+    (ci-static-and-frontend, ci-backend-tests, ci-postgresql18-parity, ci-config, ci-deployable-images,
+    ci-host-contracts); add always-reporting job handle(s) and one canonical callable entry point per gate
+    family, plus a new static-quality host target if needed. The 522 member owns separately scheduled and
+    release full qualification. Conservative impact mapping and explicit safe skip policy must default to all
+    relevant bounded scenarios for unknown/shared changes; detected regression, missing/inconclusive evidence,
+    invalid reference or unauthorized skip fails the gate. Hosted evidence is PO-gated and read via 521 only.
+  rationale: >-
+    REPLAN 2026-12-21: record that 516 is dispatchable for local implementation now that 514 and 515 are closed
+    done, while R513-HOSTED-ACTIONS stays an outstanding acceptance prerequisite (not a dispatch block) and
+    closure and acceptance still require exact hosted 521 evidence. Original description stays verbatim in
+    superseded.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-22
+  revision: ff4f1b7cb459cc521243271b2d478c204075b1bb
+  evidence:
+  - >-
+    Passing control at head ff4f1b7cb459cc521243271b2d478c204075b1bb (repository manicko/mkobi, workflow ci,
+    PR #1 feat/perf-04-assurance -> main, event pull_request, base 4cec23ebb90c5c5fdc56d0c139781bc2cf05db84):
+    run 51073570970 (created 2026-12-22T13:47:39Z), ci-assurance-performance job id 157725176149 run attempt 2
+    SUCCESS (started 2026-12-22T14:21:19Z, completed 14:34:58Z), artifact
+    assurance-performance-51073570970-2 id 17557039384: report exit 0, regression_verdict pass /
+    within_regression_boundary, gate_passed true, matched_base pass, fixed_reference inconclusive advisory
+    gating false with owner tech-lead / authority product-owner / re-entry recorded, harness_retry not_needed,
+    cleanup passed, 7-day retention.
+  - >-
+    Passing control deterministic lane: same run 51073570970 attempt 1, ci-assurance-static job id 157725179774
+    SUCCESS (2026-12-22T13:47:42Z -> 13:49:26Z) at head ff4f1b7c; pure-AST guards and knip/jscpd baseline
+    passed.
+  - >-
+    Controlled failing PR candidate: PR #2 feat/perf-04-negative-control (throwaway unimported module
+    src/mkobi/core/controlled_negative_probe.py), run 50848290457 run attempt 1, event pull_request, head
+    c4798e552dba26694dc0c12f0f2f046e093702c0: ci-assurance-static job id 156938246820 FAILURE on step
+    "Deterministic static-quality gate" with
+    AssertionError: ['unlisted unimported module: mkobi.core.controlled_negative_probe
+    (src/mkobi/core/controlled_negative_probe.py)'], static-quality failed: pure-ast, exit 1 (fail closed, no
+    hidden skip).
+  - >-
+    Branch protection/ruleset in-required-ci id 30135882, enforcement active, target branch, condition include
+    ~DEFAULT_BRANCH; required status checks include both new handles ci-assurance-static and
+    ci-assurance-performance plus the six preserved handles ci-static-and-frontend, ci-backend-tests,
+    ci-postgresql18-parity, ci-config, ci-deployable-images and ci-host-contracts.
+  - >-
+    Local verification from the implementation (commit 7e56f9ba, later workflow fix b9c9e5ee): 19 passed for
+    tests/test_ci_assurance_workflow.py at b9c9e5ee; .\Makefile.ps1 static-quality passed; test-fast 162
+    passed; template-compliance 162 passed; roadmap-check 0 fail; config-check --offline clean; actionlint
+    clean on all workflows; hosted report confirmed 7-day retention, artifacts and cleanup.
+  - >-
+    Honest note: the four pre-existing blocked/failing jobs on the same PR are not caused by 516's wiring;
+    they are pre-existing hosted-environment defects surfaced by the first-ever hosted ci.yml run
+    (planning-graph test derivation drift; hosted Docker Compose v2.38.2 rejecting the repository's documented
+    Compose v5.8.1 develop.watch.initial_sync; docker/nginx/entrypoint-render.sh git mode 100644). Separate
+    remediation tasks are being planned, and the ruleset requires their handles too; the advisory
+    dependency-maintenance/candidate-vs-base check is non-required.

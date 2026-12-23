@@ -1,0 +1,177 @@
+id: '532'
+title: Derive live planning-graph findings for stale planned stages and overdue continuations
+type: implementation
+status: done
+priority: high
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on: []
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: CI integration
+source_findings:
+- R516-PREEXISTING-PLANNING-GRAPH-TESTS-01
+description: >-
+  Finding R516-PREEXISTING-PLANNING-GRAPH-TESTS-01 (observed at HEAD
+  02923feefe0fb99e874da70c10ccaefa7c9d7b19, working tree clean): hosted PR #1 run 51073570970
+  attempt 2, job `ci-backend-tests` id 157725175956, step "Backend test suite (test-all)" reports
+  `2 failed, 6073 passed, 216 skipped, 1 deselected`; the two failures are
+  `tests/test_planning_graph.py::test_live_graph_findings_are_derived_from_the_corpus` and
+  `tests/test_planning_graph.py::test_the_derived_expectation_cannot_tolerate_a_missing_finding`.
+  Local repro `uv run --no-sync pytest -q --no-cov tests/test_planning_graph.py -k
+  "live_graph_findings or cannot_tolerate"` fails both assertions with exactly two triples the
+  engine publishes and `_derived_findings` omits: `('continuity', 'OBJ-032', '')` and
+  `('continuity', 'OBJ-033', '')`. Both are active objectives whose stored continuation is
+  `kind: planned_stage` with `trigger: "505"`; 505 is delivered/closed so
+  `planning_graph.trigger_met(graph, "505")` is true, and `_objective_findings` publishes the
+  continuity warning for the stale placeholder ("records the planned stage ... whose trigger
+  '505' is met, so it is a stale placeholder"). The `_derived_findings` docstring explicitly
+  anticipates this class: "A class that gains a further sub-rule - a stale planned stage, an
+  overdue deferral - adds that rule here when the corpus first exercises it." The engine's
+  objective/milestone finding classes that the derivation must model from the loaded corpus
+  are: unresolved prerequisite problems (`graph.problems`); resolved prerequisite whose target
+  is cancelled/superseded without an archive receipt; current milestone `in-progress` with no
+  open task; current milestone whose `milestone_continuation` kind is `pending_work`; active
+  objective with no ready task and no stored continuation; active objective whose stored
+  `planned_stage` trigger is met (stale placeholder); active objective whose stored
+  continuation has an elapsed due date (overdue); deferred objective whose disposition
+  `review_by` has elapsed. Extend `_derived_findings` to derive every class the live corpus
+  publishes per the engine's designed semantics, using engine helpers/dates rather than
+  hardcoded subject ids, counts or literal triples, keeping the equality assertion and the
+  missing-finding control and applying no filter or suppression. Do not change the engine's
+  rules (`planning_graph.py`) or the objective/milestone corpus. If the live corpus surfaces a
+  class that cannot be derived from authoritative corpus facts, or corpus/objective state itself
+  is genuinely stale and should be repaired by a planning change rather than modeled as the
+  designed warning, report it to the Tech Lead for a planning repair instead of hiding it; the
+  stale planned-stage rows remain visible warnings (never FAIL findings), not suppressed.
+batch_parent: '512'
+files:
+- path: tests/test_planning_graph.py
+  targets:
+  - type: function
+    name: _derived_findings
+  - type: function
+    name: test_live_graph_findings_are_derived_from_the_corpus
+  - type: function
+    name: test_the_derived_expectation_cannot_tolerate_a_missing_finding
+  - type: function
+    name: test_a_lawful_corpus_growth_predicts_the_new_findings
+  - type: contract
+    name: Live planning-graph integrity expectation derives every class the engine publishes from the loaded corpus and compares as an equality with no suppression
+acceptance_criteria:
+- >-
+  `_derived_findings` derives every finding class the engine publishes from the loaded graph's
+  authoritative corpus facts, using the engine's own helpers/semantics (including
+  `trigger_met`, `milestone_continuation`, `ready_tasks` and the same due/review_by date
+  comparisons as `_objective_findings`/`_milestone_findings`), and covers at least the stale
+  planned-stage rule (active objective whose stored `planned_stage` trigger is met), the
+  overdue continuation rule (stored continuation whose due date has elapsed), the deferred
+  objective reviewer-overdue rule, and all classes `_derived_findings` already modeled. No
+  live subject id, finding count or literal triple is hardcoded; the expectation changes only
+  from corpus facts and engine semantics.
+- >-
+  `test_live_graph_findings_are_derived_from_the_corpus` passes with the existing equality
+  contract (`_finding_triples(findings) == expected`) and the `PRE_SPLIT_FINDINGS` baseline
+  kept intact; no finding is filtered, dropped or downgraded, and no `FAIL` graph finding is
+  introduced. `test_the_derived_expectation_cannot_tolerate_a_missing_finding` still proves
+  that dropping any predicted finding fails the same equality comparison (tolerance does not
+  become suppression), and `test_a_lawful_corpus_growth_predicts_the_new_findings` remains
+  valid; add a focused positive/negative control in this test module for the newly modeled
+  stale planned-stage/overdue sub-rules if useful, without pinning live corpus ids or counts.
+- >-
+  The change is test-only: `tests/test_planning_graph.py` is the only modified file. The
+  engine (`planning_graph.py`), objective ledger, roadmap registry, milestone records and
+  live corpus are unchanged; the stale planned-stage warnings for OBJ-032/OBJ-033 stay visible
+  as designed. If a genuinely stale corpus row needs a planning repair, report it to the Tech
+  Lead rather than editing the corpus or hiding the warning.
+- >-
+  The listed `tests_to_run` pass, including the full planning-graph test module, the canonical
+  static-quality gate and scoped ruff check/format on the changed test file.
+acceptance_evidence:
+- >-
+  Hosted failure evidence at the observed revision: run 51073570970 attempt 2, job
+  `ci-backend-tests` id 157725175956, step "Backend test suite (test-all)" (`2 failed, 6073
+  passed, 216 skipped, 1 deselected`; failing modules named in the finding). Local before-fix
+  reproduction of the two failures at HEAD 02923fee and exact extra triples
+  `('continuity', 'OBJ-032', '')`, `('continuity', 'OBJ-033', '')` with the derived expectation
+  containing all other 17 engine findings.
+- >-
+  Local after-fix evidence: `uv run --no-sync pytest -q --no-cov tests/test_planning_graph.py`
+  passing (including `test_live_graph_findings_are_derived_from_the_corpus`,
+  `test_the_derived_expectation_cannot_tolerate_a_missing_finding` and
+  `test_a_lawful_corpus_growth_predicts_the_new_findings`), with output showing the expected
+  triple set includes both stale planned-stage findings derived from the corpus and the
+  missing-finding control still fails when a predicted triple is dropped; no filter or
+  hardcoded subject id in the diff.
+- >-
+  `.\Makefile.ps1 static-quality` and scoped `uv run --no-sync ruff check
+  tests/test_planning_graph.py` / `ruff format --check tests/test_planning_graph.py` pass;
+  `git diff` limited to `tests/test_planning_graph.py` plus the task record move and the
+  re-rendered roadmap (no engine, objective, roadmap registry, milestone, docs or other task
+  change).
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_planning_graph.py
+- .\Makefile.ps1 static-quality
+- uv run --no-sync ruff check tests/test_planning_graph.py
+- uv run --no-sync ruff format --check tests/test_planning_graph.py
+out_of_scope:
+- >-
+  Changing the planning-graph engine or its trigger/continuation semantics
+  (`.ai/tools/planning_graph.py`, `.ai/tools/planning_state.py`, `.ai/tools/roadmap.py`), or
+  altering the `PRE_SPLIT_FINDINGS` compatibility baseline, pinning finding counts, hardcoding
+  live subject ids, filtering out any engine finding, or weakening the equality/missing-finding
+  controls.
+- >-
+  Editing `.ai/objectives.yaml`, `.ai/roadmap.yaml`, milestone records or the live task corpus
+  to clear the stale planned-stage warnings or any other warning; a genuine corpus-state repair
+  is a separate Tech Lead planning decision, not this test fix.
+- >-
+  Editing closed 513/514/515/516/517/525/526/527/528/529/530/531 records, open 522 or 518
+  requirement fields, any task status, milestone state, `tests/test_roadmap_render.py`
+  (re-pinned by the Implementor), other test modules, documentation or CI workflow files;
+  hosted runs/dispatches.
+documentation_impact:
+  no_impact_reason: >-
+    Test-only derivation aligned with the existing documented planning-graph engine semantics
+    and the test's own docstring; no production behavior, command, configuration, contract or
+    user/operator documentation changes.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-22
+  revision: e59016b9dd792d529ed68f39add4d199cefce5b3
+  evidence:
+  - >-
+    Change: extended `_derived_findings` in `tests/test_planning_graph.py` to derive every
+    objective continuity sub-rule the engine publishes from loaded graph facts using the engine's
+    own semantics: active objective whose stored `planned_stage` has `trigger_met(graph, trigger)`
+    (stale placeholder), active objective whose stored continuation has an elapsed due date, and
+    deferred objective whose disposition `review_by` has elapsed (`_due_elapsed`), alongside the
+    existing dependency, milestone-continuation and active-without-continuation rules. No live
+    subject id, finding count or literal triple is hardcoded; no filter or suppression was added
+    and the equality contract plus `PRE_SPLIT_FINDINGS` baseline stay intact. Added focused
+    positive/negative fixture test
+    `test_derived_expectation_models_stale_stage_overdue_and_deferred_review` without live ids or
+    counts. The engine, planning_state, objectives.yaml, roadmap.yaml, milestone records and task
+    corpus are unchanged; stale planned-stage warnings remain visible WARN findings (not FAIL).
+  - >-
+    Before fix (HEAD e59016b9dd792d529ed68f39add4d199cefce5b3): `uv run --no-sync pytest -q
+    --no-cov tests/test_planning_graph.py` -> 2 failed, 69 passed; the two failures were
+    `test_live_graph_findings_are_derived_from_the_corpus` and
+    `test_the_derived_expectation_cannot_tolerate_a_missing_finding` with the two extra published
+    triples `('continuity', 'OBJ-032', '')` and `('continuity', 'OBJ-033', '')` (19 published vs 17
+    derived). After fix: `uv run --no-sync pytest -q --no-cov tests/test_planning_graph.py` -> 72
+    passed; the derived expectation has 19 triples and equals the engine's published triples,
+    including both stale planned-stage continuity rows derived from authoritative corpus facts
+    (`trigger: '505'`, `trigger_met(graph, '505') is True`). The missing-finding control remains an
+    equality check: dropping the last predicted triple `('milestone-continuation', 'TRR-01', '')`
+    leaves `_finding_triples(kept) != expected`, proving no tolerance or suppression.
+  - >-
+    Checks: `uv run --no-sync pytest -q --no-cov tests/test_planning_graph.py` -> 72 passed;
+    `.\Makefile.ps1 static-quality` -> verdict 0 fail (19 static-quality tests passed, knip
+    unused_files=1 unused_dependencies=0, jscpd clone_pairs=3 matched_manifest_entries=4);
+    `uv run --no-sync ruff check tests/test_planning_graph.py` -> All checks passed;
+    `uv run --no-sync ruff format --check tests/test_planning_graph.py` -> 1 file already formatted.
+    Task moved from todo/ to done/ as `*_DONE.yaml`; docs/ROADMAP.md re-rendered and
+    `tests/test_roadmap_render.py` `LIVE_REGION_SHA256` re-pinned in the same commit.

@@ -76,6 +76,10 @@ class Layout:
             _REPO_ROOT / "docker" / "docker-compose.yml",
             self.origin / "docker" / "docker-compose.yml",
         )
+        shutil.copyfile(
+            _REPO_ROOT / "docker" / "docker-compose.qualification.yml",
+            self.origin / "docker" / "docker-compose.qualification.yml",
+        )
         self.revision = _REVISION
 
     def write_manifest(
@@ -2415,6 +2419,13 @@ def test_first_stage_runs_manifest_declared_scenario_and_proves_cleanup(
         assert cell["metrics"]["env_manifest_path"] == manifest_name
         assert cell["oracles"] == {"passed": True}
         assert cell["cleanup"]["passed"] is True
+        assert cell["host_probe"]["report_only"] is True
+        assert cell["host_probe"]["gating"] is False
+        for side in ("before", "after"):
+            sample = cell["host_probe"][side]
+            assert isinstance(sample["available"], bool)
+            assert sample["gating"] is False
+            assert sample["report_only"] is True
     assert document["cleanup"]["passed"] is True
     scenario_calls = [
         (call, cwd) for call, cwd in host.cwds if call[:1] == [sys.executable]
@@ -6447,6 +6458,80 @@ def test_smoke_finalizer_owned_staging_removal_failure_is_retryable(
 # --- Pure helpers -----------------------------------------------------------
 
 
+def test_host_throughput_probe_is_bounded_report_only_and_typed_unavailable(
+    runner: types.ModuleType, tmp_path: Path
+) -> None:
+    missing = runner.host_throughput_probe(proc_stat_path=tmp_path / "missing")
+    assert missing["available"] is False
+    assert missing["unavailable_reason"] == "proc_stat_unavailable"
+    assert missing["gating"] is False
+    assert missing["report_only"] is True
+    assert missing["ops_per_second"] is None
+
+    empty = tmp_path / "empty-stat"
+    empty.write_text("", encoding="utf-8")
+    malformed_empty = runner.host_throughput_probe(proc_stat_path=empty)
+    assert malformed_empty["available"] is False
+    assert malformed_empty["unavailable_reason"] == "proc_stat_malformed"
+
+    malformed = tmp_path / "bad-stat"
+    malformed.write_text("not-cpu 1 2 3\n", encoding="utf-8")
+    malformed_probe = runner.host_throughput_probe(proc_stat_path=malformed)
+    assert malformed_probe["available"] is False
+    assert malformed_probe["unavailable_reason"] == "proc_stat_malformed"
+
+    directory = tmp_path / "stat-dir"
+    directory.mkdir()
+    directory_probe = runner.host_throughput_probe(proc_stat_path=directory)
+    assert directory_probe["available"] is False
+    assert directory_probe["unavailable_reason"] == "proc_stat_unavailable"
+
+    valid = tmp_path / "stat"
+    valid.write_text("cpu 1 2 3 4\n", encoding="utf-8")
+    clock_values = iter([10.0, 10.5])
+    probe = runner.host_throughput_probe(
+        proc_stat_path=valid,
+        clock=lambda: next(clock_values),
+        iterations=100,
+    )
+    assert probe["available"] is True
+    assert probe["unavailable_reason"] is None
+    assert probe["method"] == runner.HOST_PROBE_METHOD
+    assert probe["iterations"] == 100
+    assert probe["elapsed_ms"] == 500.0
+    assert probe["ops_per_second"] == 200.0
+    assert probe["gating"] is False
+    assert probe["report_only"] is True
+
+    zero_clock = iter([1.0, 1.0])
+    zero_probe = runner.host_throughput_probe(
+        proc_stat_path=valid,
+        clock=lambda: next(zero_clock),
+        iterations=10,
+    )
+    assert zero_probe["available"] is False
+    assert zero_probe["unavailable_reason"] == "probe_elapsed_invalid"
+
+    def failing_clock() -> float:
+        raise RuntimeError("clock unavailable")
+
+    failed_probe = runner.host_throughput_probe(
+        proc_stat_path=valid,
+        clock=failing_clock,
+        iterations=10,
+    )
+    assert failed_probe["available"] is False
+    assert failed_probe["unavailable_reason"] == "probe_failed"
+    assert failed_probe["gating"] is False
+
+    invalid_probe = runner.host_throughput_probe(
+        proc_stat_path=valid,
+        iterations=0,
+    )
+    assert invalid_probe["available"] is False
+    assert invalid_probe["unavailable_reason"] == "invalid_iterations"
+
+
 def test_run_stats_reports_nearest_rank_p95_and_aa_drift() -> None:
     module = _load_runner()
     stats = module.run_stats([1, 2, 3, 4, 5, 6, 7])
@@ -6633,3 +6718,781 @@ def test_noise_rule_rejects_more_than_five_percent_drift(
         if item["component"] == "host_duty_cycle"
     )
     assert duty_component["available"] is False
+
+
+# --- Event-neutral callable entry point and bounded scenario group (task 515) -
+
+
+def _lane_args(
+    layout: Layout,
+    *,
+    mode: str = "smoke",
+    revision: str,
+    workflow_sha: str,
+    lane: str,
+    event_name: str | None = None,
+    lane_ref: str | None = None,
+    base_sha: str | None = None,
+    head_sha: str | None = None,
+    merge_sha: str | None = None,
+    scenario_group: str | None = None,
+) -> list[str]:
+    args = [
+        "--mode",
+        mode,
+        "--revision-sha",
+        revision,
+        "--workflow-sha",
+        workflow_sha,
+        "--invocation-token",
+        _INVOCATION_TOKEN,
+        "--origin",
+        str(layout.origin),
+        "--runner-policy",
+        "hosted",
+        "--repo-root",
+        str(layout.repo),
+        "--scratch-root",
+        str(layout.scratch),
+        "--run-key",
+        "123456-2",
+        "--lane",
+        lane,
+    ]
+    for flag, value in (
+        ("--event-name", event_name),
+        ("--lane-ref", lane_ref),
+        ("--base-sha", base_sha),
+        ("--head-sha", head_sha),
+        ("--merge-sha", merge_sha),
+        ("--scenario-group", scenario_group),
+    ):
+        if value is not None:
+            args.extend([flag, value])
+    return args
+
+
+def test_pull_request_lane_accepts_explicit_head_base_merge_identity(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    host = FakeHost(layout, origin_head=head, workflow_head=merge)
+    env = _hosted_env(
+        merge,
+        GITHUB_EVENT_NAME="pull_request",
+        GITHUB_WORKFLOW="ci",
+        GITHUB_REF="refs/pull/42/merge",
+        GITHUB_REF_NAME="42/merge",
+        GITHUB_SHA=merge,
+    )
+    deps, _ = _deps(runner, host, env=env)
+    output = layout.root / "pr-suitability.json"
+    code = runner.main(
+        [
+            "suitability",
+            *_lane_args(
+                layout,
+                revision=head,
+                workflow_sha=merge,
+                lane="pull_request",
+                event_name="pull_request",
+                lane_ref="refs/pull/42/merge",
+                base_sha=base,
+                head_sha=head,
+                merge_sha=merge,
+            ),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["verdict"] == "passed"
+    assert document["revisions"]["revision_sha"] == head
+    assert document["revisions"]["workflow_sha"] == merge
+    assert document["revisions"]["lane_identity"] == {
+        "lane": "pull_request",
+        "event_name": "pull_request",
+        "ref": "refs/pull/42/merge",
+        "base_sha": base,
+        "head_sha": head,
+        "merge_sha": merge,
+    }
+    passed_checks = {check["name"] for check in document["checks"] if check["passed"]}
+    assert {"lane_event_name", "pull_request_ref", "run_identity"} <= passed_checks
+
+
+@pytest.mark.parametrize(
+    ("overrides", "failing_check"),
+    [
+        ({"GITHUB_EVENT_NAME": "push"}, "lane_event_name"),
+        ({"GITHUB_REF": "refs/pull/43/merge"}, "pull_request_ref"),
+        ({"GITHUB_SHA": "f" * 40}, "merge_sha_matches_github_sha"),
+        ({"RUNNER_ENVIRONMENT": "self-hosted"}, "github_hosted_runner"),
+    ],
+)
+def test_pull_request_lane_rejects_live_identity_mismatch(
+    runner: types.ModuleType,
+    layout: Layout,
+    overrides: dict[str, str],
+    failing_check: str,
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    host = FakeHost(layout, origin_head=head, workflow_head=merge)
+    base_env = _hosted_env(
+        merge,
+        GITHUB_EVENT_NAME="pull_request",
+        GITHUB_WORKFLOW="ci",
+        GITHUB_REF="refs/pull/42/merge",
+        GITHUB_REF_NAME="42/merge",
+        GITHUB_SHA=merge,
+    )
+    env = {**base_env, **overrides}
+    deps, _ = _deps(runner, host, env=env)
+    output = layout.root / f"pr-rejected-{failing_check}.json"
+    code = runner.main(
+        [
+            "suitability",
+            *_lane_args(
+                layout,
+                revision=head,
+                workflow_sha=merge,
+                lane="pull_request",
+                event_name="pull_request",
+                lane_ref="refs/pull/42/merge",
+                base_sha=base,
+                head_sha=head,
+                merge_sha=merge,
+            ),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    failed = {check["name"] for check in document["checks"] if not check["passed"]}
+    assert failing_check in failed
+    assert _compose_provisioning_calls(host) == []
+
+
+def test_pull_request_lane_rejects_undeclared_revision_before_any_process(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    host = FakeHost(layout, origin_head=head, workflow_head=merge)
+    env = _hosted_env(
+        merge,
+        GITHUB_EVENT_NAME="pull_request",
+        GITHUB_WORKFLOW="ci",
+        GITHUB_REF="refs/pull/42/merge",
+        GITHUB_REF_NAME="42/merge",
+        GITHUB_SHA=merge,
+    )
+    deps, _ = _deps(runner, host, env=env)
+    args = [
+        "suitability",
+        *_lane_args(
+            layout,
+            revision="c" * 40,
+            workflow_sha=merge,
+            lane="pull_request",
+            event_name="pull_request",
+            lane_ref="refs/pull/42/merge",
+            base_sha=base,
+            head_sha=head,
+            merge_sha=merge,
+        ),
+    ]
+    assert runner.main(args, deps=deps) == 3
+    assert host.calls == []
+    # Invalid lane identity shapes are refused before any process as well.
+    bad = [
+        "suitability",
+        *_lane_args(
+            layout,
+            revision=head,
+            workflow_sha=merge,
+            lane="pull_request",
+            event_name="workflow_dispatch",
+            lane_ref="refs/pull/42/merge",
+            base_sha=base,
+            head_sha=head,
+            merge_sha=merge,
+        ),
+    ]
+    assert runner.main(bad, deps=deps) == 3
+    assert host.calls == []
+
+
+def test_schedule_lane_accepts_scheduled_ref(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    env = _hosted_env(
+        layout.revision,
+        GITHUB_EVENT_NAME="schedule",
+        GITHUB_WORKFLOW="performance-qualification",
+        GITHUB_REF="refs/heads/main",
+        GITHUB_REF_NAME="main",
+    )
+    deps, _ = _deps(runner, host, env=env)
+    output = layout.root / "schedule-suitability.json"
+    code = runner.main(
+        [
+            "suitability",
+            *_lane_args(
+                layout,
+                revision=layout.revision,
+                workflow_sha=layout.revision,
+                lane="schedule",
+                event_name="schedule",
+                lane_ref="refs/heads/main",
+            ),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["revisions"]["lane_identity"] == {
+        "lane": "schedule",
+        "event_name": "schedule",
+        "ref": "refs/heads/main",
+    }
+    assert any(
+        check["name"] == "schedule_ref" and check["passed"]
+        for check in document["checks"]
+    )
+
+
+def test_release_lane_accepts_approved_release_ref(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    env = _hosted_env(
+        layout.revision,
+        GITHUB_EVENT_NAME="release",
+        GITHUB_WORKFLOW="performance-qualification",
+        GITHUB_REF="refs/tags/v1.2.3",
+        GITHUB_REF_NAME="v1.2.3",
+    )
+    deps, _ = _deps(runner, host, env=env)
+    output = layout.root / "release-suitability.json"
+    code = runner.main(
+        [
+            "suitability",
+            *_lane_args(
+                layout,
+                revision=layout.revision,
+                workflow_sha=layout.revision,
+                lane="release",
+                event_name="release",
+                lane_ref="refs/tags/v1.2.3",
+            ),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["revisions"]["lane_identity"]["lane"] == "release"
+    assert any(
+        check["name"] == "release_ref" and check["passed"]
+        for check in document["checks"]
+    )
+
+
+def test_manual_lane_still_rejects_pull_request_event(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    env = _hosted_env(
+        layout.revision,
+        GITHUB_EVENT_NAME="pull_request",
+        GITHUB_WORKFLOW="ci",
+        GITHUB_REF="refs/pull/1/merge",
+        GITHUB_REF_NAME="1/merge",
+    )
+    deps, _ = _deps(runner, host, env=env)
+    output = layout.root / "manual-pr-rejected.json"
+    code = runner.main(
+        ["suitability", *_common_args(layout), "--output", str(output)],
+        deps=deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    failed = {check["name"] for check in document["checks"] if not check["passed"]}
+    assert "workflow_dispatch_event" in failed
+    assert "workflow_identity" in failed
+
+
+def test_manual_lane_rejects_pull_request_identity_fields_before_any_process(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    args = [
+        "suitability",
+        *_common_args(layout),
+        "--head-sha",
+        "d" * 40,
+    ]
+    assert runner.main(args, deps=deps) == 3
+    assert host.calls == []
+
+
+def test_supplied_suitability_report_rejects_lane_identity_mismatch(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    report_host = FakeHost(layout)
+    report_deps, _ = _deps(runner, report_host)
+    report_path = _write_suitability_report(
+        runner, layout, report_deps, name="manual-suitability.json"
+    )
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    # Keep the report schema-valid for the request revision but keep the
+    # original manual lane identity so only the lane binding rejects it.
+    report["revisions"]["revision_sha"] = head
+    report["revisions"]["origin"]["requested_sha"] = head
+    mismatched_report = layout.root / "manual-lane-for-pr.json"
+    mismatched_report.write_text(json.dumps(report), encoding="utf-8")
+    report_path = mismatched_report
+    run_host = FakeHost(layout, origin_head=head, workflow_head=merge)
+    env = _hosted_env(
+        merge,
+        GITHUB_EVENT_NAME="pull_request",
+        GITHUB_WORKFLOW="ci",
+        GITHUB_REF="refs/pull/9/merge",
+        GITHUB_REF_NAME="9/merge",
+        GITHUB_SHA=merge,
+    )
+    run_deps, _ = _deps(runner, run_host, env=env)
+    output = layout.root / "pr-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_lane_args(
+                layout,
+                revision=head,
+                workflow_sha=merge,
+                lane="pull_request",
+                event_name="pull_request",
+                lane_ref="refs/pull/9/merge",
+                base_sha=base,
+                head_sha=head,
+                merge_sha=merge,
+            ),
+            "--suitability",
+            str(report_path),
+            "--output",
+            str(output),
+        ],
+        deps=run_deps,
+    )
+    assert code == 2
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert any("report_lane_identity" in failure for failure in document["failures"])
+    assert _compose_provisioning_calls(run_host) == []
+
+
+def test_bounded_read_options_scenario_group_runs_only_read_cells(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    script = (
+        "import json, os\n"
+        "from pathlib import Path\n"
+        "cell = os.environ['MKOBI_QUALIFICATION_CELL']\n"
+        "Path(os.environ['MKOBI_QUALIFICATION_OUTPUT']).write_text(json.dumps({\n"
+        "  'schema_version': 'mkobi.qualification-cell/v1',\n"
+        "  'cell': cell,\n"
+        "  'status': 'passed',\n"
+        "  'metrics': {'cell_seen': cell},\n"
+        "  'oracles': {'correctness': {'passed': True, 'checks': []}},\n"
+        "}), encoding='utf-8')\n"
+    )
+    manifest_name = _scenario_manifest(runner, layout, script)
+    output = layout.root / "bounded-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--scenario-group",
+            "read_options",
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["scenario_group"] == "read_options"
+    statuses = {cell["cell"]: cell["status"] for cell in document["cells"]}
+    assert statuses == {
+        "baseline_1x": "passed",
+        "read_3x": "passed",
+        "fresh": "not_selected",
+        "append": "not_selected",
+        "concurrent_load": "not_selected",
+    }
+    for cell in document["cells"]:
+        if cell["status"] == "not_selected":
+            assert cell["scenario_group"] == "read_options"
+            assert "selection_reason" in cell
+        else:
+            assert cell["metrics"]["cell_seen"] == cell["cell"]
+    scenario_calls = [call for call in host.calls if call[:1] == [sys.executable]]
+    assert len(scenario_calls) == 2
+    assert document["cleanup"]["passed"] is True
+
+
+def test_unapproved_scenario_group_is_rejected_before_any_process(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    manifest_name = layout.write_manifest(_valid_manifest_dict())
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--scenario-group",
+            "ten_x",
+        ],
+        deps=deps,
+    )
+    assert code == 3
+    assert host.calls == []
+
+
+# --- Cross-revision production parity (task 526) --------------------------
+
+
+def _parity_request(
+    runner: types.ModuleType,
+    layout: Layout,
+    *,
+    revision: str,
+    workflow_sha: str | None,
+    lane: Any = None,
+) -> Any:
+    return runner.QualificationRequest(
+        mode="smoke",
+        revision_sha=revision,
+        workflow_sha=workflow_sha,
+        origin=layout.origin,
+        manifest=None,
+        runner_policy="local",
+        repo_root=layout.repo,
+        scratch_root=layout.scratch,
+        run_key="123456-2",
+        invocation_token=_INVOCATION_TOKEN,
+        lane=lane or runner.LaneIdentity(),
+    )
+
+
+def _pull_request_identity(
+    runner: types.ModuleType, *, base: str, head: str, merge: str
+) -> Any:
+    return runner.LaneIdentity(
+        lane="pull_request",
+        event_name="pull_request",
+        lane_ref="refs/pull/42/merge",
+        base_sha=base,
+        head_sha=head,
+        merge_sha=merge,
+    )
+
+
+def _strip_app_revision_env(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert "APP__REVISION" in text
+    stripped = (
+        "\n".join(line for line in text.splitlines() if "APP__REVISION" not in line)
+        + "\n"
+    )
+    path.write_text(stripped, encoding="utf-8")
+
+
+def _copy_origin_override(layout: Layout) -> Path:
+    target = layout.origin / "docker" / "docker-compose.qualification.yml"
+    shutil.copyfile(layout.repo / "docker" / "docker-compose.qualification.yml", target)
+    return target
+
+
+@pytest.mark.parametrize("arm", ["base", "head"])
+def test_cross_revision_pull_request_parity_accepts_benign_env_only_difference(
+    runner: types.ModuleType, layout: Layout, arm: str
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    _strip_app_revision_env(layout.origin / "docker" / "docker-compose.yml")
+    _copy_origin_override(layout)
+    request = _parity_request(
+        runner,
+        layout,
+        revision=base if arm == "base" else head,
+        workflow_sha=merge,
+        lane=_pull_request_identity(runner, base=base, head=head, merge=merge),
+    )
+    parity, problems = runner._production_parity(request)
+    assert problems == []
+    assert parity["postgres_image"] == runner.PRODUCTION_DB_IMAGE
+    assert parity["redis_image"] == runner.PRODUCTION_REDIS_IMAGE
+    assert parity["limits"] == runner.PRODUCTION_LIMITS
+    assert parity["declared_images"]["db"] == runner.PRODUCTION_DB_IMAGE
+    assert parity["declared_images"]["redis"] == runner.PRODUCTION_REDIS_IMAGE
+    assert parity["declared_limits"] == runner.PRODUCTION_LIMITS
+    assert (
+        parity["compose_sha256"]["origin"] != parity["compose_sha256"]["workflow_root"]
+    )
+
+
+def test_manual_dispatch_and_same_revision_keep_byte_equality_contract(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    manual_request = _parity_request(
+        runner,
+        layout,
+        revision=layout.revision,
+        workflow_sha=layout.revision,
+    )
+    _parity, problems = runner._production_parity(manual_request)
+    assert problems == []
+    _strip_app_revision_env(layout.origin / "docker" / "docker-compose.yml")
+    _parity, problems = runner._production_parity(manual_request)
+    expected = (
+        f"origin {Path('docker', 'docker-compose.yml')} differs from the "
+        "workflow checkout"
+    )
+    assert problems == [expected]
+
+    same_revision_request = _parity_request(
+        runner,
+        layout,
+        revision=merge,
+        workflow_sha=merge,
+        lane=_pull_request_identity(runner, base=base, head=head, merge=merge),
+    )
+    _parity, problems = runner._production_parity(same_revision_request)
+    assert problems == [expected]
+
+
+@pytest.mark.parametrize(
+    ("mutated_side", "mutation", "expected"),
+    [
+        (
+            "workflow",
+            (
+                "3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650",
+                "0" * 64,
+            ),
+            "production compose image for db does not match the approved pin",
+        ),
+        (
+            "origin",
+            (
+                "858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499",
+                "1" * 64,
+            ),
+            "origin: production compose image for redis does not match the approved pin",
+        ),
+        (
+            "workflow",
+            ("DB_CPUS:-1.0", "DB_CPUS:-2.0"),
+            "production compose limits for db do not match the approved limits",
+        ),
+        (
+            "origin",
+            ("DB_MEMORY_BYTES:-1073741824", "DB_MEMORY_BYTES:-2147483648"),
+            "origin: production compose limits for db do not match the approved limits",
+        ),
+        (
+            "origin",
+            ("WORKER_MEMORY_BYTES:-536870912", "WORKER_MEMORY_BYTES:-1073741824"),
+            "origin: production compose limits for rq-worker do not match the approved limits",
+        ),
+    ],
+)
+def test_cross_revision_parity_fails_closed_on_changed_pin_or_limit(
+    runner: types.ModuleType,
+    layout: Layout,
+    mutated_side: str,
+    mutation: tuple[str, str],
+    expected: str,
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    _copy_origin_override(layout)
+    root = layout.repo if mutated_side == "workflow" else layout.origin
+    compose = root / "docker" / "docker-compose.yml"
+    text = compose.read_text(encoding="utf-8")
+    assert mutation[0] in text
+    compose.write_text(text.replace(*mutation), encoding="utf-8")
+    request = _parity_request(
+        runner,
+        layout,
+        revision=base,
+        workflow_sha=merge,
+        lane=_pull_request_identity(runner, base=base, head=head, merge=merge),
+    )
+    _parity, problems = runner._production_parity(request)
+    assert expected in problems
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("image", "mkobi/app:altered"),
+        ("build", "."),
+        ("deploy", "{}"),
+        ("mem_limit", "2g"),
+        ("memswap_limit", "3g"),
+    ],
+)
+def test_cross_revision_parity_fails_closed_on_origin_override_pin_alteration(
+    runner: types.ModuleType,
+    layout: Layout,
+    key: str,
+    value: str,
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    override = _copy_origin_override(layout)
+    override.write_text(f"services:\n  app:\n    {key}: {value}\n", encoding="utf-8")
+    request = _parity_request(
+        runner,
+        layout,
+        revision=base,
+        workflow_sha=merge,
+        lane=_pull_request_identity(runner, base=base, head=head, merge=merge),
+    )
+    _parity, problems = runner._production_parity(request)
+    assert "origin: qualification override alters pin/limit keys" in problems
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_prefix"),
+    [
+        (
+            "missing_compose",
+            f"origin checkout is missing {Path('docker', 'docker-compose.yml')}",
+        ),
+        ("unparseable_compose", "origin production compose is not parseable:"),
+        (
+            "missing_override",
+            "origin checkout is missing "
+            f"{Path('docker', 'docker-compose.qualification.yml')}",
+        ),
+        (
+            "unparseable_override",
+            "origin qualification override is not parseable:",
+        ),
+    ],
+)
+def test_cross_revision_parity_fails_closed_on_missing_or_unparseable_origin_files(
+    runner: types.ModuleType,
+    layout: Layout,
+    case: str,
+    expected_prefix: str,
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    compose = layout.origin / "docker" / "docker-compose.yml"
+    override = layout.origin / "docker" / "docker-compose.qualification.yml"
+    if case == "missing_compose":
+        _copy_origin_override(layout)
+        compose.unlink()
+    elif case == "unparseable_compose":
+        _copy_origin_override(layout)
+        compose.write_text("services: [unclosed\n", encoding="utf-8")
+    elif case == "missing_override":
+        override.unlink()
+    else:
+        override.write_text("services: [unclosed\n", encoding="utf-8")
+    request = _parity_request(
+        runner,
+        layout,
+        revision=base,
+        workflow_sha=merge,
+        lane=_pull_request_identity(runner, base=base, head=head, merge=merge),
+    )
+    _parity, problems = runner._production_parity(request)
+    assert any(problem.startswith(expected_prefix) for problem in problems)
+
+
+def test_cross_revision_pull_request_suitability_passes_with_benign_difference(
+    runner: types.ModuleType, layout: Layout
+) -> None:
+    base = "b" * 40
+    head = "d" * 40
+    merge = "e" * 40
+    _strip_app_revision_env(layout.origin / "docker" / "docker-compose.yml")
+    _copy_origin_override(layout)
+    host = FakeHost(layout, origin_head=base, workflow_head=merge)
+    env = _hosted_env(
+        merge,
+        GITHUB_EVENT_NAME="pull_request",
+        GITHUB_WORKFLOW="ci",
+        GITHUB_REF="refs/pull/42/merge",
+        GITHUB_REF_NAME="42/merge",
+        GITHUB_SHA=merge,
+    )
+    deps, _ = _deps(runner, host, env=env)
+    output = layout.root / "cross-revision-suitability.json"
+    code = runner.main(
+        [
+            "suitability",
+            *_lane_args(
+                layout,
+                revision=base,
+                workflow_sha=merge,
+                lane="pull_request",
+                event_name="pull_request",
+                lane_ref="refs/pull/42/merge",
+                base_sha=base,
+                head_sha=head,
+                merge_sha=merge,
+            ),
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert code == 0, document.get("failures")
+    assert document["verdict"] == "passed"
+    parity_check = next(
+        check for check in document["checks"] if check["name"] == "production_parity"
+    )
+    assert parity_check["passed"] is True
+    parity = document["production_parity"]
+    assert parity["limits"] == runner.PRODUCTION_LIMITS
+    assert (
+        parity["compose_sha256"]["origin"] != parity["compose_sha256"]["workflow_root"]
+    )

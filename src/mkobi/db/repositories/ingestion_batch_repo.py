@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from mkobi.config import ManagedBatchSettings
+from mkobi.core.operational_metrics import observe_stage_duration
 from mkobi.db.models.ingestion_batch import (
     IngestionBatch as Batch,
     IngestionBatchMember as Member,
@@ -108,6 +109,12 @@ def _stage_event(
         extra["execution_token"] = str(token)
     extra.update({name: value for name, value in fields.items() if value is not None})
     logger.info(STAGE_EVENT_NAME, extra=extra)
+    duration_ms = fields.get("duration_ms")
+    if isinstance(duration_ms, (int, float)) and not isinstance(duration_ms, bool):
+        # Bounded stage-duration observation on the same event seam; events
+        # without a duration (queued, claimed, finalizing_started, ...) observe
+        # nothing, so no zero duration is invented.
+        observe_stage_duration(stage=event, duration_ms=float(duration_ms))
 
 
 class IngestionBatchRepository(IIngestionBatchRepository):

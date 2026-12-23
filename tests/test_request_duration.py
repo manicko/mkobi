@@ -36,6 +36,11 @@ from fastapi import FastAPI
 from httpx import ASGITransport
 
 from mkobi.core import request_duration
+from mkobi.core.operational_metrics import (
+    MAX_REQUEST_SERIES,
+    OperationalMetrics,
+    get_process_metrics,
+)
 from mkobi.core.request_duration import (
     DURATION_RECORD_FIELDS,
     UNMATCHED_ROUTE,
@@ -295,3 +300,174 @@ class TestApplicationRegistration:
         ]
         assert len(root_records) == 1
         assert _extra_fields(root_records[0])["status"] == 200
+
+
+class TestBoundedOperationalMetrics:
+    """The middleware feeds a bounded histogram and status-class counters.
+
+    Task 517 approved one bound stdlib metrics extension: a route-template
+    request-duration histogram plus status-class counters with labels bounded to
+    the router template, the method and the status class. A concrete path,
+    query string, credential or arbitrary method token never becomes a label,
+    and an observation failure never breaks the served response.
+    """
+
+    def setup_method(self) -> None:
+        self._registry = get_process_metrics()
+        self._registry.reset()
+
+    def teardown_method(self) -> None:
+        self._registry.reset()
+
+    async def test_request_updates_bounded_histogram_and_counter(self) -> None:
+        app = _build_app()
+        async with _client(app) as client:
+            response = await client.post(
+                f"/dashboards/{_SECRET_PATH_SEGMENT}?token={_SECRET_QUERY_VALUE}",
+                headers={
+                    "Authorization": f"Bearer {_SECRET_BEARER}",
+                    "Cookie": f"session={_SECRET_COOKIE}",
+                },
+                content=_SECRET_BODY,
+            )
+
+        assert response.status_code == 200
+        text = self._registry.render()
+        labels = 'route="/dashboards/{dashboard_id}",method="POST",status_class="2xx"'
+        assert f"mkobi_http_requests_total{{{labels}}} 1" in text
+        assert f"mkobi_http_request_duration_seconds_count{{{labels}}} 1" in text
+        assert (
+            f'mkobi_http_request_duration_seconds_bucket{{{labels},le="+Inf"}} 1'
+            in text
+        )
+        # The labels are the template/method/status class only: no planted
+        # identifier, query value, credential or concrete path reaches them.
+        assert _SECRET_PATH_SEGMENT not in text
+        assert _SECRET_QUERY_VALUE not in text
+        assert _SECRET_BEARER not in text
+        assert _SECRET_COOKIE not in text
+        assert _SECRET_BODY not in text
+
+    async def test_unmatched_concrete_paths_collapse_to_one_bounded_label(
+        self,
+    ) -> None:
+        app = _build_app()
+        async with _client(app) as client:
+            await client.get(f"/no/such/{_SECRET_PATH_SEGMENT}")
+            await client.get("/another/missing/random-identifier-999")
+
+        text = self._registry.render()
+        unmatched_labels = f'route="{UNMATCHED_ROUTE}",method="GET",status_class="4xx"'
+        assert f"mkobi_http_requests_total{{{unmatched_labels}}} 2" in text
+        assert "random-identifier-999" not in text
+        assert _SECRET_PATH_SEGMENT not in text
+        # Only the single bounded unmatched series exists for those requests.
+        request_lines = [
+            line
+            for line in text.splitlines()
+            if line.startswith("mkobi_http_requests_total{")
+        ]
+        assert len(request_lines) == 1
+
+    async def test_non_allowlisted_method_is_folded_to_other(self) -> None:
+        app = _build_app()
+        async with _client(app) as client:
+            response = await client.request("BREW", "/dashboards/some-id")
+
+        assert response.status_code == 405
+        text = self._registry.render()
+        assert 'method="OTHER"' in text
+        assert '"BREW"' not in text
+        assert "some-id" not in text
+
+    async def test_unhandled_failure_is_counted_as_5xx(self) -> None:
+        app = FastAPI()
+        app.add_middleware(RequestDurationMiddleware)
+
+        @app.get("/explode")
+        async def explode() -> None:
+            raise RuntimeError("boom")
+
+        async with _client(app, raise_app_exceptions=False) as client:
+            response = await client.get("/explode")
+
+        assert response.status_code == 500
+        text = self._registry.render()
+        assert (
+            'mkobi_http_requests_total{route="/explode",method="GET",'
+            'status_class="5xx"} 1' in text
+        )
+
+    async def test_metrics_failure_never_breaks_the_response(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def explode(*_args: object, **_kwargs: object) -> None:
+            raise RuntimeError("metrics are down")
+
+        monkeypatch.setattr(request_duration, "record_request_duration", explode)
+        async with _client(_build_app()) as client:
+            response = await client.get("/dashboards/any-id")
+
+        assert response.status_code == 200
+
+    async def test_histogram_buckets_are_cumulative(self) -> None:
+        registry = OperationalMetrics(revision="test")
+        registry.record_request(
+            route="/route", method="GET", status=200, duration_ms=5.0
+        )
+        registry.record_request(
+            route="/route", method="GET", status=200, duration_ms=500.0
+        )
+        registry.record_request(
+            route="/route", method="GET", status=200, duration_ms=60_000.0
+        )
+        text = registry.render()
+        labels = 'route="/route",method="GET",status_class="2xx"'
+        assert (
+            f'mkobi_http_request_duration_seconds_bucket{{{labels},le="0.005"}} 1'
+            in text
+        )
+        assert (
+            f'mkobi_http_request_duration_seconds_bucket{{{labels},le="0.5"}} 2' in text
+        )
+        assert (
+            f'mkobi_http_request_duration_seconds_bucket{{{labels},le="30"}} 2' in text
+        )
+        assert (
+            f'mkobi_http_request_duration_seconds_bucket{{{labels},le="+Inf"}} 3'
+            in text
+        )
+        assert f"mkobi_http_request_duration_seconds_count{{{labels}}} 3" in text
+        assert f"mkobi_http_request_duration_seconds_sum{{{labels}}} 60.505000" in text
+
+    async def test_request_series_cardinality_is_capped(self) -> None:
+        registry = OperationalMetrics(revision="test")
+        for index in range(MAX_REQUEST_SERIES + 40):
+            registry.record_request(
+                route=f"/synthetic/{index}",
+                method="GET",
+                status=200,
+                duration_ms=1.0,
+            )
+
+        text = registry.render()
+        request_lines = [
+            line
+            for line in text.splitlines()
+            if line.startswith("mkobi_http_requests_total{")
+        ]
+        assert len(request_lines) <= MAX_REQUEST_SERIES + 1
+        assert 'route="other",method="GET",status_class="2xx"' in text
+        assert 'route="/synthetic/0"' in text
+        assert f'route="/synthetic/{MAX_REQUEST_SERIES + 39}"' not in text
+
+    def test_empty_registry_renders_build_info_and_no_fabricated_series(
+        self,
+    ) -> None:
+        registry = OperationalMetrics(revision="rev-empty")
+        text = registry.render()
+        assert 'mkobi_build_info{revision="rev-empty"} 1' in text
+        assert "mkobi_http_requests_total" not in text
+        assert "mkobi_http_request_duration_seconds" not in text
+        assert "mkobi_batch_stage_duration_seconds" not in text
+        assert "mkobi_container_" not in text

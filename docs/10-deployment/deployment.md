@@ -1649,6 +1649,56 @@ readiness procedure above; the reproduction pointer is the
 (local reproduction output is never hosted evidence). Historical evidence stays
 labeled.
 
+#### Scheduled and release performance qualification (task 522)
+
+The approved recurring and pre-release performance qualification runs through
+the existing Product Owner-owned workflow
+[`performance-qualification.yml`](../../.github/workflows/performance-qualification.yml)
+under Product Owner decision `R513-SCHEDULE-AUTHORITY` (final decision
+2026-12-21). Triggers are the approved weekly schedule every Monday **06:17
+UTC** (cron `17 6 * * 1`; the 17-minute offset avoids the GitHub Actions
+top-of-hour load warning) and a manual `workflow_dispatch` on an approved
+revision as the pre-release check. The lane covers only the five previously
+approved first-stage scenarios (`baseline_1x`, `read_3x`, `fresh`, `append`,
+`concurrent_load`) on the approved manifest and protected reference, on the
+standard `ubuntu-24.04` hosted runner, with a **120-minute** workflow timeout
+and the measurement itself at most **90 minutes** (5400 s manifest budget).
+Heavyweight runs serialize on one concurrency group with no cancellation,
+permissions are `contents: read`, checkouts persist no credentials, resources
+are cleaned up on every exit path, and there is **no deploy side effect** — a
+release qualification never auto-deploys or mutates production. It consumes
+the same callable runner and reference as the bounded PR lane; no separate
+periodic-testing framework, matrix expansion or automatic baseline update
+exists. GitHub automatically disables a schedule after 60 days of repository
+inactivity on public repositories; this repository is public.
+
+**Outcome and evidence.** Results retain latency/throughput/resource
+measurements, separate regression and target verdicts, and report unmeasured
+axes and product target misses separately. Small sanitized reports
+(`dispatch.json`, `suitability.json`, `result.json`, `cleanup.json`) are
+retained **30 days** on this scheduled/release lane; bulky artifacts stay
+within the **7-day** cap (the approved lane produces no bulky artifact today),
+and the PR lane's 7-day retention is unchanged. The 50674529338 evidence
+recorded above predates this retention change and expired after its historical
+7-day window. Agents read hosted evidence read-only through the 521 protocol,
+binding repository, workflow, event, exact SHA, run ID, attempt, conclusion
+and artifact digest. A missed, queued, skipped, failed, cancelled, unavailable
+or wrong-SHA run is **never a pass**. Hosted schedule/manual runs exist only
+after the Product Owner merges the reviewed workflow to the default branch and
+acts on `R513-HOSTED-ACTIONS`; until then the missing hosted evidence is a
+visible blocker and is never replaced by local tests.
+
+**Owner, notification and operator responsibility.** The owner is the
+**Maintainer**, with verification that failure notifications are actually
+received; an unverified or missed notification is an owned gap, not a pass.
+The operator (Maintainer/Product Owner) is responsible for re-entry after a
+periodic or manual failure: investigate the run and report at the exact
+revision/attempt, then re-enter with a manual `workflow_dispatch` on an
+approved revision (exact `revision_sha`, `mode` and `manifest_path`), and read
+the resulting hosted evidence read-only. See
+[Hosted performance qualification lane](../06-backend/testing.md#hosted-performance-qualification-lane)
+for the full workflow contract.
+
 #### Queue telemetry (collected internally; alerting operator-gated)
 
 The
@@ -1670,6 +1720,30 @@ provision that scraper; nothing in this tree scrapes it.
 | `mkobi_rq_queue_admission_permits{queue}` | Live admission permits (`ZCOUNT` from the scrape instant; an expired-but-unpruned permit is excluded) |
 | `mkobi_rq_queue_admission_limit{queue}` | The derived admission depth for the live config |
 | `mkobi_rq_queue_admission_refusals_total{queue}` | Cumulative intake refusals by the admission gate (monotone across restarts) |
+
+**Deployment identity and headroom on the exporter.** The same `/metrics`
+payload carries `mkobi_build_info{revision="…"} 1` (the configured
+`APP__REVISION`, defaulted by Compose from `IMAGE_TAG`) and the shared
+`mkobi_container_*` memory/CPU cgroup gauges where the container cgroup is
+available. An unavailable cgroup reading omits its series - absent, never zero.
+The process-level request/stage metrics are exposed by the `app` and
+`rq-worker` containers on the same bounded internal listener implementation at
+container port `9102` (`/metrics`, `/healthz`): route-template request-duration
+histograms and status-class counters, `managed_batch_stage`-derived stage
+durations, the same build-info gauge and the same cgroup gauges. Neither port
+has a host publishing or an nginx route; only in-network scrapers reach them.
+No observability stack, receiver or dependency is added.
+
+**Oldest-job age reconciliation.** The 510 hosted cells recorded
+`oldest_job_read_unavailable` because the qualification scenario did not start
+`queue-metrics` and typed the reading unavailable; it was not proof that the
+managed job hash is unreadable. Probing RQ 3.0.1's enqueue layout found and
+fixed a real defect in the exporter: RQ pushes with `RPUSH` and dequeues with
+`LPOP`, so the oldest waiting job is the list head (index `0`), while the
+exporter had been reading the tail (newest job). The exporter now reads the
+head and its `enqueued_at`. An empty queue, a missing head hash or an
+unreadable timestamp leaves the series absent - never zero and never a newer
+job's age.
 
 **Admission envelope.** The gate refuses iff
 `waiting (depth) + live admission permits >= admission limit`, so the admitted
@@ -1737,16 +1811,120 @@ Redis. A zero depth with `scrape_up 1` is an idle queue; `scrape_up 0` (and the
 absence of every queue series) is an unavailable source. This closes the
 previous flat-zero instrumentation gap.
 
-What remains is **operator-provisioned**: this tree ships no scrape job, no
-dashboard and no alert receiver. Pool utilisation and per-tier memory headroom
-still have no exported series; those objectives remain unmeasured here. An
-operator wires the scraper and the alerts under the deployment's normal
-monitoring gate.
+**Bounded in-process metrics are collected but not shipped.** The `app` and
+`rq-worker` expose the bounded route-template request histogram, status-class
+counters, stage durations, build-info gauge and cgroup headroom gauges on
+internal container port `9102`; `queue-metrics` keeps port `9101`. There is
+still no scrape job, dashboard or alert receiver in this tree - an operator
+provisions them under the deployment's monitoring gate. The process listener
+is not bound in `ENV=test` and neither port has a host mapping or nginx route.
+An unavailable cgroup (for example Windows/non-cgroup) renders no headroom
+series, never zero.
+
+**Honestly unmeasured axes.** T2 live query cost is **typed unmeasured**: no
+live per-statement counter exists and `pg_stat_statements` is not installed or
+enabled; re-entry is a deployment decision enabling the extension or an
+approved bounded counter, owner the maintainer (`manicko`). Database
+connection-pool utilisation also has no exported runtime series (only the
+declared connection budget exists). Frontend performance is **unmeasured in
+517**: the supported boundary remains the
+bounded `POST /api/v1/client-errors` report; frontend performance regression
+checks belong to 515/516 with the existing browser tooling and no new frontend
+telemetry dependency is added. Stage and throughput signals are trends only;
+no threshold is derived from the noise-rejected 510 reference.
 
 The worker's own registry liveness **is** observable: the `rq-worker` healthcheck
 reads the per-queue worker registry (`rq:workers:<queue>`) and the
 `last_heartbeat` age rather than pinging Redis, so a dead, wedged, still-retrying
 or wrong-queue worker is reported unhealthy.
+
+### Operational alerts: owner, thresholds and runbook
+
+**Authority and ownership.** The threshold set was approved by the Product
+Owner on 2026-12-21 (`R513-TELEMETRY-THRESHOLDS`); no threshold is derived from
+observed noise or the noise-rejected reference. The alert/escalation owner is
+the maintainer (`manicko`); the Tech Lead owns this runbook and the reproducible
+diagnostic command. Alert receiver provisioning stays operator-gated until real
+deployment. These thresholds never trigger automatic limits, stops or restarts.
+
+| Rule / class | Approved threshold | Severity |
+| --- | --- | --- |
+| `missing_data` | `mkobi_metrics_scrape_up` 0 or absent; a required series absent for more than 5 minutes; health `unavailable`/`unknown`/`disconnected`/`stale`/absent; any typed unavailable reading. Missing is never zero and never a pass. | critical |
+| `capacity_refusal` | Any typed 503 storage/queue refusal (`UPLOAD_STORAGE_UNAVAILABLE`, `UPLOAD_QUEUE_UNAVAILABLE`) with finite `Retry-After` in a 5-minute window; admission refusal > 0 in 5 minutes; storage budget refusal > 0. Normal refusals at configured limits are capacity, not critical correctness failures. | warning |
+| `correctness_failure` | Any non-refusal 5xx or failed settled batch in 5 minutes; `unhealthy` health state; typed 503 refusal without its finite retry contract. Owns attribution before SLO regression. | critical |
+| `slo_regression` (options/filter) | Options/filter p95 > 200 ms over 5 minutes when telemetry is healthy and no correctness failure takes precedence. | warning |
+| `queue` | Admission depth (`depth + permits >= admission_limit`, shipped limit `4`) sustained 5 minutes; oldest job age > 4500 s worst-case wall; admission refusal > 0 in 5 minutes. | warning |
+| `storage` | Free headroom below the 4 GiB reserve (`UPLOAD__DATA_VOLUME_RESERVE_BYTES`), or budget refusal > 0. | warning |
+| `resources` | Service memory > **80 %** of the declared container limit or CPU throttling > **25 %**, sustained 5 minutes. **Preliminary warning thresholds, calibratable from real operation.** | warning |
+| `stage` / `throughput` | Trends only; no threshold derived from the noise-rejected reference. | trend |
+
+Precedence: missing telemetry first, capacity refusal as its own class,
+correctness failure before SLO regression. `passed` requires no firing alert,
+no missing signal and healthy telemetry; an absent series is never synthesized
+as zero.
+
+**Diagnostic command (Tech Lead-owned).** Evaluate the provider-neutral alert
+contract over a snapshot JSON document (schema fields are the
+`OperationalSnapshot` fields; `--snapshot -` reads standard input):
+
+```powershell
+# Normal: exit 0. Firing or missing telemetry: exit 1 (never a pass). Bad input: exit 3.
+uv run --no-sync python -m mkobi.core.operational_alerts --snapshot .ai/tmp/window.json
+```
+
+Live evidence collection inside the isolated Compose network (no host port is
+published): scrape `http://app:9102/metrics` and
+`http://rq-worker:9102/metrics` for the process metrics and
+`http://queue-metrics:9101/metrics` for the queue metrics, and read admin
+`GET /health/detailed` for the deployed `revision`. `jq` over the structured
+logs can produce the same window inputs (`deployed_revision` is on every JSON
+record; `request_duration` carries the route template; `managed_batch_stage`
+carries stage and `duration_ms`). The staged/synthetic exercise and the
+low-overhead measurement are reproducible local commands:
+
+```powershell
+uv run --no-sync python tests/operational_alert_recovery_exercise.py
+uv run --no-sync python tests/operational_metrics_overhead.py
+```
+
+**Runbook and recovery.**
+
+1. **Missing data first.** If `mkobi_metrics_scrape_up` is 0 or a required
+   series is absent, check the scrape target and the internal listener
+   (`queue-metrics:9101`, `app:9102`, `rq-worker:9102`) before reading any
+   other value; do not treat an absent series as zero or as a pass. A
+   `/health/detailed` 401/403 is an authorization failure, and its 503 during a
+   Redis outage is the documented admin-gate consequence - monitor anonymous
+   `/health` or authenticate.
+2. **Capacity refusal.** A typed 503 `UPLOAD_STORAGE_UNAVAILABLE` /
+   `UPLOAD_QUEUE_UNAVAILABLE` is capacity pressure, not a correctness crash.
+   Confirm `queue-metrics` admission series (`depth`, `permits`, `limit`,
+   `refusals_total`) and the staging `capacity` record; free space or let the
+   queue drain and honour `Retry-After`. The isolated staging exercise expects
+   recovery to normal after the refusal clears.
+3. **Correctness failure.** A non-refusal 5xx or failed settled batch is a
+   correctness failure; inspect the batch `error_code` and structured logs for
+   the affected stage/batch identity and the deployed revision. Do not read an
+   SLO latency breach as the cause while correctness is failing.
+4. **SLO regression.** With healthy telemetry and no correctness failure, an
+   options/filter p95 > 200 ms or a queue/storage/resource warning is a
+   performance or headroom regression. Correlate the route template or stage
+   with `deployed_revision`; if a rollback is chosen, select the previous
+   `IMAGE_TAG` (which also changes `APP__REVISION`) and follow the rollback
+   procedure below. Memory 80 % and CPU throttling 25 % warnings are
+   preliminary and explicitly calibratable from real operation.
+5. **Recovery confirmation.** Re-evaluate the alert contract over a fresh
+   window; recovery means no firing alert, no missing signal and healthy
+   telemetry. Stage/throughput trends are reported, not alerted on.
+
+**Staged/synthetic versus production.** The alert/recovery evidence in this
+task is a deterministic staged/synthetic exercise over in-memory snapshots
+(`tests/operational_alert_recovery_exercise.py`), explicitly labelled
+STAGED/SYNTHETIC. It is **not** production telemetry and does not claim that a
+receiver, scrape job or dashboard exists in production; those remain
+operator-provisioned after real deployment. The local low-overhead numbers
+(`tests/operational_metrics_overhead.py`) are synthetic host timings and never
+a hosted or production capacity claim.
 
 ### Common Operations
 

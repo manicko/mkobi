@@ -1,0 +1,239 @@
+id: '537'
+title: Repair the disposable production-stack smoke environment and Redis auth material
+type: implementation
+status: done
+priority: medium
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on:
+- '516'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: CI integration
+source_findings:
+- R536-TL-REVIEW-SMOKE-ENV-02
+description: >-
+  Finding R536-TL-REVIEW-SMOKE-ENV-02 (observed at HEAD
+  9529416ebb86caee5562278a7dcc1b7c98f93456, working tree clean; hosted PR #1 run 51108263066,
+  job `ci-deployable-images` id 157821398019, record
+  `.ai/tmp/batch-512/finding-run-51108263066.md` F2): the "Smoke the disposable production stack"
+  step fails because the `migrate` container exits 1 within about four seconds (`service
+  "migrate" didn't complete successfully: exit 1`) and the workflow prints no container logs on
+  failure. Locally reproduced with the same synthetic env file and `docker/docker-compose.yml`
+  (Compose v5.8.1): the migrate log shows the warning "Configured *_FILE variable
+  REDIS__PASSWORD_FILE names a directory, so its file is unreadable; the secret was not loaded"
+  and then a pydantic Settings ValidationError "Admin username must be a valid email address so
+  the administrator can sign in..." at `alembic/env.py` `get_config()`. Root causes:
+  (1) `.github/workflows/ci.yml` step "Prepare the synthetic smoke environment" writes
+  `ADMIN_USERNAME=ci-smoke-operator`, which is not an email address; the settings email validation
+  (`is_valid_email_address`) rejects it in every production container (`migrate`, `app`,
+  `rq-worker`). The validation accepts a valid address such as
+  `ci-smoke-operator@ci-smoke.example` and rejects `.invalid`/`.test` domains; set a valid-email
+  `ADMIN_USERNAME` for the synthetic smoke env.
+  (2) A clean checkout lacks the gitignored `docker/secrets/redis.conf` and
+  `docker/secrets/redis_password`, so Docker Compose creates directories in their place, Redis
+  starts WITHOUT `requirepass`, and `REDIS__PASSWORD_FILE` resolves to a directory (the warning
+  above); the smoke therefore does not exercise the production-authenticated Redis path. Generate
+  throwaway per-run Redis auth material for the smoke stack exactly as the production compose
+  expects: `docker/secrets/redis_password` with the raw secret and `docker/secrets/redis.conf`
+  containing `dir /data` plus `requirepass <secret>`, with equal values, never printed, logged
+  or committed (the checkout is disposable and the files are gitignored); Redis must start
+  authenticated and the application must read `REDIS__PASSWORD_FILE`.
+  (3) Add bounded sanitized failure diagnostics: on smoke failure print a tail of
+  `docker compose logs` for the smoke stack, bounded and sanitized, and never printing secrets,
+  so future failures are diagnosable.
+  (4) Verify the whole smoke step locally against production-target images built from the
+  candidate revision with the exact synthetic env/override and TLS certificates: `migrate` exits
+  0, `app`/`nginx` become healthy, and the TLS listener, plaintext-to-HTTPS redirect and `/health`
+  proxy probes work.
+  (5) Fix any additional pre-existing smoke-env defect discovered along the way only if it is
+  needed for the step to pass honestly; do NOT weaken production compose, image pins, probes or
+  gates. Lineage: this new member of batch 512 cites closed 516 (implementation at 02923fee) for
+  the `ci.yml` workflow/test lineage without editing any closed record; `516 -> 537` is the only
+  prerequisite.
+batch_parent: '512'
+files:
+- path: .github/workflows/ci.yml
+  targets:
+  - type: contract
+    name: Synthetic smoke environment uses a valid-email ADMIN_USERNAME and generates throwaway
+      per-run equal Redis auth material (docker/secrets/redis_password raw secret and
+      docker/secrets/redis.conf with dir /data and requirepass <secret>, never printed/logged/committed),
+      with bounded sanitized docker compose logs tail diagnostics on smoke failure and every other
+      workflow contract, image pin, resource limit, probe and gate unchanged
+- path: tests/test_ci_assurance_workflow.py
+  targets:
+  - type: contract
+    name: Workflow contract updated honestly only if the smoke step shape, synthetic env preparation
+      or Redis auth material generation changes; existing handle/trigger/permission/action-pin/step
+      contracts preserved
+acceptance_criteria:
+- >-
+  Valid admin identity: the synthetic smoke env in `.github/workflows/ci.yml` sets `ADMIN_USERNAME`
+  to a valid email address (for example `ci-smoke-operator@ci-smoke.example`) that the settings
+  email validation accepts, so `migrate`, `app` and `rq-worker` resolve their settings; the
+  `.invalid`/`.test` rejected domains are not used for the admin email and the existing synthetic
+  TLS/public host values remain unchanged unless the smoke requires otherwise.
+- >-
+  Production-authenticated Redis path: the workflow generates throwaway per-run Redis auth
+  material for the smoke stack exactly as production compose expects — `docker/secrets/redis_password`
+  containing the raw secret and `docker/secrets/redis.conf` containing `dir /data` and
+  `requirepass <secret>` with the same secret value — before the stack starts, so Docker Compose
+  does not create directories in those paths, Redis starts with `requirepass`, and the application
+  reads `REDIS__PASSWORD_FILE`. The generated material is never printed, logged, uploaded or
+  committed (the checkout is disposable and those paths are gitignored); the values remain
+  throwaway per run.
+- >-
+  Bounded sanitized failure diagnostics: when the smoke step fails, it prints a bounded tail of
+  `docker compose logs` for the smoke stack, sanitized so no secret, password, bearer/token,
+  credential or absolute host path is printed; diagnostics are bounded in line/character count
+  and do not run on success in a way that changes behavior. Secrets and generated auth material
+  are never emitted.
+- >-
+  Full local smoke verification: the complete "Smoke the disposable production stack" flow is
+  verified locally against production-target images built from the candidate revision with the
+  exact synthetic env/override and the TLS certificates: `migrate` exits 0, `app` and `nginx`
+  become healthy, the TLS listener is bound, plaintext HTTP redirects to the configured public
+  host, and `/health` proxies a healthy response. If any additional pre-existing smoke-env defect
+  is discovered it is fixed only as far as needed for the smoke step to pass honestly.
+- >-
+  Scope preserved and verified: production `docker/docker-compose.yml` (services, image pins,
+  resource limits, healthchecks, Redis auth mounts), the existing probes/gates, the six preserved
+  CI handles and both assurance handles, triggers (`pull_request` + `workflow_dispatch`),
+  `contents: read`, concurrency, action SHA pins, timeouts, the Compose v5.8.1 pin and its
+  checksum/version contract, and every other workflow job remain unchanged. If the smoke step
+  shape or synthetic env/Redis preparation changes a contract asserted by
+  `tests/test_ci_assurance_workflow.py`, that assertion is deliberately updated to the new
+  honest contract with no prior handle/trigger/permission/pin assertion deleted or weakened. The
+  listed `tests_to_run` pass; hosted `ci-deployable-images` green evidence is recorded through
+  521/518 after the Product Owner acts on `R513-HOSTED-ACTIONS` and is never assumed locally.
+acceptance_evidence:
+- >-
+  Hosted failure evidence at the observed revision: run 51108263066, job `ci-deployable-images`
+  id 157821398019, step "Smoke the disposable production stack": `migrate` container exits 1
+  within about four seconds with `service "migrate" didn't complete successfully: exit 1` and no
+  container logs printed.
+- >-
+  Local reproduction evidence: with the same synthetic env file and `docker/docker-compose.yml`
+  (Compose v5.8.1) the migrate log shows the `REDIS__PASSWORD_FILE` names-a-directory warning and
+  the pydantic Settings `Admin username must be a valid email address...` ValidationError from
+  `alembic/env.py` `get_config()`; the doc evidence that `docs/11-guides/docker.md` records the
+  valid-email `ADMIN_USERNAME` requirement and the `docker/secrets/redis_password` +
+  `docker/secrets/redis.conf` auth contract (and `docs/10-deployment/deployment.md` records that
+  the generated files must exist before compose), so no operator doc change is needed.
+- >-
+  Workflow diff evidence: the synthetic smoke env now carries the valid-email `ADMIN_USERNAME`
+  and the throwaway per-run equal Redis auth material is generated into
+  `docker/secrets/redis_password` and `docker/secrets/redis.conf` (`dir /data`, `requirepass
+  <secret>`) without being printed or committed; the smoke step prints bounded sanitized
+  `docker compose logs` tail output on failure; every other workflow contract and production
+  compose/image-pin/probe/gate is unchanged.
+- >-
+  Local end-to-end smoke evidence at the candidate revision: production-target images built as
+  the workflow does, the exact synthetic env/override and TLS certificates, `compose up --detach
+  --wait --wait-timeout 300 --no-build db redis migrate app nginx` succeeds with migrate exit 0
+  and authenticated Redis; TLS listener, redirect and `/health` probes pass; the generated
+  secrets are absent from logs/output and from `git status` (gitignored). Workflow YAML parses
+  (`yaml.safe_load`); `uv run --no-sync pytest -q --no-cov tests/test_ci_assurance_workflow.py`
+  passes with any deliberate honest contract update; `.\Makefile.ps1 config-check --offline`,
+  `.\Makefile.ps1 roadmap-check` and scoped ruff check/format pass; `git diff` is limited to
+  `.github/workflows/ci.yml`, `tests/test_ci_assurance_workflow.py` if updated, plus the task
+  move and re-rendered roadmap. Hosted `ci-deployable-images` green evidence remains through
+  521/518 after `R513-HOSTED-ACTIONS` and is never assumed.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_ci_assurance_workflow.py
+- .\Makefile.ps1 config-check --offline
+- .\Makefile.ps1 roadmap-check
+- uv run --no-sync ruff check tests/test_ci_assurance_workflow.py
+- uv run --no-sync ruff format --check tests/test_ci_assurance_workflow.py
+out_of_scope:
+- >-
+  Weakening production `docker/docker-compose.yml` (services, image pins, resource limits,
+  healthchecks, Redis auth mounts), the TLS/redirect/health probes, the required gates, or
+  switching the smoke to an unauthenticated Redis path; removing production authentication
+  requirements, removing smoke services or steps, or adding a new bypass or skip.
+- >-
+  Printing, logging, uploading or committing any secret or generated Redis password/redis.conf;
+  persisting generated secret material in the repository or CI artifacts; adding new
+  dependencies, services or secrets stores.
+- >-
+  Editing closed 513/514/515/516/517/525/526/527/528/529/530/531/532/533/534/535 records, open
+  522 or 518 requirement fields, other workflow jobs/handles/triggers/permissions/action pins/
+  constants, documentation files (no operator doc change is expected), decision register, any
+  task status, milestone state, `.ai/roadmap.yaml` or `tests/test_roadmap_render.py` (re-pinned by
+  the Implementor); hosting/pushing/dispatching Actions (`R513-HOSTED-ACTIONS` is the Product
+  Owner's action).
+- >-
+  Fixing unrelated pre-existing CI findings beyond what is strictly needed for this smoke step
+  to pass honestly, or changing performance thresholds/references or other jobs' behavior.
+documentation_impact:
+  no_impact_reason: >-
+    The change repairs the CI-only synthetic smoke environment and its throwaway Redis auth
+    material; no operator procedure or documented behavior changes. `docs/11-guides/docker.md`
+    already documents that `ADMIN_USERNAME` must be a valid email address and the production
+    `docker/secrets/redis_password` + `docker/secrets/redis.conf` Redis authentication contract,
+    and `docs/10-deployment/deployment.md` already records that those generated files must exist
+    before the stack starts.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-22
+  revision: 3591627ec3950b8ac0a7afa690b98dbccd13d469
+  evidence:
+  - >-
+    Hosted failure evidence (finding R536-TL-REVIEW-SMOKE-ENV-02, run 51108263066, job
+    `ci-deployable-images` id 157821398019): step "Smoke the disposable production stack"
+    failed with `service "migrate" didn't complete successfully: exit 1` within about four
+    seconds and printed no container logs; local reproduction showed the
+    `REDIS__PASSWORD_FILE names a directory` warning and the pydantic Settings ValidationError
+    "Admin username must be a valid email address" at `alembic/env.py` `get_config()`.
+  - >-
+    `.github/workflows/ci.yml` "Prepare the synthetic smoke environment": `ADMIN_USERNAME` is
+    now `ci-smoke-operator@ci-smoke.example` (accepted by `mkobi.config.is_valid_email_address`;
+    other env values and the `nginx ports: !reset []` override unchanged). The step generates
+    throwaway per-run Redis auth material with the existing `secret()` 64-hex helper:
+    `docker/secrets/redis_password` carries the raw secret (no newline) and
+    `docker/secrets/redis.conf` carries `dir /data` plus `requirepass <same secret>`, with
+    `chmod 0644` for the read-only bind mounts and `unset redis_password`; both files are
+    git-ignored and never printed, logged, uploaded or committed (matching `Makefile.ps1`
+    `Initialize-RedisSecrets` and the `config.py` `*_FILE` `.strip()` loader).
+  - >-
+    `.github/workflows/ci.yml` "Smoke the disposable production stack": the EXIT trap is now
+    `on_exit` which, when `$?` is non-zero, runs `diagnostics` before `cleanup`: bounded
+    `compose logs --no-color --tail=100 db redis migrate app nginx` piped through sed
+    redaction of credential key/value pairs (password/passwd/secret/token/bearer/passphrase/
+    credential/authorization/api_key/private_key), quoted and Authorization headers, Bearer
+    tokens, URL userinfo, 32+ character hex secrets and `/home|/Users|/root` host paths, then
+    `tail -n 200 | cut -c1-400 | head -c 24000`; diagnostics is skipped on success and cleanup
+    still runs on every exit. The TLS listener, redirect and `/health` probes are unchanged.
+  - >-
+    `tests/test_ci_assurance_workflow.py` gained contract tests for the valid-email admin
+    (using `is_valid_email_address`), the equal throwaway Redis password/config generation
+    without echo or artifact upload, and the bounded sanitized diagnostics plus preserved
+    probes/teardown; pinned step shapes and all handle/trigger/permission/action-pin contracts
+    are unchanged.
+  - >-
+    Checks at this revision: `uv run --no-sync pytest -q --no-cov
+    tests/test_ci_assurance_workflow.py` -> 24 passed; `.\Makefile.ps1 roadmap-check` ->
+    verdict 0 fail, 53 warn (exit 0); `.\Makefile.ps1 config-check --offline` -> verdict clean
+    (exit 0); `uv run --no-sync ruff check tests/test_ci_assurance_workflow.py` -> All checks
+    passed; `uv run --no-sync ruff format --check tests/test_ci_assurance_workflow.py` -> 1
+    file already formatted; workflow YAML `yaml.safe_load` parses (8 jobs).
+  - >-
+    Local end-to-end smoke at the candidate revision: production (`prod`) and
+    `frontend-nginx` targets built from the worktree with unique `smoke537` tags, a fresh
+    synthetic env/override/TLS pair and generated Redis auth files; `docker compose -p
+    mkobi-smoke-537 ... --profile production up --detach --wait --wait-timeout 300 --no-build
+    db redis migrate app nginx` exited 0 with `migrate` exited 0, db/redis/app/nginx healthy,
+    no `REDIS__PASSWORD_FILE` warning or ValidationError in logs, zero occurrences of the
+    generated secret in logs, Redis authenticated PING `PONG` while unauthenticated ping
+    returned `NOAUTH Authentication required.`, TLS `:01BB` listener probe passed, HTTP
+    redirect probe matched `Location: https://ci-smoke.invalid/`, and `/health` returned
+    `{"status":"healthy","database":"connected"}`; `down -v --remove-orphans` removed all
+    project containers, volumes and networks. A forced-failure run of the extracted smoke
+    step with a stub docker produced exit 1 with sanitized bounded logs (`[REDACTED]`,
+    `/home/[REDACTED]`) and the call log showed `logs` before `down`. Local generated secret
+    files and scratch env were removed; `docker/secrets` stays gitignored and nothing under it
+    is staged. Hosted `ci-deployable-images` green evidence remains through 521/518 after the
+    Product Owner's `R513-HOSTED-ACTIONS` action and is never assumed.

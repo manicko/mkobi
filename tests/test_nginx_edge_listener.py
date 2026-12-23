@@ -74,6 +74,7 @@ import re
 import shutil
 import socket
 import ssl
+import stat
 import subprocess
 import tempfile
 import time
@@ -746,6 +747,61 @@ def test_entrypoint_fails_fast_on_a_missing_certificate() -> None:
     assert "NGINX_TLS_ENABLED" in script
     # The diagnostic must never read or echo certificate/key material.
     assert "BEGIN CERTIFICATE" not in script
+
+
+def _tracked_entrypoint_mode() -> str:
+    """Return the git index mode recorded for the render entrypoint."""
+    result = subprocess.run(
+        ["git", "ls-files", "-s", "--", "docker/nginx/entrypoint-render.sh"],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=_LIVE_TIMEOUT_SECONDS,
+    )
+    fields = result.stdout.split()
+    assert len(fields) >= 4, (
+        f"expected one tracked index entry for the entrypoint; got {result.stdout!r}"
+    )
+    return fields[0]
+
+
+def _entrypoint_execute_bits() -> int:
+    """Return the execute permission bits of the checkout/mounted entrypoint."""
+    return stat.S_IMODE(_ENTRYPOINT_TEMPLATE.stat().st_mode) & 0o111
+
+
+def test_tracked_entrypoint_mode_is_executable_in_git() -> None:
+    """The entrypoint must be executable in git and in a POSIX checkout.
+
+    The containerized POSIX lane has no ``.git`` inside ``/app``, so POSIX
+    reads the execute permission bits of the checkout or bind-mounted
+    ``docker/nginx/entrypoint-render.sh`` instead of calling git. Windows host
+    permissions are unreliable with ``core.filemode=false``, so Windows checks
+    the git index mode instead.
+    """
+    if os.name == "nt":
+        mode = _tracked_entrypoint_mode()
+        assert mode == "100755", (
+            "expected the git index mode of docker/nginx/entrypoint-render.sh "
+            f"to be 100755 on Windows, got {mode!r}"
+        )
+        return
+    execute_bits = _entrypoint_execute_bits()
+    assert execute_bits == 0o111, (
+        "expected docker/nginx/entrypoint-render.sh to be executable for user, "
+        f"group and other on POSIX; got execute bits {execute_bits:#o} from "
+        f"{_ENTRYPOINT_TEMPLATE}"
+    )
+
+
+def test_edge_stage_bakes_the_entrypoint_executable() -> None:
+    """The edge image bakes the render entrypoint with --chmod=755."""
+    dockerfile = _DOCKERFILE.read_text(encoding="utf-8")
+    assert (
+        "COPY --chmod=755 docker/nginx/entrypoint-render.sh "
+        "/etc/nginx/entrypoint-render.sh" in dockerfile
+    )
 
 
 def test_entrypoint_substitutes_only_the_declared_placeholders() -> None:

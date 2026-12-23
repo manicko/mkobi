@@ -17,11 +17,16 @@ from rq.worker_registration import get_keys
 
 from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
+from mkobi.core.operational_metrics import (
+    configure_process_metrics,
+    start_process_metrics_thread,
+)
 from mkobi.core.rq_registry import (
     WORKER_LIVENESS_MAX_AGE,
     parse_rq_timestamp,
 )
 from mkobi.core.task_queue import DEFAULT_QUEUE_NAME
+from mkobi.models.enums import EnvironmentEnum
 from mkobi.startup import WORKER_REQUIRED_MODULES, check_dependencies
 
 logger = logging.getLogger(__name__)
@@ -212,9 +217,16 @@ def start_rq_worker(redis_url: str | None = None) -> None:
         log_level=config.log_level,
         log_file=config.log_file,
         json_logging=config.logging.json_logging,
+        revision=config.app.revision,
         file_max_bytes=config.logging.file_max_bytes,
         file_backup_count=config.logging.file_backup_count,
     )
+    configure_process_metrics(config.app.revision)
+    if config.environment != EnvironmentEnum.TEST:
+        # Internal process-metrics listener (container network only). It is the
+        # same bounded stdlib listener the API process runs from its lifespan;
+        # the test tier never binds a port.
+        start_process_metrics_thread()
 
     if redis_url is None:
         redis_url = _build_redis_url()

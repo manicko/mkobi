@@ -11,8 +11,27 @@
 # deployable Dockerfile targets. A fifth job (`ci-postgresql18-parity`) runs the
 # Alembic chain and a bounded asyncpg smoke against the production PostgreSQL 18
 # image on a disposable tmpfs cluster (TST-003); it does not replace the PG 19
-# suite. The original job names and triggers are stable branch-protection handles
+# suite. The original six job names and the triggers below are stable handles
 # and must not change.
+#
+# Task 516 (PERF-04) appended two always-reporting assurance jobs:
+# `ci-assurance-static` runs the canonical deterministic static-quality gate on
+# every PR and manual dispatch; `ci-assurance-performance` runs the bounded
+# read/options performance comparison only inside 515's conservative typed
+# selector (proven non-impact documentation/planning-only changes skip the
+# runtime with a recorded reason while deterministic checks still run). There
+# is no `push` trigger, no workflow `paths:` filter and no job-level `if` skip
+# for a required gate. Retained sanitized artifacts expire after 7 days.
+# Neither new handle is a configured required check today (main has no branch
+# protection or ruleset): the Product Owner must add the new required handles
+# outside this file; this workflow makes no claim of enforced required status
+# before that action.
+#
+# Task 533 (PERF-04) makes every job that invokes `docker compose` install the
+# checksum-verified official Compose v5.8.1 release into the user CLI plugin
+# directory before its first compose call, replacing the hosted runner's older
+# default plugin. `ci-assurance-static` and `ci-host-contracts` never invoke
+# Compose and are unchanged; no new action, workflow or trigger is added.
 name: ci
 
 on:
@@ -30,6 +49,15 @@ env:
   UV_VERSION: "0.11.16"
   NODE_VERSION: "24.23.0"
   NPM_VERSION: "11.21.3"
+  # Task 533 (PERF-04): every PR CI job that invokes `docker compose` installs
+  # this official Linux x86-64 release binary and verifies its pinned SHA-256
+  # before use, because the hosted runner's older default plugin rejects the
+  # documented dev override (`develop.watch.*.initial_sync`). Both constants
+  # change together; the digest was verified against the docker/compose
+  # v5.8.1 release assets (`.sha256`, `checksums.txt` and the published asset
+  # digest). See docs/11-guides/docker.md.
+  COMPOSE_VERSION: "5.8.1"
+  COMPOSE_LINUX_X86_64_SHA256: "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359"
   PYTHON_VERSION: "3.12"
   UV_PYTHON: "3.12"
   PYTHONUNBUFFERED: "1"
@@ -53,6 +81,37 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+
+      - name: Install the checksum-verified Docker Compose release
+        run: |
+          set -euo pipefail
+          plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
+          plugin="${plugin_dir}/docker-compose"
+          mkdir -p "${plugin_dir}"
+          asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+          if ! curl --fail --location --silent --show-error --retry 3 \
+            --output "${plugin}.download" "${asset_url}"; then
+            echo "::error::failed to download Docker Compose v${COMPOSE_VERSION} from ${asset_url}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          computed_sha256="$(sha256sum "${plugin}.download" | awk '{print $1}')"
+          if [ "${computed_sha256}" != "${COMPOSE_LINUX_X86_64_SHA256}" ]; then
+            echo "::error::Docker Compose v${COMPOSE_VERSION} SHA-256 mismatch: expected ${COMPOSE_LINUX_X86_64_SHA256}, computed ${computed_sha256}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          chmod 0755 "${plugin}.download"
+          mv -f "${plugin}.download" "${plugin}"
+          if ! resolved_version="$(docker compose version)"; then
+            echo "::error::docker compose version failed after installing the pinned plugin"
+            exit 1
+          fi
+          if [ "${resolved_version}" != "Docker Compose version v${COMPOSE_VERSION}" ]; then
+            echo "::error::docker compose version resolved '${resolved_version}', expected 'Docker Compose version v${COMPOSE_VERSION}'"
+            exit 1
+          fi
+          echo "${resolved_version}"
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
@@ -131,6 +190,37 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+
+      - name: Install the checksum-verified Docker Compose release
+        run: |
+          set -euo pipefail
+          plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
+          plugin="${plugin_dir}/docker-compose"
+          mkdir -p "${plugin_dir}"
+          asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+          if ! curl --fail --location --silent --show-error --retry 3 \
+            --output "${plugin}.download" "${asset_url}"; then
+            echo "::error::failed to download Docker Compose v${COMPOSE_VERSION} from ${asset_url}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          computed_sha256="$(sha256sum "${plugin}.download" | awk '{print $1}')"
+          if [ "${computed_sha256}" != "${COMPOSE_LINUX_X86_64_SHA256}" ]; then
+            echo "::error::Docker Compose v${COMPOSE_VERSION} SHA-256 mismatch: expected ${COMPOSE_LINUX_X86_64_SHA256}, computed ${computed_sha256}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          chmod 0755 "${plugin}.download"
+          mv -f "${plugin}.download" "${plugin}"
+          if ! resolved_version="$(docker compose version)"; then
+            echo "::error::docker compose version failed after installing the pinned plugin"
+            exit 1
+          fi
+          if [ "${resolved_version}" != "Docker Compose version v${COMPOSE_VERSION}" ]; then
+            echo "::error::docker compose version resolved '${resolved_version}', expected 'Docker Compose version v${COMPOSE_VERSION}'"
+            exit 1
+          fi
+          echo "${resolved_version}"
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
@@ -216,6 +306,37 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+
+      - name: Install the checksum-verified Docker Compose release
+        run: |
+          set -euo pipefail
+          plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
+          plugin="${plugin_dir}/docker-compose"
+          mkdir -p "${plugin_dir}"
+          asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+          if ! curl --fail --location --silent --show-error --retry 3 \
+            --output "${plugin}.download" "${asset_url}"; then
+            echo "::error::failed to download Docker Compose v${COMPOSE_VERSION} from ${asset_url}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          computed_sha256="$(sha256sum "${plugin}.download" | awk '{print $1}')"
+          if [ "${computed_sha256}" != "${COMPOSE_LINUX_X86_64_SHA256}" ]; then
+            echo "::error::Docker Compose v${COMPOSE_VERSION} SHA-256 mismatch: expected ${COMPOSE_LINUX_X86_64_SHA256}, computed ${computed_sha256}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          chmod 0755 "${plugin}.download"
+          mv -f "${plugin}.download" "${plugin}"
+          if ! resolved_version="$(docker compose version)"; then
+            echo "::error::docker compose version failed after installing the pinned plugin"
+            exit 1
+          fi
+          if [ "${resolved_version}" != "Docker Compose version v${COMPOSE_VERSION}" ]; then
+            echo "::error::docker compose version resolved '${resolved_version}', expected 'Docker Compose version v${COMPOSE_VERSION}'"
+            exit 1
+          fi
+          echo "${resolved_version}"
 
       - name: Verify the Docker toolchain and the parity definition
         run: |
@@ -338,6 +459,37 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
+      - name: Install the checksum-verified Docker Compose release
+        run: |
+          set -euo pipefail
+          plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
+          plugin="${plugin_dir}/docker-compose"
+          mkdir -p "${plugin_dir}"
+          asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+          if ! curl --fail --location --silent --show-error --retry 3 \
+            --output "${plugin}.download" "${asset_url}"; then
+            echo "::error::failed to download Docker Compose v${COMPOSE_VERSION} from ${asset_url}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          computed_sha256="$(sha256sum "${plugin}.download" | awk '{print $1}')"
+          if [ "${computed_sha256}" != "${COMPOSE_LINUX_X86_64_SHA256}" ]; then
+            echo "::error::Docker Compose v${COMPOSE_VERSION} SHA-256 mismatch: expected ${COMPOSE_LINUX_X86_64_SHA256}, computed ${computed_sha256}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          chmod 0755 "${plugin}.download"
+          mv -f "${plugin}.download" "${plugin}"
+          if ! resolved_version="$(docker compose version)"; then
+            echo "::error::docker compose version failed after installing the pinned plugin"
+            exit 1
+          fi
+          if [ "${resolved_version}" != "Docker Compose version v${COMPOSE_VERSION}" ]; then
+            echo "::error::docker compose version resolved '${resolved_version}', expected 'Docker Compose version v${COMPOSE_VERSION}'"
+            exit 1
+          fi
+          echo "${resolved_version}"
+
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
         with:
@@ -443,6 +595,37 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+
+      - name: Install the checksum-verified Docker Compose release
+        run: |
+          set -euo pipefail
+          plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
+          plugin="${plugin_dir}/docker-compose"
+          mkdir -p "${plugin_dir}"
+          asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+          if ! curl --fail --location --silent --show-error --retry 3 \
+            --output "${plugin}.download" "${asset_url}"; then
+            echo "::error::failed to download Docker Compose v${COMPOSE_VERSION} from ${asset_url}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          computed_sha256="$(sha256sum "${plugin}.download" | awk '{print $1}')"
+          if [ "${computed_sha256}" != "${COMPOSE_LINUX_X86_64_SHA256}" ]; then
+            echo "::error::Docker Compose v${COMPOSE_VERSION} SHA-256 mismatch: expected ${COMPOSE_LINUX_X86_64_SHA256}, computed ${computed_sha256}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          chmod 0755 "${plugin}.download"
+          mv -f "${plugin}.download" "${plugin}"
+          if ! resolved_version="$(docker compose version)"; then
+            echo "::error::docker compose version failed after installing the pinned plugin"
+            exit 1
+          fi
+          if [ "${resolved_version}" != "Docker Compose version v${COMPOSE_VERSION}" ]; then
+            echo "::error::docker compose version resolved '${resolved_version}', expected 'Docker Compose version v${COMPOSE_VERSION}'"
+            exit 1
+          fi
+          echo "${resolved_version}"
 
       - name: Verify the toolchain contract
         run: |
@@ -605,13 +788,28 @@ jobs:
           env_file="${RUNNER_TEMP}/image-smoke.env"
           override="${RUNNER_TEMP}/image-smoke.override.yml"
           secret() { python3 -c 'import secrets; print(secrets.token_hex(32))'; }
+          # Throwaway per-run Redis auth material for the disposable production
+          # stack. Compose bind-mounts these two files; on a clean checkout they
+          # are absent and Docker creates directories at the mount points, so
+          # Redis starts without requirepass and the app's *_FILE loader cannot
+          # read the password. The values are never printed, logged, uploaded or
+          # committed (the paths are git-ignored and the runner is disposable).
+          # The files are read by the container users through read-only bind
+          # mounts, so they must stay readable there (0644).
+          secrets_dir="docker/secrets"
+          mkdir -p "${secrets_dir}"
+          redis_password="$(secret)"
+          printf '%s' "${redis_password}" > "${secrets_dir}/redis_password"
+          printf 'dir /data\nrequirepass %s\n' "${redis_password}" > "${secrets_dir}/redis.conf"
+          chmod 0644 "${secrets_dir}/redis_password" "${secrets_dir}/redis.conf"
+          unset redis_password
           {
             echo "ENV=production"
             echo "IMAGE_TAG=${IMAGE_TAG}"
             echo "DATABASE__PASSWORD=$(secret)"
             echo "MKOBI_APP_PASSWORD=$(secret)"
             echo "JWT__SECRET_KEY=$(secret)"
-            echo "ADMIN_USERNAME=ci-smoke-operator"
+            echo "ADMIN_USERNAME=ci-smoke-operator@ci-smoke.example"
             echo "ADMIN_PASSWORD=$(secret)"
             echo 'CORS_ORIGINS=["https://ci-smoke.invalid"]'
             # TEST-ONLY TLS wiring for the production edge: the throwaway
@@ -642,7 +840,33 @@ jobs:
               --profile production "$@"
           }
           cleanup() { compose down -v --remove-orphans >/dev/null 2>&1 || true; }
-          trap cleanup EXIT
+          diagnostics() {
+            # Bound and sanitize failure output: never emit secrets, credentials
+            # or absolute host paths, and cap lines and characters.
+            echo "::group::Sanitized smoke stack logs (bounded tail)"
+            compose logs --no-color --tail=100 db redis migrate app nginx 2>&1 \
+              | sed -E \
+                -e 's/("?[A-Za-z0-9_]*(PASSWORD|PASSWD|SECRET|TOKEN|BEARER|PASSPHRASE|CREDENTIAL|AUTHORIZATION|API_KEY|PRIVATE_KEY)[A-Za-z0-9_]*"?[[:space:]]*[=:][[:space:]]*)"[^"]*"/\1"[REDACTED]"/gI' \
+                -e 's/(Authorization[[:space:]]*:[[:space:]]*)[^[:space:]].*/\1[REDACTED]/gI' \
+                -e 's/("?[A-Za-z0-9_]*(PASSWORD|PASSWD|SECRET|TOKEN|BEARER|PASSPHRASE|CREDENTIAL|AUTHORIZATION|API_KEY|PRIVATE_KEY)[A-Za-z0-9_]*"?[[:space:]]*[=:][[:space:]]*)[^ ,;"]+/\1[REDACTED]/gI' \
+                -e 's/(Bearer[[:space:]]+)[A-Za-z0-9._~+\/=-]+/\1[REDACTED]/gI' \
+                -e 's#([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@:[:space:]]+:[^/@[:space:]]+@#\1[REDACTED]@#g' \
+                -e 's/[0-9a-fA-F]{32,}/[REDACTED]/g' \
+                -e 's#(/home/|/Users/|/root/)[^ "]+#\1[REDACTED]#g' \
+              | tail -n 200 \
+              | cut -c1-400 \
+              | head -c 24000 \
+              || true
+            echo "::endgroup::"
+          }
+          on_exit() {
+            local status=$?
+            if [ "${status}" -ne 0 ]; then
+              diagnostics || true
+            fi
+            cleanup
+          }
+          trap on_exit EXIT
           # `--no-build` grades the images built above, not a fresh build.
           compose up --detach --wait --wait-timeout 300 --no-build \
             db redis migrate app nginx
@@ -846,3 +1070,303 @@ jobs:
           git --version
           uv --version
           uv run --no-sync python --version
+
+  # Task 516 (PERF-04 / OBJ-033): always-reporting deterministic assurance.
+  # Runs on every pull_request and workflow_dispatch. There is no workflow
+  # `paths:` filter and no job-level `if` skip. The canonical 514 entry point
+  # (`.\Makefile.ps1 static-quality`) runs the pure-AST architecture/hygiene
+  # guards (tests/test_api_layering.py, tests/test_architecture_hygiene.py) and
+  # compares knip and jscpd reports with the single reviewed exception manifest
+  # (tests/fixtures/static_quality_exceptions.json). Template compliance, frontend
+  # lint/tests and the full backend suite keep their existing required jobs and
+  # handles above. This job name is a NEW required-check handle the Product
+  # Owner must add to branch protection/ruleset outside this file; no claim of
+  # enforced required status is made before that action.
+  ci-assurance-static:
+    name: ci-assurance-static
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Verify the toolchain contract
+        run: |
+          set -euo pipefail
+          test "$(uv --version | awk '{print $2}')" = "${UV_VERSION}"
+          test "$(node --version)" = "v${NODE_VERSION}"
+          test "$(npm --version)" = "${NPM_VERSION}"
+          test "$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "${PYTHON_VERSION}"
+          # shellcheck disable=SC2016  # PowerShell, not bash: keep the literal $PSVersionTable
+          pwsh -NoProfile -Command 'if ($PSVersionTable.PSVersion.Major -lt 7) { exit 1 }'
+
+      - name: Install the locked Python environment
+        run: pwsh -NoProfile -File ./Makefile.ps1 uv-sync
+
+      - name: Install the locked frontend dependencies
+        run: pwsh -NoProfile -File ./Makefile.ps1 fe-install
+
+      - name: Deterministic static-quality gate
+        run: pwsh -NoProfile -File ./Makefile.ps1 static-quality
+
+      # The workflow contract and selection tests exercise the canonical entries
+      # and isolated negative controls; the container test suite has no host
+      # pwsh/Node toolchain, so the deterministic assurance job runs them here.
+      - name: Assurance workflow contract tests
+        run: uv run --no-sync pytest -q --no-cov tests/test_ci_assurance_workflow.py
+
+  # Task 516 (PERF-04 / OBJ-033): bounded PR performance gate. Runs on every
+  # pull_request and workflow_dispatch (no `paths:` filter, no job-level `if`
+  # skip). Inside the job, 515's conservative typed selector decides whether the
+  # matched base/candidate read/options comparison runs; only a reviewed
+  # non-impact allowlist (documentation/planning metadata only) records a typed
+  # runtime skip with a reason, and deterministic checks still run in the
+  # `ci-assurance-static` job and the preserved jobs. Regression, missing,
+  # inconclusive/unavailable evidence, invalid reference, invalid routing or an
+  # unauthorized skip fails non-zero. Approved envelope: at most 15 minutes,
+  # bounded read/options cells (`baseline_1x`, `read_3x`), at most 1 confirmation
+  # rerun within budget, scratch <= 3 GiB, sanitized artifacts retained 7 days.
+  # The qualification runner uses its own `mkobi-qual-<run_key>` Compose project
+  # and run-scoped scratch namespace, distinct from `mkobi`, `mkobi-test`,
+  # `mkobi-pg18-parity` and `mkobi-image-smoke`; cleanup runs `if: always()`.
+  # This job name is a NEW required-check handle the Product Owner must add to
+  # branch protection/ruleset outside this file.
+  ci-assurance-performance:
+    name: ci-assurance-performance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # PR event identity: the merge commit is GITHUB_SHA; the comparison and
+      # routing use the exact PR head and base revisions. On workflow_dispatch
+      # the pull_request payload is absent, so the identity is empty and 515's
+      # selector records a typed invalid_routing failure (never a skip).
+      PERF_BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+      PERF_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || '' }}
+      PERF_MERGE_SHA: ${{ github.sha }}
+      PERF_LANE_REF: ${{ github.ref }}
+      PERF_WORKFLOW_SHA: ${{ github.sha }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          # Full history is needed only here: the matched base and candidate
+          # origins are disposable worktrees materialized from the PR base and
+          # head revisions. The six existing jobs keep fetch-depth 1.
+          fetch-depth: 0
+
+      - name: Install the checksum-verified Docker Compose release
+        run: |
+          set -euo pipefail
+          plugin_dir="${DOCKER_CONFIG:-${HOME}/.docker}/cli-plugins"
+          plugin="${plugin_dir}/docker-compose"
+          mkdir -p "${plugin_dir}"
+          asset_url="https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+          if ! curl --fail --location --silent --show-error --retry 3 \
+            --output "${plugin}.download" "${asset_url}"; then
+            echo "::error::failed to download Docker Compose v${COMPOSE_VERSION} from ${asset_url}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          computed_sha256="$(sha256sum "${plugin}.download" | awk '{print $1}')"
+          if [ "${computed_sha256}" != "${COMPOSE_LINUX_X86_64_SHA256}" ]; then
+            echo "::error::Docker Compose v${COMPOSE_VERSION} SHA-256 mismatch: expected ${COMPOSE_LINUX_X86_64_SHA256}, computed ${computed_sha256}"
+            rm -f "${plugin}.download"
+            exit 1
+          fi
+          chmod 0755 "${plugin}.download"
+          mv -f "${plugin}.download" "${plugin}"
+          if ! resolved_version="$(docker compose version)"; then
+            echo "::error::docker compose version failed after installing the pinned plugin"
+            exit 1
+          fi
+          if [ "${resolved_version}" != "Docker Compose version v${COMPOSE_VERSION}" ]; then
+            echo "::error::docker compose version resolved '${resolved_version}', expected 'Docker Compose version v${COMPOSE_VERSION}'"
+            exit 1
+          fi
+          echo "${resolved_version}"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no v10 major tag)
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Verify the toolchain contract
+        run: |
+          set -euo pipefail
+          test "$(uv --version | awk '{print $2}')" = "${UV_VERSION}"
+          test "$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "${PYTHON_VERSION}"
+          # shellcheck disable=SC2016  # PowerShell, not bash: keep the literal $PSVersionTable
+          pwsh -NoProfile -Command 'if ($PSVersionTable.PSVersion.Major -lt 7) { exit 1 }'
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+          git --version
+
+      - name: Install the locked Python environment
+        run: pwsh -NoProfile -File ./Makefile.ps1 uv-sync
+
+      # Emits the sanitized event/identity record and per-run ownership token
+      # before any comparison starts. The token binds the runner-generated
+      # ownership markers to this invocation so the always-run fallback cleanup
+      # cannot touch another run's resources.
+      - name: Prepare assurance evidence and invocation identity
+        run: |
+          set -euo pipefail
+          # `runner` context is unavailable in job-level `env`, so derive the
+          # run-scoped scratch and evidence directories from the runner's
+          # default RUNNER_TEMP environment variable here and persist them for
+          # later steps via GITHUB_ENV.
+          scratch_root="${RUNNER_TEMP}/assurance-performance/work"
+          artifact_dir="${RUNNER_TEMP}/assurance-performance/artifacts"
+          mkdir -p "${artifact_dir}" "${scratch_root}"
+          export PERF_SCRATCH_ROOT="${scratch_root}"
+          export PERF_ARTIFACT_DIR="${artifact_dir}"
+          {
+            printf 'PERF_SCRATCH_ROOT=%s\n' "${scratch_root}"
+            printf 'PERF_ARTIFACT_DIR=%s\n' "${artifact_dir}"
+          } >> "${GITHUB_ENV}"
+          python3 - <<'PY'
+          import json
+          import os
+          import secrets
+          from pathlib import Path
+
+          artifacts = Path(os.environ["PERF_ARTIFACT_DIR"])
+          run_id = os.environ.get("GITHUB_RUN_ID", "")
+          run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+          event = {
+              "schema_version": "mkobi.assurance-ci-event/v1",
+              "repository": os.environ.get("GITHUB_REPOSITORY"),
+              "workflow": os.environ.get("GITHUB_WORKFLOW"),
+              "event_name": os.environ.get("GITHUB_EVENT_NAME"),
+              "ref": os.environ.get("GITHUB_REF"),
+              "run_id": run_id,
+              "run_attempt": run_attempt,
+              "merge_sha": os.environ.get("PERF_MERGE_SHA"),
+              "base_sha": os.environ.get("PERF_BASE_SHA") or None,
+              "candidate_sha": os.environ.get("PERF_CANDIDATE_SHA") or None,
+          }
+          (artifacts / "event.json").write_text(
+              json.dumps(event, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          token = secrets.token_hex(32)
+          run_key = (
+              f"pr-{run_id}-{run_attempt}"
+              if run_id.isdigit() and run_attempt.isdigit()
+              else f"local-{secrets.token_hex(4)}"
+          )
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
+              handle.write(f"PERF_INVOCATION_TOKEN={token}\n")
+              handle.write(f"QUALIFICATION_RUN_KEY={run_key}\n")
+          PY
+
+      - name: Bounded performance gate
+        run: pwsh -NoProfile -File ./Makefile.ps1 performance-gate
+
+      # Always runs. Proves teardown: the comparison runner removes its own
+      # project, volumes, scratch and secret directory on every exit path; this
+      # fallback retries an unfinished owned teardown using the same invocation
+      # token, and removes any disposable origin worktree left by an
+      # interrupted step.
+      - name: Clean up performance gate resources
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -d "${PERF_SCRATCH_ROOT}/origins" ]; then
+            for worktree in "${PERF_SCRATCH_ROOT}"/origins/*/*; do
+              if [ -d "${worktree}" ]; then
+                git worktree remove --force "${worktree}" >/dev/null 2>&1 || true
+              fi
+            done
+            rm -rf "${PERF_SCRATCH_ROOT}/origins"
+            git worktree prune >/dev/null 2>&1 || true
+          fi
+          run_key="${QUALIFICATION_RUN_KEY:-}"
+          token="${PERF_INVOCATION_TOKEN:-}"
+          if [ -n "${run_key}" ] && [ -n "${token}" ] && { [ -f "${PERF_SCRATCH_ROOT}/${run_key}/.qualification-ownership.json" ] || [ -f "docker/secrets/qualification-${run_key}/.qualification-ownership.json" ]; }; then
+            uv run --no-sync python .ai/tools/qualification_runner.py cleanup \
+              --repo-root "${GITHUB_WORKSPACE}" \
+              --scratch-root "${PERF_SCRATCH_ROOT}" \
+              --run-key "${run_key}" \
+              --invocation-token "${token}" \
+              --output "${PERF_ARTIFACT_DIR}/cleanup.json"
+          fi
+          if [ ! -f "${PERF_ARTIFACT_DIR}/cleanup.json" ]; then
+            python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          document = {
+              "schema_version": "mkobi.assurance-cleanup-proof/v1",
+              "fallback_cleanup": "not_required",
+              "reason": (
+                  "no invocation-owned qualification namespace marker; the "
+                  "runner cleanup proof is recorded in report.json"
+              ),
+              "run_key": os.environ.get("QUALIFICATION_RUN_KEY"),
+          }
+          (Path(os.environ["PERF_ARTIFACT_DIR"]) / "cleanup.json").write_text(
+              json.dumps(document, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          PY
+          fi
+
+      - name: Verify required assurance artifacts
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          artifacts = Path(os.environ["PERF_ARTIFACT_DIR"])
+          required = ("event.json", "routing.json", "report.json")
+          problems = []
+          for name in required:
+              path = artifacts / name
+              if not path.is_file():
+                  problems.append(f"{name}:missing")
+              elif path.stat().st_size > 16 * 1024 * 1024:
+                  problems.append(f"{name}:oversize")
+          if problems:
+              raise SystemExit(
+                  "missing or oversize required assurance artifacts: "
+                  + ", ".join(problems)
+              )
+          print("required assurance artifacts present: " + ", ".join(required))
+          PY
+
+      - name: Upload sanitized assurance artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: assurance-performance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.PERF_ARTIFACT_DIR }}/event.json
+            ${{ env.PERF_ARTIFACT_DIR }}/routing.json
+            ${{ env.PERF_ARTIFACT_DIR }}/report.json
+            ${{ env.PERF_ARTIFACT_DIR }}/cleanup.json
+          if-no-files-found: error
+          retention-days: 7

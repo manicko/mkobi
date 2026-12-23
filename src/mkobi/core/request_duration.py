@@ -30,6 +30,8 @@ from typing import Any, Final
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from mkobi.core.operational_metrics import record_request_duration
+
 logger = logging.getLogger(__name__)
 
 # Stable placeholder for a request that matched no application route. The raw
@@ -76,10 +78,20 @@ def _emit_duration(request: Request, status_code: int, started_at: float) -> Non
     """
     try:
         duration_ms = (time.perf_counter() - started_at) * 1000.0
+        route = _route_template(request)
+        # The bounded histogram/counter observation carries the same route
+        # template, a bounded method and the status class; it never reads the
+        # path, query string, headers, body or credentials either.
+        record_request_duration(
+            route=route,
+            method=request.method,
+            status=status_code,
+            duration_ms=duration_ms,
+        )
         logger.info(
             "request_duration",
             extra={
-                "route": _route_template(request),
+                "route": route,
                 "method": request.method,
                 "status": status_code,
                 "duration_ms": round(duration_ms, _DURATION_MS_PRECISION),
