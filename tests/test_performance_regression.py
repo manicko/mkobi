@@ -1850,7 +1850,7 @@ def test_still_inconclusive_after_one_rerun_is_no_pass_and_never_three_attempts(
 def test_confirmation_rerun_is_not_attempted_after_regression_or_past_budget(
     pr: types.ModuleType, tmp_path: Path
 ) -> None:
-    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
 
     def regression_factory(*, role: str, attempt: int) -> dict[str, Any]:
         revision = BASE if role == "base" else CANDIDATE
@@ -1966,10 +1966,12 @@ def test_execute_comparison_passes_single_revision_calls_without_rerun_on_pass(
     assert confirmation["diagnostics"]["report_only"] is True
 
 
-def test_false_regression_is_rescinded_by_reversed_counterbalanced_confirmation(
+def test_matched_only_regression_is_rescinded_by_reversed_counterbalanced_confirmation(
     pr: types.ModuleType, tmp_path: Path
 ) -> None:
-    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    # The synthetic reference at 140 keeps the fixed-reference comparison
+    # passing, so only the matched-base exceedance is under confirmation.
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
 
     def factory(*, role: str, attempt: int) -> dict[str, Any]:
         revision = BASE if role == "base" else CANDIDATE
@@ -2351,7 +2353,7 @@ def test_invalid_confirmation_attempt_is_no_pass_never_rescued(
     attempt_two_kind: str,
     expected_invalid_reason: str,
 ) -> None:
-    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
 
     def factory(*, role: str, attempt: int) -> dict[str, Any]:
         revision = BASE if role == "base" else CANDIDATE
@@ -2442,7 +2444,7 @@ def test_invalid_confirmation_attempt_is_no_pass_never_rescued(
 def test_confirmation_attempt_2_runner_failure_is_no_pass(
     pr: types.ModuleType, tmp_path: Path
 ) -> None:
-    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
     calls: list[list[str]] = []
 
     def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
@@ -2490,7 +2492,7 @@ def test_confirmation_attempt_2_runner_failure_is_no_pass(
 def test_confirmation_budget_insufficient_fails_closed_no_pass(
     pr: types.ModuleType, tmp_path: Path
 ) -> None:
-    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
 
     def factory(*, role: str, attempt: int) -> dict[str, Any]:
         revision = BASE if role == "base" else CANDIDATE
@@ -2863,7 +2865,7 @@ def test_cli_compare_rejects_invalid_arm_evidence_with_reason_and_exit_code(
 def test_invalid_attempt_two_evidence_is_not_rescinded_by_confirmation(
     pr: types.ModuleType, tmp_path: Path, arm: str
 ) -> None:
-    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
 
     def factory(*, role: str, attempt: int) -> dict[str, Any]:
         revision = BASE if role == "base" else CANDIDATE
@@ -3023,6 +3025,268 @@ def test_missing_required_arm_cell_remains_typed_unavailable_no_pass(
     assert verdict["gate_passed"] is False
     assert report["exit_code"] == 2
     assert verdict["reason_code"] == "missing_required_measurement"
+
+
+# --- Task 542: fixed-reference veto across PR confirmation -----------------
+#
+# PERF-R22 counterbalanced confirmation adjudicates the matched-base
+# comparison only. A gating fixed-reference (cumulative-drift) regression is an
+# independent veto on either attempt: it is never retried to clear it and
+# never rescinded. The PERF-R18 advisory exception applies only while the
+# protected reference has comparison_permitted false.
+
+
+def test_permitted_fixed_reference_regression_on_attempt_1_is_not_retried_or_rescinded(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    """VI-512-perf-02 / R3: the reversal cannot erase a fixed reference veto."""
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        if attempt == 1:
+            p95 = 100.0 if role == "base" else 125.0
+        else:
+            p95 = 100.0 if role == "base" else 90.0
+        return _stable_run(pr, revision=revision, p95=p95, reference=reference)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-fixed-veto-attempt1",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    # No reversal attempt may start to clear the gating fixed regression.
+    assert len(calls) == 2
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        BASE,
+        CANDIDATE,
+    ]
+    matched = report["comparisons"]["matched_base"]
+    fixed = report["comparisons"]["fixed_reference"]
+    assert matched["verdict"] == "regression"
+    assert fixed["verdict"] == "regression"
+    assert fixed["gating"] is True
+    assert fixed.get("advisory_exception") is None
+    cell = matched["cells"]["baseline_1x"]
+    full = next(entry for entry in cell["shapes"] if entry["shape"] == "full_dashboard")
+    assert full["median_delta"]["base"] == 80.0
+    assert full["median_delta"]["candidate"] == 100.0
+    assert full["median_delta"]["relative_delta_fraction"] == 0.25
+    confirmation = report["regression_confirmation"]
+    assert confirmation["allowed"] is True
+    assert confirmation["trigger"] is None
+    assert confirmation["triggered"] is False
+    assert confirmation["attempted"] is False
+    assert confirmation["outcome"] == "not_triggered"
+    assert confirmation["reason"] == "fixed_reference_regression"
+    assert len(confirmation["attempts"]) == 1
+    assert confirmation["attempts"][0]["arm_order"] == ["base", "candidate"]
+    assert report["confirmation_rerun"]["attempted"] is False
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_permitted_fixed_reference_regression_on_attempt_2_confirms_regression(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    """A second-attempt-only fixed regression is never rescued as a pass."""
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        if attempt == 1:
+            p95 = 90.0 if role == "base" else 105.0
+        else:
+            p95 = 110.0 if role == "base" else 112.0
+        return _stable_run(pr, revision=revision, p95=p95, reference=reference)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-fixed-veto-attempt2",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert len(calls) == 4
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        BASE,
+        CANDIDATE,
+        CANDIDATE,
+        BASE,
+    ]
+    matched = report["comparisons"]["matched_base"]
+    fixed = report["comparisons"]["fixed_reference"]
+    # Attempt 2's matched-base comparison was within boundary and rescinded,
+    # but the fixed-reference regression remains gating and confirms failure.
+    assert matched["verdict"] == "pass"
+    assert matched["reason_code"] == "within_regression_boundary"
+    assert fixed["verdict"] == "regression"
+    assert fixed["gating"] is True
+    confirmation = report["regression_confirmation"]
+    assert confirmation["trigger"] == "matched_boundary_regression"
+    assert confirmation["triggered"] is True
+    assert confirmation["attempted"] is True
+    assert confirmation["outcome"] == "confirmed_regression"
+    assert confirmation["reason"] == "fixed_reference_regression"
+    adjudication = confirmation["adjudication"]
+    assert adjudication["confirmed_shapes"] == []
+    assert adjudication["confirmed_counters"] == []
+    assert adjudication["attempt_1_exceedances_rescinded"] is True
+    assert adjudication["attempt_2_valid"] is True
+    assert adjudication["invalid_reason"] is None
+    shape = next(
+        entry
+        for entry in confirmation["shapes"]
+        if entry["cell"] == "baseline_1x" and entry["shape"] == "full_dashboard"
+    )
+    assert shape["attempts"][0]["relative_delta_fraction"] == pytest.approx(
+        0.166667, abs=1e-5
+    )
+    assert shape["attempts"][0]["boundary_exceeded"] is True
+    assert shape["attempts"][1]["relative_delta_fraction"] == pytest.approx(
+        0.018182, abs=1e-5
+    )
+    assert shape["attempts"][1]["boundary_exceeded"] is False
+    assert shape["combined_boundary_exceeded"] is False
+    assert shape["disposition"] == "rescinded"
+    assert len(confirmation["attempts"]) == 2
+    assert confirmation["attempts"][0]["arm_order"] == ["base", "candidate"]
+    assert confirmation["attempts"][1]["arm_order"] == ["candidate", "base"]
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_permitted_fixed_reference_only_regression_is_not_retried(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    """A fixed-only regression is already a veto with no matched confirmation."""
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        p95 = 120.0 if role == "base" else 125.0
+        return _stable_run(pr, revision=revision, p95=p95, reference=reference)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-fixed-veto-only",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert "fixed_reference" in verdict["reason"]
+    assert report["exit_code"] == 1
+    assert len(calls) == 2
+    matched = report["comparisons"]["matched_base"]
+    fixed = report["comparisons"]["fixed_reference"]
+    assert matched["verdict"] == "pass"
+    assert fixed["verdict"] == "regression"
+    confirmation = report["regression_confirmation"]
+    assert confirmation["triggered"] is False
+    assert confirmation["attempted"] is False
+    assert confirmation["outcome"] == "not_triggered"
+    assert confirmation["reason"] == "fixed_reference_regression"
+    assert len(confirmation["attempts"]) == 1
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_permitted_reference_detects_cumulative_drift_across_comparisons(
+    pr: types.ModuleType,
+) -> None:
+    """Cumulative drift above the unchanged +10 % boundary is gating."""
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    observed: list[tuple[str, int]] = []
+    for p95 in (100.0, 104.0, 108.0, 112.1):
+        report = _evaluate_pair(
+            pr,
+            base_kwargs={"p95_full": p95},
+            candidate_kwargs={"p95_full": p95},
+            reference=reference,
+        )
+        verdict = _verdict(report)
+        observed.append((verdict["status"], report["exit_code"]))
+        assert report["comparisons"]["matched_base"]["verdict"] == "pass"
+        fixed = report["comparisons"]["fixed_reference"]
+        assert fixed["gating"] is True
+        if p95 <= 110.0:
+            assert verdict["status"] == "pass"
+            assert fixed["verdict"] == "pass"
+            assert report["exit_code"] == 0
+        else:
+            assert verdict["status"] == "regression"
+            assert verdict["reason_code"] == "regression_boundary_exceeded"
+            assert "fixed_reference" in verdict["reason"]
+            assert fixed["verdict"] == "regression"
+            assert report["exit_code"] == 1
+        assert pr.find_sanitization_problems(report) == []
+    assert observed == [
+        ("pass", 0),
+        ("pass", 0),
+        ("pass", 0),
+        ("regression", 1),
+    ]
+
+
+def test_non_permitted_initial_reference_stays_advisory_across_confirmation(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    """PERF-R18 advisory remains non-gating while the reference is not permitted."""
+    reference = _initial_reference(pr)
+    assert reference.comparison_permitted is False
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        if attempt == 1:
+            p95 = 100.0 if role == "base" else 125.0
+        else:
+            p95 = 100.0 if role == "base" else 90.0
+        return _stable_run(pr, revision=revision, p95=p95, reference=reference)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-fixed-advisory-confirm",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "pass"
+    assert verdict["reason_code"] == "within_regression_boundary"
+    assert verdict["gate_passed"] is True
+    assert report["exit_code"] == 0
+    assert len(calls) == 4
+    fixed = report["comparisons"]["fixed_reference"]
+    assert fixed["verdict"] == "inconclusive"
+    assert fixed["reason_code"] == "reference_comparison_not_permitted"
+    assert fixed["gating"] is False
+    assert fixed["advisory_exception"]["gating"] is False
+    assert (
+        fixed["advisory_exception"]["reason_code"]
+        == "reference_comparison_not_permitted"
+    )
+    confirmation = report["regression_confirmation"]
+    assert confirmation["trigger"] == "matched_boundary_regression"
+    assert confirmation["triggered"] is True
+    assert confirmation["attempted"] is True
+    assert confirmation["outcome"] == "rescinded_pass"
+    assert confirmation["reason"] == "attempt_1_exceedances_rescinded"
+    assert confirmation["adjudication"]["attempt_1_exceedances_rescinded"] is True
+    assert confirmation["adjudication"]["attempt_2_valid"] is True
+    assert report["confirmation_rerun"]["attempted"] is False
+    assert pr.find_sanitization_problems(report) == []
 
 
 # --- CLI contracts -----------------------------------------------------------
@@ -6721,7 +6985,7 @@ def test_transient_stack_up_app_unavailable_runner_is_retried_once(
 def test_no_retry_for_regression_boundary_failure(
     pr: types.ModuleType, tmp_path: Path
 ) -> None:
-    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
     calls: list[list[str]] = []
 
     def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:

@@ -4011,8 +4011,11 @@ def _regression_confirmation_trigger_reason(
 
     Trigger only on the bounded PR envelope when the overall matched-base
     verdict is a noise-stable boundary regression with all hard checks passing
-    and a shape median and/or gated counter exceedance; the fixed-reference
-    comparison remains governed by its existing rules.
+    and a shape median and/or gated counter exceedance. PERF-R22 adjudicates
+    the matched-base comparison only: a gating fixed-reference regression is an
+    independent veto, so it neither triggers a confirmation retry nor becomes
+    rescuable; only the PERF-R18 advisory exception (while the reference is not
+    comparison-permitted) remains non-gating.
     """
     if not _regression_confirmation_allowed(envelope):
         return None, "envelope_not_eligible"
@@ -4022,6 +4025,14 @@ def _regression_confirmation_trigger_reason(
     if verdict.get("reason_code") != "regression_boundary_exceeded":
         return None, "not_boundary_regression"
     comparisons = _mapping(report.get("comparisons"))
+    fixed = _mapping(comparisons.get("fixed_reference"))
+    fixed_verdict = fixed.get("verdict")
+    if fixed_verdict == CellVerdict.REGRESSION.value:
+        # PERF-R22 adjudicates the matched-base comparison only. A gating
+        # fixed-reference (cumulative-drift) regression is an independent veto
+        # that must never be retried to clear it or rescinded by a second
+        # attempt.
+        return None, "fixed_reference_regression"
     matched = _mapping(comparisons.get("matched_base"))
     if matched.get("verdict") != CellVerdict.REGRESSION.value:
         return None, "matched_not_regression"
@@ -4054,13 +4065,8 @@ def _regression_confirmation_trigger_reason(
                 exceedance = True
     if not exceedance:
         return None, "no_matched_boundary_exceedance"
-    fixed = _mapping(comparisons.get("fixed_reference"))
-    fixed_verdict = fixed.get("verdict")
     fixed_advisory = fixed.get("advisory_exception")
-    fixed_ok = fixed_verdict in (
-        CellVerdict.PASS.value,
-        CellVerdict.REGRESSION.value,
-    ) or (
+    fixed_ok = fixed_verdict == CellVerdict.PASS.value or (
         fixed_verdict == CellVerdict.INCONCLUSIVE.value
         and isinstance(fixed_advisory, Mapping)
     )
@@ -4439,8 +4445,10 @@ def _empty_report(
                     "boundary regression with all hard checks passing and "
                     "remaining wall budget covering attempt-1 elapsed plus "
                     f"{REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS:.0f}s "
-                    "safety margin; never more than two attempts total and "
-                    "only one rerun kind per run"
+                    "safety margin; a gating fixed-reference regression on "
+                    "attempt 1 is an independent veto and is never retried; "
+                    "never more than two attempts total and only one rerun "
+                    "kind per run"
                 ),
                 "arm_order": {
                     "attempt_1": ["base", "candidate"],
@@ -4453,8 +4461,11 @@ def _empty_report(
                     "counter exceeds its unchanged boundary (including the CPU "
                     "5.0 pp and memory 32.0 MiB floors where applicable) in "
                     "both attempts; any confirmed shape/counter -> regression, "
-                    "all rescinded with both attempts valid -> pass, any "
-                    "invalid/noise-rejected/unavailable/missing/environment/"
+                    "all rescinded with both attempts valid and no gating "
+                    "fixed-reference regression on attempt 2 -> pass (a "
+                    "gating fixed-reference regression on attempt 2 confirms "
+                    "regression and is never rescinded under PERF-R18/R22), "
+                    "any invalid/noise-rejected/unavailable/missing/environment/"
                     "routing/budget/hard-check failure -> typed no-pass, never "
                     "a pass"
                 ),
