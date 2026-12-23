@@ -1080,6 +1080,28 @@ class RunSnapshot:
     suitability: Mapping[str, Any]
     cleanup: Mapping[str, Any]
     scenario_group: str | None
+    mode: str | None = None
+    status: str | None = None
+    exit_code: int | None = None
+    failures: tuple[Any, ...] | None = None
+    blockers: tuple[Any, ...] | None = None
+    origin: Mapping[str, Any] = field(default_factory=dict)
+
+
+def _optional_run_text(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _optional_run_exit_code(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def _optional_run_sequence(value: Any) -> tuple[Any, ...] | None:
+    if isinstance(value, (list, tuple)):
+        return tuple(value)
+    return None
 
 
 def _is_number(value: Any) -> TypeGuard[int | float]:
@@ -1144,6 +1166,12 @@ def normalize_run(document: Mapping[str, Any] | None) -> RunSnapshot | None:
             suitability=suitability,
             cleanup=cleanup,
             scenario_group=scenario_group,
+            mode=_optional_run_text(document.get("mode")),
+            status=_optional_run_text(document.get("status")),
+            exit_code=_optional_run_exit_code(document.get("exit_code")),
+            failures=_optional_run_sequence(document.get("failures")),
+            blockers=_optional_run_sequence(document.get("blockers")),
+            origin=_mapping(revisions.get("origin")),
         )
     if schema in (
         _runner.CELL_RESULT_SCHEMA_VERSION,
@@ -1162,8 +1190,299 @@ def normalize_run(document: Mapping[str, Any] | None) -> RunSnapshot | None:
             suitability={},
             cleanup=_mapping(document.get("cleanup")),
             scenario_group=None,
+            mode=_optional_run_text(document.get("mode")),
+            status=_optional_run_text(document.get("status")),
+            exit_code=_optional_run_exit_code(document.get("exit_code")),
+            failures=_optional_run_sequence(document.get("failures")),
+            blockers=_optional_run_sequence(document.get("blockers")),
+            origin={},
         )
     raise RunDocumentError("unsupported run document schema_version")
+
+
+_CLEANUP_ABSENCE_FIELDS = ("containers", "networks", "volumes")
+_ARM_REVISION_PROBLEM_CODES = frozenset({
+    "revision_identity_missing",
+    "revision_mismatch",
+    "origin_identity_missing",
+    "origin_unverified",
+    "origin_requested_sha_invalid",
+    "origin_requested_sha_mismatch",
+    "origin_head_invalid",
+    "origin_head_mismatch",
+})
+_ARM_FAILED_PROBLEM_CODES = frozenset({
+    "document_status_failed",
+    "document_exit_code_failed",
+    "document_failures_present",
+    "document_blockers_present",
+    "cell_status_failed",
+    "cell_command_failed",
+    "cell_failures_present",
+    "cell_blockers_present",
+})
+
+
+def _arm_evidence_problems(
+    snapshot: RunSnapshot,
+    *,
+    arm: str,
+    expected_revision: str,
+    required_cells: Sequence[str],
+) -> list[dict[str, str]]:
+    """Return bounded typed problems for one arm's stored evidence."""
+    problems: list[dict[str, str]] = []
+
+    def add(code: str, detail: str) -> None:
+        problems.append({"arm": arm, "code": code, "detail": detail})
+
+    if snapshot.mode is None:
+        add("document_mode_missing", "document mode is missing or not a string")
+    elif snapshot.mode != "first-stage":
+        add("document_mode_invalid", "document mode is not first-stage")
+    if snapshot.status is None:
+        add("document_status_missing", "document status is missing or not a string")
+    elif snapshot.status != "passed":
+        add("document_status_failed", "document status is not passed")
+    if snapshot.exit_code is None:
+        add(
+            "document_exit_code_missing",
+            "document exit_code is missing or not an integer",
+        )
+    elif snapshot.exit_code != 0:
+        add("document_exit_code_failed", "document exit_code is not zero")
+    if snapshot.failures is None:
+        add("document_failures_malformed", "document failures is missing or not a list")
+    elif snapshot.failures:
+        add("document_failures_present", "document failures is not empty")
+    if snapshot.blockers is None:
+        add("document_blockers_malformed", "document blockers is missing or not a list")
+    elif snapshot.blockers:
+        add("document_blockers_present", "document blockers is not empty")
+
+    revision = snapshot.revisions.get("revision_sha")
+    if not isinstance(revision, str) or not _REVISION_RE.fullmatch(revision):
+        add("revision_identity_missing", "revision_sha is missing or malformed")
+    elif revision != expected_revision:
+        add("revision_mismatch", "revision_sha does not match the pinned revision")
+    origin = snapshot.origin
+    if not isinstance(origin, Mapping) or not origin:
+        add("origin_identity_missing", "origin identity is missing")
+    else:
+        if origin.get("verified") is not True:
+            add("origin_unverified", "origin.verified is not true")
+        for field in ("requested_sha", "head"):
+            value = origin.get(field)
+            if not isinstance(value, str) or not _REVISION_RE.fullmatch(value):
+                add(
+                    f"origin_{field}_invalid",
+                    f"origin.{field} is missing or malformed",
+                )
+            elif value != expected_revision:
+                add(
+                    f"origin_{field}_mismatch",
+                    f"origin.{field} does not match the pinned revision",
+                )
+
+    cleanup = snapshot.cleanup
+    if not isinstance(cleanup, Mapping) or not cleanup:
+        add("cleanup_missing", "run cleanup proof is missing")
+    else:
+        passed = cleanup.get("passed")
+        if passed is False:
+            add("cleanup_failed", "run cleanup.passed is false")
+        elif passed is not True:
+            add(
+                "cleanup_passed_invalid",
+                "run cleanup.passed is missing or not a boolean",
+            )
+        else:
+            cleanup_failures = cleanup.get("failures")
+            if not isinstance(cleanup_failures, (list, tuple)) or cleanup_failures:
+                add(
+                    "cleanup_failures_inconsistent",
+                    "run cleanup.failures contradicts a passed cleanup",
+                )
+            absent = cleanup.get("absent")
+            if not isinstance(absent, Mapping) or any(
+                absent.get(field) is not True for field in _CLEANUP_ABSENCE_FIELDS
+            ):
+                add(
+                    "cleanup_absence_unproved",
+                    "run cleanup.absent does not prove containers, networks and volumes absent",
+                )
+            if cleanup.get("down") != "removed":
+                add(
+                    "cleanup_down_inconsistent",
+                    "run cleanup.down does not record removed",
+                )
+            filesystem = cleanup.get("filesystem")
+            if not isinstance(filesystem, Mapping):
+                add(
+                    "cleanup_filesystem_missing",
+                    "run cleanup.filesystem proof is missing",
+                )
+            else:
+                for field in ("scratch_removed", "secret_dir_removed"):
+                    if filesystem.get(field) is not True:
+                        add(
+                            f"cleanup_{field}_unproved",
+                            f"run cleanup.filesystem.{field} is not true",
+                        )
+                conflicts = filesystem.get("ownership_conflicts")
+                if not isinstance(conflicts, (list, tuple)) or conflicts:
+                    add(
+                        "cleanup_ownership_conflicts",
+                        "run cleanup ownership conflicts are present or malformed",
+                    )
+                kept = filesystem.get("kept_paths")
+                if not isinstance(kept, (list, tuple)):
+                    add(
+                        "cleanup_kept_paths_malformed",
+                        "run cleanup kept_paths is missing or not a list",
+                    )
+                elif kept:
+                    add(
+                        "cleanup_kept_paths_present",
+                        "run cleanup retained paths instead of removing them",
+                    )
+                if filesystem.get("preserved_for_cleanup_retry") is True:
+                    add(
+                        "cleanup_preserved_for_retry",
+                        "run cleanup was not completed (retained for fallback retry)",
+                    )
+
+    for cell_name in required_cells:
+        cell = snapshot.cells.get(cell_name)
+        if cell is None:
+            # Existing comparison path retains the typed unavailable/missing
+            # evidence no-pass result for a wholly absent required cell.
+            continue
+        if not isinstance(cell, Mapping):
+            add("cell_malformed", f"cell {cell_name} evidence is malformed")
+            continue
+        if cell.get("cell") != cell_name:
+            add("cell_identity_mismatch", f"cell {cell_name} identity does not match")
+        status = cell.get("status")
+        if status == "not_selected":
+            continue
+        if not isinstance(status, str) or not status:
+            add(
+                "cell_status_missing",
+                f"cell {cell_name} status is missing or malformed",
+            )
+        elif status != "passed":
+            add("cell_status_failed", f"cell {cell_name} status is not passed")
+        command = cell.get("command")
+        if not isinstance(command, Mapping):
+            add("cell_command_missing", f"cell {cell_name} command evidence is missing")
+        else:
+            returncode = command.get("returncode")
+            if not isinstance(returncode, int) or isinstance(returncode, bool):
+                add(
+                    "cell_command_returncode_invalid",
+                    f"cell {cell_name} command returncode is missing or malformed",
+                )
+            elif returncode != 0:
+                add(
+                    "cell_command_failed",
+                    f"cell {cell_name} command returncode is not zero",
+                )
+            duration_ms = command.get("duration_ms")
+            if not _is_number(duration_ms) or float(duration_ms) < 0:
+                add(
+                    "cell_command_duration_invalid",
+                    f"cell {cell_name} command duration_ms is missing or invalid",
+                )
+        cell_failures = cell.get("failures")
+        if not isinstance(cell_failures, (list, tuple)):
+            add("cell_failures_malformed", f"cell {cell_name} failures is malformed")
+        elif cell_failures:
+            add("cell_failures_present", f"cell {cell_name} failures is not empty")
+        cell_blockers = cell.get("blockers")
+        if not isinstance(cell_blockers, (list, tuple)):
+            add("cell_blockers_malformed", f"cell {cell_name} blockers is malformed")
+        elif cell_blockers:
+            add("cell_blockers_present", f"cell {cell_name} blockers is not empty")
+        cell_cleanup = cell.get("cleanup")
+        oracle_cleanup = _mapping(_mapping(cell.get("oracles")).get("cleanup"))
+        cleanup_values: list[bool | None] = []
+        if not isinstance(cell_cleanup, Mapping):
+            add("cell_cleanup_missing", f"cell {cell_name} cleanup proof is missing")
+        else:
+            value = cell_cleanup.get("passed")
+            if value is False:
+                add("cleanup_failed", f"cell {cell_name} cleanup.passed is false")
+            elif value is not True:
+                add(
+                    "cell_cleanup_passed_invalid",
+                    f"cell {cell_name} cleanup.passed is missing or not a boolean",
+                )
+            cleanup_values.append(value if isinstance(value, bool) else None)
+        if not oracle_cleanup:
+            add(
+                "cell_oracle_cleanup_missing",
+                f"cell {cell_name} oracle cleanup proof is missing",
+            )
+        else:
+            value = oracle_cleanup.get("passed")
+            if value is False:
+                add(
+                    "cleanup_failed", f"cell {cell_name} oracle cleanup.passed is false"
+                )
+            elif value is not True:
+                add(
+                    "cell_oracle_cleanup_passed_invalid",
+                    f"cell {cell_name} oracle cleanup.passed is missing or not a boolean",
+                )
+            cleanup_values.append(value if isinstance(value, bool) else None)
+        if (
+            all(value is not None for value in cleanup_values)
+            and len(set(cleanup_values)) > 1
+        ):
+            add(
+                "cleanup_evidence_inconsistent",
+                f"cell {cell_name} cleanup proofs disagree",
+            )
+    return problems
+
+
+def _arm_evidence_reason(
+    problems: Sequence[Mapping[str, str]],
+) -> tuple[str, str]:
+    """Map arm evidence problems to the existing typed fail-closed reasons."""
+    codes = [str(problem.get("code") or "") for problem in problems]
+    candidate_codes = {
+        str(problem.get("code") or "")
+        for problem in problems
+        if problem.get("arm") == "candidate"
+    }
+    base_codes = {
+        str(problem.get("code") or "")
+        for problem in problems
+        if problem.get("arm") == "base"
+    }
+    if "cleanup_failed" in codes:
+        return "cleanup_failed", "resource cleanup proof failed for a required arm"
+    if candidate_codes & _ARM_REVISION_PROBLEM_CODES:
+        return (
+            "candidate_revision_mismatch",
+            "candidate run revision or origin does not match the pinned candidate SHA",
+        )
+    if base_codes & _ARM_REVISION_PROBLEM_CODES:
+        return (
+            "base_revision_mismatch",
+            "base run revision or origin does not match the pinned base SHA",
+        )
+    if any(code in _ARM_FAILED_PROBLEM_CODES for code in codes):
+        return (
+            "arm_evidence_failed",
+            "stored arm evidence reports a failed execution; invalid evidence is never a pass",
+        )
+    return (
+        "invalid_arm_evidence",
+        "stored arm evidence is incomplete or internally inconsistent; missing or invalid evidence is never a pass",
+    )
 
 
 # --- Cell measurement extraction --------------------------------------------
@@ -4174,6 +4493,7 @@ def _empty_report(
         "comparisons": {},
         "environment": {},
         "cleanup": {},
+        "arm_evidence": {"valid": None, "problems": []},
         "regression_confirmation": _empty_regression_confirmation(envelope),
         "confirmation_rerun": {
             "attempted": False,
@@ -4374,20 +4694,6 @@ def evaluate_comparison(
             ),
             noise_status="unavailable",
         )
-    if candidate_snapshot.revisions:
-        recorded_candidate = candidate_snapshot.revisions.get("revision_sha")
-        if isinstance(recorded_candidate, str) and recorded_candidate != candidate_sha:
-            report["coverage"] = _coverage_report(required_cells)
-            report["target_verdict"] = _target_verdict(
-                reference, None, required_cells, reference_valid=True
-            )
-            return _finalize_report(
-                report,
-                verdict=RegressionVerdict.FAIL,
-                reason_code="candidate_revision_mismatch",
-                reason="candidate run revision does not match the pinned candidate SHA",
-                noise_status="unavailable",
-            )
     if base_snapshot is None:
         report["coverage"] = _coverage_report(required_cells)
         report["target_verdict"] = _target_verdict(
@@ -4403,22 +4709,44 @@ def evaluate_comparison(
             ),
             noise_status="unavailable",
         )
-    if base_snapshot.revisions:
-        recorded_base = base_snapshot.revisions.get("revision_sha")
-        if base_sha is None or (
-            isinstance(recorded_base, str) and recorded_base != base_sha
-        ):
-            report["coverage"] = _coverage_report(required_cells)
-            report["target_verdict"] = _target_verdict(
-                reference, candidate_snapshot, required_cells, reference_valid=True
-            )
-            return _finalize_report(
-                report,
-                verdict=RegressionVerdict.FAIL,
-                reason_code="base_revision_mismatch",
-                reason="base run revision does not match the pinned base SHA",
-                noise_status="unavailable",
-            )
+    arm_problems = [
+        *_arm_evidence_problems(
+            candidate_snapshot,
+            arm="candidate",
+            expected_revision=candidate_sha,
+            required_cells=required_cells,
+        ),
+        *_arm_evidence_problems(
+            base_snapshot,
+            arm="base",
+            expected_revision=base_sha or "",
+            required_cells=required_cells,
+        ),
+    ]
+    if arm_problems:
+        reason_code, reason = _arm_evidence_reason(arm_problems)
+        report["coverage"] = _coverage_report(required_cells)
+        report["target_verdict"] = _target_verdict(
+            reference, None, required_cells, reference_valid=True
+        )
+        report["cleanup"] = {
+            "base_passed": base_snapshot.cleanup.get("passed"),
+            "candidate_passed": candidate_snapshot.cleanup.get("passed"),
+            "cell_cleanup_proved": all(
+                _cell_cleanup_passed(candidate_snapshot.cells.get(cell, {})) is True
+                for cell in required_cells
+                if cell in candidate_snapshot.cells
+            ),
+        }
+        report["arm_evidence"] = {"valid": False, "problems": arm_problems}
+        return _finalize_report(
+            report,
+            verdict=RegressionVerdict.FAIL,
+            reason_code=reason_code,
+            reason=reason,
+            noise_status="unavailable",
+        )
+    report["arm_evidence"] = {"valid": True, "problems": []}
 
     matched_outcomes: list[_CellOutcome] = []
     reference_outcomes: list[_CellOutcome] = []

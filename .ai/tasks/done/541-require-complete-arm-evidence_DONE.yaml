@@ -1,0 +1,135 @@
+id: '541'
+title: Reject incomplete or inconsistent performance arm evidence
+type: bugfix
+status: done
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+batch_parent: '512'
+depends_on:
+- '513'
+- '515'
+- '539'
+source_reference: .ai/tasks/validation/512-continuous-assurance.md
+source_section: Blocking findings
+source_findings:
+- VI-512-perf-01
+description: Observed at d525b9118922ff8e147dbcacf7689d82b10306c4. 515 accepted a candidate missing revisions
+  or cleanup even with real 51264122793 output. A zero process exit also masked failed status or exit_code
+  1. Unlike 542 this validates input before judging any boundary. Serialize changes in performance_regression.py
+  and its tests before 542, 543 and 544.
+files:
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: normalize_run
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: evaluate_comparison
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: execute_comparison
+- path: tests/test_performance_regression.py
+  targets:
+  - type: contract
+    name: Arm evidence controls
+acceptance_criteria:
+- Before comparison, require valid matching revision and origin, successful document status and exit, complete
+  cleanup proof and consistent process evidence when available for each arm on every attempt. Keep the existing
+  typed non-pass distinction for failures and unavailable evidence.
+- Exercise valid owner-shaped reports plus missing, malformed, contradictory and failed fields independently
+  in base and candidate, including reversed confirmation and noise retry. No invalid attempt can pass, be
+  rescinded, or be hidden by advisory reference handling. Verify CLI exit and reason as well as callable
+  output.
+acceptance_evidence:
+- Record revision, exact commands, outputs and positive and negative evidence in the closure for independent
+  replay by 518. Preserve PERF-R12 through PERF-R22 and all existing bounds.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py tests/test_qualification_runner.py
+documentation_impact:
+  no_impact_reason: Enforces existing runner result fields and documented no-pass policy. No new threshold,
+    interface or release procedure.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-23
+  revision: b183ec06299aad45085149f67f3f382408b35957
+  evidence:
+  - >-
+    Independent finding VI-512-perf-01 / VI-512-R2 repaired before any boundary judgement,
+    confirmation decision or fixed-reference advisory handling. `normalize_run` now retains
+    the stored `mode`, `status`, `exit_code`, `failures`, `blockers` and `revisions.origin`
+    evidence. `_arm_evidence_problems` validates each arm independently (base and candidate)
+    for every attempt before the matched/fixed comparison: mode `first-stage`, document
+    `status: passed`, `exit_code == 0`, empty list `failures`/`blockers`, matching 40-hex
+    `revision_sha` plus `origin.verified: true` with matching `origin.requested_sha` and
+    `origin.head`, complete top-level cleanup (`passed: true`, empty `failures`, `down:
+    removed`, `absent.containers/networks/volumes: true`, `filesystem.scratch_removed` and
+    `secret_dir_removed: true`, empty `ownership_conflicts`/`kept_paths`, not retained for
+    retry), and for each required present cell: matching cell identity, `status: passed` (or
+    `not_selected` left to the existing typed unavailable path), `command.returncode == 0`
+    with finite non-negative `duration_ms`, empty `failures`/`blockers`, and matching
+    cell/oracle `cleanup.passed: true` proofs. A wholly missing required cell keeps the
+    existing typed `missing_required_measurement` unavailable/exit-2 no-pass rather than
+    being treated as a pass. Typed fail-closed mapping preserves `cleanup_failed`,
+    `{base,candidate}_revision_mismatch`, and adds `arm_evidence_failed` for explicit
+    failed/contradictory status, exit, failure/blocker or cell-command evidence and
+    `invalid_arm_evidence` for missing/malformed/inconsistent fields, all FAIL exit 1.
+    Reports carry bounded sanitized `arm_evidence {valid, problems[]}` with arm/code/detail
+    only (no raw documents, secrets or host paths).
+  - >-
+    Positive evidence: `test_owner_shaped_arm_evidence_passes_with_complete_proof` passes with
+    `arm_evidence == {"valid": True, "problems": []}` and exit 0; all existing valid tests
+    stay green. The saved hosted owner-shaped result
+    `.ai/tmp/run-51264122793/attempt1/out/result.json` evaluated against the protected
+    reference also reported `arm_evidence {"valid": true, "problems": []}` and matched pass.
+  - >-
+    Independent negative controls: `test_incomplete_inconsistent_or_failed_arm_evidence_is_rejected_independently`
+    covers 49 mutations x base/candidate = 98 cases (missing/failed `status`, missing/failed/
+    bool `exit_code`, missing/wrong `mode`, missing/present `failures` and `blockers`,
+    missing/wrong `revisions`/`revision_sha`/`origin`/`requested_sha`/`head`/`verified`,
+    missing/contradictory cleanup passed/absent/down/failures/filesystem/scratch/secrets/
+    conflicts/kept/retry, missing/failed/malformed cell status, command, duration,
+    returncode, failures, blockers, cleanup and oracle cleanup), each yielding FAIL exit 1
+    with the expected typed reason and only the mutated arm in `arm_evidence.problems`.
+    `test_cli_compare_rejects_invalid_arm_evidence_with_reason_and_exit_code` runs 6
+    mutations x base/candidate through the real `compare` CLI: exit 1, report reason
+    `arm_evidence_failed`/`invalid_arm_evidence`/`{arm}_revision_mismatch`/`cleanup_failed`,
+    gate false, `arm_evidence.valid false`, sanitizer clean.
+  - >-
+    Path controls: `test_invalid_attempt_two_evidence_is_not_rescinded_by_confirmation`
+    (base and candidate) makes attempt 1 a +25 % regression and attempt 2 the otherwise
+    rescuing -10 % arm with failed status/exit; reversed confirmation issues 4 calls in
+    `[BASE, CANDIDATE, CANDIDATE, BASE]` order and ends `inconclusive` /
+    `confirmation_attempt_invalid` exit 2 with `no_pass_reason: arm_evidence_failed`,
+    `outcome: no_pass`, never a rescinded pass.
+    `test_invalid_arm_evidence_on_noise_retry_path_is_no_pass` (arm x attempt 1/2) makes
+    invalid evidence on the existing noise/inconclusive rerun path end FAIL exit 1
+    `arm_evidence_failed`; an invalid attempt 1 stops after 2 calls without a rerun, an
+    invalid attempt 2 stops after 4 calls and is never a pass.
+    `test_invalid_arm_evidence_is_not_hidden_by_fixed_reference_advisory` (base and
+    candidate) with the real initial non-permitted protected reference returns FAIL exit 1
+    `arm_evidence_failed` with `comparisons == {}` (the PERF-R18 advisory path never turns
+    invalid evidence into pass). `test_invalid_first_attempt_evidence_is_not_retried`
+    confirms missing cleanup filesystem evidence returns `invalid_arm_evidence` after only
+    2 calls with `confirmation_rerun.attempted false`.
+    `test_missing_required_arm_cell_remains_typed_unavailable_no_pass` confirms a wholly
+    absent required cell stays `unavailable` exit 2 `missing_required_measurement`.
+  - >-
+    Exact commands and outputs at this revision: `uv run --no-sync pytest -q --no-cov
+    tests/test_performance_regression.py tests/test_qualification_runner.py` -> 526 passed
+    in 45.30s (284 performance-regression + 242 qualification-runner);
+    `uv run --no-sync pytest -q --no-cov tests/test_ci_assurance_workflow.py` -> 26 passed in
+    10.04s; `.\Makefile.ps1 roadmap-check` -> verdict 0 fail, 57 warn (exit 0);
+    `.\Makefile.ps1 config-check --offline` -> verdict clean (exit 0); `uv run --no-sync ruff
+    check .ai/tools/performance_regression.py tests/test_performance_regression.py` -> All
+    checks passed!; `uv run --no-sync ruff format --check
+    .ai/tools/performance_regression.py tests/test_performance_regression.py` -> 2 files
+    already formatted. PERF-R12 through PERF-R22, all thresholds/noise/floors/budget/arm-
+    order/reference semantics and existing active checks are unchanged; `git diff` is limited
+    to `.ai/tools/performance_regression.py`, `tests/test_performance_regression.py` plus the
+    task move, re-rendered docs/ROADMAP.md and re-pinned tests/test_roadmap_render.py.

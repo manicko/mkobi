@@ -326,6 +326,12 @@ def _make_cell(
         "cell": cell,
         "cell_kind": kind,
         "status": status,
+        "command": {
+            "returncode": 0 if status == "passed" else 1,
+            "duration_ms": 1.0,
+            "stdout_bytes": 0,
+            "stderr_bytes": 0,
+        },
         "metrics": metrics,
         "oracles": {
             "correctness": {"passed": correctness, "checks": []},
@@ -368,6 +374,7 @@ def _make_cell(
         },
         "cleanup": {"passed": cleanup},
         "failures": [] if status == "passed" else ["cell_failed"],
+        "blockers": [],
         "notes": [],
     }
 
@@ -424,6 +431,11 @@ def _make_run(
         "revisions": {
             "revision_sha": revision_sha,
             "workflow_sha": MERGE,
+            "origin": {
+                "requested_sha": revision_sha,
+                "head": revision_sha,
+                "verified": True,
+            },
             "lane_identity": {
                 "lane": "pull_request",
                 "event_name": "pull_request",
@@ -438,8 +450,23 @@ def _make_run(
         "cleanup": {
             "passed": cleanup_passed,
             "failures": [] if cleanup_passed else ["compose_cleanup_unproved"],
+            "absent": {
+                "containers": cleanup_passed,
+                "networks": cleanup_passed,
+                "volumes": cleanup_passed,
+            },
+            "down": "removed" if cleanup_passed else "failed",
+            "filesystem": {
+                "scratch_removed": cleanup_passed,
+                "secret_dir_removed": cleanup_passed,
+                "ownership_conflicts": [],
+                "kept_paths": [],
+                "ownership_marker_present": False,
+                "preserved_for_cleanup_retry": False,
+            },
         },
         "failures": [] if cleanup_passed else ["cleanup_failed"],
+        "blockers": [],
     }
 
 
@@ -2525,6 +2552,477 @@ def test_non_pr_envelope_keeps_no_regression_confirmation(
     assert confirmation["attempted"] is False
     assert confirmation["outcome"] == "not_triggered"
     assert confirmation["reason"] == "envelope_not_eligible"
+
+
+# --- Arm evidence completeness and consistency controls ----------------------
+
+
+def _owner_shaped_runs(
+    pr: types.ModuleType, reference: Any
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    return (
+        _stable_run(pr, revision=BASE, p95=100.0, reference=reference),
+        _stable_run(pr, revision=CANDIDATE, p95=100.0, reference=reference),
+    )
+
+
+def _required_cell(run: dict[str, Any], name: str = "baseline_1x") -> dict[str, Any]:
+    return next(cell for cell in run["cells"] if cell.get("cell") == name)
+
+
+_REVISION_MUTATIONS = frozenset({
+    "missing_revisions",
+    "missing_revision_sha",
+    "wrong_revision_sha",
+    "missing_origin",
+    "unverified_origin",
+    "wrong_origin_requested",
+    "wrong_origin_head",
+    "missing_origin_head",
+})
+_CLEANUP_FAILURE_MUTATIONS = frozenset({
+    "failed_run_cleanup",
+    "failed_cell_cleanup",
+    "failed_cell_oracle_cleanup",
+    "inconsistent_cell_cleanup",
+})
+_FAILED_EVIDENCE_MUTATIONS = frozenset({
+    "failed_status",
+    "failed_exit_code",
+    "present_failures",
+    "present_blockers",
+    "failed_cell_status",
+    "failed_cell_command",
+    "present_cell_failures",
+    "present_cell_blockers",
+})
+_ARM_EVIDENCE_MUTATIONS = sorted(
+    _REVISION_MUTATIONS
+    | _CLEANUP_FAILURE_MUTATIONS
+    | _FAILED_EVIDENCE_MUTATIONS
+    | {
+        "missing_status",
+        "missing_exit_code",
+        "bool_exit_code",
+        "missing_mode",
+        "wrong_mode",
+        "missing_failures",
+        "missing_blockers",
+        "missing_cleanup",
+        "malformed_cleanup_passed",
+        "missing_cleanup_passed",
+        "missing_cleanup_absent",
+        "cleanup_absent_false",
+        "cleanup_down_failed",
+        "present_cleanup_failures",
+        "missing_cleanup_filesystem",
+        "cleanup_scratch_not_removed",
+        "cleanup_secret_not_removed",
+        "cleanup_ownership_conflicts",
+        "cleanup_kept_paths",
+        "cleanup_retry_retained",
+        "missing_cell_status",
+        "missing_cell_command",
+        "invalid_cell_command_duration",
+        "malformed_cell_command_returncode",
+        "missing_cell_failures",
+        "missing_cell_blockers",
+        "missing_cell_cleanup",
+        "missing_cell_cleanup_passed",
+        "missing_cell_oracle_cleanup",
+    }
+)
+
+
+def _expected_arm_evidence_reason(mutation: str, arm: str) -> str:
+    if mutation in _CLEANUP_FAILURE_MUTATIONS:
+        return "cleanup_failed"
+    if mutation in _REVISION_MUTATIONS:
+        return f"{arm}_revision_mismatch"
+    if mutation in _FAILED_EVIDENCE_MUTATIONS:
+        return "arm_evidence_failed"
+    return "invalid_arm_evidence"
+
+
+def _apply_arm_evidence_mutation(run: dict[str, Any], mutation: str) -> None:
+    protocol = run["revisions"]["origin"]
+    cleanup = run.get("cleanup")
+    cell = _required_cell(run)
+    if mutation == "missing_status":
+        run.pop("status")
+    elif mutation == "failed_status":
+        run["status"] = "failed"
+    elif mutation == "missing_exit_code":
+        run.pop("exit_code")
+    elif mutation == "failed_exit_code":
+        run["exit_code"] = 1
+    elif mutation == "bool_exit_code":
+        run["exit_code"] = True
+    elif mutation == "missing_mode":
+        run.pop("mode")
+    elif mutation == "wrong_mode":
+        run["mode"] = "smoke"
+    elif mutation == "missing_failures":
+        run.pop("failures")
+    elif mutation == "present_failures":
+        run["failures"] = ["arm_failed"]
+    elif mutation == "missing_blockers":
+        run.pop("blockers")
+    elif mutation == "present_blockers":
+        run["blockers"] = ["blocked"]
+    elif mutation == "missing_revisions":
+        run.pop("revisions")
+    elif mutation == "missing_revision_sha":
+        run["revisions"].pop("revision_sha")
+    elif mutation == "wrong_revision_sha":
+        run["revisions"]["revision_sha"] = "f" * 40
+    elif mutation == "missing_origin":
+        run["revisions"].pop("origin")
+    elif mutation == "unverified_origin":
+        protocol["verified"] = False
+    elif mutation == "wrong_origin_requested":
+        protocol["requested_sha"] = "f" * 40
+    elif mutation == "wrong_origin_head":
+        protocol["head"] = "f" * 40
+    elif mutation == "missing_origin_head":
+        protocol.pop("head")
+    elif mutation == "missing_cleanup":
+        run.pop("cleanup")
+    elif mutation == "malformed_cleanup_passed":
+        cleanup["passed"] = "true"
+    elif mutation == "missing_cleanup_passed":
+        cleanup.pop("passed")
+    elif mutation == "failed_run_cleanup":
+        cleanup["passed"] = False
+    elif mutation == "missing_cleanup_absent":
+        cleanup.pop("absent")
+    elif mutation == "cleanup_absent_false":
+        cleanup["absent"]["volumes"] = False
+    elif mutation == "cleanup_down_failed":
+        cleanup["down"] = "failed"
+    elif mutation == "present_cleanup_failures":
+        cleanup["failures"] = ["compose_cleanup_unproved"]
+    elif mutation == "missing_cleanup_filesystem":
+        cleanup.pop("filesystem")
+    elif mutation == "cleanup_scratch_not_removed":
+        cleanup["filesystem"]["scratch_removed"] = False
+    elif mutation == "cleanup_secret_not_removed":
+        cleanup["filesystem"]["secret_dir_removed"] = False
+    elif mutation == "cleanup_ownership_conflicts":
+        cleanup["filesystem"]["ownership_conflicts"] = ["conflict"]
+    elif mutation == "cleanup_kept_paths":
+        cleanup["filesystem"]["kept_paths"] = ["retained"]
+    elif mutation == "cleanup_retry_retained":
+        cleanup["filesystem"]["preserved_for_cleanup_retry"] = True
+    elif mutation == "missing_cell_status":
+        cell.pop("status")
+    elif mutation == "failed_cell_status":
+        cell["status"] = "failed"
+    elif mutation == "missing_cell_command":
+        cell.pop("command")
+    elif mutation == "failed_cell_command":
+        cell["command"]["returncode"] = 1
+    elif mutation == "invalid_cell_command_duration":
+        cell["command"]["duration_ms"] = -1.0
+    elif mutation == "malformed_cell_command_returncode":
+        cell["command"]["returncode"] = True
+    elif mutation == "missing_cell_failures":
+        cell.pop("failures")
+    elif mutation == "present_cell_failures":
+        cell["failures"] = ["scenario_exit:1"]
+    elif mutation == "missing_cell_blockers":
+        cell.pop("blockers")
+    elif mutation == "present_cell_blockers":
+        cell["blockers"] = ["blocked"]
+    elif mutation == "missing_cell_cleanup":
+        cell.pop("cleanup")
+    elif mutation == "missing_cell_cleanup_passed":
+        cell["cleanup"].pop("passed")
+    elif mutation == "failed_cell_cleanup":
+        cell["cleanup"]["passed"] = False
+    elif mutation == "missing_cell_oracle_cleanup":
+        cell["oracles"].pop("cleanup")
+    elif mutation == "failed_cell_oracle_cleanup":
+        cell["oracles"]["cleanup"]["passed"] = False
+    elif mutation == "inconsistent_cell_cleanup":
+        cell["oracles"]["cleanup"]["passed"] = False
+    else:  # pragma: no cover - guards the parametrization itself
+        raise AssertionError(f"unknown mutation {mutation}")
+
+
+def _evaluate_owner_runs(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    base_run: dict[str, Any],
+    candidate_run: dict[str, Any],
+    reference: Any,
+) -> dict[str, Any]:
+    return pr.evaluate_comparison(
+        candidate_run=candidate_run,
+        base_run=base_run,
+        reference=reference,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        envelope=pr.BOUNDED_PR_ENVELOPE,
+        lane_identity=_pull_request_lane(),
+        selected_cells=("baseline_1x", "read_3x"),
+    )
+
+
+def test_owner_shaped_arm_evidence_passes_with_complete_proof(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    base_run, candidate_run = _owner_shaped_runs(pr, reference)
+    report = _evaluate_owner_runs(pr, tmp_path, base_run, candidate_run, reference)
+    assert _verdict(report)["status"] == "pass"
+    assert report["exit_code"] == 0
+    assert report["arm_evidence"] == {"valid": True, "problems": []}
+
+
+@pytest.mark.parametrize("arm", ["base", "candidate"])
+@pytest.mark.parametrize("mutation", _ARM_EVIDENCE_MUTATIONS)
+def test_incomplete_inconsistent_or_failed_arm_evidence_is_rejected_independently(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    arm: str,
+    mutation: str,
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    base_run, candidate_run = _owner_shaped_runs(pr, reference)
+    target = base_run if arm == "base" else candidate_run
+    _apply_arm_evidence_mutation(target, mutation)
+    report = _evaluate_owner_runs(pr, tmp_path, base_run, candidate_run, reference)
+    verdict = _verdict(report)
+    expected_reason = _expected_arm_evidence_reason(mutation, arm)
+    assert verdict["status"] == "fail", (arm, mutation, verdict)
+    assert verdict["reason_code"] == expected_reason, (arm, mutation, verdict)
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    evidence = report["arm_evidence"]
+    assert evidence["valid"] is False
+    assert evidence["problems"], (arm, mutation)
+    assert all(problem["arm"] == arm for problem in evidence["problems"])
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize("arm", ["base", "candidate"])
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "failed_status",
+        "missing_exit_code",
+        "wrong_revision_sha",
+        "failed_run_cleanup",
+        "cleanup_absent_false",
+        "missing_cell_command",
+    ],
+)
+def test_cli_compare_rejects_invalid_arm_evidence_with_reason_and_exit_code(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    arm: str,
+    mutation: str,
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    base_run, candidate_run = _owner_shaped_runs(pr, reference)
+    target = base_run if arm == "base" else candidate_run
+    _apply_arm_evidence_mutation(target, mutation)
+    base_path = tmp_path / f"base-{arm}-{mutation}.json"
+    candidate_path = tmp_path / f"candidate-{arm}-{mutation}.json"
+    output = tmp_path / "comparison.json"
+    base_path.write_text(json.dumps(base_run), encoding="utf-8")
+    candidate_path.write_text(json.dumps(candidate_run), encoding="utf-8")
+    code = pr.main([
+        "compare",
+        "--candidate-result",
+        str(candidate_path),
+        "--base-result",
+        str(base_path),
+        "--candidate-sha",
+        CANDIDATE,
+        "--base-sha",
+        BASE,
+        "--output",
+        str(output),
+    ])
+    assert code == 1
+    report = json.loads(output.read_text(encoding="utf-8"))
+    expected_reason = _expected_arm_evidence_reason(mutation, arm)
+    assert report["regression_verdict"]["status"] == "fail"
+    assert report["regression_verdict"]["reason_code"] == expected_reason
+    assert report["regression_verdict"]["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert report["arm_evidence"]["valid"] is False
+    assert pr.find_sanitization_problems(report) == []
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("arm", ["base", "candidate"])
+def test_invalid_attempt_two_evidence_is_not_rescinded_by_confirmation(
+    pr: types.ModuleType, tmp_path: Path, arm: str
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        if attempt == 1:
+            p95 = 100.0 if role == "base" else 125.0
+        else:
+            p95 = 100.0 if role == "base" else 90.0
+        document = _stable_run(pr, revision=revision, p95=p95, reference=reference)
+        if attempt == 2 and role == arm:
+            document["status"] = "failed"
+            document["exit_code"] = 1
+        return document
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key=f"ci-invalid-attempt2-{arm}",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "inconclusive"
+    assert verdict["reason_code"] == "confirmation_attempt_invalid"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 2
+    assert len(calls) == 4
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        BASE,
+        CANDIDATE,
+        CANDIDATE,
+        BASE,
+    ]
+    confirmation = report["regression_confirmation"]
+    assert confirmation["outcome"] == "no_pass"
+    assert confirmation["reason"] == "confirmation_attempt_invalid"
+    assert confirmation["no_pass_reason"] == "arm_evidence_failed"
+    assert confirmation["adjudication"]["attempt_2_valid"] is False
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize("arm", ["base", "candidate"])
+@pytest.mark.parametrize("invalid_attempt", [1, 2])
+def test_invalid_arm_evidence_on_noise_retry_path_is_no_pass(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    arm: str,
+    invalid_attempt: int,
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        if attempt == 1:
+            cells = {
+                name: _make_cell(
+                    name,
+                    p95_full=100.0,
+                    duty_drift=0.16,
+                    duty_busy=(0.10, 0.26),
+                    noise_status="rejected",
+                    noise_rejected=True,
+                )
+                for name in ("baseline_1x", "read_3x")
+            }
+            document = _make_run(
+                cells,
+                revision_sha=revision,
+                reference_measured=reference.document["measured_reference"],
+            )
+        else:
+            document = _stable_run(
+                pr, revision=revision, p95=100.0, reference=reference
+            )
+        if attempt == invalid_attempt and role == arm:
+            document["status"] = "failed"
+            document["exit_code"] = 1
+        return document
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key=f"ci-invalid-noise-{arm}-{invalid_attempt}",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "arm_evidence_failed"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert len(calls) == (2 if invalid_attempt == 1 else 4)
+    assert report["arm_evidence"]["valid"] is False
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize("arm", ["base", "candidate"])
+def test_invalid_arm_evidence_is_not_hidden_by_fixed_reference_advisory(
+    pr: types.ModuleType, tmp_path: Path, arm: str
+) -> None:
+    reference = pr.load_protected_reference(_REPO_ROOT)
+    assert reference.comparison_permitted is False
+    base_run, candidate_run = _owner_shaped_runs(pr, reference)
+    target = base_run if arm == "base" else candidate_run
+    target["status"] = "failed"
+    target["exit_code"] = 1
+    report = _evaluate_owner_runs(pr, tmp_path, base_run, candidate_run, reference)
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "arm_evidence_failed"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert report["comparisons"] == {}
+    assert report["arm_evidence"]["valid"] is False
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_invalid_first_attempt_evidence_is_not_retried(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        document = _stable_run(pr, revision=revision, p95=100.0, reference=reference)
+        if role == "candidate":
+            document["cleanup"]["filesystem"]["scratch_removed"] = False
+        return document
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-invalid-first",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "fail"
+    assert verdict["reason_code"] == "invalid_arm_evidence"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 1
+    assert len(calls) == 2
+    assert report["confirmation_rerun"]["attempted"] is False
+    assert report["arm_evidence"]["valid"] is False
+
+
+def test_missing_required_arm_cell_remains_typed_unavailable_no_pass(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+    base_run, candidate_run = _owner_shaped_runs(pr, reference)
+    candidate_run["cells"] = [
+        cell for cell in candidate_run["cells"] if cell.get("cell") != "baseline_1x"
+    ]
+    report = _evaluate_owner_runs(pr, tmp_path, base_run, candidate_run, reference)
+    verdict = _verdict(report)
+    assert verdict["status"] == "unavailable"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 2
+    assert verdict["reason_code"] == "missing_required_measurement"
 
 
 # --- CLI contracts -----------------------------------------------------------
