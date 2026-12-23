@@ -1,0 +1,138 @@
+id: '545'
+title: Reject invalid operational alert snapshots before evaluation
+type: bugfix
+status: done
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+batch_parent: '512'
+depends_on:
+- '513'
+- '517'
+source_reference: .ai/tasks/validation/512-continuous-assurance.md
+source_section: Blocking findings
+source_findings:
+- VI-512-signals-01
+description: Observed at d525b9118922ff8e147dbcacf7689d82b10306c4. 517 accepts string false as a truthy health
+  flag, infinite p95 and a zero window. All three returned CLI success at the review pin. Repair the existing
+  snapshot boundary only. Keep the receiver and deployment outside this task.
+files:
+- path: src/mkobi/core/operational_alerts.py
+  targets:
+  - type: function
+    name: snapshot_from_mapping
+- path: src/mkobi/core/operational_alerts.py
+  targets:
+  - type: function
+    name: evaluate_alerts
+- path: src/mkobi/core/operational_alerts.py
+  targets:
+  - type: function
+    name: main
+- path: tests/test_processing_logs.py
+  targets:
+  - type: contract
+    name: Operational snapshot and CLI controls
+acceptance_criteria:
+- Apply strict typed Pydantic v2 validation at the snapshot boundary. Validate finite measurements, field
+  domains and the declared window. Preserve documented optional inputs. Reject malformed data through the
+  CLI and callable without leaking payloads. Missing required evidence must never pass. Boolean fields and
+  verdicts must remain booleans. Replace both print calls with a machine-readable JSON stdout write and sanitized
+  logging for diagnostics under AGENTS rule 12.
+- Exercise --snapshot - with healthy status and scrape_up 1. Reject telemetry_healthy as string false, options_filter_p95_ms
+  1e309, zero or invalid window and other wrong types with exit 3. Prove 201 ms over the valid 300 s window
+  alerts with exit 1, missing required telemetry stays non-pass and healthy recovery returns 0. Repeat through
+  the callable and the staged recovery exercise.
+acceptance_evidence:
+- Record revision, exact commands, outputs and positive and negative evidence in the closure for independent
+  replay by 518. Preserve PERF-R12 through PERF-R22 and all existing bounds.
+tests_to_run:
+- .\Makefile.ps1 test-select tests/test_processing_logs.py
+- uv run --no-sync python tests/operational_alert_recovery_exercise.py
+documentation_impact:
+  no_impact_reason: Restores the declared snapshot validity and CLI exit contract. No changes to thresholds,
+    signal inventory, receiver or operator procedure.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-23
+  revision: b2c114786c1597089fce17b1dbdbc66965a1d29a
+  evidence:
+  - >-
+    Independent finding VI-512-signals-01 / VI-512-R8 repaired at
+    b2c114786c1597089fce17b1dbdbc66965a1d29a. `OperationalSnapshot` is now a
+    strict frozen Pydantic v2 model (`strict=True`, `extra="forbid"`,
+    `allow_inf_nan=False`) at the snapshot boundary: `window_seconds` must be the
+    declared 300 s window; `scrape_up` is `None` or integer 0/1; `telemetry_healthy`
+    is a real boolean (no string/numeric coercion); counters/count deltas are
+    non-negative strict integers; `queue_admission_limit` is a positive strict
+    integer; p95 latency and sustained-age seconds are non-negative finite
+    numbers; storage bytes are non-negative; memory/CPU ratios stay in `[0, 1]`;
+    `health_status` is `None` or an approved status vocabulary; absent series and
+    typed-unavailable fields accept `None`/lists of non-empty strings. Optional
+    documented inputs and defaults are preserved. `snapshot_from_mapping`
+    rejects non-object/unknown/malformed/contradictory payloads with a bounded
+    payload-free `ValueError`; `evaluate_alerts` validates mappings through the
+    same boundary before any rule executes and remains non-pass for missing
+    telemetry. Pydantic violation summaries include only field names/fixed
+    messages, never input values. Both `print` calls in `main` were replaced:
+    CLI emits machine-readable JSON to stdout for success and rejection (typed
+    `snapshot_*` error code, exit 3) and logs fixed sanitized rejection codes via
+    `logger = logging.getLogger(__name__)` without raw payload values/paths.
+  - >-
+    Positive CLI/callable controls: `--snapshot -` with
+    `{"window_seconds":300.0,"scrape_up":1,"health_status":"healthy","telemetry_healthy":true,"options_filter_p95_ms":40.0}`
+    returns exit 0 and JSON `passed: true`, `firing: false`, all booleans typed
+    bool, no alerts/missing signals; boundary 200 ms also passes exit 0;
+    `snapshot_from_mapping` and `evaluate_alerts` accept the same document.
+    A valid 300 s window with `options_filter_p95_ms: 201.0` alerts with CLI and
+    callable exit 1 / `passed: false` / `primary_class: slo_regression` and
+    `slo_regression.options_filter_p95` detail; correcting it back to 40 ms
+    recovers to exit 0/passed true with no alerts.
+  - >-
+    Negative CLI controls (all exit 3, machine JSON status invalid, bounded
+    payload-free diagnostics): `telemetry_healthy: "false"`, `1`, and `null`;
+    `options_filter_p95_ms` raw `1e309`, `NaN`, `-1.0`, string `"201"`;
+    `window_seconds` 0, -300, 299.9, 301, string `"300"`; `scrape_up` 2/true/-1;
+    unknown health status, numeric/empty health; negative/float counters; boolean
+    queue depth; zero queue admission limit; malformed required/typed-unavailable
+    lists; ratio 1.01/-0.1; negative admission delta/storage bytes; unknown
+    payload field; JSON array root; invalid JSON. Captured stdout/stderr/logger
+    never contain payload sentinels (`RAW_UNKNOWN_SENTINEL`,
+    `RAW_INVALID_JSON_SENTINEL`, rejected string `false`, or `1e309`). Callable
+    coverage repeats each invalid field through `snapshot_from_mapping`,
+    `evaluate_alerts` and direct `OperationalSnapshot`, proving `ValueError`
+    with payload-safe messages (unknown-field and malformed-list expectations
+    preserved).
+  - >-
+    Missing/failed required telemetry controls remain non-pass (CLI exit 1 and
+    callable `passed: false`): empty object, null scrape/health, unavailable
+    health, scrape_up 0, unhealthy health, `telemetry_healthy: false`, capacity
+    refusal, required-series absence and typed-unavailable signals. Staged
+    recovery exercise passes via
+    `uv run --no-sync python tests/operational_alert_recovery_exercise.py` ->
+    exit 0 and prints the labelled STAGED/SYNTHETIC report with capacity
+    refusal, correctness failure, missing telemetry, SLO breach and all
+    recovery steps; the new test also replays the staged exercise under strict
+    snapshot validation and verifies `passed`/`telemetry_healthy` booleans.
+    Source test confirms no `print(` remains and sanitized logger/stdout writer
+    are present. Thresholds (`>200 ms`, queue/resource/storage/missing-data
+    constants), four-class precedence, signal inventory, receiver and
+    deployment are unchanged; no dependency was added.
+  - >-
+    Exact commands and outputs at this revision: `.\\Makefile.ps1 test-select
+    tests/test_processing_logs.py` -> 126 passed in 5.68s (including the new
+    `TestOperationalSnapshotAndCliControls` positive/negative matrix);
+    `uv run --no-sync python tests/operational_alert_recovery_exercise.py` ->
+    exit 0 with "STAGED/SYNTHETIC alert recovery exercise passed: capacity
+    refusal, correctness failure, missing telemetry, SLO breach and recovery.";
+    `uv run --no-sync ruff check src/mkobi/core/operational_alerts.py
+    tests/test_processing_logs.py` -> All checks passed!; `ruff format --check`
+    on those files -> 2 files already formatted;
+    `.\\Makefile.ps1 roadmap-check` -> verdict 0 fail, 57 warn (exit 0);
+    `.\\Makefile.ps1 config-check --offline` -> verdict clean (exit 0).
+    Post-closure `uv run --no-sync python .ai/tools/roadmap.py check` ->
+    verdict 0 fail, 57 warn (exit 0); `uv run --no-sync pytest -q --no-cov
+    tests/test_roadmap_render.py` -> 41 passed in 9.47s.
