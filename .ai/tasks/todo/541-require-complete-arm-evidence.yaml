@@ -1,0 +1,55 @@
+id: '541'
+title: Reject incomplete or inconsistent performance arm evidence
+type: bugfix
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+batch_parent: '512'
+depends_on:
+- '513'
+- '515'
+- '539'
+source_reference: .ai/tasks/validation/512-continuous-assurance.md
+source_section: Blocking findings
+source_findings:
+- VI-512-perf-01
+description: Observed at d525b9118922ff8e147dbcacf7689d82b10306c4. 515 accepted a candidate missing revisions
+  or cleanup even with real 51264122793 output. A zero process exit also masked failed status or exit_code
+  1. Unlike 542 this validates input before judging any boundary. Serialize changes in performance_regression.py
+  and its tests before 542, 543 and 544.
+files:
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: normalize_run
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: evaluate_comparison
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: execute_comparison
+- path: tests/test_performance_regression.py
+  targets:
+  - type: contract
+    name: Arm evidence controls
+acceptance_criteria:
+- Before comparison, require valid matching revision and origin, successful document status and exit, complete
+  cleanup proof and consistent process evidence when available for each arm on every attempt. Keep the existing
+  typed non-pass distinction for failures and unavailable evidence.
+- Exercise valid owner-shaped reports plus missing, malformed, contradictory and failed fields independently
+  in base and candidate, including reversed confirmation and noise retry. No invalid attempt can pass, be
+  rescinded, or be hidden by advisory reference handling. Verify CLI exit and reason as well as callable
+  output.
+acceptance_evidence:
+- Record revision, exact commands, outputs and positive and negative evidence in the closure for independent
+  replay by 518. Preserve PERF-R12 through PERF-R22 and all existing bounds.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py tests/test_qualification_runner.py
+documentation_impact:
+  no_impact_reason: Enforces existing runner result fields and documented no-pass policy. No new threshold,
+    interface or release procedure.

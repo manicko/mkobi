@@ -1,0 +1,71 @@
+id: '544'
+title: Bind scheduled and release qualification to the protected comparison
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+batch_parent: '512'
+depends_on:
+- '513'
+- '522'
+- '543'
+source_reference: .ai/tasks/validation/512-continuous-assurance.md
+source_section: Blocking findings
+source_findings:
+- VI-512-hosted-01
+description: Observed at d525b9118922ff8e147dbcacf7689d82b10306c4. 522 run 51264122793 emitted single-revision
+  results and cell metrics.targets, without 515 protected comparison or separate top-level verdicts. Reuse
+  515 after 543 in the existing workflow. Preserve measurement provenance and serialize shared report code,
+  tests and testing.md.
+files:
+- path: .github/workflows/performance-qualification.yml
+  targets:
+  - type: contract
+    name: Run approved qualification mode
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: execute_comparison
+- path: .ai/tools/qualification_runner.py
+  targets:
+  - type: contract
+    name: Qualification lane identity and cleanup
+- path: tests/test_performance_qualification_workflow.py
+  targets:
+  - type: contract
+    name: Scheduled and release checks
+- path: tests/test_performance_regression.py
+  targets:
+  - type: contract
+    name: First-stage comparison evidence
+acceptance_criteria:
+- Use the shared 515 first_stage_approved comparison for schedule and approved manual first-stage. Bind authorized
+  base, candidate, immutable reference and manifest, event, SHA and attempt. Retain per-cell metrics.targets,
+  exact oracles, uncertainty and cleanup alongside distinct regression and target verdicts. Preserve smoke
+  mode.
+- Enforce all five cells only, Monday 06:17 UTC, ubuntu-24.04, serialized 120-minute job and 5400 s total
+  measurement ceiling, 30-day small and 7-day bulky retention. No automatic reseed, deployment, extra authority,
+  PR calibration, qualification noise-threshold change or extra budget. Missing authority, insufficient budget,
+  failed cleanup, missing evidence or inconclusive mandatory comparisons cannot pass. Record PERF-R18 separately.
+- Test both triggers, positive and negative through the existing callable and workflow policy. Obtain PO-authorized
+  hosted threshold failure and success via 521 with matching identities, logs, digest, verdicts and cleanup.
+  A smoke failure alone does not demonstrate a first-stage regression. If the approved envelope or base authority
+  cannot support the comparison, stop and return the exact gap to the PO.
+acceptance_evidence:
+- Record revision, exact commands, outputs and positive and negative evidence in the closure for independent
+  replay by 518. Preserve PERF-R12 through PERF-R22 and all existing bounds.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_performance_qualification_workflow.py tests/test_performance_regression.py
+  tests/test_qualification_runner.py
+- .\Makefile.ps1 config-check --offline
+documentation_impact:
+  affected:
+  - path: docs/06-backend/testing.md
+    action: Align qualification comparison, target and non-pass guidance with actual artifacts.
+  - path: docs/10-deployment/deployment.md
+    action: Describe operator identity checks, limits, outcomes and re-entry for both triggers.
+unblocked: Local work follows sibling dependencies. Hosted proof requires Product Owner action on the reviewed
+  default branch and read-only 521 access. No agent push, dispatch, rerun or settings change.

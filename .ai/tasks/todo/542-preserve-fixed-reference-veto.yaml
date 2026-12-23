@@ -1,0 +1,49 @@
+id: '542'
+title: Preserve a permitted fixed-reference regression across PR confirmation
+type: bugfix
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+batch_parent: '512'
+depends_on:
+- '513'
+- '539'
+- '541'
+source_reference: .ai/tasks/validation/512-continuous-assurance.md
+source_section: Blocking findings
+source_findings:
+- VI-512-perf-02
+description: Observed at d525b9118922ff8e147dbcacf7689d82b10306c4. 539 rescinded a fixed regression along
+  with matched-base exceedances when attempt two improved. Preserve the independent veto after 541 validates
+  arm evidence and before 543 edits the same performance_regression.py and tests.
+files:
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: _regression_confirmation_trigger_reason
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: execute_comparison
+- path: tests/test_performance_regression.py
+  targets:
+  - type: contract
+    name: Fixed-reference veto controls
+acceptance_criteria:
+- PERF-R22 adjudicates matched-base only. A permitted fixed-reference regression remains a regression on
+  either attempt. Do not retry a fixed failure to clear it. Preserve all hard checks, typed non-pass handling
+  and the PERF-R18 advisory only where authorized.
+- Use a synthetic permitted reference without reseeding. Reproduce base/reference p95 100, candidate 125
+  then 90, median 0.8 times p95 and prove the fixed veto survives. Cover second-only fixed failure, cumulative
+  drift, matched-only rescission, genuine confirmation and current advisory positive. Preserve budgets, arm
+  order, floors and noise.
+acceptance_evidence:
+- Record revision, exact commands, outputs and positive and negative evidence in the closure for independent
+  replay by 518. Preserve PERF-R12 through PERF-R22 and all existing bounds.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py
+documentation_impact:
+  no_impact_reason: Restores the existing PERF-R18 and PERF-R22 boundary without changing the report contract.

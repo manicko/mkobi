@@ -26,9 +26,18 @@ depends_on:
 - '537'
 - '538'
 - '539'
+- '540'
+- '541'
+- '542'
+- '543'
+- '544'
+- '545'
+- '546'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
-source_findings: []
+source_findings:
+- VI-512-hosted-02
+- VI-512-hosted-03
 description: Codex validates the integrated assurance system against OBJ-033/C1-C5 at a pinned revision. Exercise
   actual callable/CI gates, independently inject controlled architecture, duplicated-work, quality, latency/resource
   and cumulative drift negatives, and prove telemetry alert/recovery.
@@ -88,6 +97,13 @@ verifies:
 - '537'
 - '538'
 - '539'
+- '540'
+- '541'
+- '542'
+- '543'
+- '544'
+- '545'
+- '546'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -516,3 +532,69 @@ amendments:
     516, 538 has no prerequisites and 539 only on closed 515). The original list stays verbatim
     in superseded; executor, criteria, steps, evidence, tests_to_run and documentation_impact are
     unchanged.
+- actor: planner
+  date: '2026-12-23'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  - '536'
+  - '537'
+  - '538'
+  - '539'
+  rationale: REPLAN at d525b9118922ff8e147dbcacf7689d82b10306c4, .ai/tasks/validation/512-continuous-assurance.md,
+    Blocking findings. Cover the in-batch repairs for reviewed clone identity, complete arm evidence, independent
+    fixed veto, per-read target visibility, scheduled/release comparison, strict alert snapshots and parent-visible
+    RQ observations. No change to criteria, executor, tests or status.
+- actor: planner
+  date: '2026-12-23'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  - '536'
+  - '537'
+  - '538'
+  - '539'
+  rationale: REPLAN at d525b9118922ff8e147dbcacf7689d82b10306c4, .ai/tasks/validation/512-continuous-assurance.md,
+    Blocking findings. Cover the in-batch repairs for reviewed clone identity, complete arm evidence, independent
+    fixed veto, per-read target visibility, scheduled/release comparison, strict alert snapshots and parent-visible
+    RQ observations. No change to criteria, executor, tests or status.
+- actor: planner
+  date: '2026-12-23'
+  field: source_findings
+  superseded: []
+  rationale: REPLAN at d525b9118922ff8e147dbcacf7689d82b10306c4, .ai/tasks/validation/512-continuous-assurance.md,
+    Blocking findings. Reopen evidence only under existing criteria 3 and 4. For VI-512-hosted-02 the Maintainer
+    must confirm receipt of the 51261882462 failure or document equivalent controlled delivery and recovery.
+    For VI-512-hosted-03 the Product Owner must demonstrate independent enforcement for check code, pins
+    and workflows. Ruleset 30135882 alone is insufficient and a classic protection HTTP 403 is unknown. If
+    enforcement is absent, request PO authorization for a remedy. Agents must not change settings. No change
+    to criteria, executor, tests or status.
