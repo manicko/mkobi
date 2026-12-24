@@ -33,11 +33,15 @@ depends_on:
 - '544'
 - '545'
 - '546'
+- '547'
+- '548'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings:
 - VI-512-hosted-02
 - VI-512-hosted-03
+- R512-RECOVERY-TIMEOUT-01
+- R512-REVIEW-LANE-01
 description: Codex validates the integrated assurance system against OBJ-033/C1-C5 at a pinned revision. Exercise
   actual callable/CI gates, independently inject controlled architecture, duplicated-work, quality, latency/resource
   and cumulative drift negatives, and prove telemetry alert/recovery.
@@ -104,6 +108,8 @@ verifies:
 - '544'
 - '545'
 - '546'
+- '547'
+- '548'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -598,3 +604,99 @@ amendments:
     and workflows. Ruleset 30135882 alone is insufficient and a classic protection HTTP 403 is unknown. If
     enforcement is absent, request PO authorization for a remedy. Agents must not change settings. No change
     to criteria, executor, tests or status.
+- actor: planner
+  date: '2026-12-24'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  - '536'
+  - '537'
+  - '538'
+  - '539'
+  - '540'
+  - '541'
+  - '542'
+  - '543'
+  - '544'
+  - '545'
+  - '546'
+  rationale: >-
+    EXTEND 2026-12-24 (findings R512-RECOVERY-TIMEOUT-01 and R512-REVIEW-LANE-01; observed HEAD
+    23d467306a594689bdc7bd148333e7bef2ee9044): append '547' (implementation: convert the recovery
+    delivery path IngestionBatchReconciler._deliver to the shared whole-second conversion
+    _delivery_timeout_seconds so initial and recovery delivery derive the same admitted timeout,
+    with a deterministic float round-down instant test and no tolerance widening or semantics
+    change) and '548' (documentation and agent instructions: PR review lane in the
+    validate-implementation skill and both validator role texts reading identically, reviewer
+    launcher and GH_REVIEW_TOKEN credential contract, playbook recipe, development-process
+    merge gate with the stale no-ruleset sentence replaced, pinned required checks and strict
+    up-to-date policy in backend testing, one appended decision-register row, and the live
+    verified ruleset/CODEOWNERS/PR #4 control evidence for VI-512-hosted-03), so the integrated
+    verification covers both new members as well. The original list stays verbatim in
+    superseded.
+- actor: planner
+  date: '2026-12-24'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  - '536'
+  - '537'
+  - '538'
+  - '539'
+  - '540'
+  - '541'
+  - '542'
+  - '543'
+  - '544'
+  - '545'
+  - '546'
+  rationale: >-
+    EXTEND 2026-12-24 (findings R512-RECOVERY-TIMEOUT-01 and R512-REVIEW-LANE-01; observed HEAD
+    23d467306a594689bdc7bd148333e7bef2ee9044): add '547' (no task prerequisites; closed 436 is
+    cited as lineage only) and '548' (depends only on closed batch member 516; closed 521 is
+    cited as lineage and the read-only evidence protocol only) so 518 cannot run before both
+    new members are terminal. The original list stays verbatim in superseded; executor,
+    criteria, steps, evidence, tests_to_run and documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-24'
+  field: source_findings
+  superseded:
+  - VI-512-hosted-02
+  - VI-512-hosted-03
+  rationale: >-
+    EXTEND 2026-12-24 (observed HEAD 23d467306a594689bdc7bd148333e7bef2ee9044): append the two
+    findings this verification now also covers, R512-RECOVERY-TIMEOUT-01 (recovery delivery
+    timeout conversion, verified on 547) and R512-REVIEW-LANE-01 (repository side of the
+    independent merge gate, verified on 548; its control evidence and live ruleset/CODEOWNERS
+    verification close R6 / VI-512-hosted-03). The previous list stays verbatim in superseded;
+    pass criteria, steps, executor, evidence, tests_to_run and documentation_impact are
+    unchanged.
