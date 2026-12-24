@@ -1,7 +1,7 @@
 id: '547'
 title: Derive recovery delivery timeouts through the shared whole-second conversion
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -150,3 +150,53 @@ documentation_impact:
     exact whole second, clamped to the remaining persisted lifetime, and truncating shortens an
     admitted `2400` s to `2399` s. This fix aligns the recovery delivery path with that recorded
     contract; no documented behaviour, command, configuration key or operator procedure changes.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-24
+  revision: 36739af52f476d59f544a0413e003245d6aea867
+  evidence:
+  - >-
+    Hosted failure observation (R512-RECOVERY-TIMEOUT-01): run 51409629029 attempt 1, job
+    `ci-backend-tests` id 158850091974, step 13 "Backend test suite (test-all)", failed
+    `tests/dashboard_packages/test_batch_recovery.py::test_initial_and_recovery_delivery_have_the_same_admitted_timeout`
+    with `assert [900, 899] == [900, 900]` at line 972; attempt 2 of the same run at
+    `f4cecab5352d5fcc0a50893e872ff2d515b3bcf3` passed, so the failure was intermittent. Root
+    cause: the initial path converts through `_delivery_timeout_seconds`
+    (`max(1, math.ceil(round(deadline - now_monotonic, 6)))`, introduced in `2948d0d8`, closed
+    436), while recovery `_deliver` still used a bare `int(deadline - now_mono)` (since
+    `1365fa941`) despite its comment.
+  - >-
+    Deterministic round-down arithmetic at the pinned instant (budget 900): instant `124.003`,
+    `(124.003 + 900.0) - 124.003 = 899.9999999999999`; before the fix
+    `int(deadline - now_mono) == 899`, after the fix `_delivery_timeout_seconds(deadline, now_mono) == 900`.
+    Negative control: temporarily reverting `_deliver` to `int(deadline - now_mono)` made the new
+    test fail with `assert [900, 899] == [900, 900]`; the shared conversion was then restored.
+  - >-
+    Fix and test: `src/mkobi/services/ingestion_batch_reconciliation.py::IngestionBatchReconciler._deliver`
+    now imports and calls the shared `_delivery_timeout_seconds(deadline, now_mono)` from
+    `mkobi.services.ingestion_batch_service`; the bare truncation is removed and the comment now
+    holds. `_delivery_timeout_seconds`, thresholds, policy, clamps, floor, grace, schema,
+    persisted fields, `effective_deadline`, `ensure_batch_delivery` and `admitted_execution_policy`
+    are unchanged; no module or dependency added. The new deterministic test
+    `test_recovery_delivery_timeout_conversion_pins_the_admitted_whole_second` beside
+    `test_delivery_timeout_conversion_pins_the_admitted_whole_second` asserts the round-down
+    arithmetic, drives `_deliver` at instant `124.003` through
+    `mkobi.services.ingestion_batch_reconciliation.time`, and asserts initial and recovery both
+    deliver `900` (`[900, 900]`). Existing
+    `test_initial_and_recovery_delivery_have_the_same_admitted_timeout` (`[900, 900]`, tolerance
+    unchanged), `test_delivery_timeout_conversion_pins_the_admitted_whole_second` and every other
+    delivery/deadline/worker test are unchanged; no sleep, retry, timing margin or skip/xfail.
+  - >-
+    Exact commands and outputs at this revision: `.\Makefile.ps1 test-select
+    tests/dashboard_packages/test_batch_recovery.py -q` -> 35 passed in 56.10s; `.\Makefile.ps1
+    test-select tests/dashboard_packages/test_batch_recovery.py -q -k "conversion or
+    admitted_timeout or delivery_timeout"` -> 4 passed, 31 deselected in 6.00s; `.\Makefile.ps1
+    test-select tests/dashboard_packages/test_batch_publication.py
+    tests/dashboard_packages/test_batch_transport.py -q` -> 84 passed in 193.30s;
+    `uv run --no-sync ruff check src/mkobi/services/ingestion_batch_reconciliation.py
+    tests/dashboard_packages/test_batch_recovery.py` -> All checks passed!; `uv run --no-sync ruff
+    format --check src/mkobi/services/ingestion_batch_reconciliation.py
+    tests/dashboard_packages/test_batch_recovery.py` -> 2 files already formatted; `.\Makefile.ps1
+    roadmap-check` -> verdict 0 fail, 57 warn (exit 0, pre-existing warnings outside 547);
+    `.\Makefile.ps1 config-check --offline` -> verdict clean (exit 0).
