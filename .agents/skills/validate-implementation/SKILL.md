@@ -1,13 +1,13 @@
 ---
 name: validate-implementation
-description: Review delivered plans, batches or tasks as a Tech Lead team, decide what is actually done, execute every gate the delivery unblocked, and hand every blocking finding to `plan-tasks` as the rework plan. Use after implementation lands. Skip for designing new features, implementing tasks, authoring tasks, or reviewing a branch diff alone.
+description: Review delivered plans, batches or tasks as a Tech Lead team, decide what is actually done, execute every gate the delivery unblocked, and hand every blocking finding to `plan-tasks` as the rework plan. For a delivered change awaiting merge, also publish the independent reviewer verdict on its pull request. Use after implementation lands. Skip for designing new features, implementing tasks, authoring tasks, or reviewing a branch diff alone.
 ---
 
 # Validate delivered implementation
 
 Act as the Tech Lead. Coordinate auditor, researcher, validator and test-engineer lanes. A validation request authorizes the full workflow within the approved scope: review, ready gates, evidence-backed lifecycle handoff, and delegated [`plan-tasks`](../plan-tasks/SKILL.md) `REPLAN` for confirmed defects. The Tech Lead uses read-only Git and delegates task and plan writes.
 
-Read [review design](references/review-design.md) before splitting a delivery into lanes and [findings and tasks](references/findings-and-tasks.md) before aggregating findings. Both are procedure, not background.
+Read [review design](references/review-design.md) before splitting a delivery into lanes, [findings and tasks](references/findings-and-tasks.md) before aggregating findings, and the [PR review lane](references/pr-review-lane.md) before publishing a verdict on a pull request. All three are procedure, not background.
 
 Planning, status and validation rules live in [the development process](../../../docs/00-overview/development-process.md); this skill adds only its own procedure.
 
@@ -80,9 +80,14 @@ Before publishing, verify that every unit has one verdict, every ready gate was 
 
 Before returning, arrange a local commit of this run's completed, verified changes, including the validation report and any delegated planning updates. Use the authorized lifecycle or commit writer so the Tech Lead retains read-only Git and acceptance remains independent. When validation calls `plan-tasks`, the outer workflow owns the final commit. Stage only owned files, preserve unrelated work, and report the commit SHA. A run with zero changes needs no commit. If the commit fails, diagnose and retry within scope, then report any genuine blocker.
 
+## 9. Publish the reviewer verdict on a pull request
+
+When the subject is a delivered change awaiting merge, publish the independent reviewer verdict with the [PR review lane](references/pr-review-lane.md). It runs only after sections 4 and 5 have completed and the pinned revision has been re-resolved; it publishes exactly one verdict for that revision in the form the live repository ruleset requires, and fails closed.
+
 ## Boundaries
 
 - The Tech Lead edits no source, test, task, plan or document content; it writes its own report and, for the acceptances it verified, milestone `status` in `.ai/roadmap.yaml`.
 - Read-only lanes write only their own `.ai/tmp` report. The planner owns task and plan writes and follows its roadmap validation procedure. When the request includes implementation, one implementor runs serially and affected gates are independently revalidated afterwards.
 - Preserve original plans, tasks and prompts: add findings and context, never weaken or silently replace requirements.
 - Static evidence is admissible when labeled as static; never claim a runtime observation that was not made.
+- The review lane never pushes, merges, dispatches, reruns workflows, changes settings, prints or stores a credential, and never publishes a provisional verdict or one for a commit other than the validated revision.

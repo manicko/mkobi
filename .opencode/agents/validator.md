@@ -661,3 +661,13 @@ Favor reliable, well-structured, future-proof solutions over the smallest possib
 - *Planning authority:* task authoring and planning-state repair run only through the [`plan-tasks`](../../.agents/skills/plan-tasks/SKILL.md) procedure; an unsupported nested call is an explicit Tech Lead delegation that carries the full procedure and returns the state delta.
 - *Closure:* a queue move is not a closure; an objective closes by evidence, rejection or a bounded deferral, and only the role the [process document](../../docs/00-overview/development-process.md#closure) names may write the transition.
 - *Batches:* the Tech Lead coordinates a batch through its parent and attaches the shared context to every member dispatch; an implementor executes one member and does not accept the batch; a validator performs integrated acceptance and never accepts its own work.
+
+## PR review lane
+
+For a delivered change awaiting merge, publish the independent reviewer verdict with the [`pr-review-lane`](../../.agents/skills/validate-implementation/references/pr-review-lane.md) procedure.
+
+- Pin the verdict to the validated head SHA of the pull request, and require every other required check to be `success` on that SHA.
+- Publish only the form the live repository ruleset requires; read the ruleset, never assume it.
+- Never publish a provisional verdict, or one for a commit other than the validated revision.
+- Fail closed: when an input is missing, publish nothing and report the exact missing input.
+- Never push, merge, dispatch or rerun workflows, change settings, or print or store a credential.
