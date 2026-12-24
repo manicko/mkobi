@@ -968,12 +968,12 @@ computes the expected count with `--collect-only`, then requires
 14 (cleanup) / 16 (dev-env guard) / 24 (shadow) / 12 (finish gate) /
 32 (worktree isolation) / 15 (provisioning), 113 in total.
 
-The job is required, but marking it required is a repository ruleset or
-branch-protection setting outside the workflow file: a workflow-only change can make
-the job exist and fail honestly, not block merges. The container suite remains the
-backend product gate; this job is the host contract gate. Run the same six modules
-locally with `uv run --no-sync pytest -q --no-cov <six modules>` when a change touches
-`Makefile.ps1`, the worktree helpers or the shadow plan.
+The job is required by the live `in-required-ci` ruleset (`30135882`), a
+repository ruleset setting outside the workflow file: a workflow-only change
+can make the job exist and fail honestly, not block merges. The container suite
+remains the backend product gate; this job is the host contract gate. Run the
+same six modules locally with `uv run --no-sync pytest -q --no-cov <six modules>`
+when a change touches `Makefile.ps1`, the worktree helpers or the shadow plan.
 
 **Frontend concurrency is bounded to fit memory-constrained hosts.**
 `frontend/vite.config.ts` sets `test.maxWorkers` to
@@ -2561,14 +2561,24 @@ six preserved job handles (`ci-static-and-frontend`, `ci-backend-tests`,
   `mkobi-qual-<run_key>` Compose project and run-scoped scratch, cleans up with
   `if: always()`, and uploads sanitized artifacts retained 7 days.
 
-`ci-assurance-static` and `ci-assurance-performance` are **new handles**, not
-configured required checks: `main` has no branch protection or ruleset today,
-so the Product Owner must add the new required handles outside the repository
-file. Before that action no required-status enforcement is claimed. The six
-existing handles, triggers (`pull_request`, `workflow_dispatch`), `contents:
-read` permission, concurrency group, pinned action SHAs and per-job timeouts
-are unchanged; there is no `push` trigger, no workflow `paths:` filter and no
-job-level `if` skip for a required gate.
+The live `in-required-ci` ruleset (`30135882`) requires all eight contexts:
+
+- `ci-static-and-frontend`
+- `ci-backend-tests`
+- `ci-postgresql18-parity`
+- `ci-config`
+- `ci-deployable-images`
+- `ci-host-contracts`
+- `ci-assurance-static`
+- `ci-assurance-performance`
+
+Each required check is pinned to its source GitHub Actions (`integration_id`
+15368), and the ruleset sets the strict up-to-date policy: a pull request whose
+base moved must be updated and its required checks must pass again before it
+can merge. The six existing handles, triggers (`pull_request`,
+`workflow_dispatch`), `contents: read` permission, concurrency group, pinned
+action SHAs and per-job timeouts are unchanged; there is no `push` trigger, no
+workflow `paths:` filter and no job-level `if` skip for a required gate.
 
 ### Canonical static-quality entry
 

@@ -1,7 +1,7 @@
 id: '548'
 title: Document the independent PR review lane, merge gate and reviewer launcher contract
 type: documentation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -243,3 +243,92 @@ documentation_impact:
     action: State the required checks pinned to GitHub Actions (integration_id 15368, eight contexts) and the strict up-to-date policy; replace the stale ruleset sentence and align the Windows host-contract lane statement.
   - path: docs/00-overview/decision-register.md
     action: Append one row (expected PERF-R23) recording the agent reviewer as approver, Product Owner merge/auto-merge policy, rejected alternatives and the planned agent-review GitHub App next step.
+
+closure:
+  state: done
+  closed_by: docs-specialist
+  closed_at: 2026-12-24
+  revision: 82e7ad9c586486e791e772b3edf6ac925afeedc0
+  evidence:
+    - >-
+      Documentation and agent-text changes at revision 82e7ad9c586486e791e772b3edf6ac925afeedc0:
+      `.agents/skills/validate-implementation/SKILL.md` gains section 9 "Pull-request review
+      lane (independent merge gate)" with the head-SHA pin, required-check success on that exact
+      SHA and no blocking finding for APPROVE or REQUEST_CHANGES naming blocking findings, the
+      explicit gate-surface diff list, Product Owner decision precondition, clean `main` checkout
+      with the candidate branch as data, no provisional approval, no push/merge/dispatch/settings/
+      credential, `gh` CLI only, and the launcher/fail-closed contract;
+      `.agents/skills/validate-implementation/references/review-design.md` gains the matching
+      "Pull-request review lane (independent merge gate)" procedure and the agent reviewer role
+      row; `references/findings-and-tasks.md` is unchanged because no statement conflicted.
+    - >-
+      Both validator role texts carry the same review-lane block:
+      `.codex/agents/validator.toml` (`developer_instructions`) and
+      `.opencode/agents/validator.md` read identically after TOML decoding. Parity proof:
+      `uv run --no-sync python -c` parsed the TOML with `tomllib`, extracted the block from
+      '## Pull-request review lane (independent merge gate)' to '## Planning and closure
+      authority' and compared it with the OpenCode block: parity True, 2029 characters each;
+      only the TOML backslash escaping in the two Windows paths differs in the raw files.
+    - >-
+      `docs/99-reference/agent-verification-playbook.md` gains Recipe 18 "Revision-pinned PR
+      review with the process-local GH_REVIEW_TOKEN" with the launcher and credential contract
+      (`& "$env:USERPROFILE\.mkobot\Start-Review.ps1"` PowerShell on Windows; DPAPI
+      `%USERPROFILE%\.mkobot\review-token.dpapi` readable only by that Windows account;
+      process-local `GH_REVIEW_TOKEN`; `codex` default or `opencode` with `-Runner opencode`;
+      variable removed on exit; session without the launcher fails closed without submitting a
+      review), the exact launcher text versioned in the repository as the playbook block, the
+      successful `-Runner opencode` form, the future GitHub App installation-token note, and the
+      `gh` CLI only revision-pinned submission steps (head SHA re-read before POST; APPROVE
+      only on all eight required checks successful on that exact SHA and no blocking finding,
+      otherwise REQUEST_CHANGES naming blocking findings; no token print/echo/store/commit/log;
+      no push/merge/dispatch/rerun/cancel/settings/secret authority).
+    - >-
+      `docs/00-overview/development-process.md` gains the "Merge gate" section (pull request
+      required, required checks successful on a head SHA up to date with the base under the
+      strict policy, independent approval by the agent reviewer, Product Owner merge or GitHub
+      auto-merge only on the Product Owner's own non-gate pull requests and never forks,
+      gate-surface pull requests merged by the Product Owner after reading the reviewer summary,
+      direct pushes rejected) and replaces the stale "`main` has no branch protection or ruleset
+      today" sentence with the live `in-required-ci` ruleset facts. `docs/06-backend/testing.md`
+      replaces its stale ruleset sentence with all eight required contexts pinned to GitHub
+      Actions (`integration_id` 15368), the live strict up-to-date policy, and aligns the Windows
+      host-contract lane statement with the live ruleset (required externally, not by the
+      workflow file). `docs/00-overview/decision-register.md` appends exactly one row,
+      `PERF-R23`, with the agent reviewer as approver, Product Owner merge/auto-merge policy,
+      rejected alternatives (Product Owner as reviewer, approvals from `GITHUB_TOKEN`, GitHub
+      App used for approvals), the planned GitHub App `agent-review` check next step, status
+      active, and the approving decision/live ruleset/PR #4 evidence; no existing row edited.
+    - >-
+      Live read-only GitHub verification through the process-local `GH_TOKEN` mapping of
+      `GH_READ_TOKEN` on 2026-12-24 (no token value printed, stored or committed; token removed
+      in finally): ruleset `in-required-ci` id `30135882`, enforcement `active`, target `branch`,
+      `bypass_actors: []`, conditions ref include `~DEFAULT_BRANCH`, rules `deletion`,
+      `non_fast_forward`, `required_status_checks` with required contexts
+      `ci-assurance-static`, `ci-assurance-performance`, `ci-static-and-frontend`,
+      `ci-backend-tests`, `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`,
+      `ci-host-contracts` all with `integration_id: 15368`, `strict_required_status_checks_policy:
+      true`, and `pull_request` with `required_approving_review_count: 1`,
+      `require_code_owner_review: true`, `dismiss_stale_reviews_on_push: true`,
+      `require_last_push_approval: true`, `allowed_merge_methods: ["merge"]`; `.github/CODEOWNERS`
+      on `main` (path `.github/CODEOWNERS`, sha
+      `ef3ae6c8adcd5527e00985478a42a70aa082afe7`) decodes to the header comment and `* @mkobot`;
+      run `51409629029` event `pull_request` head `f4cecab5352d5fcc0a50893e872ff2d515b3bcf3`,
+      attempt `2`, completed `success`; attempt 2 jobs all eight `success` including
+      `ci-backend-tests` step 13 "Backend test suite (test-all)"; review `6486299461` state
+      `APPROVED` by `mkobot`; PR #4 merged `true`, base `main`, head
+      `f4cecab5352d5fcc0a50893e872ff2d515b3bcf3`, merge commit
+      `23d467306a594689bdc7bd148333e7bef2ee9044`, with the PR staying `REVIEW_REQUIRED` /
+      `BLOCKED` until approval. Every fact matched the finding note; no ruleset, CODEOWNERS or
+      GitHub setting was changed.
+    - >-
+      Required checks on the committed tree: `uv run --no-sync python .ai/tools/roadmap.py check`
+      -> `verdict: 0 fail, 57 warn (exit 0)` (warnings pre-existing outside 548);
+      `.\Makefile.ps1 roadmap-check` -> same `verdict: 0 fail, 57 warn (exit 0)`;
+      `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py` -> `33 passed in 4.49s`;
+      `uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py` -> `41 passed in 11.32s`
+      after the closure render re-pinned `LIVE_REGION_SHA256`;
+      `.\Makefile.ps1 config-check --offline` -> `verdict: clean (exit 0)`. The renderer updated
+      `docs/ROADMAP.md`; `tests/test_roadmap_render.py` carries the new
+      `LIVE_REGION_SHA256`. `.github/CODEOWNERS`, the `in-required-ci` ruleset and every GitHub
+      setting are untouched; no installed `Start-Review.ps1`, no `review-token.dpapi`, no token
+      value and no new dependency appear in the change set.
