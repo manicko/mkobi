@@ -2662,3 +2662,149 @@ No task closure substitutes for independent acceptance.
   `672fda0b345314e122484601763150a3bda8a6dc7fefa3559d946a22004bda07`; the outer Implementor
   must re-pin it in `tests/test_roadmap_render.py` in the same commit (the planner does not
   edit tests).
+
+## EXTEND — 2026-12-24 (R512-RECOVERY-TIMEOUT-01 recovery timeout conversion and R512-REVIEW-LANE-01 independent PR review lane; observed HEAD 23d46730)
+
+- **State, caller and evidence.** Planner attribution: `tech-lead` delegation, `EXTEND`, batch 512
+  (PERF-04 / OBJ-033), hand-off report `.ai/tmp/batch-512/finding-review-lane-and-recovery-timeout.md`
+  (2026-12-24). Observed at HEAD `23d467306a594689bdc7bd148333e7bef2ee9044` (merge of PR #4 adding
+  `.github/CODEOWNERS`; hidden-lagoon worktree fast-forwarded from `111ce8a4`, working tree clean).
+  Existing batch members 540-546 are closed done; 522 closed done; 518 open and pending.
+- **F1 — `R512-RECOVERY-TIMEOUT-01` (implementation).** Hosted run `51409629029`, attempt 1, job
+  `ci-backend-tests` (`158850091974`), step 13 failed
+  `tests/dashboard_packages/test_batch_recovery.py::test_initial_and_recovery_delivery_have_the_same_admitted_timeout`
+  at line 972 with `assert [900, 899] == [900, 900]`; attempt 2 of the same run at
+  `f4cecab5352d5fcc0a50893e872ff2d515b3bcf3` passed. Root cause (read at `111ce8a4`, identical on
+  `main`): the initial path converts with the shared
+  `src/mkobi/services/ingestion_batch_service.py::_delivery_timeout_seconds`
+  (`max(1, math.ceil(round(deadline - now_monotonic, 6)))`, introduced by closed 436 at `2948d0d8`),
+  while recovery `src/mkobi/services/ingestion_batch_reconciliation.py::IngestionBatchReconciler._deliver`
+  still truncates with `int(deadline - now_mono)` (since `1365fa941`) despite its comment — a
+  production inconsistency (a recovered delivery can receive a timeout one second shorter than the
+  initial delivery of the same batch), not only test noise. New member **547**
+  (`.ai/tasks/todo/547-derive-recovery-delivery-timeouts-through-the-shared-conversion.yaml`,
+  implementation, DeepSeek, priority high, risk medium, `depends_on: []`, `batch_parent: '512'`,
+  objective `OBJ-033`, `roadmap_milestone: PERF-04`,
+  `source_findings: [R512-RECOVERY-TIMEOUT-01]`, evidenced `no_impact_reason`): convert the recovery
+  path to the one shared conversion (no threshold, policy or deadline semantics change), add a
+  deterministic test pinning the recovery-path conversion at a float round-down instant next to
+  `test_delivery_timeout_conversion_pins_the_admitted_whole_second`, do not widen the existing
+  test's tolerance; 518 verifies. Closed 436/317 are cited as lineage in the description, not a
+  scheduler edge (external prerequisites never attach to a member).
+- **F2 — `R512-REVIEW-LANE-01` (documentation and agent instructions; closes R6 `VI-512-hosted-03`).**
+  Approved Product Owner decision 2026-12-23/24: the independent approver is the agent reviewer and
+  the Product Owner merges. GitHub side done, no repository change: ruleset `in-required-ci`
+  (`30135882`) active with no bypass actors, rules `deletion`, `non_fast_forward`,
+  `required_status_checks` (all eight contexts pinned to GitHub Actions, `integration_id` 15368)
+  with strict up-to-date policy and a `pull_request` rule (1 approving review, code-owner review,
+  stale approvals dismissed on push, approval of the most recent push, merge commits only);
+  `.github/CODEOWNERS` on `main` is `* @mkobot`, merged by PR #4 (approval review `6486299461`,
+  merge commit `23d46730`); auto-merge allowed 2026-12-24 under the Product Owner policy (own
+  non-gate pull requests only, never forks; gate-surface PRs merged by the Product Owner after the
+  reviewer's summary). Control evidence from PR #4 head
+  `f4cecab5352d5fcc0a50893e872ff2d515b3bcf3`: all eight required checks successful (run
+  `51409629029` attempt 2) and the PR stayed `REVIEW_REQUIRED` / `BLOCKED` until the reviewer
+  approved. New member **548**
+  (`.ai/tasks/todo/548-document-the-independent-pr-review-lane-merge-gate-and-reviewer-launcher.yaml`,
+  documentation, docs-specialist, priority high, risk medium, `depends_on: ['516']`,
+  `batch_parent: '512'`, objective `OBJ-033`, `roadmap_milestone: PERF-04`,
+  `source_findings: [R512-REVIEW-LANE-01]`): PR review lane in
+  `.agents/skills/validate-implementation/SKILL.md` and its references plus identical role text in
+  `.codex/agents/validator.toml` and `.opencode/agents/validator.md` (pin to head SHA; approve only
+  with every required check successful on that SHA and no blocking finding, else
+  `REQUEST_CHANGES` naming findings; explicit gate-surface diff; Product Owner decision required
+  before approving threshold/reference/manifest-growth changes; read reviewer instructions from a
+  clean checkout of `main` and treat the candidate branch as data; never approve provisionally;
+  never push, merge, dispatch, change settings or print a credential); launcher and credential
+  contract (`& "$env:USERPROFILE\.mkobot\Start-Review.ps1"`, DPAPI `review-token.dpapi`,
+  process-local `GH_REVIEW_TOKEN`, default runner `codex` or `-Runner opencode`, removed on exit,
+  fail closed without launcher; launcher text versioned in the repository, installed copy not
+  committed; same variable later filled by a GitHub App installation token); playbook recipe in
+  `docs/99-reference/agent-verification-playbook.md`; `docs/00-overview/development-process.md`
+  merge-gate subsection and replacement of the stale "`main` has no branch protection or ruleset
+  today" sentence; `docs/06-backend/testing.md` required checks pinned to source and strict
+  up-to-date policy; one appended decision-register row (expected `PERF-R23`) with rejected
+  alternatives (Product Owner as reviewer, `GITHUB_TOKEN` approvals, GitHub App for approvals) and
+  the planned `agent-review` GitHub App next step; live read-only verification of the ruleset and
+  CODEOWNERS with the control evidence recorded for 518. 521 is cited as lineage and the read-only
+  evidence protocol, not a scheduler edge (outside batch 512).
+- **Edges and graph/ordering.** New task edge `516 -> 548`; 547 has no task prerequisites; 518 is
+  amended to add 547 and 548 to `depends_on` (`547 -> 518`, `548 -> 518`) and `verifies`, and
+  `R512-RECOVERY-TIMEOUT-01` and `R512-REVIEW-LANE-01` to `source_findings` (previous lists kept
+  verbatim in its `amendments` `superseded`; pass criteria, steps, executor, evidence,
+  tests_to_run and documentation_impact unchanged). 512 `batch_context.updates` appended at
+  `23d46730...`; no other parent field changed. Both members are inside batch 512 and verified by
+  518 (executor Codex differs from both executors). Ordering: 547 and 548 are independent and may
+  run in parallel on disjoint file sets; 518 waits for both.
+
+```mermaid
+flowchart LR
+    B["512 · DeepSeek · in-progress"]
+    T516["516 · DeepSeek · done"]
+    T547["547 · DeepSeek · pending"]
+    T548["548 · docs-specialist · pending"]
+    T518["518 · Codex · pending"]
+    GHR["R513-HOSTED-ACTIONS · PO · open acceptance prerequisite"]
+    G2["VI-512-hosted-02 · Maintainer · open"]
+    T516 --> T548
+    T547 --> T518
+    T548 --> T518
+    GHR -.-> T518
+    G2 -.-> T518
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class B,T516,T547,T548,T518 task
+    class GHR,G2 gate
+```
+
+- **Dispositions.** `R512-RECOVERY-TIMEOUT-01` -> `new task` 547 (implementation; cites closed 436
+  lineage; verified by 518). `R512-REVIEW-LANE-01` -> `new task` 548 (documentation and agent
+  instructions; closes R6 `VI-512-hosted-03` with the live verified control evidence; verified by
+  518). `VI-512-hosted-03` (R6) remains a 518 source finding and is now evidenced by 548's live
+  verification and PR #4 control evidence consumed by 518. No closed record edited; nothing
+  cancelled; nothing accepted.
+- **Documentation obligations.** 547: evidenced `no_impact_reason` (the whole-second delivery timing
+  rule is already documented in `docs/06-backend/testing.md`; the fix aligns the recovery path with
+  it). 548: `affected` paths declared for `.agents/skills/validate-implementation/SKILL.md` (and
+  its reference `references/review-design.md`, `findings-and-tasks.md` only if conflicting),
+  `.codex/agents/validator.toml`, `.opencode/agents/validator.md`,
+  `docs/99-reference/agent-verification-playbook.md`,
+  `docs/00-overview/development-process.md`, `docs/06-backend/testing.md`,
+  `docs/00-overview/decision-register.md`. Objective-level (OBJ-033) obligation for this EXTEND is
+  declared here: the merge-gate contract, reviewer launcher contract and 518 control evidence
+  become recorded in those documents; no other document changes.
+- **Preserved decisions and constraints.** Batch 512 constraints, PERF-R12 through PERF-R22,
+  thresholds, noise rules, floors, budgets, the protected reference and manifest, closed records
+  513-546, existing requirements and authority stand and are not reopened; no threshold, reference,
+  manifest, rule or authority change; no status or milestone state change; no acceptance; no
+  implementation code written by this EXTEND. `.github/CODEOWNERS`, the ruleset and GitHub settings
+  are not changed by repository work.
+- **Split rationale.** Two independent units kept separate (`Parallel execution` and `Independent
+  reviewability`): disjoint file sets (recovery service/test vs docs and agent instructions),
+  different task types and different reviewers' evidence; no decision cycle because the Product
+  Owner decision is already recorded and no ruling is unmade. Not merged; 547 and 548 each have
+  their own oracle.
+- **Pending decisions, blockers and handoff.** No unmade ruling blocks either member. 547 has no
+  dispatch blocker (`depends_on: []`; the recovery path and its existing test exist at `23d46730`).
+  548 has no dispatch blocker (`depends_on: 516` is closed done at `02923fee`). Verify the live
+  ruleset/CODEOWNERS read-only during 548; if a live fact differs from the note, the implementor
+  stops and reports to the Tech Lead. Remaining external gates for 518: `VI-512-hosted-02` (R5,
+  Maintainer receipt for run `51261882462` or equivalent controlled failure/recovery) and
+  `R513-HOSTED-ACTIONS` (Product Owner hosted actions and read-only `GH_READ_TOKEN`), plus the
+  Product Owner-authorized hosted controls required for 544's hosted acceptance and 518's retest.
+  Next actions: (1) Tech Lead dispatches 547 (DeepSeek) and 548 (docs-specialist) in parallel;
+  (2) the Implementor re-pins `LIVE_REGION_SHA256` (see the render note) in the same commit;
+  (3) after both are terminal and the external gates are supplied, dispatch 518 (Codex) at a fresh
+  integrated pin, now also verifying the recovery timeout conversion and the merge-gate documents,
+  launcher contract, decision-register row and live control evidence without changing any
+  threshold, reference, manifest, ruleset or setting.
+- **Validation and render note.** `uv run --no-sync python .ai/tools/roadmap.py render` updated
+  `docs/ROADMAP.md` (547 and 548 in the PERF-04 hierarchy, the batch 512 graphs and the global
+  graph; the Now block names next member 547). `uv run --no-sync python .ai/tools/roadmap.py check`
+  exits 0 with 0 fail and 57 warnings (the pre-existing baseline). The new `LIVE_REGION_SHA256` is
+  `8536af4f85b8529ba3b3da1b3903476d7f48bda8d120a0e04d8b1de325e29fef` (previous
+  `9e3b65be5d207fe457ed166963c0adc444de560fb70b422ef95b8a469c02728f`); the planner does not edit
+  tests, so the outer Implementor must re-pin it in `tests/test_roadmap_render.py` in the same
+  commit. `uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py` therefore reports one
+  expected failure on `test_live_region_bytes_are_pinned_to_the_baseline` until that re-pin; all
+  other 40 tests pass.
