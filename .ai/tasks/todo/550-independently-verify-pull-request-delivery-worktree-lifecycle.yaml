@@ -1,0 +1,96 @@
+id: '550'
+title: Independently verify pull-request delivery of the worktree lifecycle
+type: verification
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: MNT-02
+objective: OBJ-034
+executor: Codex
+verification_owner: Codex
+depends_on:
+- '547'
+- '548'
+- '549'
+verifies:
+- '547'
+- '548'
+- '549'
+source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
+source_section: Verification and acceptance
+source_findings:
+- APF-01
+- APF-02
+- APF-03
+- APF-04
+- APF-05
+- APF-06
+- APF-07
+- APF-08
+- APF-09
+- APF-10
+- APF-11
+- APF-12
+- APF-13
+- APF-14
+- APF-15
+- APF-16
+- APF-17
+- APF-18
+- APF-19
+description: >-
+  Codex independently verifies the delivered pull-request delivery of the worktree lifecycle against the
+  contract in section "The delivered contract" of the source plan, at one pinned revision, before any pull
+  request is opened. The verification exercises the real targets on scratch repositories with a local
+  remote; it never pushes, merges, deletes a remote branch, dispatches or reruns a workflow, and changes no
+  repository setting. It produces one durable report under `.ai/tasks/validation/` that maps every pass
+  criterion to the evidence observed at the pinned revision, and it returns each failing item to the task
+  that owns it.
+verification_steps:
+- 'Pin the revision: record the HEAD of the verified checkout and refuse to report on a dirty tree.'
+- 'Run the host-contract lane: uv run --no-sync pytest tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py tests/test_makefile_cleanup_isolation.py tests/test_docker_resource_lifecycle.py -q'
+- 'Read Makefile.ps1 and .ai/tools/docker_resource_lifecycle.ps1 at the pinned revision: confirm that the default-branch path of worktree-finish and worktree-close invoke no git push, no branch move of the default branch and no fullclean before the merge proof, and that the lifecycle engine and its read-only Git helper invoke no fetch.'
+- 'Exercise both steps on a scratch repository with a local bare remote: a successful preparation (no local branch moved, readiness record written, nothing pushed, no fullclean stage), a successful closing after a simulated merge commit on the remote, and the negative controls fetch failure (exit 16), unmerged source (exit 17), readiness-only evidence refused by fullclean --check and worktree-purge, and an abandoned branch through --allow-unmerged.'
+- 'Confirm the local-target path with a non-default local branch behaves as before, and that the default branch and protected branches are refused as local targets.'
+- 'Compare .opencode/commands/finish.md, docs/11-guides/worktree-development.md, docs/00-overview/development-process.md, docs/00-overview/decision-register.md, docs/00-overview/decision-register.ru.md, docs/06-backend/testing.md, .kilo/rules/commands.md, .ai/context/commands.md, docs/11-guides/docker.md, docs/11-guides/docker-capacity.md and the help text of Makefile.ps1 against the implemented stage names, exit codes and target names, and search for any live description that still presents a local fast-forward onto the default branch.'
+- 'Confirm that product code under src/ and frontend/, the files under .github/workflows/ and docker/resource-lifecycle.json are unchanged by the three tasks, and that each artifact the audit reported carries either a correction or a recorded reason.'
+- 'Write .ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md with one row per pass criterion, the observed evidence, the pinned revision, every residual with its owner and re-entry condition, and the verdict.'
+pass_criteria:
+- >-
+  AC1: The host-contract lane exits 0 at the pinned revision and the negative controls fail exactly as the
+  contract states (exit 16 for a failed fetch, exit 17 for an unmerged source, a refusal for readiness-only
+  evidence), while the local-target path and the abandonment path behave as before.
+- >-
+  AC2: Neither step moves a local branch, pushes, merges or deletes a remote branch; the lifecycle engine
+  fetches nothing; and the default-branch path never runs `fullclean` before the merge proof.
+- >-
+  AC3: Every document, command, command reference, register row and the help text name the same stages,
+  exit codes and targets as the code, the register carries `D-17-2` in both registers, and no live
+  description still presents a local fast-forward onto the default branch.
+- >-
+  AC4: Product code, the workflow files and the lifecycle configuration are unchanged, and every artifact
+  the audit reported as broken or misleading is corrected or carries a recorded reason.
+- >-
+  AC5: The report is written at the pinned revision and marks anything not run as not reviewed; nothing is
+  reported as passed by omission.
+failure_action: >-
+  Return the failing item to the task that owns it (547, 548 or 549) for rework through plan-tasks, keep the
+  objective unaccepted, and record the finding with its severity, the pinned revision and the reproducing
+  command in the report.
+acceptance_evidence:
+- '.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md: AC1-AC5 mapped to evidence observed at the pinned revision.'
+tests_to_run:
+- uv run --no-sync pytest tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py tests/test_makefile_cleanup_isolation.py tests/test_docker_resource_lifecycle.py -q
+- .\Makefile.ps1 roadmap-check
+- .\Makefile.ps1 check
+- .\Makefile.ps1 test-all
+out_of_scope:
+- >-
+  Pushing a branch, opening or merging a pull request, deleting a remote branch, dispatching or rerunning a
+  workflow, and changing any repository setting; the end-to-end demonstration is task 551.
+- >-
+  Repairing a defect: a failing item is returned to its owning task and never fixed in the verification lane.
+documentation_impact:
+  no_impact_reason: >-
+    Verification only; any documentation drift found is returned to task 549 as rework and recorded in the
+    report.

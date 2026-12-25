@@ -80,7 +80,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
-| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
+| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 6 | 547 - Accept remote default branch ancestry as integration proof |
 | [PERF-03](roadmap/r-05-dashboard-performance.md#perf-03) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [PERF-04](roadmap/r-05-dashboard-performance.md#perf-04) | planned | tech-lead | 2 | 512 in progress; next member 518 - Independently verify continuous assurance and regression controls |
 <!-- END:now -->
@@ -106,7 +106,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 1 / 0 / 1 | 414 blocked - prerequisite 413 is cancelled and never satisfies a dependent |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
-| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 1 | 1 / 0 / 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
+| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 2 | 6 / 1 / 1 | 547 - Accept remote default branch ancestry as integration proof |
 | [PERF-03](roadmap/r-05-dashboard-performance.md#perf-03) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [PERF-04](roadmap/r-05-dashboard-performance.md#perf-04) | planned | tech-lead | active 1 | 2 / 0 / 0 | 512 in progress; next member 518 - Independently verify continuous assurance and regression controls |
 
@@ -166,6 +166,7 @@ flowchart TD
     o_OBJ_031["OBJ-031 · achieved"]
     o_OBJ_032["OBJ-032 · active"]
     o_OBJ_033["OBJ-033 · active"]
+    o_OBJ_034["OBJ-034 · active"]
     m_DAI_01 --> o_OBJ_008
     m_DAI_02 --> o_OBJ_023
     m_DAI_02 --> o_OBJ_024
@@ -177,6 +178,7 @@ flowchart TD
     m_MD_01 --> o_OBJ_027
     m_MNT_01 --> o_OBJ_019
     m_MNT_02 --> o_OBJ_020
+    m_MNT_02 --> o_OBJ_034
     m_PA_ING_05 --> o_OBJ_002
     m_PA_ING_06 --> o_OBJ_003
     m_PA_ING_07 --> o_OBJ_025
@@ -192,7 +194,7 @@ flowchart TD
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     class m_DAI_01,m_DAI_02,m_EB_01,m_IA_01,m_M03,m_MAINT_01,m_MAINT_02,m_MD_01,m_MNT_01,m_MNT_02,m_PA_ING_05,m_PA_ING_06,m_PA_ING_07,m_PERF_03,m_PERF_04,m_TRR_01,m_TRR_02 milestone
-    class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016,o_OBJ_017,o_OBJ_018,o_OBJ_019,o_OBJ_020,o_OBJ_021,o_OBJ_022,o_OBJ_023,o_OBJ_024,o_OBJ_025,o_OBJ_026,o_OBJ_027,o_OBJ_028,o_OBJ_029,o_OBJ_030,o_OBJ_031,o_OBJ_032,o_OBJ_033 objective
+    class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016,o_OBJ_017,o_OBJ_018,o_OBJ_019,o_OBJ_020,o_OBJ_021,o_OBJ_022,o_OBJ_023,o_OBJ_024,o_OBJ_025,o_OBJ_026,o_OBJ_027,o_OBJ_028,o_OBJ_029,o_OBJ_030,o_OBJ_031,o_OBJ_032,o_OBJ_033,o_OBJ_034 objective
 ```
 
 ## Milestone hierarchies
@@ -471,21 +473,37 @@ flowchart TD
 flowchart TD
     g_blocker_OBJ_020["blocked · Hosted CI verification waits on the maintainer's push of the integrated feat/react branch (missing: The integrated `feat/react` branch is not pushed,…"]
     g_external_435_0["blocked_by · The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readines…"]
+    g_stage_OBJ_034["planned · After independent verification (550): demonstrate the flow on one real worktree and one pull request (551); the Product Owner pushes, opens and merge…"]
     m_MNT_02["MNT-02 · Hosted CI verification on the integrated branch · planned"]
     o_OBJ_020["OBJ-020 · active"]
+    o_OBJ_034["OBJ-034 · active"]
     t_435["435 · blocked · verification"]
+    t_547["547 · ready · implementation"]
+    t_548["548 · pending · implementation"]
+    t_549["549 · pending · documentation"]
+    t_550["550 · pending · verification"]
+    t_551["551 · pending · operational"]
     g_blocker_OBJ_020 -.-> o_OBJ_020
     g_external_435_0 -.-> t_435
+    g_stage_OBJ_034 -.-> o_OBJ_034
     m_MNT_02 --> o_OBJ_020
+    m_MNT_02 --> o_OBJ_034
     o_OBJ_020 --> t_435
+    o_OBJ_034 --> t_547
+    o_OBJ_034 --> t_548
+    o_OBJ_034 --> t_549
+    o_OBJ_034 --> t_550
+    o_OBJ_034 --> t_551
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_blocker_OBJ_020,g_external_435_0 blocker
+    class g_stage_OBJ_034 gate
     class m_MNT_02 milestone
-    class o_OBJ_020 objective
-    class t_435 task
+    class o_OBJ_020,o_OBJ_034 objective
+    class t_435,t_547,t_548,t_549,t_550,t_551 task
 ```
 
 ### PERF-03 · Architecture & Production Readiness
@@ -628,16 +646,27 @@ flowchart LR
     t_362["362 · blocked · verification"]
     t_414["414 · blocked · verification"]
     t_435["435 · blocked · verification"]
+    t_547["547 · ready · implementation"]
+    t_548["548 · pending · implementation"]
+    t_549["549 · pending · documentation"]
+    t_550["550 · pending · verification"]
+    t_551["551 · pending · operational"]
     g_external_362_0 -.-> t_362
     g_external_435_0 -.-> t_435
     g_milestone_M03 -.-> t_210
     g_milestone_M03 -.-> t_252
     g_prerequisite_414_8 -.-> t_414
     t_210 --> t_252
+    t_547 --> t_548
+    t_547 --> t_550
+    t_548 --> t_549
+    t_548 --> t_550
+    t_549 --> t_550
+    t_550 --> t_551
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_362_0,g_external_435_0,g_milestone_M03,g_prerequisite_414_8 blocker
-    class t_210,t_252,t_362,t_414,t_435 task
+    class t_210,t_252,t_362,t_414,t_435,t_547,t_548,t_549,t_550,t_551 task
 ```
 
 ## Legend
@@ -661,6 +690,7 @@ Colour is an entity cue; the label carries the state.
 ## Integrity findings
 
 - **continuity** · `OBJ-006` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
+- **continuity** · `OBJ-012` — records the continuation 'Visible dimension notice: the machine-readable count exists, the visible one is undecided\n' due 2026-12-24, which is overdue. Owner `maintainer`: act on it or re-record the deferral.
 - **continuity** · `OBJ-023` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-024` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-026` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.

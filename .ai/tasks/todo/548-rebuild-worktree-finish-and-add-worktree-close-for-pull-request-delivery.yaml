@@ -1,0 +1,172 @@
+id: '548'
+title: Rebuild worktree-finish for pull-request delivery and add worktree-close
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: MNT-02
+objective: OBJ-034
+executor: DeepSeek
+verification_owner: Codex
+depends_on:
+- '547'
+source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
+source_section: The delivered contract (tasks 547 and 548)
+source_findings:
+- APF-01
+- APF-02
+- APF-03
+- APF-04
+- APF-08
+- APF-10
+- APF-17
+description: >-
+  Findings APF-01, APF-02, APF-03, APF-04, APF-08, APF-10 and APF-17 of the audit
+  `.ai/tmp/audit-pr-flow/report.md`, observed at 0d85c9ec9864fcbc1d87939393b239417b8140e3. `Invoke-WorktreeFinish`
+  in `Makefile.ps1` requires an existing local target, rebases the source onto that local branch, which
+  may be stale, runs `check` and the full `test` on the rebased tip, fast-forwards the local target with
+  `git-wt step push` (stage `push`), records integration evidence after the local target moved, and then
+  runs `fullclean --yes --worktree-only` (stage `fullclean`). The help text of `Show-Help` documents these
+  stages and the `--allow-unmerged` override. Since the ruleset of 2026-12-23 that flow is broken for work
+  destined for `main`, because a direct push to `main` is rejected, and it is misleading for every other
+  case, because cleanup runs before any review. The tests listed in APF-17 pin this local contract and are
+  the oracle that changes with the code. Commit b14acd1d introduced the gate and closed tasks 479, 482,
+  484 and 485 reshaped and documented it; their result is insufficient because the target they move is no
+  longer the branch that receives work.
+  This task delivers the two steps of the contract in section "The delivered contract" of the source plan.
+  It restates the binding lines here so nothing depends on reading the plan at implementation time.
+  Step 1, preparation: `Makefile.ps1 worktree-finish <default-branch>`. When the target equals the remote
+  default branch (read from `refs/remotes/origin/HEAD`), the pull-request path runs: fetch the remote
+  (stage `fetch`, exit 16 on failure, and nothing else runs); rebase the source onto the fetched remote
+  default branch without hooks (`rebase`, 10); run `check` (11) and the full `test` (12) on the rebased
+  tip, with a cut-off run never a pass; re-read HEAD and refuse to record anything if it no longer equals
+  the verified tip (`evidence`, 14); record readiness evidence outside the worktree under its own identity
+  (ref `refs/mkobi/ready/<sanitized-branch>` and a JSON record under the primary checkout in a location the
+  declared protected temporary-artifact patterns already cover, for example
+  `.ai/tmp/worktree-readiness-evidence/`), naming the source branch, the verified source tip, the base ref
+  and its tip, the gate results and the time; keep the worktree and its stacks; then print the Product
+  Owner's push command for the source branch and a pull-request creation command for it, naming the
+  verified tip (`handoff`, 0). This path moves, creates and deletes no local branch, runs no `fullclean`,
+  performs no remote write and adds no tool dependency. A readiness ref or record never satisfies
+  `Test-WorktreeIntegrated`, the resume-only `fullclean --yes --worktree-only`, `Invoke-WorktreePurge` or
+  the lifecycle engine's integration-evidence reader. When the source tip is already contained in the
+  fetched remote default branch, nothing is prepared: the gate and the readiness record are skipped and the
+  step reports that the pull request has merged and names the closing step.
+  Step 2, closing: a new target `Makefile.ps1 worktree-close`. It requires a linked worktree with an
+  attached source branch and a clean tree (`precondition`, 1); fetches the remote (`fetch`, 16); proves
+  that the source tip is an ancestor of the fetched remote default branch, and fails with `merge-proof`
+  (17) on a "not contained" answer or an ancestry error, so that nothing is cleaned, removed or deleted
+  and a branch whose pull request was closed without merging keeps its environment; only then runs
+  `fullclean --yes --worktree-only` (`fullclean`, 15, with the existing retry-once rule), whose own guard
+  passes through the proof delivered by task 547; and reports that worktree removal and branch purge are
+  now allowed (`handoff`, 0). The closing step never removes the worktree and never purges the branch
+  itself: removal stays a native OpenCode action and purge stays `worktree-purge <source-branch>`. It
+  prints the Product Owner's command that deletes the remote branch, or reports that the remote branch is
+  already gone, and performs no remote write itself, because agents never push.
+  Local targets: a target other than the remote default branch keeps the local-target path unchanged
+  (`rebase`, `check`, `test`, `push` 13, `evidence` 14, `fullclean` 15), and that path refuses the default
+  branch and every protected branch as its target, so the local default branch is never moved, never used
+  as a base and never deleted. When `refs/remotes/origin/HEAD` cannot be resolved, the default-branch
+  path refuses at the precondition stage and never falls back to the local-target path. Stage names and
+  exit codes of unchanged stages stay as they are (`DRL-9`). The help text of `Show-Help` describes both
+  paths of `worktree-finish`, the new target `worktree-close`, the exit codes 16 and 17 and the guard of
+  `fullclean`.
+files:
+- path: Makefile.ps1
+  targets:
+  - type: function
+    name: Invoke-WorktreeFinish
+  - type: function
+    name: Write-WorktreeFinishStageResult
+  - type: function
+    name: Show-Help
+  - type: target
+    name: worktree-close (new lifecycle target, dispatched beside worktree-finish and worktree-purge)
+- path: tests/test_makefile_worktree_finish_gate.py
+  targets:
+  - type: contract
+    name: Stage order, exit codes and refusals of both paths of worktree-finish and of worktree-close
+- path: tests/test_makefile_worktree_isolation.py
+  targets:
+  - type: contract
+    name: Finish cases that pin the integration evidence, the already-contained path and the kept worktree
+acceptance_criteria:
+- >-
+  AC1: With the default branch as target, `worktree-finish` moves no local branch: every `refs/heads/*`
+  ref, including the local default branch and the integration branch `feat/react`, has the same tip before
+  and after the step, on success and on every failure.
+- >-
+  AC2: The step fetches the remote first. A failed fetch is reported as stage `fetch` with exit 16 and
+  nothing else runs. The rebase base is the fetched remote default branch, proven in a fixture whose local
+  default branch is behind the remote one.
+- >-
+  AC3: On the default-branch path the stage lines read, in order, `fetch`, `rebase`, `check`, `test`,
+  `evidence` and `handoff`; the stages `push` and `fullclean` never appear. A rebase conflict exits 10, a
+  failed `check` exits 11 and a failed `test` exits 12, each leaving the source rebased, no local branch
+  moved and nothing recorded or cleaned. A HEAD that changed during the gate fails the `evidence` stage
+  with exit 14 and records nothing.
+- >-
+  AC4: Readiness evidence is written under its own identity outside the worktree as described in the task
+  description, and a readiness ref or record never counts as integration: with only readiness evidence
+  present and the branch unmerged, `fullclean --check --worktree-only` refuses, `worktree-purge` refuses
+  and the lifecycle engine does not report the branch as integrated.
+- >-
+  AC5: A successful preparation keeps the worktree and its stacks: no `fullclean` stage runs, no Docker
+  resource is touched, nothing is removed and no branch is purged.
+- >-
+  AC6: A successful preparation prints the Product Owner's push command for the source branch and a
+  pull-request creation command for it, and names the verified tip. The step performs no remote write: the
+  scratch remote receives no push.
+- >-
+  AC7: A source tip already contained in the fetched remote default branch prepares nothing: the gate and
+  the readiness record are skipped and the output names the closing step.
+- >-
+  AC8: `worktree-close` runs `precondition`, `fetch`, `merge-proof`, `fullclean` and `handoff` in that
+  order. A source tip that is not contained in the fetched remote default branch, and an ancestry check
+  that errors, both exit 17 at the `merge-proof` stage with nothing cleaned, removed or deleted. A failed
+  `fullclean` exits 15 and the existing retry-once rule applies. After success the step reports that
+  removal and purge are allowed and prints the Product Owner's remote-branch deletion command, or reports
+  that the remote branch is already gone; it removes no worktree, purges no branch and performs no remote
+  write.
+- >-
+  AC9: A local target other than the default branch keeps the local-target path exactly as before:
+  `rebase`, `check`, `test`, `push` (13), `evidence` (14) and `fullclean` (15), with the already-ancestor
+  path and the existing messages. The local-target path refuses the default branch and every protected
+  branch as its target. An unresolvable `refs/remotes/origin/HEAD` refuses the default-branch path at the
+  precondition stage (exit 1) and never selects the local-target path.
+- >-
+  AC10: The help text of `Show-Help` describes both paths of `worktree-finish`, the target `worktree-close`,
+  the exit codes 16 and 17, and the integration proof accepted by the `fullclean` guard, and no longer
+  documents a fast-forward of the default branch. The refusal message of that guard names `worktree-close`
+  as the step that follows a merged pull request.
+- >-
+  AC11: The host-contract tests pin AC1 to AC10 on scratch repositories with a local remote, and every
+  existing test of the local-target path keeps passing.
+acceptance_evidence:
+- 'AC1-AC11: the host-contract lane `uv run --no-sync pytest tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py -q` exits 0 at the delivered revision, with each new case named in the commit body.'
+- 'AC6, AC8: the test output that shows the scratch remote receiving no push from either step, re-checked by task 550.'
+tests_to_run:
+- uv run --no-sync pytest tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py -q
+- uv run --no-sync pytest tests/test_makefile_cleanup_isolation.py -q
+- uv run --no-sync pytest tests/test_makefile_worktree_provisioning.py tests/test_migration_index_policy.py -q
+- .\Makefile.ps1 lint
+- .\Makefile.ps1 roadmap-check
+out_of_scope:
+- >-
+  The `/finish` command, the worktree guide, the other process documents, the command references and the
+  decision-register row (task 549). The only prose this task changes is the help text inside `Makefile.ps1`.
+- >-
+  The integration proof and its readers (task 547), which this task consumes and does not redefine.
+- >-
+  Worktree removal and branch purge as actions of the closing step, any remote write by the Makefile, a
+  skip flag for the local gate, a flag that skips the fetch, and Docker cleanup semantics other than the
+  integration proof.
+- >-
+  Product code under `src/` and `frontend/`, the files under `.github/workflows/`, GitHub repository
+  settings and the ruleset, the reviewer verdict lane and the other batch 512 findings.
+documentation_impact:
+  no_impact_reason: >-
+    The operator-facing documents (the `/finish` command, the worktree guide, the process documents, both
+    command references and the decision register) are rewritten by task 549, which depends on this task and
+    declares each of them. This task changes only `Makefile.ps1` and its tests; the help text it updates is
+    part of the code it changes.

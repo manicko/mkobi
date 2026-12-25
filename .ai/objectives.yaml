@@ -3105,3 +3105,100 @@ objectives:
     title: Dispatch assurance batch 512 after independent reference qualification
     owner: tech-lead
     trigger: "505"
+- id: OBJ-034
+  statement: Work from a worktree reaches `main` only through a pull request on GitHub. The `finish` command
+    and the whole branch development process are rebuilt on that delivery, and the worktree, its branch
+    and its resources are removed only after that pull request has merged.
+  owner: tech-lead
+  milestone: MNT-02
+  kind: maintenance
+  maintenance_justification: The branch ruleset of 2026-12-23 rejects direct pushes to `main`, which invalidated
+    the local fast-forward integration the worktree lifecycle was built on; no product behaviour changes.
+  scope: 'The Makefile worktree lifecycle (the `worktree-finish` target, the closing step it gains, the
+    `fullclean --worktree-only` guard and `worktree-purge`, with their help text), the integration proof
+    and its readers in the lifecycle engine `.ai/tools/docker_resource_lifecycle.ps1`, the `/finish` command,
+    the host-contract tests that pin the lifecycle, and the process documents, command references and
+    decision-register rows that describe branch delivery: the `finish` command and the whole branch development
+    process are rebuilt on pull-request delivery, demonstrated once end to end. It does not absorb product
+    code under `src/` and `frontend/` (no behaviour change); the composition of CI gates and the files
+    under `.github/workflows/` (owned by batch 512 and its decisions); GitHub repository settings and
+    the ruleset (Product Owner-owned); the reviewer verdict lane (delivered separately: pull request #5
+    and the batch 512 member for finding `R512-REVIEW-LANE-01`); the other batch 512 findings; new dependencies
+    or services (not justified); and Docker cleanup semantics other than the integration proof (ruled
+    by `DRL-1` to `DRL-14`).'
+  state: active
+  criteria:
+  - id: C1
+    statement: 'For work destined for the default branch, `worktree-finish` moves no local branch: it
+      uses the fetched remote default branch as the rebase base, runs `check` and the full `test` on the
+      rebased tip, records readiness evidence, keeps the worktree and its stacks, and prints the Product
+      Owner''s push and pull-request commands.'
+    mandatory: true
+    requires_discovery: false
+  - id: C2
+    statement: A second explicit step, run after the pull request has merged, verifies after a fetch that
+      the source tip is contained in the remote default branch; only then does it run `fullclean`, allow
+      worktree removal and branch purge, and delete the remote branch.
+    mandatory: true
+    requires_discovery: false
+  - id: C3
+    statement: '`fullclean` and `worktree-purge` accept "tip contained in the remote default branch" as
+      integration proof in addition to the existing local evidence; the abandonment path (`--allow-unmerged`)
+      is unchanged and never counts as integration.'
+    mandatory: true
+    requires_discovery: false
+  - id: C4
+    statement: Integration into a local non-default target (for example `feat/react`) keeps working as
+      before.
+    mandatory: true
+    requires_discovery: false
+  - id: C5
+    statement: Every artifact the audit reports as broken or misleading is corrected, or deliberately
+      left with a recorded reason; a superseding decision-register row for `D-17-1` is added; tests pin
+      the new stages, the integration proof and the exit codes.
+    mandatory: true
+    requires_discovery: false
+  - id: C6
+    statement: The flow is demonstrated end to end on one real worktree and one pull request, with evidence.
+    mandatory: true
+    requires_discovery: false
+  sources:
+  - source: .ai/tmp/audit-pr-flow/report.md
+    section: 2. Findings APF-01 to APF-25, observed at 0d85c9ec9864fcbc1d87939393b239417b8140e3
+    findings:
+    - APF-01
+    - APF-02
+    - APF-03
+    - APF-04
+    - APF-05
+    - APF-06
+    - APF-07
+    - APF-08
+    - APF-09
+    - APF-10
+    - APF-11
+    - APF-12
+    - APF-13
+    - APF-14
+    - APF-15
+    - APF-16
+    - APF-17
+    - APF-18
+    - APF-19
+    - APF-20
+    - APF-21
+    - APF-22
+    - APF-23
+    - APF-24
+    - APF-25
+  - source: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
+    section: Admission, design decisions and finding dispositions
+    findings: []
+  amendments: []
+  continuation:
+    kind: planned_stage
+    title: 'After independent verification (550): demonstrate the flow on one real worktree and one pull
+      request (551); the Product Owner pushes, opens and merges the pull request, and the maintainer
+      records the MNT-02 claims for OBJ-034 before the acceptance gate'
+    owner: tech-lead
+    trigger: '550'

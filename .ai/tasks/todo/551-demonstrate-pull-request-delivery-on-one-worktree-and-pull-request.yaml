@@ -1,0 +1,96 @@
+id: '551'
+title: Demonstrate pull-request delivery on one worktree and one pull request
+type: operational
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: MNT-02
+objective: OBJ-034
+executor: DeepSeek
+depends_on:
+- '550'
+source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
+source_section: Verification and acceptance
+source_findings:
+- APF-01
+- APF-08
+- APF-09
+description: >-
+  Demonstrate the delivered flow end to end on one real worktree and one real pull request, with evidence,
+  as criterion C6 of OBJ-034 requires. The flow was rebuilt for the findings APF-01, APF-08 and APF-09 and
+  verified by task 550; until it has run on a real pull request the objective is not proven. The agent
+  prepares, proves and cleans; the Product Owner performs every remote write. The agent never pushes a
+  branch, never opens or merges a pull request, never deletes a remote branch and never dispatches or reruns
+  a workflow. Hosted evidence, when it is read, is read through the read-only protocol of task 521.
+  The one real pull request is chosen by the Tech Lead when this task is dispatched: either the pull request
+  that delivers this objective's own change, prepared from the worktree that carries tasks 547 to 550, or a
+  small dedicated change started from an up-to-date `origin/main` after this objective has merged. Either
+  satisfies the criterion; a pull request that is closed without merging does not, and its worktree keeps
+  its environment.
+  Sequence. (1) Preparation: in the chosen linked worktree, with a clean tree and an attached source branch,
+  run `pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 worktree-finish <default-branch>` and record the
+  stage lines, the exit code, the readiness record and the printed push and pull-request commands; confirm
+  that no local branch moved and that the worktree and its stacks are still present. (2) Delivery: hand the
+  printed commands to the Product Owner, who pushes the source branch, opens the pull request and merges it
+  after the required checks and the reviewer verdict pass. (3) Closing: after the Product Owner reports the
+  merge, run `pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 worktree-close` in the same worktree and
+  record the stage lines and the exit code; record `git merge-base --is-ancestor <source-tip> refs/remotes/origin/<default-branch>`
+  exiting 0 after a fetch. (4) Removal: move the session to a checkout that holds the merged default branch,
+  remove the worktree through the native OpenCode removal without force, run
+  `pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 worktree-purge <source-branch>` from that checkout,
+  and record `git worktree list` and `git branch --list`. (5) Remote branch: the Product Owner runs the
+  printed deletion command, or GitHub has already removed the branch; record the remote-branch state read
+  after a fetch (`git ls-remote --heads origin <source-branch>` is a read and may be used).
+  A failed step is recorded with its stage line and exit code and returned to the owning task; it is never
+  worked around by a manual push, a manual merge or a forced removal.
+unblocked: >-
+  The Product Owner pushes the prepared source branch, opens the pull request and merges it after the
+  required checks and the reviewer verdict pass. Until then the closing step is not run. Synchronizing the
+  primary checkout (finding APF-20, owner Product Owner) is not required, but it makes the primary checkout
+  a current destination for the session move of step 4.
+files:
+- path: Makefile.ps1
+  targets:
+  - type: target
+    name: worktree-finish (default-branch path), exercised as delivered, not changed
+  - type: target
+    name: worktree-close, exercised as delivered, not changed
+  - type: target
+    name: worktree-purge, exercised as delivered, not changed
+acceptance_criteria:
+- >-
+  AC1: One real linked worktree was prepared with the default-branch path of `worktree-finish`: the recorded
+  stage lines end at `handoff` with exit 0, the readiness record names the verified source tip, no local
+  branch changed its tip, and the worktree and its stacks were kept.
+- >-
+  AC2: One real pull request for that source branch was pushed, opened and merged by the Product Owner; the
+  evidence names the pull request number and URL, the source tip and the merge commit on the default branch.
+- >-
+  AC3: `worktree-close` was run only after the merge: its recorded stage lines show `merge-proof` passed and
+  end at `handoff` with exit 0, and the recorded ancestry command exits 0 after a fetch.
+- >-
+  AC4: After the closing step the worktree was removed through the native removal, the local branch was
+  purged by `worktree-purge`, and the recorded `git worktree list` and `git branch --list` outputs show both
+  gone; the remote branch is gone after the Product Owner ran the printed command or GitHub removed it.
+- >-
+  AC5: The evidence is recorded in this task's closure evidence with the location where each item was
+  observed; a raw transcript may be kept under `.ai/tmp/pr-flow-demo/` but is never the only copy of a fact
+  the acceptance gate needs.
+- >-
+  AC6: The agent pushed nothing, merged nothing and deleted no remote branch; the record states which actor
+  performed each remote write.
+acceptance_evidence:
+- 'AC1-AC6: the closure evidence of this task at the revision observed after the merge: stage-line transcripts of both steps with their exit codes, the pull request number and URL, the source tip, the merge commit, the ancestry command and its exit code, the post-removal git worktree list and git branch --list outputs, and the remote-branch state.'
+tests_to_run: []
+out_of_scope:
+- >-
+  Any push, pull request creation, merge, remote-branch deletion or workflow dispatch by the agent, and any
+  change to repository settings or the ruleset.
+- >-
+  Any change to `Makefile.ps1`, the lifecycle engine, the documents or the tests: a defect found by the
+  demonstration is returned to the task that owns it.
+- >-
+  Correcting the primary checkout's state (finding APF-20, Product Owner action).
+documentation_impact:
+  no_impact_reason: >-
+    Operational demonstration only; any documentation gap it finds is returned to task 549 as rework.
