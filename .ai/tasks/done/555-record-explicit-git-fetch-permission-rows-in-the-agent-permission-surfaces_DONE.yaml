@@ -1,7 +1,7 @@
 id: '555'
 title: Record explicit git fetch permission rows in the agent permission surfaces
 type: implementation
-status: pending
+status: done
 priority: medium
 risk: medium
 roadmap_milestone: MNT-02
@@ -243,3 +243,75 @@ documentation_impact:
     action: 'Add `"git fetch *": deny` to the bash map.'
   - path: .kilo/agents/validator.md
     action: 'Add `"git fetch *": allow` to the bash map.'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-25
+  revision: 3b3365c9ab56dd82d9fc5c536aeb91e740c3e962
+  evidence:
+    - >-
+      Command and output: `uv run --no-sync python .agents/skills/implement-multiple-tasks/scripts/check_task_move.py snapshot .ai/tasks/todo/555-record-explicit-git-fetch-permission-rows-in-the-agent-permission-surfaces.yaml`
+      -> record 869189ae14b8d1362fbc21f0e7d556bb00ddb0fbe37adc25021fd693e96334aa,
+      protected d9362ae48d480dc48ce35607c951fd224d16b0d5125e2329f0d4f4326090015b.
+    - >-
+      Command and output: `uv run --no-sync pytest tests/test_agent_entry_documentation.py -q`
+      -> exit 1 at collection, before any test ran: importing mkobi.main raises
+      SystemExit 1 from check_dependencies because the Windows host lacks the
+      runtime dependencies; the module docstring states it collects in the
+      test container only, never on the Windows host. No repository assertion
+      ran; the failure is environmental and not attributable to the change.
+    - >-
+      Command and output: `uv run --no-sync python .ai/tools/roadmap.py check`
+      -> verdict: 0 fail, 61 warn (exit 0). `.\Makefile.ps1 roadmap-check` ->
+      verdict: 0 fail, 61 warn (exit 0). `uv run --no-sync pytest -q --no-cov
+      tests/test_roadmap_render.py` -> 41 passed. `git diff --check` -> clean
+      (no output, exit 0).
+    - >-
+      Nine-role parity listing: `git grep -n "git fetch" -- .codex/agent-permissions.md .opencode/agents .kilo/agents`
+      -> .codex/agent-permissions.md:118 one matrix row carrying all nine cells
+      (allow, deny, deny, allow, allow, allow, allow, deny, allow);
+      .kilo/agents/analyst.md:110 allow; .kilo/agents/auditor.md:110 deny;
+      .kilo/agents/docs-specialist.md:22 deny; .kilo/agents/implementor.md:105
+      allow; .kilo/agents/planner.md:87 allow; .kilo/agents/researcher.md:108
+      allow; .kilo/agents/tech-lead.md:70 allow;
+      .kilo/agents/test-engineer.md:138 deny; .kilo/agents/validator.md:120
+      allow; .opencode/agents/analyst.md:158 allow;
+      .opencode/agents/auditor.md:155 deny;
+      .opencode/agents/docs-specialist.md:51 deny;
+      .opencode/agents/implementor.md:136 allow;
+      .opencode/agents/planner.md:134 allow;
+      .opencode/agents/researcher.md:146 allow;
+      .opencode/agents/tech-lead.md:127 allow;
+      .opencode/agents/test-engineer.md:124 deny;
+      .opencode/agents/validator.md:158 allow.
+    - >-
+      Before: the Permission Matrix held no `bash: git fetch*` row, no
+      `.opencode/agents/<role>.md` held a `git fetch *` shell entry, no
+      `.kilo/agents/<role>.md` held a `git fetch *` bash map entry, and
+      `.kilo/agents/docs-specialist.md` declared `bash: allow` as a scalar.
+      After: the single matrix row `bash: git fetch*` with explicit
+      allow/deny cells and the DRL-11 note beside the table; nine opencode
+      entries; nine kilo entries (docs-specialist converted to map form `"*"`:
+      allow and `"git fetch *": deny`); no other permission value changed.
+    - >-
+      Nine-role parity: analyst allow, auditor deny, docs-specialist deny,
+      implementor allow, planner allow, researcher allow, tech-lead allow,
+      test-engineer deny, validator allow, identical in the matrix cell, the
+      opencode entry and the kilo entry.
+    - >-
+      Mirror search (command and result): `git grep -n "Permission Matrix\|agent-permissions\|Migrated Role Permissions" -- . ':!.ai/tasks' ':!.ai/plans' ':!.codex/agent-permissions.md'`
+      returned only `.codex/agents/*.toml` pointers to the matrix, `.ai/audit`
+      directory-layout notes, `.ai/research` ledger row and `.ai/objectives.yaml`
+      planning text; `git grep -n "bash:" -- . ':!.ai/tasks' ':!.ai/plans'`
+      outside the three surfaces returned only workflow comments ("not bash:").
+      No other surface mirrors the permission tables; none changed.
+    - >-
+      docs/11-guides/worktree-development.md: the "Fetch permissions" note in
+      the "OpenCode setup and routine workflow" section at the `worktree-finish`
+      step states that the git permission rows govern only a direct `git fetch`
+      an agent runs and not the Makefile-initiated fetch of `worktree-finish`
+      and `worktree-close`; task 549's sentence is not present yet.
+    - >-
+      Commit body records the `git grep` parity listing and the mirror-search
+      command and result per AC4 and AC6.

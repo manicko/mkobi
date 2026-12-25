@@ -83,6 +83,11 @@ related:
    `fullclean --yes --worktree-only` once, then stop). The retry-once rule
    applies only to exit `15`.
 
+   **Fetch permissions.** The git permission rows govern only a direct
+   `git fetch` command an agent runs; the `git fetch` that `worktree-finish` and
+   `worktree-close` run as a child process of a Makefile invocation is not gated
+   by them and remains governed by the permission on the Makefile command.
+
    When the source tip is already an ancestor of the target, nothing is being
    integrated: the command prints that explicit statement, skips the rebase,
    `check`, `test` and `push`, and proceeds to evidence + `fullclean` with the

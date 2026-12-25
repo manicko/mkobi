@@ -124,6 +124,9 @@ permissions:
   resource: git push *
   effect: ask
 - action: shell
+  resource: git fetch *
+  effect: allow
+- action: shell
   resource: docker rm*
   effect: allow
 - action: shell
