@@ -1,4 +1,5 @@
-id: '547'
+id: '553'
+former_id: '547'
 title: Accept remote default branch ancestry as integration proof
 type: implementation
 status: pending
@@ -54,7 +55,7 @@ description: >-
   declared nowhere a second time; when it cannot be resolved, the proof is not granted and no local branch
   or guessed name is used instead. The proof reads the local remote-tracking ref, writes nothing and
   fetches nothing: the lifecycle audit stays read-only (`DRL-11`), and fetching belongs to the two steps of
-  task 548. A stale remote-tracking ref can only make the proof refuse, never pass. A source tip equal to
+  task 554. A stale remote-tracking ref can only make the proof refuse, never pass. A source tip equal to
   the fetched remote default branch is contained and therefore integrated: a branch created at
   `origin/main` with no commit beyond it has nothing to integrate, and the consequence for the cleanup
   candidate classification is accepted (plan design point D7); no "at least one commit" threshold is
@@ -110,7 +111,7 @@ acceptance_criteria:
   worktree whose tip is so contained and that has no recorded evidence. The refusal message for a worktree
   with no proof points to the closing step of pull-request delivery and to the abandonment flag, and no
   longer presents a local fast-forward as the way to integrate into `main`. The message stays true at this
-  task's own commit, so it names no target that does not exist yet; task 548 names its new target in the
+  task's own commit, so it names no target that does not exist yet; task 554 names its new target in the
   message when it delivers it.
 - >-
   AC3: `worktree-purge` deletes a local branch whose tip is contained in the fetched remote default branch
@@ -166,7 +167,7 @@ tests_to_run:
 out_of_scope:
 - >-
   The two-step flow of `worktree-finish`, the closing step `worktree-close`, readiness evidence, the help
-  text and their exit codes (task 548).
+  text and their exit codes (task 554).
 - >-
   The `/finish` command, the lifecycle rewrite of the worktree guide, the other process documents, the
   command references and the decision-register row (task 549).
@@ -190,3 +191,15 @@ documentation_impact:
       integration to recorded evidence or local-target ancestry; add the new readiness evidence
       (`refs/mkobi/ready/*`, `.ai/tmp/worktree-readiness-evidence/`) to the protected-evidence list beside
       `refs/mkobi/integrated/*` and `.ai/tmp/worktree-integration/`.
+record_correction:
+  date: '2026-12-25'
+  attributed: Planner under Tech Lead delegation; integration id reconciliation after the merge of batch 512's branch (merge commit ccbfb7d6)
+  note: >-
+    Integration id reconciliation only. This MNT-02 / OBJ-034 planning task was authored as task 547 and is
+    renumbered to 553 because task id 547 is held after the merge (ccbfb7d6) by the closed batch 512 record
+    `.ai/tasks/done/547-derive-recovery-delivery-timeouts-through-the-shared-conversion_DONE.yaml`. The
+    closed batch 512 records 547 and 548, their closure evidence and their commits keep their ids and are not
+    edited. Every requirement, source finding, file target, acceptance criterion, milestone MNT-02, objective
+    OBJ-034, executor DeepSeek, verification owner Codex, queue location (.ai/tasks/todo/) and pending status
+    are unchanged. Tasks 554 (former 548), 550 and 552 name 553 in depends_on. The text that names the
+    closing-step task was corrected to 554. Mapping: 547 -> 553.

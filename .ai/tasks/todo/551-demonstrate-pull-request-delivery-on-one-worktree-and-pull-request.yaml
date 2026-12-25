@@ -26,7 +26,8 @@ description: >-
   branch, never opens or merges a pull request, never deletes a remote branch and never dispatches or reruns
   a workflow. Hosted evidence, when it is read, is read through the read-only protocol of task 521.
   The one real pull request is chosen by the Tech Lead when this task is dispatched: either the pull request
-  that delivers this objective's own change, prepared from the worktree that carries tasks 547 to 550, or a
+  that delivers this objective's own change, prepared from the worktree that carries tasks 553, 554 and 549
+  to 550, or a
   small dedicated change started from an up-to-date `origin/main` after this objective has merged. Either
   satisfies the criterion; a pull request that is closed without merging does not, and its worktree keeps
   its environment.
@@ -90,3 +91,11 @@ out_of_scope:
 documentation_impact:
   no_impact_reason: >-
     Operational demonstration only; any documentation gap it finds is returned to task 549 as rework.
+amendments:
+  - actor: planner
+    date: '2026-12-25'
+    field: description
+    rationale: >-
+      Integration id reconciliation after merge ccbfb7d6: the OBJ-034 planning tasks 547 and 548 are
+      renumbered 553 and 554 because batch 512's closed records hold those ids. The one live reference in
+      the description names 553, 554 and 549 to 550; every requirement is unchanged.

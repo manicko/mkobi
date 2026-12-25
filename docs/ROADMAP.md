@@ -80,7 +80,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
-| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 7 | 547 - Accept remote default branch ancestry as integration proof |
+| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 7 | 553 - Accept remote default branch ancestry as integration proof |
 | [PERF-03](roadmap/r-05-dashboard-performance.md#perf-03) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [PERF-04](roadmap/r-05-dashboard-performance.md#perf-04) | planned | tech-lead | 2 | 512 in progress; next member 518 - Independently verify continuous assurance and regression controls |
 <!-- END:now -->
@@ -106,7 +106,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 1 / 0 / 1 | 414 blocked - prerequisite 413 is cancelled and never satisfies a dependent |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
-| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 2 | 7 / 1 / 1 | 547 - Accept remote default branch ancestry as integration proof |
+| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 2 | 7 / 1 / 1 | 553 - Accept remote default branch ancestry as integration proof |
 | [PERF-03](roadmap/r-05-dashboard-performance.md#perf-03) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [PERF-04](roadmap/r-05-dashboard-performance.md#perf-04) | planned | tech-lead | active 1 | 2 / 0 / 0 | 512 in progress; next member 518 - Independently verify continuous assurance and regression controls |
 
@@ -476,26 +476,26 @@ flowchart TD
     g_stage_OBJ_034["planned · After independent verification (550): demonstrate the flow on one real worktree and one pull request (551); the Product Owner pushes, opens and merge…"]
     m_MNT_02["MNT-02 · Hosted CI verification on the integrated branch · planned"]
     o_OBJ_020["OBJ-020 · active"]
-    o_OBJ_034["OBJ-034 · active"]
+    o_OBJ_034["OBJ-034 · active · C2 (amended)"]
     t_435["435 · blocked · verification"]
-    t_547["547 · ready · implementation"]
-    t_548["548 · pending · implementation"]
     t_549["549 · pending · documentation"]
     t_550["550 · pending · verification"]
     t_551["551 · pending · operational"]
     t_552["552 · pending · audit"]
+    t_553["553 · ready · implementation"]
+    t_554["554 · pending · implementation"]
     g_blocker_OBJ_020 -.-> o_OBJ_020
     g_external_435_0 -.-> t_435
     g_stage_OBJ_034 -.-> o_OBJ_034
     m_MNT_02 --> o_OBJ_020
     m_MNT_02 --> o_OBJ_034
     o_OBJ_020 --> t_435
-    o_OBJ_034 --> t_547
-    o_OBJ_034 --> t_548
     o_OBJ_034 --> t_549
     o_OBJ_034 --> t_550
     o_OBJ_034 --> t_551
     o_OBJ_034 --> t_552
+    o_OBJ_034 --> t_553
+    o_OBJ_034 --> t_554
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
@@ -505,7 +505,7 @@ flowchart TD
     class g_stage_OBJ_034 gate
     class m_MNT_02 milestone
     class o_OBJ_020,o_OBJ_034 objective
-    class t_435,t_547,t_548,t_549,t_550,t_551,t_552 task
+    class t_435,t_549,t_550,t_551,t_552,t_553,t_554 task
 ```
 
 ### PERF-03 · Architecture & Production Readiness
@@ -635,6 +635,14 @@ A criterion is listed only when an approved replacement moved its effective text
 - Admitted: Tests and the owning documentation are updated and repository checks pass at a pinned revision, with no change to environment lifecycle, `Makefile.ps1`, Worktrunk, CORS/proxy/healthcheck behaviour, frontend application code, vitest/build behaviour, dependency manifests, container CPU limits or host-side Vite.
 - Effective: Tests and the owning documentation are updated and repository checks pass at a pinned revision, with no change to CORS/proxy/healthcheck behaviour, frontend application code, vitest/build behaviour, dependency manifests, container CPU limits or host-side Vite; changes to environment lifecycle, Makefile.ps1 and the Worktrunk hooks are permitted only as the owner ruling of 2026-12-17 authorises: without changing user-facing commands or the agreed responsibility zones of the tools, with automatic start, stop and restart, worktree isolation, freshness of synced files, cleanup of abandoned watch processes within the existing workspace-hygiene mechanisms and no accumulation of additional images, volumes or temporary data, with no third-party dependency, no custom sync mechanism and no permanent maintenance of two alternative development processes, and with the final cutover made only after the candidate lane measurement against the current implementation confirms the improvement and the operability of all mechanisms.
 
+### OBJ-034/C2
+
+- Classification: clarifies
+- Authority: The Product Owner confirmation of 2026-12-24 recorded in the Admission section of .ai/plans/113-pull-request-delivery-worktree-lifecycle.md (the admitted statement of OBJ-034), recorded through the append-only amendment mechanism of AM-1
+- Approved by: product-owner on 2026-12-25
+- Admitted: A second explicit step, run after the pull request has merged, verifies after a fetch that the source tip is contained in the remote default branch; only then does it run `fullclean`, allow worktree removal and branch purge, and delete the remote branch.
+- Effective: A second explicit step (`Makefile.ps1 worktree-close`), run after the pull request has merged, verifies after a fetch that the source tip is contained in the remote default branch; only then does it run `fullclean`, allow worktree removal and branch purge, and print the Product Owner's command that deletes the remote branch (or report that the remote branch is already gone). The Product Owner executes that deletion; the closing step performs no remote write, and the deletion completes the criterion.
+
 ## Dependency graph
 
 ```mermaid
@@ -648,31 +656,31 @@ flowchart LR
     t_362["362 · blocked · verification"]
     t_414["414 · blocked · verification"]
     t_435["435 · blocked · verification"]
-    t_547["547 · ready · implementation"]
-    t_548["548 · pending · implementation"]
     t_549["549 · pending · documentation"]
     t_550["550 · pending · verification"]
     t_551["551 · pending · operational"]
     t_552["552 · pending · audit"]
+    t_553["553 · ready · implementation"]
+    t_554["554 · pending · implementation"]
     g_external_362_0 -.-> t_362
     g_external_435_0 -.-> t_435
     g_milestone_M03 -.-> t_210
     g_milestone_M03 -.-> t_252
     g_prerequisite_414_8 -.-> t_414
     t_210 --> t_252
-    t_547 --> t_548
-    t_547 --> t_550
-    t_547 --> t_552
-    t_548 --> t_549
-    t_548 --> t_550
-    t_548 --> t_552
     t_549 --> t_550
     t_549 --> t_552
     t_550 --> t_551
+    t_553 --> t_550
+    t_553 --> t_552
+    t_553 --> t_554
+    t_554 --> t_549
+    t_554 --> t_550
+    t_554 --> t_552
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_362_0,g_external_435_0,g_milestone_M03,g_prerequisite_414_8 blocker
-    class t_210,t_252,t_362,t_414,t_435,t_547,t_548,t_549,t_550,t_551,t_552 task
+    class t_210,t_252,t_362,t_414,t_435,t_549,t_550,t_551,t_552,t_553,t_554 task
 ```
 
 ## Legend

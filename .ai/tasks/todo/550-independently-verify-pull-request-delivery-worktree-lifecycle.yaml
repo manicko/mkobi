@@ -9,12 +9,12 @@ objective: OBJ-034
 executor: Codex
 verification_owner: Codex
 depends_on:
-- '547'
-- '548'
+- '553'
+- '554'
 - '549'
 verifies:
-- '547'
-- '548'
+- '553'
+- '554'
 - '549'
 source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
 source_section: Verification and acceptance
@@ -79,7 +79,7 @@ verification_steps:
 - 'Confirm the local-target path with a non-default local branch behaves as before - `feat/react` included, since it is a protected branch and the admitted C4 example - and that the default branch and every protected branch other than `feat/react` are refused as local targets; confirm that when `refs/remotes/origin/HEAD` cannot be resolved every `worktree-finish` target is refused at the precondition stage (exit 1) with the message naming `git remote set-head origin --auto`, and that the default-branch path is selected by the symbolic ref only (short name, remote-tracking ref or `origin/<name>`), never by a hard-coded branch name.'
 - 'Compare .opencode/commands/finish.md, docs/11-guides/worktree-development.md (including Ownership and cleanup and the evidence table), docs/00-overview/development-process.md, docs/00-overview/decision-register.md, docs/00-overview/decision-register.ru.md, docs/06-backend/testing.md, docs/10-deployment/dependency-maintenance.md, .kilo/rules/commands.md, .ai/context/commands.md, docs/11-guides/docker.md, docs/11-guides/docker-capacity.md, .agents/skills/audit-worktrees/SKILL.md and the help text of Makefile.ps1 against the implemented stage names, exit codes and target names; confirm that row D-17-2 cites the Product Owner confirmation recorded in plan 113, states which clauses of DRL-9 it supersedes and that the status cells of D-17-1 and DRL-9 are marked partly superseded; confirm the readiness evidence is in every protected-evidence list; confirm the stale ruleset statements at testing.md 2564-2567 and dependency-maintenance.md 346 are corrected, and the reason for leaving ci.yml and the development-process section is recorded; and search for any live description that still presents a local fast-forward onto the default branch.'
 - 'Confirm that product code under src/ and frontend/, the files under .github/workflows/ and docker/resource-lifecycle.json are unchanged by the three tasks, and that each artifact both audits reported carries either a correction or a recorded reason.'
-- 'Read the disposing audit record 552: confirm it carries one residual_items entry per material finding of both reports (APF-01 to APF-25 and AUD-01 to AUD-32, 57 entries), a recorded research_verdict, and an owner and carrier or reason on each entry; confirm each new-task carrier exists among 547-549 and its targets cover the finding, each verified_no_change item still holds, and each pending_decision item names its owner, the decision request and what it unblocks.'
+- 'Read the disposing audit record 552: confirm it carries one residual_items entry per material finding of both reports (APF-01 to APF-25 and AUD-01 to AUD-32, 57 entries), a recorded research_verdict, and an owner and carrier or reason on each entry; confirm each new-task carrier exists among 553, 554 and 549 and its targets cover the finding, each verified_no_change item still holds, and each pending_decision item names its owner, the decision request and what it unblocks.'
 - 'Write .ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md with one row per pass criterion, the observed evidence, the pinned revision, every residual with its owner and re-entry condition, and the verdict.'
 pass_criteria:
 - >-
@@ -106,12 +106,12 @@ pass_criteria:
 - >-
   AC6: The disposing audit record 552 holds one `residual_items` entry per material finding of both
   reports - APF-01 to APF-25 and AUD-01 to AUD-32 - with a recorded `research_verdict`, and each entry's
-  disposition holds at the pinned revision: every `new task` carrier exists among 547 to 549 and covers
-  the finding, every `verified_no_change` item still holds, and every `pending_decision` item names its
-  owner, the decision request and what it unblocks. The record's narrative copy in plan 113 agrees with
-  it.
+  disposition holds at the pinned revision: every `new task` carrier exists among 553, 554 and 549 and
+  covers the finding, every `verified_no_change` item still holds, and every `pending_decision` item names
+  its owner, the decision request and what it unblocks. The record's narrative copy in plan 113 agrees
+  with it.
 failure_action: >-
-  Return the failing item to the task that owns it (547, 548 or 549) for rework through plan-tasks, keep the
+  Return the failing item to the task that owns it (553, 554 or 549) for rework through plan-tasks, keep the
   objective unaccepted, and record the finding with its severity, the pinned revision and the reproducing
   command in the report.
 acceptance_evidence:
@@ -131,3 +131,13 @@ documentation_impact:
   no_impact_reason: >-
     Verification only; any documentation drift found is returned to task 549 as rework and recorded in the
     report.
+amendments:
+  - actor: planner
+    date: '2026-12-25'
+    field: depends_on
+    superseded: ['547', '548']
+    rationale: >-
+      Integration id reconciliation after merge ccbfb7d6: the OBJ-034 planning tasks 547 and 548 are
+      renumbered 553 and 554 because batch 512's closed records hold those ids. depends_on and verifies
+      name 553 and 554, and the live references in the record name the same tasks; every requirement is
+      unchanged.

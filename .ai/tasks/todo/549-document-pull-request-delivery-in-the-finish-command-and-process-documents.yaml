@@ -9,7 +9,7 @@ objective: OBJ-034
 executor: DeepSeek
 verification_owner: Codex
 depends_on:
-- '548'
+- '554'
 source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
 source_section: Documentation obligations
 source_findings:
@@ -51,7 +51,7 @@ description: >-
   (`docs/11-guides/docker.md`, `docs/11-guides/docker-capacity.md`) reference `worktree-finish`, `fullclean`
   and the protected evidence. Closed task 485 wrote these artifacts for the local-target flow; the result is
   insufficient because delivery now goes through a pull request. This task rewrites them for the delivered
-  contract of tasks 547 and 548 and cites it; it changes no code and no decision of its own.
+  contract of tasks 553 and 554 and cites it; it changes no code and no decision of its own.
   `/finish` command: describe the two steps. Step 1 prepares the pull request by running
   `Makefile.ps1 worktree-finish <default-branch>` and stops: the worktree and its stacks are kept, the
   Product Owner pushes the branch and opens the pull request, and the agent never pushes, merges or deletes
@@ -96,7 +96,7 @@ description: >-
   Testing guide: describe the finish gate as it now runs and keep the test-module map and the host-contract
   counts current: `docs/06-backend/testing.md` 125, 949-952, 962 and the Windows host-contract lane section
   (954-970) with its baseline counts (14 cleanup / 16 dev-env guard / 24 shadow / 12 finish gate / 32
-  worktree isolation / 15 provisioning, 113 in total), which change with the tests of 547 and 548. Correct
+  worktree isolation / 15 provisioning, 113 in total), which change with the tests of 553 and 554. Correct
   the stale ruleset statement at `docs/06-backend/testing.md` 2564-2567 (the PR assurance gates section) and
   the one at `docs/10-deployment/dependency-maintenance.md` 346 to state that `main` is protected by the
   ruleset of 2026-12-23 (pull request only, required checks, strict up-to-date), without re-listing or
@@ -224,8 +224,8 @@ tests_to_run:
 - .\Makefile.ps1 roadmap-check
 out_of_scope:
 - >-
-  Any change to `Makefile.ps1`, the lifecycle engine, the tests of tasks 547 and 548, the
-  `.agents/skills/audit-worktrees/SKILL.md` wording and protected-evidence list (task 547), or to the
+  Any change to `Makefile.ps1`, the lifecycle engine, the tests of tasks 553 and 554, the
+  `.agents/skills/audit-worktrees/SKILL.md` wording and protected-evidence list (task 553), or to the
   `/finish` command's frontmatter contract with OpenCode.
 - >-
   The "Required PR assurance gates" section of the development process (361-363), the stale ruleset
@@ -271,3 +271,12 @@ documentation_impact:
       protected evidence (489-492, 1052, readiness evidence added).
   - path: docs/11-guides/docker-capacity.md
     action: Check and correct the wording that names the finish and cleanup targets.
+amendments:
+  - actor: planner
+    date: '2026-12-25'
+    field: depends_on
+    superseded: ['548', '547']
+    rationale: >-
+      Integration id reconciliation after merge ccbfb7d6: the OBJ-034 planning tasks 547 and 548 are
+      renumbered 553 and 554 because batch 512's closed records hold those ids. depends_on names 554, and
+      the live references to the two tasks name 553 and 554; every requirement is unchanged.

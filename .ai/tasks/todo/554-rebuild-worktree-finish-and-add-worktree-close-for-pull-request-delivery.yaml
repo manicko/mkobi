@@ -1,4 +1,5 @@
-id: '548'
+id: '554'
+former_id: '548'
 title: Rebuild worktree-finish for pull-request delivery and add worktree-close
 type: implementation
 status: pending
@@ -9,9 +10,9 @@ objective: OBJ-034
 executor: DeepSeek
 verification_owner: Codex
 depends_on:
-- '547'
+- '553'
 source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
-source_section: The delivered contract (tasks 547 and 548)
+source_section: The delivered contract (tasks 553 and 554)
 source_findings:
 - APF-01
 - APF-02
@@ -70,7 +71,7 @@ description: >-
   (17) on a "not contained" answer or an ancestry error, so that nothing is cleaned, removed or deleted
   and a branch whose pull request was closed without merging keeps its environment; only then runs
   `fullclean --yes --worktree-only` (`fullclean`, 15, with the existing retry-once rule), whose own guard
-  passes through the proof delivered by task 547; and reports that worktree removal and branch purge are
+  passes through the proof delivered by task 553; and reports that worktree removal and branch purge are
   now allowed (`handoff`, 0). The closing step never removes the worktree and never purges the branch
   itself: removal stays a native OpenCode action and purge stays `worktree-purge <source-branch>`. It
   prints the Product Owner's command that deletes the remote branch, or reports that the remote branch is
@@ -94,7 +95,7 @@ description: >-
   name is hard-coded and no local branch is moved, because the symbolic ref is the only declaration of
   the default branch (plan design point D8).
   The refusal message of `Assert-WorktreeCleanupAllowed` names `worktree-close` as the step that follows
-  a merged pull request; task 547 updates that function and this task names the new target in the
+  a merged pull request; task 553 updates that function and this task names the new target in the
   message once the target exists. The finish-gate test module
   `tests/test_makefile_worktree_finish_gate.py` is rebuilt with a local bare remote: the fixture at its
   head has no remote and `_run_finish` defaults to `main`.
@@ -204,7 +205,7 @@ out_of_scope:
   The `/finish` command, the worktree guide, the other process documents, the command references and the
   decision-register row (task 549). The only prose this task changes is the help text inside `Makefile.ps1`.
 - >-
-  The integration proof and its readers (task 547), which this task consumes and does not redefine.
+  The integration proof and its readers (task 553), which this task consumes and does not redefine.
 - >-
   Worktree removal and branch purge as actions of the closing step, any remote write by the Makefile, a
   skip flag for the local gate, a flag that skips the fetch, and Docker cleanup semantics other than the
@@ -218,3 +219,15 @@ documentation_impact:
     command references and the decision register) are rewritten by task 549, which depends on this task and
     declares each of them. This task changes only `Makefile.ps1` and its tests; the help text it updates is
     part of the code it changes.
+record_correction:
+  date: '2026-12-25'
+  attributed: Planner under Tech Lead delegation; integration id reconciliation after the merge of batch 512's branch (merge commit ccbfb7d6)
+  note: >-
+    Integration id reconciliation only. This MNT-02 / OBJ-034 planning task was authored as task 548 and is
+    renumbered to 554 because task id 548 is held after the merge (ccbfb7d6) by the closed batch 512 record
+    `.ai/tasks/done/548-document-the-independent-pr-review-lane-merge-gate-and-reviewer-launcher_DONE.yaml`.
+    The closed batch 512 records 547 and 548, their closure evidence and their commits keep their ids and are
+    not edited. Every requirement, source finding, file target, acceptance criterion, milestone MNT-02,
+    objective OBJ-034, executor DeepSeek, verification owner Codex, queue location (.ai/tasks/todo/) and
+    pending status are unchanged. depends_on now names 553 (former 547), the source section says tasks 553
+    and 554, and the two references to the proof-delivering task name 553. Mapping: 548 -> 554.
