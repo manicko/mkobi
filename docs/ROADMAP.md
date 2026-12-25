@@ -80,7 +80,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
-| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 7 | 553 - Accept remote default branch ancestry as integration proof |
+| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 6 | 554 - Rebuild worktree-finish for pull-request delivery and add worktree-close |
 | [PERF-03](roadmap/r-05-dashboard-performance.md#perf-03) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [PERF-04](roadmap/r-05-dashboard-performance.md#perf-04) | planned | tech-lead | 2 | 512 in progress; next member 518 - Independently verify continuous assurance and regression controls |
 <!-- END:now -->
@@ -106,7 +106,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 1 / 0 / 1 | 414 blocked - prerequisite 413 is cancelled and never satisfies a dependent |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
-| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 2 | 7 / 1 / 1 | 553 - Accept remote default branch ancestry as integration proof |
+| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 2 | 6 / 1 / 1 | 554 - Rebuild worktree-finish for pull-request delivery and add worktree-close |
 | [PERF-03](roadmap/r-05-dashboard-performance.md#perf-03) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [PERF-04](roadmap/r-05-dashboard-performance.md#perf-04) | planned | tech-lead | active 1 | 2 / 0 / 0 | 512 in progress; next member 518 - Independently verify continuous assurance and regression controls |
 
@@ -482,8 +482,7 @@ flowchart TD
     t_550["550 · pending · verification"]
     t_551["551 · pending · operational"]
     t_552["552 · pending · audit"]
-    t_553["553 · ready · implementation"]
-    t_554["554 · pending · implementation"]
+    t_554["554 · ready · implementation"]
     g_blocker_OBJ_020 -.-> o_OBJ_020
     g_external_435_0 -.-> t_435
     g_stage_OBJ_034 -.-> o_OBJ_034
@@ -494,7 +493,6 @@ flowchart TD
     o_OBJ_034 --> t_550
     o_OBJ_034 --> t_551
     o_OBJ_034 --> t_552
-    o_OBJ_034 --> t_553
     o_OBJ_034 --> t_554
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
@@ -505,7 +503,7 @@ flowchart TD
     class g_stage_OBJ_034 gate
     class m_MNT_02 milestone
     class o_OBJ_020,o_OBJ_034 objective
-    class t_435,t_549,t_550,t_551,t_552,t_553,t_554 task
+    class t_435,t_549,t_550,t_551,t_552,t_554 task
 ```
 
 ### PERF-03 · Architecture & Production Readiness
@@ -660,8 +658,7 @@ flowchart LR
     t_550["550 · pending · verification"]
     t_551["551 · pending · operational"]
     t_552["552 · pending · audit"]
-    t_553["553 · ready · implementation"]
-    t_554["554 · pending · implementation"]
+    t_554["554 · ready · implementation"]
     g_external_362_0 -.-> t_362
     g_external_435_0 -.-> t_435
     g_milestone_M03 -.-> t_210
@@ -671,16 +668,13 @@ flowchart LR
     t_549 --> t_550
     t_549 --> t_552
     t_550 --> t_551
-    t_553 --> t_550
-    t_553 --> t_552
-    t_553 --> t_554
     t_554 --> t_549
     t_554 --> t_550
     t_554 --> t_552
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_external_362_0,g_external_435_0,g_milestone_M03,g_prerequisite_414_8 blocker
-    class t_210,t_252,t_362,t_414,t_435,t_549,t_550,t_551,t_552,t_553,t_554 task
+    class t_210,t_252,t_362,t_414,t_435,t_549,t_550,t_551,t_552,t_554 task
 ```
 
 ## Legend

@@ -310,6 +310,48 @@ def _checkout(tmp_path: Path, *, include_template: bool = True) -> tuple[Path, P
     return repo, linked
 
 
+def _attach_remote_default(repo: Path, tmp_path: Path) -> Path:
+    remote = tmp_path / "origin.git"
+    subprocess.run(  # noqa: S603 - fixed argv built by this module
+        ["git", "init", "-q", "--bare", "-b", "main", str(remote)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    _git(repo, "remote", "add", "origin", str(remote))
+    _git(repo, "push", "-q", "-u", "origin", "main")
+    _git(repo, "remote", "set-head", "origin", "main")
+    return remote
+
+
+def _remote_only_checkout(tmp_path: Path) -> tuple[Path, Path]:
+    """A linked worktree whose only possible proof is remote default ancestry."""
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _git(repo, "branch", "-D", "feat/react")
+    _attach_remote_default(repo, tmp_path)
+    linked = _linked_worktree(repo, tmp_path / "worktree")
+    return repo, linked
+
+
+def _commit_file(path: Path, name: str, message: str) -> str:
+    (path / name).write_text(f"{name}\n", encoding="utf-8")
+    _git(path, "add", "-A")
+    _git(
+        path,
+        "-c",
+        "user.email=worktree@example.invalid",
+        "-c",
+        "user.name=worktree",
+        "commit",
+        "-q",
+        "-m",
+        message,
+    )
+    return _git(path, "rev-parse", "HEAD").stdout.strip()
+
+
 def _stack_info(checkout: Path) -> dict[str, Any]:
     result = _run_in(checkout, str(checkout / "Makefile.ps1"), "stack-info", "--json")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -422,6 +464,129 @@ def test_cleanup_placeholder_keys_match_compose_required_variables() -> None:
     keys = _placeholder_keys()
     assert len(keys) == len(set(keys))
     assert set(keys) == names
+
+
+def test_guard_accepts_remote_default_branch_containment_beside_local_proofs(
+    tmp_path: Path,
+) -> None:
+    """AC1/AC2: remote default containment passes with no local proof present."""
+    repo, linked = _remote_only_checkout(tmp_path)
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--worktree-only", "--check"
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "guard passed" in output
+    assert "unmerged worktree" not in output
+    show_ref = subprocess.run(  # noqa: S603 - fixed argv built by this module
+        [
+            "git",
+            "-C",
+            str(repo),
+            "show-ref",
+            "--verify",
+            "--quiet",
+            "refs/mkobi/integrated/feature",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert show_ref.returncode != 0
+
+
+def test_guard_accepts_remote_default_branch_ancestor_beside_local_proofs(
+    tmp_path: Path,
+) -> None:
+    """AC1: a tip that is a strict ancestor of the fetched remote default branch passes."""
+    primary, linked = _remote_only_checkout(tmp_path)
+    primary_commit = _commit_file(primary, "remote-main.txt", "advance remote main")
+    _git(primary, "push", "-q", "origin", "main")
+    assert primary_commit
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--worktree-only", "--check"
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "guard passed" in output
+    assert "unmerged worktree" not in output
+
+
+def test_guard_refuses_tip_outside_remote_default_branch_beside_local_proofs(
+    tmp_path: Path,
+) -> None:
+    """AC2/AC9 negative: a tip outside the fetched remote default branch refuses."""
+    _repo, linked = _remote_only_checkout(tmp_path)
+    _commit_file(linked, "feature.txt", "feature work")
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--worktree-only", "--check"
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 1, output
+    assert "unmerged worktree" in output
+    assert "closing step of pull-request delivery" in output
+    assert "--allow-unmerged" in output
+    assert "worktree-finish" not in output
+
+
+def test_guard_refuses_when_remote_default_head_is_unresolvable(
+    tmp_path: Path,
+) -> None:
+    """AC5: an unresolvable refs/remotes/origin/HEAD grants no proof."""
+    repo, linked = _remote_only_checkout(tmp_path)
+    _git(repo, "symbolic-ref", "-d", "refs/remotes/origin/HEAD")
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--worktree-only", "--check"
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 1, output
+    assert "refs/remotes/origin/HEAD does not resolve" in output
+    assert "git remote set-head origin --auto" in output
+
+
+def test_guard_allow_unmerged_abandons_without_writing_remote_proof_evidence(
+    tmp_path: Path,
+) -> None:
+    """AC4: abandonment overrides the guard but records no integration evidence."""
+    repo, linked = _remote_only_checkout(tmp_path)
+    _commit_file(linked, "feature.txt", "feature work")
+
+    result = _run_in(
+        linked,
+        str(linked / "Makefile.ps1"),
+        "fullclean",
+        "--worktree-only",
+        "--allow-unmerged",
+        "--check",
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "guard passed" in output
+    assert not (repo / ".ai" / "tmp" / "worktree-integration" / "feature.json").exists()
+    show_ref = subprocess.run(  # noqa: S603 - fixed argv built by this module
+        [
+            "git",
+            "-C",
+            str(repo),
+            "show-ref",
+            "--verify",
+            "--quiet",
+            "refs/mkobi/integrated/feature",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert show_ref.returncode != 0
 
 
 def test_fullclean_skips_acceptance_without_env_file_or_resources(

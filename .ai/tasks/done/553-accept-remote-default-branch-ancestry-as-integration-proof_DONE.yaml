@@ -2,7 +2,7 @@ id: '553'
 former_id: '547'
 title: Accept remote default branch ancestry as integration proof
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: MNT-02
@@ -203,3 +203,106 @@ record_correction:
     OBJ-034, executor DeepSeek, verification owner Codex, queue location (.ai/tasks/todo/) and pending status
     are unchanged. Tasks 554 (former 548), 550 and 552 name 553 in depends_on. The text that names the
     closing-step task was corrected to 554. Mapping: 547 -> 553.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-25
+  revision: 4e256c47e60de236d7d11fce1931b37d2ade6df7
+  evidence:
+    - >-
+      Snapshot before editing the record: `uv run --no-sync python
+      .agents/skills/implement-multiple-tasks/scripts/check_task_move.py snapshot
+      .ai/tasks/todo/553-accept-remote-default-branch-ancestry-as-integration-proof.yaml`
+      -> record b426d478c030f5600000cb7c3244e29a1fe171df4cebd1a2c057eeaf1db6d7b3,
+      protected 48a9aed641b7644a3f347b0bf0d0cc2df64f56550ea6ba3740f993e6b845af64.
+    - >-
+      Command and output: `uv run --no-sync pytest tests/test_makefile_worktree_isolation.py
+      tests/test_makefile_cleanup_isolation.py -q` -> 66 passed in 165.81s (exit 0).
+    - >-
+      Command and output: `uv run --no-sync pytest tests/test_docker_resource_lifecycle.py -q`
+      -> 25 passed in 155.45s (exit 0).
+    - >-
+      Command and output: `uv run --no-sync pytest tests/test_makefile_worktree_provisioning.py
+      tests/test_migration_index_policy.py -q` -> 20 passed in 16.50s (exit 0).
+    - >-
+      Command and output: `.\Makefile.ps1 lint` -> All checks passed!; 422 files already
+      formatted (exit 0). `.\Makefile.ps1 roadmap-check` -> verdict: 0 fail, 61 warn
+      (exit 0). `git diff --check` -> clean (exit 0).
+    - >-
+      Scratch-remote fixture: each new host-contract case creates a local bare remote with
+      `git init -q --bare -b main <tmp>/origin.git`, adds it as `origin`, pushes `main` with
+      `git push -q -u origin main`, and resolves the symbolic ref with
+      `git remote set-head origin main`. No network remote is used and the Makefile, purge
+      and lifecycle engine perform no fetch; the proof reads only the local remote-tracking
+      ref named by `refs/remotes/origin/HEAD`.
+    - >-
+      AC1-AC4/AC8-AC9 positive controls: a clean linked worktree whose tip equals the fetched
+      remote default branch (`origin/main`) with no recorded evidence and no local
+      `feat/react` passes `fullclean --worktree-only --check` and, with a recording fake
+      docker on PATH, `fullclean --yes --worktree-only` (guard passed, dev/test/acceptance
+      nothing to remove). A tip that is a strict ancestor of the fetched remote default
+      branch also passes. Purge deletes a branch contained in `refs/remotes/origin/main` with
+      no recorded evidence: safe `git branch -d` succeeds when it can; when local `main` is
+      behind and `git branch -d` refuses, purge prints `Justification: '<branch>' at <tip> is
+      contained in the fetched remote default branch 'refs/remotes/origin/main'...` and
+      falls back to `git branch -D`. Protected branches and branches checked out in any
+      worktree stay refused.
+    - >-
+      AC1-AC3/AC5/AC9 negative controls: a tip with a commit outside the fetched remote
+      default branch is refused by the guard (`fullclean --worktree-only --check` exit 1,
+      refusal `Aborted: unmerged worktree; run the post-merge closing step of pull-request
+      delivery, or pass --allow-unmerged to abandon it.` and `'<branch>' is not integrated
+      into the fetched remote default branch or 'feat/react' and has no integration
+      evidence.`) and by `worktree-purge` (`no recorded integration evidence and the branch
+      tip is not contained in the fetched remote default branch
+      'refs/remotes/origin/main'`). With `refs/remotes/origin/HEAD` deleted, the guard
+      refuses and names `refs/remotes/origin/HEAD does not resolve, so the remote default
+      branch ancestry proof is unavailable; set it with: git remote set-head origin --auto`,
+      and purge refuses naming `refs/remotes/origin/HEAD does not resolve (set it with 'git
+      remote set-head origin --auto')`; neither falls back to a guessed local branch. The
+      guard refusal no longer names `worktree-finish` or a local fast-forward; it names the
+      post-merge closing step of pull-request delivery and `--allow-unmerged` and names no
+      target that does not exist yet at this commit.
+    - >-
+      AC4: `fullclean --worktree-only --allow-unmerged --check` proceeds past the guard for
+      an uncontained branch, writes no `refs/mkobi/integrated/*` ref and no
+      `.ai/tmp/worktree-integration/*.json`, and `worktree-purge` still refuses that branch
+      after its worktree is removed.
+    - >-
+      AC6-AC7: `tests/test_docker_resource_lifecycle.py` builds a scratch repo whose clean
+      inactive worktree and unchecked sibling branch are contained only in
+      `refs/remotes/origin/main` (not in `feat/react`, no recorded evidence), then proves
+      `Get-GitNativeInventory` reports `Integrated` true on both the worktree and branch
+      records and the audit classifies them `CANDIDATE_REVIEW` with reason
+      `clean-integrated-inactive-candidate`; an uncontained worktree and branch stay
+      `Integrated` false and `RETAIN_FOR_PHASE_2`. A `git` wrapper configured as
+      `native_tools.git` logs every invocation: the audit calls `symbolic-ref --quiet
+      refs/remotes/origin/HEAD`, `show-ref --verify --quiet refs/remotes/origin/main` and
+      `merge-base --is-ancestor <tip> refs/remotes/origin/main`; no `fetch`, `push`,
+      `update-ref`, `remote`, `branch -d` or `branch -D` call occurs, and `for-each-ref` and
+      `worktree list` are unchanged before and after. With `refs/remotes/origin/HEAD`
+      deleted the worktree and branch records stay `Integrated` false.
+    - >-
+      AC8: the proof is a read only: `Get-RemoteDefaultBranchRef` in `Makefile.ps1` and the
+      resolution block in `Get-GitNativeInventory` run `git symbolic-ref --quiet
+      refs/remotes/origin/HEAD`, `git show-ref --verify --quiet` and `git merge-base
+      --is-ancestor`; no writes, no fetch, and `worktree-finish` stages, exit codes and
+      arguments are unchanged. Neither `Makefile.ps1` nor `docker/resource-lifecycle.json`
+      declares the default branch name a second time (no hard-coded `main` fallback).
+    - >-
+      AC10: `docs/11-guides/worktree-development.md` "Ownership and cleanup" and "Removing a
+      worktree safely" (including the evidence table) now state that the cleanup guard,
+      `worktree-purge` and the lifecycle audit accept containment in the fetched remote
+      default branch resolved from `refs/remotes/origin/HEAD` (read without fetching;
+      unresolvable means no proof) beside recorded evidence and local-target ancestry, and
+      the task 555 "Fetch permissions" note is preserved. `.agents/skills/audit-worktrees/SKILL.md`
+      corrects the mechanism-inventory and classification wording and adds
+      `refs/mkobi/ready/*` and `.ai/tmp/worktree-readiness-evidence/<key>.json` to the
+      protected-evidence lists beside `refs/mkobi/integrated/*` and
+      `.ai/tmp/worktree-integration/<key>.json`.
+    - >-
+      Post-closure roadmap checks at the delivered revision: `uv run --no-sync python
+      .ai/tools/roadmap.py render`; `uv run --no-sync python .ai/tools/roadmap.py check` ->
+      verdict: 0 fail, 61 warn (exit 0); `uv run --no-sync pytest -q --no-cov
+      tests/test_roadmap_render.py` -> 41 passed in 10.94s (exit 0).

@@ -435,11 +435,23 @@ staging volume under its label guard. Primary-checkout protected persistent
 volumes remain protected by default. `--check` behavior and its output are
 unchanged.
 
+The cleanup guard, `worktree-purge` and the lifecycle audit accept containment
+in the fetched remote default branch as integration proof beside recorded
+evidence and local-target ancestry. The remote default branch is resolved from
+the symbolic ref `refs/remotes/origin/HEAD` to its remote-tracking ref and is
+read without fetching; when the symbolic ref does not resolve, the proof is not
+granted and the refusal names `git remote set-head origin --auto`. A source tip
+equal to the fetched remote default branch tip is contained and therefore
+integrated. The remote-tracking ref alone is authoritative for this proof: no
+local branch name is guessed and no fetch is performed by the guard, purge or
+audit.
+
 The same command also refuses a clean but unmerged or dirty linked worktree
 before any Docker query. It proceeds only when the source tip is an ancestor of
-`feat/react` or matches recorded integration evidence; `--allow-unmerged` is the
-explicit override for intentionally abandoning a worktree. `worktree-finish`
-records that evidence automatically.
+`feat/react`, is contained in the fetched remote default branch, or matches
+recorded integration evidence; `--allow-unmerged` is the explicit override for
+intentionally abandoning a worktree. `worktree-finish` records that evidence
+automatically.
 
 ## Working-environment lifecycle, audit and batch cleanup
 
@@ -597,7 +609,9 @@ Pre-removal, choose one path:
   and `fullclean`.
 - `Makefile.ps1 fullclean --yes --worktree-only` is the resume-only cleanup path
   after recorded success; it refuses a dirty or unmerged worktree and proceeds
-  only with recorded evidence or ancestry of `feat/react`.
+  only with recorded evidence, ancestry of `feat/react`, or containment in the
+  fetched remote default branch (resolved from `refs/remotes/origin/HEAD`, read
+  without fetching).
   `Makefile.ps1 fullclean --yes --worktree-only --allow-unmerged` is the explicit
   cancellation/abandonment path. Neither entry path re-runs or bypasses the
   mandatory `worktree-finish` stages, and neither reports success while a project
@@ -606,11 +620,15 @@ Pre-removal, choose one path:
 Post-removal, `Makefile.ps1 worktree-purge <branch>` runs after the directory is
 gone; it resolves the primary checkout itself, so any checkout of the repository
 works. It refuses protected branches, branches still checked out in any worktree,
-and any branch whose tip changed since integration was recorded. It prefers
+and any branch whose tip changed since integration was recorded. It accepts
+recorded evidence or containment in the fetched remote default branch
+(resolved from `refs/remotes/origin/HEAD`, read without fetching), and prefers
 `git branch -d`. It prints a `Justification:` line and falls back to
-`git branch -D` in two cases: ancestry into the recorded target is proven but
+`git branch -D` in three cases: ancestry into the recorded target is proven but
 `git branch -d` refuses because it checks the primary checkout's HEAD/upstream;
-or ancestry fails after a squash or rebase while the content proof holds. That
+the recorded source branch is contained in the fetched remote default branch but
+`git branch -d` refuses for the same reason; or ancestry fails after a squash or
+rebase while the content proof holds. That
 content proof is exact: the tree id of the recorded `source_tip`
 (`git rev-parse <source_tip>^{tree}`) must appear in the history of the recorded
 `target_after` (`git log --format=%T <target_after>`). A squash or rebase that
@@ -621,12 +639,14 @@ the tip recoverable, and task 259 replaced this heuristic with the tree-based
 proof above. A branch that is already gone is a successful no-op, so the command
 is retryable.
 
-Integration evidence lives in two places, both outside the worktree:
+Recorded integration evidence lives in two places, both outside the worktree,
+and the fetched remote default branch ancestry is an additional read-only proof:
 
 | Artifact | Location |
 | --- | --- |
 | Durable Git ref | `refs/mkobi/integrated/<sanitized-branch>` |
 | JSON record | `<primary-checkout>/.ai/tmp/worktree-integration/<sanitized-branch>.json` |
+| Remote default branch ancestry | remote-tracking ref named by `refs/remotes/origin/HEAD` (read only, never fetched; unresolvable means no proof) |
 
 `<sanitized-branch>` replaces `/` with `-`. The JSON record carries `branch`,
 `source_tip`, `target`, `target_before`, `target_after` and `recorded_at`. Protected

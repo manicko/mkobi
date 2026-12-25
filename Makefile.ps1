@@ -4891,9 +4891,23 @@ function Write-WorktreeIntegrationEvidence {
     Write-Host "Recorded integration evidence: $refName -> $short"
 }
 
+function Get-RemoteDefaultBranchRef {
+    # The remote default branch is a Git fact read from the symbolic ref
+    # refs/remotes/origin/HEAD and is declared nowhere a second time. This is a
+    # read: it never fetches, writes or guesses a local branch.
+    param([string] $Root)
+    $symbolic = & git -C $Root symbolic-ref --quiet refs/remotes/origin/HEAD 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $symbolic) { return $null }
+    $ref = ([string]$symbolic).Trim()
+    & git -C $Root show-ref --verify --quiet $ref
+    if ($LASTEXITCODE -ne 0) { return $null }
+    return $ref
+}
+
 function Test-WorktreeIntegrated {
-    # Integrated when recorded evidence matches the current tip, or when the
-    # tip is already an ancestor of the default integration branch.
+    # Integrated when recorded evidence matches the current tip, when the tip
+    # is already an ancestor of the default integration branch, or when the tip
+    # is contained in the fetched remote default branch.
     param([string] $Root, [string] $Branch, [string] $Tip)
     $evidence = Get-WorktreeIntegrationEvidence -Root $Root -Branch $Branch
     if ($evidence -and $evidence.Ref -eq $Tip -and $evidence.SourceTip -eq $Tip) {
@@ -4903,6 +4917,11 @@ function Test-WorktreeIntegrated {
     & git -C $Root show-ref --verify --quiet $integrationRef
     if ($LASTEXITCODE -eq 0) {
         & git -C $Root merge-base --is-ancestor $Tip $integrationRef
+        if ($LASTEXITCODE -eq 0) { return $true }
+    }
+    $remoteDefaultRef = Get-RemoteDefaultBranchRef -Root $Root
+    if ($remoteDefaultRef) {
+        & git -C $Root merge-base --is-ancestor $Tip $remoteDefaultRef
         if ($LASTEXITCODE -eq 0) { return $true }
     }
     return $false
@@ -4938,8 +4957,12 @@ function Assert-WorktreeCleanupAllowed {
     if (Test-WorktreeIntegrated -Root $CheckoutRoot -Branch $branch -Tip $tip) { return $true }
 
     $label = if ($branch) { "'$branch'" } else { 'the detached HEAD' }
-    Write-Host 'Aborted: unmerged worktree; run worktree-finish <target> or pass --allow-unmerged.' -ForegroundColor Red
-    Write-Host "  $label is not integrated into '$IntegrationBranch' and has no integration evidence." -ForegroundColor Red
+    $remoteDefaultRef = Get-RemoteDefaultBranchRef -Root $CheckoutRoot
+    Write-Host 'Aborted: unmerged worktree; run the post-merge closing step of pull-request delivery, or pass --allow-unmerged to abandon it.' -ForegroundColor Red
+    Write-Host "  $label is not integrated into the fetched remote default branch or '$IntegrationBranch' and has no integration evidence." -ForegroundColor Red
+    if (-not $remoteDefaultRef) {
+        Write-Host '  refs/remotes/origin/HEAD does not resolve, so the remote default branch ancestry proof is unavailable; set it with: git remote set-head origin --auto' -ForegroundColor Red
+    }
     return $false
 }
 
@@ -5200,7 +5223,8 @@ function Get-WorktreeContainedSourceTree {
 
 function Invoke-WorktreePurge {
     # Delete a temporary local branch after its worktree directory is gone, but
-    # only when the exact integrated tip is recorded. Runs from a checkout that
+    # only when the exact integrated tip is recorded or the branch tip is
+    # contained in the fetched remote default branch. Runs from a checkout that
     # does not hold the branch; the guard never force-deletes on absence alone.
     param([string[]] $Argv)
     if ($Argv.Count -ne 1 -or $Argv[0] -like '-*') {
@@ -5243,50 +5267,77 @@ function Invoke-WorktreePurge {
     if ($LASTEXITCODE -ne 0 -or -not $tip) { throw "Could not resolve '$branch'." }
     $tip = ([string]$tip).Trim()
 
+    $remoteDefaultRef = Get-RemoteDefaultBranchRef -Root $CheckoutRoot
     $evidence = Get-WorktreeIntegrationEvidence -Root $CheckoutRoot -Branch $branch
-    if (-not $evidence) {
-        throw "Refusing to purge '$branch': no recorded integration evidence."
-    }
-    if ($evidence.Ref -ne $tip -or $evidence.SourceTip -ne $tip) {
-        throw "Refusing to purge '$branch': the branch tip changed since integration was recorded."
-    }
+    if ($evidence) {
+        if ($evidence.Ref -ne $tip -or $evidence.SourceTip -ne $tip) {
+            throw "Refusing to purge '$branch': the branch tip changed since integration was recorded."
+        }
 
-    $targetRef = if ($evidence.Target) { "refs/heads/$($evidence.Target)" } else { $null }
-    if ($targetRef) {
-        & git -C $CheckoutRoot show-ref --verify --quiet $targetRef
-        if ($LASTEXITCODE -eq 0) {
-            & git -C $CheckoutRoot merge-base --is-ancestor $branchRef $targetRef
+        $targetRef = if ($evidence.Target) { "refs/heads/$($evidence.Target)" } else { $null }
+        if ($targetRef) {
+            & git -C $CheckoutRoot show-ref --verify --quiet $targetRef
             if ($LASTEXITCODE -eq 0) {
-                # Prefer the safe delete. Its own check is against the primary
-                # checkout's HEAD/upstream, so it can refuse a branch that is
-                # provably integrated into a different explicit target. Fall back
-                # to -D only because the ancestry proof above already succeeded.
-                & git -C $CheckoutRoot branch -d $branch 2>$null
+                & git -C $CheckoutRoot merge-base --is-ancestor $branchRef $targetRef
                 if ($LASTEXITCODE -eq 0) {
+                    # Prefer the safe delete. Its own check is against the primary
+                    # checkout's HEAD/upstream, so it can refuse a branch that is
+                    # provably integrated into a different explicit target. Fall back
+                    # to -D only because the ancestry proof above already succeeded.
+                    & git -C $CheckoutRoot branch -d $branch 2>$null
+                    if ($LASTEXITCODE -eq 0) {
+                        Write-Host "Deleted integrated branch '$branch'." -ForegroundColor Green
+                        return
+                    }
+                    Write-Host "Justification: '$branch' at $tip is proven an ancestor of recorded target '$($evidence.Target)', so it is safe to force-delete even though git branch -d checks the primary HEAD/upstream." -ForegroundColor Yellow
+                    & git -C $CheckoutRoot branch -D $branch
+                    if ($LASTEXITCODE -ne 0) { throw "git branch -D refused '$branch'." }
                     Write-Host "Deleted integrated branch '$branch'." -ForegroundColor Green
                     return
                 }
-                Write-Host "Justification: '$branch' at $tip is proven an ancestor of recorded target '$($evidence.Target)', so it is safe to force-delete even though git branch -d checks the primary HEAD/upstream." -ForegroundColor Yellow
-                & git -C $CheckoutRoot branch -D $branch
-                if ($LASTEXITCODE -ne 0) { throw "git branch -D refused '$branch'." }
-                Write-Host "Deleted integrated branch '$branch'." -ForegroundColor Green
-                return
             }
+        }
+
+        # Squash and rebase integration rewrite commit identities, so the source tip
+        # is not an ancestor. Accept the purge only under an exact content proof: the
+        # recorded source tip's tree must appear in the recorded target's history.
+        # Recorded target movement alone says nothing about what the target holds.
+        $sourceTree = Get-WorktreeContainedSourceTree -Root $CheckoutRoot `
+            -SourceTip $evidence.SourceTip -TargetAfter $evidence.TargetAfter
+        if ($sourceTree) {
+            Write-Host "Justification: the tree of '$branch' at $tip ($sourceTree) appears in the recorded target '$($evidence.Target)' history at $($evidence.TargetAfter), so the rewritten source branch is safe to delete." -ForegroundColor Yellow
+            & git -C $CheckoutRoot branch -D $branch
+            if ($LASTEXITCODE -ne 0) { throw "git branch -D refused '$branch'." }
+            Write-Host "Deleted squash-integrated branch '$branch'." -ForegroundColor Green
+            return
         }
     }
 
-    # Squash and rebase integration rewrite commit identities, so the source tip
-    # is not an ancestor. Accept the purge only under an exact content proof: the
-    # recorded source tip's tree must appear in the recorded target's history.
-    # Recorded target movement alone says nothing about what the target holds.
-    $sourceTree = Get-WorktreeContainedSourceTree -Root $CheckoutRoot `
-        -SourceTip $evidence.SourceTip -TargetAfter $evidence.TargetAfter
-    if ($sourceTree) {
-        Write-Host "Justification: the tree of '$branch' at $tip ($sourceTree) appears in the recorded target '$($evidence.Target)' history at $($evidence.TargetAfter), so the rewritten source branch is safe to delete." -ForegroundColor Yellow
-        & git -C $CheckoutRoot branch -D $branch
-        if ($LASTEXITCODE -ne 0) { throw "git branch -D refused '$branch'." }
-        Write-Host "Deleted squash-integrated branch '$branch'." -ForegroundColor Green
-        return
+    if ($remoteDefaultRef) {
+        & git -C $CheckoutRoot merge-base --is-ancestor $branchRef $remoteDefaultRef
+        if ($LASTEXITCODE -eq 0) {
+            # Prefer the safe delete. Its own check is against the primary
+            # checkout's HEAD/upstream, so it can refuse a branch that is
+            # contained in the fetched remote default branch. Fall back to -D
+            # only because the ancestry proof above already succeeded.
+            & git -C $CheckoutRoot branch -d $branch 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "Deleted integrated branch '$branch'." -ForegroundColor Green
+                return
+            }
+            Write-Host "Justification: '$branch' at $tip is contained in the fetched remote default branch '$remoteDefaultRef', so it is safe to force-delete even though git branch -d checks the primary HEAD/upstream." -ForegroundColor Yellow
+            & git -C $CheckoutRoot branch -D $branch
+            if ($LASTEXITCODE -ne 0) { throw "git branch -D refused '$branch'." }
+            Write-Host "Deleted integrated branch '$branch'." -ForegroundColor Green
+            return
+        }
+    }
+
+    if (-not $evidence) {
+        if ($remoteDefaultRef) {
+            throw "Refusing to purge '$branch': no recorded integration evidence and the branch tip is not contained in the fetched remote default branch '$remoteDefaultRef'."
+        }
+        throw "Refusing to purge '$branch': no recorded integration evidence and refs/remotes/origin/HEAD does not resolve (set it with 'git remote set-head origin --auto'), so the remote default branch ancestry proof is unavailable."
     }
 
     throw "Refusing to purge '$branch': the recorded source tree is absent from recorded target '$($evidence.Target)' history, so integration cannot be proven."
