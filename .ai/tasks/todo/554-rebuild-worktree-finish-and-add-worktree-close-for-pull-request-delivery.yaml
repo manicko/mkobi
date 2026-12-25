@@ -100,8 +100,10 @@ description: >-
   `tests/test_makefile_worktree_finish_gate.py` is rebuilt with a local bare remote: the fixture at its
   head has no remote and `_run_finish` defaults to `main`.
   Both steps fetch the remote themselves (`git fetch origin`) as plan design point D5 resolves - a fetch
-  is a read, no agent permission table denies it, and task 549 documents that both steps fetch; a failed
-  fetch stops at `fetch` (exit 16) and nothing else runs. Stage names and exit codes of unchanged
+  is a read, the explicit `git fetch` permission rows of task 555 (Product Owner decision of 2026-12-25)
+  allow it for the implementation roles and do not gate the Makefile's fetch, and task 549 documents that
+  both steps fetch; a failed fetch stops at `fetch` (exit 16) and nothing else runs. Stage names and exit
+  codes of unchanged
   stages stay as they are (`DRL-9`, whose supersession for the default-branch stage set is recorded in
   register row `D-17-2` by task 549). The help text of `Show-Help` describes both paths of
   `worktree-finish`, the new target `worktree-close`, the exit codes 16 and 17 and the guard of
@@ -231,3 +233,12 @@ record_correction:
     objective OBJ-034, executor DeepSeek, verification owner Codex, queue location (.ai/tasks/todo/) and
     pending status are unchanged. depends_on now names 553 (former 547), the source section says tasks 553
     and 554, and the two references to the proof-delivering task name 553. Mapping: 548 -> 554.
+amendments:
+  - actor: planner
+    date: '2026-12-25'
+    field: description
+    rationale: >-
+      Decision D5 approved by the Product Owner on 2026-12-25 (task 555): the explicit `git fetch` rows
+      allow a direct fetch for the implementation roles and state that the Makefile's fetch is not gated
+      by them. The description clause that read "no agent permission table denies it" now names the rows
+      and the boundary; every requirement is unchanged.

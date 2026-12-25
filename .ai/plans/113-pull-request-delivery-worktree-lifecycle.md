@@ -177,7 +177,7 @@ question.
 | D2 | May the Makefile run `git fetch` itself, or does it require an already fetched remote branch? | The preparation step (default-branch path) and the closing step each run `git fetch origin` first, which updates remote-tracking refs only. A failed fetch stops the step with a named refusal and nothing else runs. The proof itself only reads the local remote-tracking ref, and the lifecycle audit never fetches. | `DRL-7` (native Git is the mechanism); no permission rule denies a fetch; `C2` requires the proof to follow a fetch. | Requiring an already fetched branch: a stale remote-tracking ref cannot be detected without a fetch, so the preparation would spend the gate on a stale base that the strict up-to-date policy then refuses, and the closing step would report a merged branch as unmerged. An opt-out flag was rejected because `C2` requires a fetch before the proof. |
 | D3 | Which names and exit codes do the new stages get? | Unchanged stages keep their names and codes. New: stage `fetch` exits 16, stage `merge-proof` exits 17, stage `handoff` is the success marker of each step. The new target is `worktree-close`. | `DRL-9` for the unchanged local-target names and codes, whose default-branch stage enumeration is superseded by `D-17-2` (binding decision 8); naming follows the existing `worktree-<verb>` pattern. | Reusing `push` (13) or `fullclean` (15) for a different meaning, or a second exit-code range for the closing step, which would break the single code-to-stage mapping of the `/finish` command. |
 | D4 | The closing step must "delete the remote branch" (`C2`), yet agents never push. Who deletes it? | The closing step performs no remote write. After a successful cleanup it prints the Product Owner's command that deletes the remote branch, exactly as the preparation step prints the push and pull-request commands, or reports that the remote branch is already gone; the Product Owner executes that printed deletion command, and `C2` is satisfied in that reading (binding decision 7; a clarifying amendment of `C2` is returned to the Product Owner with this plan). | Binding decision 4 (agents never push; the Product Owner performs every remote write); the print pattern of `C1`. | Running `git push --delete` from the Makefile: an agent invoking the step would push through a wrapper and bypass the permission tables. Enabling GitHub's automatic head-branch deletion is a repository setting the Product Owner may choose; it is outside this objective and not required. |
-| D5 | The Makefile-initiated `git fetch` is ungated: no agent permission table has a `git fetch` rule, so a step invoked through `pwsh ./Makefile.ps1 ...` updates remote-tracking refs without the `git push *` prompt. Is that accepted, or does a permission rule change? | Accepted for this objective: a fetch is a read, `C2` requires the proof to follow a fetch, and D2 stands. Neither this objective nor its tasks create or change an agent permission table (`.opencode/agents/*.md`, `.kilo/agents/*.md`, `.codex/agent-permissions.md` are outside its scope). `549` documents that both steps fetch `origin`; the question whether the permission tables should carry a `git fetch` rule is returned as a plan-level pending decision owned by `product-owner` that blocks nothing in this objective. | `DRL-7` (native Git); binding decision 4 constrains pushes, not reads; scope of this objective excludes agent files. | Adding a permission rule in this objective: out of scope, and a permission table is a permission decision, not an audit-driven edit. Banning the fetch and requiring a manual fetch before each step: rejected with D2, a stale remote-tracking ref cannot be detected. |
+| D5 | The Makefile-initiated `git fetch` is ungated: no agent permission table has a `git fetch` rule, so a step invoked through `pwsh ./Makefile.ps1 ...` updates remote-tracking refs without the `git push *` prompt. Is that accepted, or does a permission rule change? | **Decided by the Product Owner on 2026-12-25, approving the Tech Lead's recommendation.** Explicit `git fetch` rows are recorded in every permission surface: allow a direct `git fetch` for analyst, implementor, planner, researcher, tech-lead and validator; deny it for auditor (the `DRL-11` reason is stated: an audit is strictly read-only and never fetches), docs-specialist and test-engineer (test-engineer is deny by default today; the explicit row keeps the surfaces uniform). The rows govern only a `git fetch` command an agent runs directly: they do not gate the `git fetch` that `worktree-finish` and `worktree-close` run as a child process of a Makefile invocation, which remains governed by the permission on the Makefile command. Task `555` carries the change in `.codex/agent-permissions.md`, `.opencode/agents/<role>.md` and `.kilo/agents/<role>.md` for the nine roles, plus the boundary note in `docs/11-guides/worktree-development.md`; the objective's scope was amended to name the permission surfaces, and `549` documents that both steps fetch `origin`. | Product Owner approval of the Tech Lead recommendation, 2026-12-25 (D5 decision); `DRL-11` for the auditor denial; `DRL-7` (native Git); binding decision 4 constrains pushes, not direct reads. | Leaving `git fetch` bound only by the generic allow: rejected - it binds every role to allow, conflicts with `DRL-11` for the auditor and leaves each role's shell policy unstated. Banning the fetch and requiring a manual fetch before each step: rejected with D2, a stale remote-tracking ref cannot be detected. |
 | D6 | `worktree-close` cannot run offline, because D2 rejected an opt-out fetch. | Accepted consequence of `C2`: the closing step always fetches first; on a host with no network it fails at the `fetch` stage (exit 16) and changes nothing, and the operator fetches or retries from a host with network. No offline skip flag is added. | `C2` (the proof follows a fetch); binding decision 2. | An offline flag: it would let an unrefreshed remote-tracking ref pass a "proof" and is a `C2` amendment, not a plan choice; re-entry is a `C2` amendment if the Product Owner wants offline closing. |
 | D7 | The remote-ancestry proof widens "integrated": a worktree branch created at `origin/main` with no commits is already contained and therefore integrated. | Accepted: such a branch has nothing to integrate, so containment is the correct reading, and it widens the cleanup candidate classification to empty worktrees - harmless for data, noisy for the audit. No "at least one commit" threshold is added because it would be a second definition of integration. Recorded in `553` AC9 and in the guide sentence `549` writes. | `C3` and the ancestry rule of `APF-05`; `DRL-7`. | A second rule requiring at least one commit ahead: two definitions of integration that can disagree. Excluding empty branches from the lifecycle classification: a second reader of the same fact, outside the proof. |
 | D8 | Which path does a bare `main` target select when `refs/remotes/origin/HEAD` cannot be resolved, without declaring `main` a second time? | The default-branch path is selected only when the target names the remote default branch exactly as `refs/remotes/origin/HEAD` resolves it: its short branch name, its remote-tracking ref `refs/remotes/origin/<name>`, or the `origin/<name>` shorthand. Any other existing local branch takes the local-target path, which refuses the default branch and every protected branch other than the integration branch `feat/react`. When `refs/remotes/origin/HEAD` cannot be resolved, `worktree-finish` refuses at the `precondition` stage (exit 1) for every target and names `git remote set-head origin --auto`; neither path is selected and no branch is moved. `C4` therefore keeps working wherever the remote default branch is resolvable, which is a normal clone. | `C4`; the admitted "declared nowhere a second time" rule of the remote default branch; `APF-05`/`AUD-05`. | Hard-coding `main` as a fallback: a second declaration of the default branch, which the plan forbids and which breaks a repository whose default branch is not `main`. Letting a bare `main` fall to the local-target path when the symbolic ref is missing: it could move the default branch, the one thing the contract forbids. |
@@ -297,6 +297,7 @@ there is no decision cycle that would have to be decided together and accepted a
 | `550` | `verification` | Codex | `553`, `554`, `549` | Separate verification task: the change crosses the Makefile, the lifecycle engine, a command, six documents and the register, hits the risk signals (lifecycle, exit-code vocabulary, tests that pin the behaviour, operator-observable output) and produces a report nobody else checks. |
 | `551` | `operational` | DeepSeek | `550`, Product Owner action | Separate task: it needs a live environment, a real pull request and a Product Owner action, and its oracle is the recorded end-to-end evidence of `C6`. |
 | `552` | `audit` | DeepSeek | `553`, `554`, `549` | The disposing audit record register row `DISP-1` requires: one `residual_items` entry per material finding of both reports (57 entries) with a recorded `research_verdict`, disposed `new task`, `verified_no_change` or `pending_decision`. Separate because a delivering implementation task cannot discharge a source finding and the gate reads dispositions only from such a record; serialized after `553` to `549` because its closure confirms the carriers at the delivered revision, and it is terminal before the MNT-02 purge. |
+| `555` | `implementation` | DeepSeek | none | Independently executable unit with its own oracle: the three permission surfaces agree role by role (matrix row, opencode entry, kilo entry) and the guide note states the boundary. It changes no lifecycle code or test, so it is independent of the delivery chain `553 -> 554 -> 549`; the Product Owner's D5 decision of 2026-12-25 authorises it and the objective's scope was amended for the permission surfaces. |
 
 Risk signals hit by `553` and `554` (lifecycle, exit-code vocabulary, existing tests pin the behaviour,
 operator-observable output) are contained by the split, by tests that pin every refusal and by the
@@ -319,6 +320,12 @@ carrier or the reason. It is not a decision cycle and gates nothing; it exists b
 `residual_items` (register row `DISP-1`). Its remaining work is the confirmation at the delivered revision
 and the closure evidence, which is why it follows the three carriers and ends before the purge.
 
+`555` carries the decided design point D5 (Product Owner approval of 2026-12-25): the explicit `git fetch`
+permission rows in `.codex/agent-permissions.md`, `.opencode/agents/<role>.md` and `.kilo/agents/<role>.md`
+for the nine roles, and the boundary note in `docs/11-guides/worktree-development.md`. It changes no
+lifecycle code, test or document of the delivery chain, so it depends on nothing; its oracle is the
+role-by-role agreement of the three surfaces and the note.
+
 ```mermaid
 flowchart LR
     T553["553 · DeepSeek · pending"]
@@ -327,6 +334,7 @@ flowchart LR
     T550["550 · Codex · pending"]
     T551["551 · DeepSeek · pending"]
     T552["552 · DeepSeek · pending"]
+    T555["555 · DeepSeek · pending"]
     PO["Product Owner push, pull request and merge · product-owner · external"]
     T553 --> T554
     T554 --> T549
@@ -340,7 +348,7 @@ flowchart LR
     PO -.-> T551
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
-    class T553,T554,T549,T550,T551,T552 task
+    class T553,T554,T549,T550,T551,T552,T555 task
     class PO gate
 ```
 
@@ -383,7 +391,7 @@ revision with this plan's drafts uncommitted.
 | `APF-21` | `verified_no_change` | Workflow triggers assume no push to `main`; evidence in the report, same revision. |
 | `APF-22` | `verified_no_change` | Renovate proposes through pull requests with `automerge: false`; evidence in the report. |
 | `APF-23` | `verified_no_change` | "Integrated" in the planning tools means batch acceptance and is unrelated; evidence in the report. |
-| `APF-24` | `verified_no_change` | `git push` is `ask` for most roles and `deny` only for test-engineer, consistent with "agents never push" as prose; no permission table holds a `git fetch` rule (design point D5); evidence in the report. |
+| `APF-24` | `verified_no_change` | `git push` is `ask` for most roles and `deny` only for test-engineer, consistent with "agents never push" as prose; no permission table held a `git fetch` rule at the observed revision (design point D5, decided by the Product Owner on 2026-12-25 and carried by task `555`); evidence in the report. |
 | `APF-25` | `verified_no_change` | `test-shadow` already prefers `origin/main` as a base; it is the precedent for design point D2 and the remote base. |
 
 ### `AUD-01` to `AUD-32`
@@ -420,7 +428,7 @@ revision with this plan's drafts uncommitted.
 | `AUD-28` | `pending_decision` | Owner `product-owner`. Same condition as `APF-20`; the decision request and what it unblocks are consolidated there. |
 | `AUD-29` | `verified_no_change` | "lifecycle" in `test_check_task_move.py` is task lifecycle; provisioning calls `fullclean --worktree-only` on a non-linked checkout; the policy list names `fullclean`; observed at `0d85c9ec`. |
 | `AUD-30` | `verified_no_change` | Triggers are `pull_request`, `schedule` and `workflow_dispatch`; CODEOWNERS states the reviewer approves and the Product Owner merges; `automerge: false`; observed at `0d85c9ec`. |
-| `AUD-31` | `verified_no_change` | No branch model in `AGENTS.md`; no `git fetch` rule; `git push` is `ask` for tech-lead and `deny` for test-engineer; the fetch question is design point D5 and a plan-level pending decision owned by `product-owner`; observed at `0d85c9ec`. |
+| `AUD-31` | `verified_no_change` | No branch model in `AGENTS.md`; no `git fetch` rule at the observed revision; `git push` is `ask` for tech-lead and `deny` for test-engineer; the fetch question is design point D5, decided by the Product Owner on 2026-12-25 and carried by task `555`; observed at `0d85c9ec`. |
 | `AUD-32` | `verified_no_change` | "integrated" in `.ai/tools/planning_*.py` means batch acceptance; unrelated to branch integration; observed at `0d85c9ec`. |
 
 ## Documentation obligations
@@ -448,6 +456,11 @@ The objective-level obligation is declared once here and repeated per task.
 - **Operator-facing text inside code:** the help text of `Show-Help` in `Makefile.ps1` (`554`).
 - **Skill:** `.agents/skills/audit-worktrees/SKILL.md` (`553`, re-verified after the engine change; its
   classification wording and protected-evidence list).
+- **Agent permission surfaces and the guide note (decision D5 of 2026-12-25, `555`):**
+  `.codex/agent-permissions.md` (the `bash: git fetch*` row and the `DRL-11` reason beside it),
+  `.opencode/agents/<role>.md` and `.kilo/agents/<role>.md` for the nine roles (the `git fetch` entry), and
+  the short note in `docs/11-guides/worktree-development.md` beside the sentence that states the lifecycle
+  commands fetch the remote.
 - **Deliberately left, with the reason recorded:** the "Required PR assurance gates" section of
   `docs/00-overview/development-process.md` (361-363) and the comments in `.github/workflows/ci.yml`
   (25-28, 916-918, 1082-1084, 1150) still say that `main` has no branch protection or ruleset. Both
@@ -473,6 +486,11 @@ The objective-level obligation is declared once here and repeated per task.
   each artifact both audits named is corrected or carries a recorded reason.
 - **`C6`** is proven by `551` on one real worktree and one real pull request, after the Product Owner has
   pushed, opened and merged it.
+- **D5 (agent permission rows)** is proven by `555`: the three permission surfaces agree role by role
+  (`allow` for analyst, implementor, planner, researcher, tech-lead and validator; `deny` for auditor,
+  docs-specialist and test-engineer), the `DRL-11` reason is stated for the auditor, and the guide note
+  records the boundary (a direct command only; the Makefile fetch remains governed by the permission on the
+  Makefile command).
 - **Dispositions.** `552` carries one `residual_items` entry per material finding of both reports with a
   recorded `research_verdict`, so `planning_acceptance.undisposed_findings` reads a disposition for each
   (register row `DISP-1`). At the planning revision the gate still reports four `undisposed-finding`
@@ -488,40 +506,49 @@ The objective-level obligation is declared once here and repeated per task.
 
 ## Milestone-row proposal for the maintainer
 
-The registry row is the maintainer's to record; this plan writes no milestone state. `MNT-02` currently
-claims only `OBJ-020/C1` and `OBJ-020/C2`, so its acceptance contract does not mention the new objective.
-Proposed additions to `accepts_when`, each a reference to one criterion of the objective bound to the same
-milestone, worded so that no handle is a substring of its criterion or shares a run of five words with it:
+The registry row is the maintainer's to record; this plan writes no milestone state. The proposal below was
+recorded by the maintainer on 2026-12-25 (commit `464758e4`): `MNT-02`'s `accepts_when` now carries six
+additional claims for the admitted objective `OBJ-034`, each referencing one criterion of the objective
+bound to the same milestone, with these handles:
 
-- `C1 · OBJ-034/C1 - prepare the pull request without moving a local branch`
-- `C2 · OBJ-034/C2 - close only after the merge is proven`
-- `C3 · OBJ-034/C3 - remote ancestry accepted as integration proof`
-- `C4 · OBJ-034/C4 - local non-default target keeps working`
-- `C5 · OBJ-034/C5 - artifacts, register row and tests follow the code`
-- `C6 · OBJ-034/C6 - end-to-end flow demonstration with evidence`
+- `C1 · OBJ-034/C1 - prepare the worktree without moving a ref`
+- `C2 · OBJ-034/C2 - closing waits for a proven merge`
+- `C3 · OBJ-034/C3 - remote containment accepted as proof`
+- `C4 · OBJ-034/C4 - side targets keep their behaviour`
+- `C5 · OBJ-034/C5 - artifacts, ruling and pins aligned`
+- `C6 · OBJ-034/C6 - live rehearsal with recorded outputs`
+
+The planner proposed handles worded so that no handle is a substring of its criterion or shares a run of
+five words with it: `C1 · OBJ-034/C1 - prepare the pull request without moving a local branch`,
+`C2 · OBJ-034/C2 - close only after the merge is proven`,
+`C3 · OBJ-034/C3 - remote ancestry accepted as integration proof`,
+`C4 · OBJ-034/C4 - local non-default target keeps working`,
+`C5 · OBJ-034/C5 - artifacts, register row and tests follow the code`,
+`C6 · OBJ-034/C6 - end-to-end flow demonstration with evidence`. The recorded wording is the maintainer's;
+both sets reference the same criteria.
 
 The registry `plan` pointer of `MNT-02` names one path and stays on plan 104, which serves `OBJ-020`; this
 plan is cited by its tasks instead. No change to `id`, `title`, `track`, `owner`, `review_by` or `status` is
 proposed. At this planning revision the gate's `undisposed-finding` blockers are the four pending decisions
 of task `552` (`APF-20`, `AUD-28` owned by `product-owner`; `AUD-19`, `AUD-27` owned by `tech-lead`) and the
-pre-existing `F61` of `OBJ-020`; the six claims above complete the acceptance contract only once those owners
-rule.
+pre-existing `F61` of `OBJ-020`.
 
 ## Planning handoff
 
-This reconciliation (2026-12-25: the audit reconciliation and, after merge `ccbfb7d6`, the id renumbering)
-wrote, and nothing else:
+This planning state (2026-12-25: the audit reconciliation, the id renumbering after merge `ccbfb7d6`, and
+the `EXTEND` that authored task `555` for decision D5) was written, and nothing else:
 
 | Path | Action |
 | --- | --- |
-| `.ai/objectives.yaml` | `OBJ-034`: the auditor-report source with `AUD-01` to `AUD-32`, the `field: scope` amendment naming `.agents/skills/audit-worktrees/SKILL.md`, the Product Owner's approved `C2` replacement (its recorded scalar repaired to the approved wording: backticks restored, no control character), and the appended `field: scope` renumbering mapping note; admitted fields untouched. |
-| `.ai/plans/113-pull-request-delivery-worktree-lifecycle.md` | This plan, reconciled (binding decisions 6 to 8, design points D5 to D8, contract, disposition tables, obligations, verification) and renumbered: `547 -> 553`, `548 -> 554` ("Renumbering reconciliation" note, graph and every reference). |
+| `.ai/objectives.yaml` | `OBJ-034`: the auditor-report source with `AUD-01` to `AUD-32`, the `field: scope` amendment naming `.agents/skills/audit-worktrees/SKILL.md`, the Product Owner's approved `C2` replacement (its recorded scalar repaired to the approved wording: backticks restored, no control character), the appended `field: scope` renumbering mapping note, and the appended `field: scope` amendment of 2026-12-25 naming the three agent permission surfaces for the D5 rows; admitted fields untouched. |
+| `.ai/plans/113-pull-request-delivery-worktree-lifecycle.md` | This plan, reconciled (binding decisions 6 to 8, design points D5 to D8, contract, disposition tables, obligations, verification), renumbered (`547 -> 553`, `548 -> 554`), and extended: D5 recorded as decided by the Product Owner on 2026-12-25, task `555` in the decomposition table, graph, obligations and verification. |
 | `.ai/tasks/todo/553-accept-remote-default-branch-ancestry-as-integration-proof.yaml` | Former `547`: renamed and re-identified (`former_id`, `record_correction`), references name `554`; the audit amendments stand. |
-| `.ai/tasks/todo/554-rebuild-worktree-finish-and-add-worktree-close-for-pull-request-delivery.yaml` | Former `548`: renamed and re-identified (`former_id`, `record_correction`), `depends_on` `553`, `source_section` names `553` and `554`, references name `553`; the audit amendments stand. |
+| `.ai/tasks/todo/554-rebuild-worktree-finish-and-add-worktree-close-for-pull-request-delivery.yaml` | Former `548`: renamed and re-identified (`former_id`, `record_correction`), `depends_on` `553`, `source_section` names `553` and `554`, references name `553`; the audit amendments stand; the D5 clause and an `amendments` entry now name task `555` and the boundary. |
 | `.ai/tasks/todo/549-document-pull-request-delivery-in-the-finish-command-and-process-documents.yaml` | `depends_on` `554`; live references name `553` and `554`; appended `amendments` entry for the renumbering. |
 | `.ai/tasks/todo/550-independently-verify-pull-request-delivery-worktree-lifecycle.yaml` | `depends_on` and `verifies` `553`, `554`, `549`; references updated; appended `amendments` entry. |
 | `.ai/tasks/todo/551-demonstrate-pull-request-delivery-on-one-worktree-and-pull-request.yaml` | Reference names `553`, `554` and `549` to `550`; appended `amendments` entry. |
-| `.ai/tasks/todo/552-dispose-the-pull-request-delivery-audit-findings.yaml` | `depends_on` `553`, `554`, `549`; the carrier ids in `residual_items` are `553` and `554`; appended `amendments` entry; dispositions, owners, findings and `research_verdict: go` unchanged. |
+| `.ai/tasks/todo/552-dispose-the-pull-request-delivery-audit-findings.yaml` | `depends_on` `553`, `554`, `549`; the carrier ids in `residual_items` are `553` and `554`; appended `amendments` entries for the renumbering and for the decided D5 (carried by task `555`); dispositions, owners, findings and `research_verdict: go` unchanged. |
+| `.ai/tasks/todo/555-record-explicit-git-fetch-permission-rows-in-the-agent-permission-surfaces.yaml` | New (`EXTEND`): the task for decision D5 - explicit `git fetch` rows in `.codex/agent-permissions.md`, `.opencode/agents/<role>.md` and `.kilo/agents/<role>.md` for the nine roles, and the boundary note in `docs/11-guides/worktree-development.md`; `depends_on: []`. |
 | `docs/ROADMAP.md` | Regenerated by `roadmap.py render`; never edited by hand. |
 
 - **Validation.** `uv run --no-sync python .ai/tools/roadmap.py render` exits 0; a second render reports the
@@ -535,13 +562,15 @@ wrote, and nothing else:
   because those ids now resolve to the closed batch 512 records. `milestone accept-check MNT-02` still
   exits non-zero on the two active objectives, the unproven criteria, the pre-existing `F61` of `OBJ-020`
   and the four pending decisions of task `552` (`APF-20`, `AUD-28`, `AUD-19`, `AUD-27`); the 25 `APF`
-  findings remain disposed and the renumbering changed no disposition.
-- **Render pin, first action of the commit that lands this state.** The renumbering and the objective note
-  moved the live `roadmap-tree` region of `docs/ROADMAP.md` (region between `<!-- BEGIN:roadmap-tree -->`
-  and `<!-- END:roadmap-tree -->`, markers included, lines joined with `\n`); its SHA-256 changed from
-  `277432fdfc2e238d5909bef212921fbc0a87d06d950614de3cba576551a14fa8` to
-  `63aca611c68da7dc9f9a0d09d5d8d5e712fb341378e6a260cb8b4fd045dd22a6`. `LIVE_REGION_SHA256` in
-  `tests/test_roadmap_render.py` (currently the first value, committed at `6c9480b3`) must be re-pinned to
+  findings remain disposed and the renumbering changed no disposition. Adding task `555` and the D5 scope
+  amendment changed no verdict: the same `0 fail, 61 warn (exit 0)`, with no warning naming `555`,
+  `OBJ-034` or `MNT-02`.
+- **Render pin, first action of the commit that lands this state.** Adding task `555` and the D5 scope
+  amendment moved the live `roadmap-tree` region of `docs/ROADMAP.md` (region between
+  `<!-- BEGIN:roadmap-tree -->` and `<!-- END:roadmap-tree -->`, markers included, lines joined with `\n`);
+  its SHA-256 changed from `63aca611c68da7dc9f9a0d09d5d8d5e712fb341378e6a260cb8b4fd045dd22a6` to
+  `f76c60f4ce64132aeb1c823d91a0b3ce780d838fd46d6d447fc24ddccf9c2dee`. `LIVE_REGION_SHA256` in
+  `tests/test_roadmap_render.py` (currently the first value, committed at `464758e4`) must be re-pinned to
   the second value in the same commit, as the closure clause of the development process requires. The
   planning session may not edit a `.py` file, so the value is recorded here instead and the re-pin is the
   Tech Lead's in that commit. Until it lands, two tests fail on purpose and name the stale pin:
@@ -549,11 +578,12 @@ wrote, and nothing else:
   `tests/test_check_task_move.py::test_the_guard_uses_the_renderers_markers_and_the_controls_pin`, while
   `tests/test_roadmap_render.py::test_live_region_is_current_and_idempotent` passes, which proves the
   region equals a fresh render.
-- **Open owner actions and pending decisions.** The maintainer records the six `MNT-02` claims above. The
+- **Open owner actions and pending decisions.** The maintainer's six `MNT-02` claims for `OBJ-034` are
+  recorded (2026-12-25, commit `464758e4`). The
   Product Owner's clarifying amendment of `C2` is recorded and approved; the Product Owner still performs
   the remote writes of the demonstration (blocks `551`) and synchronizes the primary checkout (`APF-20`,
-  `AUD-28`; it blocks no task). The Product Owner decides whether the agent permission tables should carry
-  a `git fetch` rule (design point D5, blocks nothing). The Tech Lead routes the stale
+  `AUD-28`; it blocks no task). Decision D5 is decided by the Product Owner on 2026-12-25 and carried by
+  task `555` (blocks nothing else). The Tech Lead routes the stale
   `.github/workflows/ci.yml` comment (`AUD-19`) and live task `435` (`AUD-27`). Each of the four pending
   decisions on task `552` blocks the MNT-02 acceptance gate until its owner rules; the record is corrected
   through `plan-tasks`.

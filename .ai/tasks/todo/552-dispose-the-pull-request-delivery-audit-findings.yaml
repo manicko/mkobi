@@ -543,3 +543,13 @@ amendments:
       renumbered 553 and 554 because batch 512's closed records hold those ids. depends_on names 553 and 554
       beside 549, and every residual item names the carrier tasks 553 and 554 in place of 547 and 548; the
       dispositions, owners, findings and the recorded `research_verdict: go` are unchanged.
+  - actor: planner
+    date: '2026-12-25'
+    field: residual_items
+    rationale: >-
+      Decision D5 approved by the Product Owner on 2026-12-25 is carried by task 555 (explicit `git fetch`
+      rows in `.codex/agent-permissions.md`, `.opencode/agents/<role>.md` and `.kilo/agents/<role>.md`).
+      The APF-24 and AUD-31 details that name the question as a plan-level pending decision keep their
+      recorded evidence and their `verified_no_change` disposition - the observed state at 0d85c9ec was
+      that no fetch rule existed; the question is now decided and no longer pending. No other disposition
+      changed.

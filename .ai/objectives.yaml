@@ -3283,6 +3283,22 @@ objectives:
       amendment above still cites task 547 for the audit-worktrees skill change; that task is now 553. The
       admitted scope text, the criteria and the sources are unchanged and no task is cancelled.
     field: scope
+  - actor: planner
+    date: 2026-12-25
+    rationale: >-
+      The Product Owner approved the Tech Lead's recommendation on open design point D5 on 2026-12-25: the
+      agent permission tables carry no `git fetch` row, the generic allow binds every role, and that
+      conflicts with `DRL-11` (an audit is strictly read-only and never fetches), so explicit `git fetch`
+      rows are recorded in every permission surface - allowed for analyst, implementor, planner,
+      researcher, tech-lead and validator, denied for auditor, docs-specialist and test-engineer (explicit,
+      not implicit). Task 555 carries that change. This appended amendment records that the three agent
+      permission surfaces - `.codex/agent-permissions.md`, `.opencode/agents/<role>.md` and
+      `.kilo/agents/<role>.md` for the nine roles - are inside the objective's admitted scope for that row
+      only, together with the guide note in `docs/11-guides/worktree-development.md` (already in scope);
+      the rows govern only a direct `git fetch` an agent runs, not the fetch the two lifecycle steps run
+      through the Makefile. The admitted scope text stays inspectable above and no criterion, obligation or
+      admitted scope is removed or narrowed.
+    field: scope
   continuation:
     kind: planned_stage
     title: 'After independent verification (550): demonstrate the flow on one real worktree and one pull
