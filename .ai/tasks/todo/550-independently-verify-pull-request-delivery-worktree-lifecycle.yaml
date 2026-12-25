@@ -38,6 +38,31 @@ source_findings:
 - APF-17
 - APF-18
 - APF-19
+- AUD-01
+- AUD-02
+- AUD-03
+- AUD-04
+- AUD-05
+- AUD-06
+- AUD-07
+- AUD-08
+- AUD-09
+- AUD-10
+- AUD-11
+- AUD-12
+- AUD-13
+- AUD-14
+- AUD-15
+- AUD-16
+- AUD-17
+- AUD-18
+- AUD-20
+- AUD-21
+- AUD-22
+- AUD-23
+- AUD-24
+- AUD-25
+- AUD-26
 description: >-
   Codex independently verifies the delivered pull-request delivery of the worktree lifecycle against the
   contract in section "The delivered contract" of the source plan, at one pinned revision, before any pull
@@ -51,9 +76,10 @@ verification_steps:
 - 'Run the host-contract lane: uv run --no-sync pytest tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py tests/test_makefile_cleanup_isolation.py tests/test_docker_resource_lifecycle.py -q'
 - 'Read Makefile.ps1 and .ai/tools/docker_resource_lifecycle.ps1 at the pinned revision: confirm that the default-branch path of worktree-finish and worktree-close invoke no git push, no branch move of the default branch and no fullclean before the merge proof, and that the lifecycle engine and its read-only Git helper invoke no fetch.'
 - 'Exercise both steps on a scratch repository with a local bare remote: a successful preparation (no local branch moved, readiness record written, nothing pushed, no fullclean stage), a successful closing after a simulated merge commit on the remote, and the negative controls fetch failure (exit 16), unmerged source (exit 17), readiness-only evidence refused by fullclean --check and worktree-purge, and an abandoned branch through --allow-unmerged.'
-- 'Confirm the local-target path with a non-default local branch behaves as before, and that the default branch and protected branches are refused as local targets.'
-- 'Compare .opencode/commands/finish.md, docs/11-guides/worktree-development.md, docs/00-overview/development-process.md, docs/00-overview/decision-register.md, docs/00-overview/decision-register.ru.md, docs/06-backend/testing.md, .kilo/rules/commands.md, .ai/context/commands.md, docs/11-guides/docker.md, docs/11-guides/docker-capacity.md and the help text of Makefile.ps1 against the implemented stage names, exit codes and target names, and search for any live description that still presents a local fast-forward onto the default branch.'
-- 'Confirm that product code under src/ and frontend/, the files under .github/workflows/ and docker/resource-lifecycle.json are unchanged by the three tasks, and that each artifact the audit reported carries either a correction or a recorded reason.'
+- 'Confirm the local-target path with a non-default local branch behaves as before - `feat/react` included, since it is a protected branch and the admitted C4 example - and that the default branch and every protected branch other than `feat/react` are refused as local targets; confirm that when `refs/remotes/origin/HEAD` cannot be resolved every `worktree-finish` target is refused at the precondition stage (exit 1) with the message naming `git remote set-head origin --auto`, and that the default-branch path is selected by the symbolic ref only (short name, remote-tracking ref or `origin/<name>`), never by a hard-coded branch name.'
+- 'Compare .opencode/commands/finish.md, docs/11-guides/worktree-development.md (including Ownership and cleanup and the evidence table), docs/00-overview/development-process.md, docs/00-overview/decision-register.md, docs/00-overview/decision-register.ru.md, docs/06-backend/testing.md, docs/10-deployment/dependency-maintenance.md, .kilo/rules/commands.md, .ai/context/commands.md, docs/11-guides/docker.md, docs/11-guides/docker-capacity.md, .agents/skills/audit-worktrees/SKILL.md and the help text of Makefile.ps1 against the implemented stage names, exit codes and target names; confirm that row D-17-2 cites the Product Owner confirmation recorded in plan 113, states which clauses of DRL-9 it supersedes and that the status cells of D-17-1 and DRL-9 are marked partly superseded; confirm the readiness evidence is in every protected-evidence list; confirm the stale ruleset statements at testing.md 2564-2567 and dependency-maintenance.md 346 are corrected, and the reason for leaving ci.yml and the development-process section is recorded; and search for any live description that still presents a local fast-forward onto the default branch.'
+- 'Confirm that product code under src/ and frontend/, the files under .github/workflows/ and docker/resource-lifecycle.json are unchanged by the three tasks, and that each artifact both audits reported carries either a correction or a recorded reason.'
+- 'Read the disposing audit record 552: confirm it carries one residual_items entry per material finding of both reports (APF-01 to APF-25 and AUD-01 to AUD-32, 57 entries), a recorded research_verdict, and an owner and carrier or reason on each entry; confirm each new-task carrier exists among 547-549 and its targets cover the finding, each verified_no_change item still holds, and each pending_decision item names its owner, the decision request and what it unblocks.'
 - 'Write .ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md with one row per pass criterion, the observed evidence, the pinned revision, every residual with its owner and re-entry condition, and the verdict.'
 pass_criteria:
 - >-
@@ -65,14 +91,25 @@ pass_criteria:
   fetches nothing; and the default-branch path never runs `fullclean` before the merge proof.
 - >-
   AC3: Every document, command, command reference, register row and the help text name the same stages,
-  exit codes and targets as the code, the register carries `D-17-2` in both registers, and no live
-  description still presents a local fast-forward onto the default branch.
+  exit codes and targets as the code; the registers carry `D-17-2` citing the Product Owner confirmation
+  recorded in plan 113 and stating which clauses of `DRL-9` it supersedes, with the status cells of
+  `D-17-1` and `DRL-9` marked partly superseded; the readiness evidence is in every protected-evidence
+  list; and no live description still presents a local fast-forward onto the default branch.
 - >-
   AC4: Product code, the workflow files and the lifecycle configuration are unchanged, and every artifact
-  the audit reported as broken or misleading is corrected or carries a recorded reason.
+  both audits reported as broken or misleading is corrected or carries a recorded reason (the
+  development-process "Required PR assurance gates" section and the `.github/workflows/ci.yml` comment as
+  batch 512 scope).
 - >-
   AC5: The report is written at the pinned revision and marks anything not run as not reviewed; nothing is
   reported as passed by omission.
+- >-
+  AC6: The disposing audit record 552 holds one `residual_items` entry per material finding of both
+  reports - APF-01 to APF-25 and AUD-01 to AUD-32 - with a recorded `research_verdict`, and each entry's
+  disposition holds at the pinned revision: every `new task` carrier exists among 547 to 549 and covers
+  the finding, every `verified_no_change` item still holds, and every `pending_decision` item names its
+  owner, the decision request and what it unblocks. The record's narrative copy in plan 113 agrees with
+  it.
 failure_action: >-
   Return the failing item to the task that owns it (547, 548 or 549) for rework through plan-tasks, keep the
   objective unaccepted, and record the finding with its severity, the pinned revision and the reproducing

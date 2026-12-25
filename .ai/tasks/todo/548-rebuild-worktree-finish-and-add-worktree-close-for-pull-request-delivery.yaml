@@ -20,9 +20,21 @@ source_findings:
 - APF-08
 - APF-10
 - APF-17
+- AUD-01
+- AUD-02
+- AUD-03
+- AUD-04
+- AUD-05
+- AUD-09
+- AUD-10
+- AUD-22
+- AUD-23
 description: >-
   Findings APF-01, APF-02, APF-03, APF-04, APF-08, APF-10 and APF-17 of the audit
-  `.ai/tmp/audit-pr-flow/report.md`, observed at 0d85c9ec9864fcbc1d87939393b239417b8140e3. `Invoke-WorktreeFinish`
+  `.ai/tmp/audit-pr-flow/report.md` and AUD-01, AUD-02, AUD-03, AUD-04, AUD-05, AUD-09, AUD-10, AUD-22
+  and AUD-23 of the independent audit `.ai/tmp/audit-pr-flow/auditor-report.md`, both observed at
+  0d85c9ec9864fcbc1d87939393b239417b8140e3 (the independent audit with the planning drafts uncommitted).
+  `Invoke-WorktreeFinish`
   in `Makefile.ps1` requires an existing local target, rebases the source onto that local branch, which
   may be stale, runs `check` and the full `test` on the rebased tip, fast-forwards the local target with
   `git-wt step push` (stage `push`), records integration evidence after the local target moved, and then
@@ -62,14 +74,36 @@ description: >-
   now allowed (`handoff`, 0). The closing step never removes the worktree and never purges the branch
   itself: removal stays a native OpenCode action and purge stays `worktree-purge <source-branch>`. It
   prints the Product Owner's command that deletes the remote branch, or reports that the remote branch is
-  already gone, and performs no remote write itself, because agents never push.
+  already gone, and performs no remote write itself, because agents never push; the Product Owner
+  executes that printed deletion command, which is how carried criterion `C2` is satisfied by this step
+  (the deletion is a remote write; the criterion's wording is being clarified by the Product Owner
+  through the pending amendment recorded in plan 113).
   Local targets: a target other than the remote default branch keeps the local-target path unchanged
   (`rebase`, `check`, `test`, `push` 13, `evidence` 14, `fullclean` 15), and that path refuses the default
-  branch and every protected branch as its target, so the local default branch is never moved, never used
-  as a base and never deleted. When `refs/remotes/origin/HEAD` cannot be resolved, the default-branch
-  path refuses at the precondition stage and never falls back to the local-target path. Stage names and
-  exit codes of unchanged stages stay as they are (`DRL-9`). The help text of `Show-Help` describes both
-  paths of `worktree-finish`, the new target `worktree-close`, the exit codes 16 and 17 and the guard of
+  branch and every protected branch other than the integration branch `feat/react` as its target, so
+  `feat/react` - the admitted `C4` example and a declared protected branch in `Makefile.ps1` and
+  `docker/resource-lifecycle.json` - keeps working while the local default branch is never moved, never
+  used as a base and never deleted. `feat/react` stays protected for purge and for the lifecycle engine;
+  only the local-target refusal of `worktree-finish` exempts it.
+  Selection rule: the default-branch path is selected when the target names the remote default branch
+  exactly as `refs/remotes/origin/HEAD` resolves it - its short branch name (for example `main`), its
+  remote-tracking ref `refs/remotes/origin/<name>`, or the `origin/<name>` shorthand. Any other existing
+  local branch takes the local-target path. When `refs/remotes/origin/HEAD` cannot be resolved,
+  `worktree-finish` refuses at the `precondition` stage (exit 1) for every target and names the command
+  that sets the symbolic ref (`git remote set-head origin --auto`); neither path is selected, no branch
+  name is hard-coded and no local branch is moved, because the symbolic ref is the only declaration of
+  the default branch (plan design point D8).
+  The refusal message of `Assert-WorktreeCleanupAllowed` names `worktree-close` as the step that follows
+  a merged pull request; task 547 updates that function and this task names the new target in the
+  message once the target exists. The finish-gate test module
+  `tests/test_makefile_worktree_finish_gate.py` is rebuilt with a local bare remote: the fixture at its
+  head has no remote and `_run_finish` defaults to `main`.
+  Both steps fetch the remote themselves (`git fetch origin`) as plan design point D5 resolves - a fetch
+  is a read, no agent permission table denies it, and task 549 documents that both steps fetch; a failed
+  fetch stops at `fetch` (exit 16) and nothing else runs. Stage names and exit codes of unchanged
+  stages stay as they are (`DRL-9`, whose supersession for the default-branch stage set is recorded in
+  register row `D-17-2` by task 549). The help text of `Show-Help` describes both paths of
+  `worktree-finish`, the new target `worktree-close`, the exit codes 16 and 17 and the guard of
   `fullclean`.
 files:
 - path: Makefile.ps1
@@ -79,17 +113,23 @@ files:
   - type: function
     name: Write-WorktreeFinishStageResult
   - type: function
+    name: Assert-WorktreeCleanupAllowed
+  - type: function
     name: Show-Help
   - type: target
     name: worktree-close (new lifecycle target, dispatched beside worktree-finish and worktree-purge)
 - path: tests/test_makefile_worktree_finish_gate.py
   targets:
   - type: contract
-    name: Stage order, exit codes and refusals of both paths of worktree-finish and of worktree-close
+    name: >-
+      Stage order, exit codes and refusals of both paths of worktree-finish and of worktree-close;
+      the fixture is rebuilt with a local bare remote and _run_finish no longer defaults to a local main
 - path: tests/test_makefile_worktree_isolation.py
   targets:
   - type: contract
-    name: Finish cases that pin the integration evidence, the already-contained path and the kept worktree
+    name: >-
+      Finish cases that pin the integration evidence, the already-contained path and the kept worktree;
+      the finish cases move to the default-branch path while the local-target path cases stay
 acceptance_criteria:
 - >-
   AC1: With the default branch as target, `worktree-finish` moves no local branch: every `refs/heads/*`
@@ -127,21 +167,29 @@ acceptance_criteria:
   `fullclean` exits 15 and the existing retry-once rule applies. After success the step reports that
   removal and purge are allowed and prints the Product Owner's remote-branch deletion command, or reports
   that the remote branch is already gone; it removes no worktree, purges no branch and performs no remote
-  write.
+  write, and the Product Owner executes the printed deletion command (the clarifying amendment of
+  criterion `C2` returned to the Product Owner in plan 113 states this wording).
 - >-
-  AC9: A local target other than the default branch keeps the local-target path exactly as before:
-  `rebase`, `check`, `test`, `push` (13), `evidence` (14) and `fullclean` (15), with the already-ancestor
-  path and the existing messages. The local-target path refuses the default branch and every protected
-  branch as its target. An unresolvable `refs/remotes/origin/HEAD` refuses the default-branch path at the
-  precondition stage (exit 1) and never selects the local-target path.
+  AC9: A local target other than the default branch - including the integration branch `feat/react` -
+  keeps the local-target path exactly as before: `rebase`, `check`, `test`, `push` (13), `evidence` (14)
+  and `fullclean` (15), with the already-ancestor path and the existing messages. The local-target path
+  refuses the default branch and every protected branch other than the integration branch `feat/react`
+  as its target. The default-branch path is selected only when the target names the remote default
+  branch as `refs/remotes/origin/HEAD` resolves it: its short branch name, its remote-tracking ref
+  `refs/remotes/origin/<name>`, or the `origin/<name>` shorthand; no branch name is hard-coded. When
+  `refs/remotes/origin/HEAD` cannot be resolved, every target is refused at the precondition stage
+  (exit 1) with a message that names `git remote set-head origin --auto`, and neither path is selected.
 - >-
   AC10: The help text of `Show-Help` describes both paths of `worktree-finish`, the target `worktree-close`,
   the exit codes 16 and 17, and the integration proof accepted by the `fullclean` guard, and no longer
-  documents a fast-forward of the default branch. The refusal message of that guard names `worktree-close`
-  as the step that follows a merged pull request.
+  documents a fast-forward of the default branch. The refusal message of that guard
+  (`Assert-WorktreeCleanupAllowed`) names `worktree-close` as the step that follows a merged pull request.
 - >-
-  AC11: The host-contract tests pin AC1 to AC10 on scratch repositories with a local remote, and every
-  existing test of the local-target path keeps passing.
+  AC11: The host-contract tests pin AC1 to AC10 on scratch repositories with a local bare remote;
+  `tests/test_makefile_worktree_finish_gate.py` is rebuilt with that remote (its fixture has none today
+  and `_run_finish` defaults to a local `main`), the finish cases of
+  `tests/test_makefile_worktree_isolation.py` move to the default-branch path, and every existing test
+  of the local-target path keeps passing.
 acceptance_evidence:
 - 'AC1-AC11: the host-contract lane `uv run --no-sync pytest tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py -q` exits 0 at the delivered revision, with each new case named in the commit body.'
 - 'AC6, AC8: the test output that shows the scratch remote receiving no push from either step, re-checked by task 550.'

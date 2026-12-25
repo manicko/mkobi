@@ -10,17 +10,31 @@ executor: DeepSeek
 verification_owner: Codex
 depends_on: []
 source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
-source_section: Remote-ancestry integration proof (task 547)
+source_section: Integration proof (unchanged abandonment)
 source_findings:
 - APF-05
 - APF-06
 - APF-07
+- APF-11
 - APF-17
 - APF-18
 - APF-19
+- AUD-06
+- AUD-07
+- AUD-08
+- AUD-12
+- AUD-24
+- AUD-25
+- AUD-26
 description: >-
-  Findings APF-05, APF-06, APF-07, APF-17, APF-18 and APF-19 of the audit
-  `.ai/tmp/audit-pr-flow/report.md`, observed at 0d85c9ec9864fcbc1d87939393b239417b8140e3. Since the
+  Findings APF-05, APF-06, APF-07, APF-11, APF-17, APF-18 and APF-19 of the audit
+  `.ai/tmp/audit-pr-flow/report.md` and AUD-06, AUD-07, AUD-08, AUD-12, AUD-24, AUD-25 and AUD-26 of the
+  independent audit `.ai/tmp/audit-pr-flow/auditor-report.md`, both observed at
+  0d85c9ec9864fcbc1d87939393b239417b8140e3 (the independent audit with the planning drafts uncommitted;
+  it confirms these findings and adds that the cleanup-isolation and lifecycle classification tests
+  create `feat/react` and recorded evidence only, that the guard refusal at Makefile.ps1 4941-4942 names
+  no post-merge step, and that the protected-evidence lists of `.agents/skills/audit-worktrees/SKILL.md`
+  at 157 and 398 name only `refs/mkobi/integrated/*` and `.ai/tmp/worktree-integration/`). Since the
   ruleset of 2026-12-23 a change reaches `main` only through a pull request merged on GitHub with merge
   commits, so a merged source tip stays an ancestor of `main`. The local lifecycle still proves integration
   only with a recorded evidence ref or ancestry in the local integration branch `feat/react`.
@@ -40,7 +54,11 @@ description: >-
   declared nowhere a second time; when it cannot be resolved, the proof is not granted and no local branch
   or guessed name is used instead. The proof reads the local remote-tracking ref, writes nothing and
   fetches nothing: the lifecycle audit stays read-only (`DRL-11`), and fetching belongs to the two steps of
-  task 548. A stale remote-tracking ref can only make the proof refuse, never pass.
+  task 548. A stale remote-tracking ref can only make the proof refuse, never pass. A source tip equal to
+  the fetched remote default branch is contained and therefore integrated: a branch created at
+  `origin/main` with no commit beyond it has nothing to integrate, and the consequence for the cleanup
+  candidate classification is accepted (plan design point D7); no "at least one commit" threshold is
+  added because it would be a second definition of integration.
   The abandonment path is unchanged: `--allow-unmerged` keeps its behaviour, stays reserved for abandonment
   and never counts as integration or writes integration evidence. Docker cleanup semantics are otherwise
   untouched (`DRL-1` to `DRL-14`). This task changes no stage of `worktree-finish` and adds no step.
@@ -72,11 +90,15 @@ files:
 - path: docs/11-guides/worktree-development.md
   targets:
   - type: section
-    name: Removing a worktree safely
+    name: Ownership and cleanup (the guard sentence and the evidence enumeration beside it)
+  - type: section
+    name: Removing a worktree safely (including the evidence table)
 - path: .agents/skills/audit-worktrees/SKILL.md
   targets:
   - type: contract
-    name: Classification wording that depends on the Integrated fact
+    name: >-
+      Classification wording that depends on the Integrated fact, and the protected-evidence list that
+      names the completion evidence
 acceptance_criteria:
 - >-
   AC1: `Test-WorktreeIntegrated` answers true when the source tip is an ancestor of the fetched remote
@@ -118,14 +140,23 @@ acceptance_criteria:
 - >-
   AC9: The host-contract tests pin AC1 to AC7 on a scratch repository with a local remote, including a
   negative control in which a tip that is not contained in the fetched remote default branch is refused
-  by the guard and by purge; every existing test of the two local proofs keeps passing.
+  by the guard and by purge, and a positive control in which a source tip equal to the fetched remote
+  default branch (a branch with no commit beyond it) is contained and therefore integrated - that is the
+  ancestry rule itself, and no further threshold is added (plan design point D7); the classification
+  cases of `tests/test_docker_resource_lifecycle.py` and `tests/test_makefile_cleanup_isolation.py` add
+  the remote-proof cases beside the existing local-proof cases (auditor AUD-24); every existing test of
+  the two local proofs keeps passing.
 - >-
-  AC10: The worktree guide and the `audit-worktrees` skill state the accepted proofs without describing the
-  two-step flow, which task 549 documents.
+  AC10: The worktree guide (the "Ownership and cleanup" guard sentence and evidence enumeration and the
+  evidence table of "Removing a worktree safely") and the `audit-worktrees` skill state the accepted
+  proofs without describing the two-step flow, which task 549 documents; the protected-evidence list of
+  the skill, like the lists task 549 updates, names the new readiness evidence
+  (`refs/mkobi/ready/*` and `.ai/tmp/worktree-readiness-evidence/`) beside `refs/mkobi/integrated/*` and
+  `.ai/tmp/worktree-integration/` (auditor AUD-26).
 acceptance_evidence:
 - 'AC1-AC4, AC8, AC9: the host-contract lane `uv run --no-sync pytest tests/test_makefile_worktree_isolation.py tests/test_makefile_cleanup_isolation.py -q` exits 0 at the delivered revision, with the new cases named in the commit body.'
 - 'AC5-AC7: `uv run --no-sync pytest tests/test_docker_resource_lifecycle.py -q` exits 0, including the case that proves the engine invokes no fetch.'
-- 'AC10: the changed sections of `docs/11-guides/worktree-development.md` and `.agents/skills/audit-worktrees/SKILL.md` at the delivered revision, checked by task 550.'
+- 'AC10: the changed sections of `docs/11-guides/worktree-development.md` and `.agents/skills/audit-worktrees/SKILL.md` at the delivered revision, including the protected-evidence list, checked by task 550.'
 tests_to_run:
 - uv run --no-sync pytest tests/test_makefile_worktree_isolation.py tests/test_makefile_cleanup_isolation.py -q
 - uv run --no-sync pytest tests/test_docker_resource_lifecycle.py -q
@@ -149,11 +180,13 @@ documentation_impact:
   affected:
   - path: docs/11-guides/worktree-development.md
     action: >-
-      In "Removing a worktree safely" and in the ownership table, state that the cleanup guard,
-      `worktree-purge` and the lifecycle audit accept containment in the fetched remote default branch as
-      integration proof beside recorded evidence and local-target ancestry. The lifecycle rewrite itself
-      belongs to task 549.
+      In "Ownership and cleanup" (the guard sentence and the evidence enumeration) and in "Removing a
+      worktree safely" (the evidence table), state that the cleanup guard, `worktree-purge` and the
+      lifecycle audit accept containment in the fetched remote default branch as integration proof beside
+      recorded evidence and local-target ancestry. The lifecycle rewrite itself belongs to task 549.
   - path: .agents/skills/audit-worktrees/SKILL.md
     action: >-
       Re-verify the classification wording after the engine change and correct every sentence that limits
-      integration to recorded evidence or local-target ancestry.
+      integration to recorded evidence or local-target ancestry; add the new readiness evidence
+      (`refs/mkobi/ready/*`, `.ai/tmp/worktree-readiness-evidence/`) to the protected-evidence list beside
+      `refs/mkobi/integrated/*` and `.ai/tmp/worktree-integration/`.

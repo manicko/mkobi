@@ -15,6 +15,9 @@ source_findings:
 - APF-01
 - APF-08
 - APF-09
+- AUD-01
+- AUD-05
+- AUD-11
 description: >-
   Demonstrate the delivered flow end to end on one real worktree and one real pull request, with evidence,
   as criterion C6 of OBJ-034 requires. The flow was rebuilt for the findings APF-01, APF-08 and APF-09 and
@@ -35,8 +38,10 @@ description: >-
   after the required checks and the reviewer verdict pass. (3) Closing: after the Product Owner reports the
   merge, run `pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 worktree-close` in the same worktree and
   record the stage lines and the exit code; record `git merge-base --is-ancestor <source-tip> refs/remotes/origin/<default-branch>`
-  exiting 0 after a fetch. (4) Removal: move the session to a checkout that holds the merged default branch,
-  remove the worktree through the native OpenCode removal without force, run
+  exiting 0 after a fetch. (4) Removal: move the session to a checkout that holds the merged default branch
+  (the primary checkout is such a checkout only once the Product Owner synchronizes it, finding APF-20;
+  until then use another checkout that holds the merged default branch), remove the worktree through the
+  native OpenCode removal without force, run
   `pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 worktree-purge <source-branch>` from that checkout,
   and record `git worktree list` and `git branch --list`. (5) Remote branch: the Product Owner runs the
   printed deletion command, or GitHub has already removed the branch; record the remote-branch state read
@@ -48,15 +53,6 @@ unblocked: >-
   required checks and the reviewer verdict pass. Until then the closing step is not run. Synchronizing the
   primary checkout (finding APF-20, owner Product Owner) is not required, but it makes the primary checkout
   a current destination for the session move of step 4.
-files:
-- path: Makefile.ps1
-  targets:
-  - type: target
-    name: worktree-finish (default-branch path), exercised as delivered, not changed
-  - type: target
-    name: worktree-close, exercised as delivered, not changed
-  - type: target
-    name: worktree-purge, exercised as delivered, not changed
 acceptance_criteria:
 - >-
   AC1: One real linked worktree was prepared with the default-branch path of `worktree-finish`: the recorded

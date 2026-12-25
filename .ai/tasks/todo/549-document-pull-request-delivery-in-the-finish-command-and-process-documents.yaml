@@ -20,10 +20,24 @@ source_findings:
 - APF-14
 - APF-15
 - APF-16
+- AUD-11
+- AUD-12
+- AUD-13
+- AUD-14
+- AUD-15
+- AUD-16
+- AUD-17
+- AUD-18
+- AUD-20
+- AUD-21
+- AUD-26
 description: >-
   Findings APF-09, APF-11, APF-12, APF-13, APF-14, APF-15 and APF-16 of the audit
-  `.ai/tmp/audit-pr-flow/report.md`, observed at 0d85c9ec9864fcbc1d87939393b239417b8140e3, and the command
-  reference the audit did not list. Every live description of branch delivery still describes the local
+  `.ai/tmp/audit-pr-flow/report.md` and AUD-11, AUD-12, AUD-13, AUD-14, AUD-15, AUD-16, AUD-17, AUD-18,
+  AUD-20, AUD-21 and AUD-26 of the independent audit `.ai/tmp/audit-pr-flow/auditor-report.md`, both
+  observed at 0d85c9ec9864fcbc1d87939393b239417b8140e3 (the independent audit with the planning drafts
+  uncommitted), and the command reference the original audit did not list. Every live description of
+  branch delivery still describes the local
   fast-forward: the `/finish` command (`.opencode/commands/finish.md`) requires an existing local target and
   documents the stages `rebase` to `fullclean`, their exit codes, the evidence and the purge; the worktree
   guide (`docs/11-guides/worktree-development.md`), the process source of truth for the lifecycle, describes
@@ -46,45 +60,77 @@ description: >-
   questions, the native worktree removal and `worktree-purge`. Document the stage lines of both steps
   (`fetch`, `rebase`, `check`, `test`, `evidence`, `handoff`; and `fetch`, `merge-proof`, `fullclean`,
   `handoff`), every exit code including 16 and 17, the readiness record, and the retry-once rule for exit
-  15. The abandonment path (`fullclean --yes --worktree-only --allow-unmerged` with an explicit operator
-  cancellation decision) is unchanged and never counts as integration. The local-target path for a branch
-  such as `feat/react` stays documented as it works today.
+  15. Both steps fetch the remote (`git fetch origin`, plan design point D5), say so, and say that a failed
+  fetch stops the step at `fetch` (exit 16) with nothing else run. The abandonment path
+  (`fullclean --yes --worktree-only --allow-unmerged` with an explicit operator cancellation decision) is
+  unchanged and never counts as integration. The local-target path for a branch such as `feat/react` stays
+  documented as it works today, including that `feat/react` remains a protected branch for purge. Add the
+  readiness evidence (`refs/mkobi/ready/*`, `.ai/tmp/worktree-readiness-evidence/`) to the
+  protected-evidence list at `.opencode/commands/finish.md` 150-152 beside `refs/mkobi/integrated/*` and
+  `.ai/tmp/worktree-integration/`.
   Worktree guide: rewrite the lifecycle for pull-request delivery, including the starting ref (after a fetch,
-  select `origin/main` explicitly until the primary checkout is synchronized), the ownership table, the
-  routine workflow, the evidence table with the readiness record beside the integration evidence, the purge
-  rule with the remote-ancestry proof, and the removal section with the closing step.
-  Decision register: append one row `D-17-2` to the English register and to the Russian mirror. The row
-  rules that a change reaches the default branch only through a pull request merged on GitHub; that
-  `worktree-finish` moves no local default branch and rebases onto the fetched remote default branch with
-  the local gate kept; that a second explicit step proves containment in the fetched remote default branch
-  before any cleanup, removal or purge; and that agents never push, so the Product Owner performs the push,
-  the pull request, the merge and the remote-branch deletion. Its rejected alternative is the local
-  fast-forward onto the default branch, and the consequence cites `DRL-7`, `DRL-9`, `DRL-10`, `DRL-11` and
-  `DRL-14` as standing. The row states that it supersedes only the delivery mechanism of `D-17-1` while its
-  principle stands. The only edit to the `D-17-1` row is its status cell, marked as partly superseded by
-  `D-17-2`; its other cells stay verbatim, because a register row is never rewritten.
-  Testing guide: describe the finish gate as it now runs and keep the test-module map current, including any
-  test module tasks 547 and 548 add or rename. Command references: update both so they agree, naming both
-  paths of `worktree-finish` and the new target `worktree-close`. Docker guides: check the wording where the
-  stage names and the protected evidence are named.
-  Left as it is, with the reason recorded: the "Required PR assurance gates" section of the development
-  process still says that `main` has no branch protection or ruleset; that section belongs to batch 512,
-  which owns the CI gates it describes, and is not corrected here. The Russian register mirror trails the
-  English register (148 rows against 161 at the planning revision); this task adds its one row to both and
-  repairs none of the existing drift.
+  select `origin/main` explicitly until the primary checkout is synchronized), the routine workflow, the
+  "Ownership and cleanup" section (401-437: the guard sentence and the evidence enumeration), the ownership
+  table, the "Removing a worktree safely" section with the evidence table (619-631) carrying the readiness
+  record beside the integration evidence and the readiness evidence in the protected-evidence list (410-414
+  and 658), the purge rule with the remote-ancestry proof, and the removal section with the closing step.
+  Decision register: append one row `D-17-2` to the English register and to the Russian mirror. Its
+  authority cell cites the Product Owner confirmation of 2026-12-24 recorded in the Admission section of
+  plan 113 (the admitted statement of `OBJ-034`), and the row is recorded through the append-only amendment
+  mechanism of `AM-1`. The row rules that a change reaches the default branch only through a pull request
+  merged on GitHub; that `worktree-finish` moves no local default branch and rebases onto the fetched remote
+  default branch with the local gate kept; that a second explicit step (`worktree-close`) proves
+  containment in the fetched remote default branch before any cleanup, removal or purge; and that agents
+  never push, so the Product Owner performs the push, the pull request, the merge, the remote-branch
+  deletion and the printed deletion command. Its rejected alternative is the local fast-forward onto the
+  default branch. The row states that it supersedes only the delivery mechanism of `D-17-1` while its
+  principle stands, and that it supersedes two clauses of `DRL-9`: the mandatory stage enumeration (`push`
+  13 and `fullclean` 15 on the default-branch path become `fetch` 16, `merge-proof` 17 and `handoff`, with
+  `rebase`, `check` and `test` kept), and the cleanup authority "recorded success through integration
+  evidence", which becomes success plus containment in the fetched remote default branch. The rest of
+  `DRL-9` stands - the separation of task completion and cleanup completion, the retry-once rule for exit
+  15, the native concurrency and active-session protections and no new lease or registry - as do `DRL-7`,
+  `DRL-10`, `DRL-11` and `DRL-14`. The only edits to existing rows are the status cells of `D-17-1` and
+  `DRL-9` in both registers, marked as partly superseded by `D-17-2`; every other cell stays verbatim,
+  because a register row is never rewritten.
+  Testing guide: describe the finish gate as it now runs and keep the test-module map and the host-contract
+  counts current: `docs/06-backend/testing.md` 125, 949-952, 962 and the Windows host-contract lane section
+  (954-970) with its baseline counts (14 cleanup / 16 dev-env guard / 24 shadow / 12 finish gate / 32
+  worktree isolation / 15 provisioning, 113 in total), which change with the tests of 547 and 548. Correct
+  the stale ruleset statement at `docs/06-backend/testing.md` 2564-2567 (the PR assurance gates section) and
+  the one at `docs/10-deployment/dependency-maintenance.md` 346 to state that `main` is protected by the
+  ruleset of 2026-12-23 (pull request only, required checks, strict up-to-date), without re-listing or
+  amending the check composition batch 512 owns; the "interaction with required checks is untested" note
+  stays stated as untested.
+  Command references: update both so they agree, naming both paths of `worktree-finish` and the new target
+  `worktree-close` - `.kilo/rules/commands.md` 218, 254 and `.ai/context/commands.md` 319, 351.
+  Docker guides: `docs/11-guides/docker.md` 277-280 is reworded because its preservation sentence is false
+  now (`worktree-close` and exit codes 16/17 are added; existing target names and exit codes 0/1/10-15 are
+  preserved), and 489-492 (protected evidence, adding the readiness evidence) and 1052, and
+  `docs/11-guides/docker-capacity.md` 500, 514, are checked for the stage names and the protected evidence.
+  Left as it is, with the reason recorded: the "Required PR assurance gates" section of
+  `docs/00-overview/development-process.md` (361-363) still says that `main` has no branch protection or
+  ruleset, and the comments in `.github/workflows/ci.yml` 25-28, 916-918, 1082-1084 and 1150 say the same;
+  both describe the CI gate composition and workflow files batch 512 owns and are outside this objective
+  (the workflow comment is finding AUD-19, routed to the Tech Lead as a pending decision). The Russian
+  register mirror trails the English register (148 rows against 161 at the planning revision); this task
+  adds its one row and the two status cells to both and repairs none of the existing drift.
 files:
 - path: .opencode/commands/finish.md
   targets:
   - type: contract
-    name: The two-step finish command, its stage lines, exit codes and removal rules
+    name: >-
+      The two-step finish command, its stage lines, exit codes, removal rules and protected-evidence list
 - path: docs/11-guides/worktree-development.md
   targets:
   - type: section
     name: OpenCode setup and routine workflow
   - type: section
+    name: Ownership and cleanup
+  - type: section
     name: Removing a worktree safely
   - type: contract
-    name: The ownership table and the evidence table
+    name: The ownership table, the evidence table and the protected-evidence enumeration
 - path: docs/00-overview/development-process.md
   targets:
   - type: contract
@@ -92,17 +138,31 @@ files:
 - path: docs/00-overview/decision-register.md
   targets:
   - type: contract
-    name: The Testing and release table, row D-17-1 and the appended row D-17-2
+    name: >-
+      The Process and toolchain table, the rows D-17-1 and DRL-9 (status cells only) and the appended row
+      D-17-2
 - path: docs/00-overview/decision-register.ru.md
   targets:
   - type: contract
-    name: The mirrored row D-17-2 and the status cell of the mirrored row D-17-1
+    name: The mirrored row D-17-2 and the status cells of the mirrored rows D-17-1 and DRL-9
 - path: docs/06-backend/testing.md
   targets:
   - type: section
     name: Test Structure
   - type: contract
     name: The description of the worktree-finish gate in the production acceptance lane section
+  - type: section
+    name: Windows host-contract lane
+  - type: contract
+    name: >-
+      The PR assurance gates statement that main has no branch protection or ruleset (corrected to the
+      ruleset of 2026-12-23)
+- path: docs/10-deployment/dependency-maintenance.md
+  targets:
+  - type: contract
+    name: >-
+      The token scope and branch protection row, corrected to the protection rules and required checks of
+      the 2026-12-23 ruleset
 - path: .kilo/rules/commands.md
   targets:
   - type: section
@@ -114,33 +174,45 @@ files:
 - path: docs/11-guides/docker.md
   targets:
   - type: contract
-    name: Sentences that name worktree-finish, fullclean and the protected integration evidence
+    name: >-
+      Sentences that name worktree-finish, fullclean and the protected integration evidence, including
+      the preservation sentence and the protected-evidence list
 - path: docs/11-guides/docker-capacity.md
   targets:
   - type: contract
     name: Sentences that name worktree-finish and fullclean
 acceptance_criteria:
 - >-
-  AC1: `/finish` describes the two steps with the stage lines and exit codes of the delivered contract,
-  including 16 and 17; it keeps the agent from pushing, merging or deleting a remote branch; it asks the
-  removal questions only in the closing step after the merge proof; and it leaves the abandonment path
-  unchanged.
+  AC1: `/finish` describes the two steps with the stage lines, the fetch of both steps and exit codes of the
+  delivered contract, including 16 and 17; it keeps the agent from pushing, merging or deleting a remote
+  branch and says the Product Owner executes the printed deletion command; it asks the removal questions
+  only in the closing step after the merge proof; its protected-evidence list names the readiness evidence
+  (`refs/mkobi/ready/*`, `.ai/tmp/worktree-readiness-evidence/`) beside the existing entries; and it leaves
+  the abandonment path unchanged.
 - >-
   AC2: The worktree guide describes the pull-request lifecycle end to end, including the starting ref, the
-  readiness record, the remote-ancestry proof, the closing step and the local-target path, and no sentence
-  of it presents a local fast-forward onto the default branch as the way to deliver.
+  readiness record, the remote-ancestry proof, the closing step, the ownership table, the "Ownership and
+  cleanup" section and the evidence table with the readiness evidence in the protected-evidence
+  enumeration, and the local-target path; no sentence of it presents a local fast-forward onto the default
+  branch as the way to deliver.
 - >-
-  AC3: `decision-register.md` and `decision-register.ru.md` carry row `D-17-2` as described; no existing
-  row is rewritten except the status cell of `D-17-1`.
+  AC3: `decision-register.md` and `decision-register.ru.md` carry row `D-17-2` as described, citing the
+  Product Owner confirmation recorded in plan 113 as its authority and stating which clauses of `DRL-9` it
+  supersedes; no existing row is rewritten except the status cells of `D-17-1` and `DRL-9`, marked as
+  partly superseded by `D-17-2`.
 - >-
   AC4: The development process, the testing guide, both command references and the Docker guides match the
   delivered contract: the same stage names, the same exit codes and the same target names as `Makefile.ps1`
-  at the delivered revision, and both command references agree with each other.
+  at the delivered revision, and both command references agree with each other. The stale ruleset statement
+  at `docs/06-backend/testing.md` 2564-2567 and the one at `docs/10-deployment/dependency-maintenance.md`
+  346 state the 2026-12-23 ruleset instead of denying any protection, and the preservation sentence at
+  `docs/11-guides/docker.md` 278-280 no longer claims that the stage names and exit codes are unchanged.
 - >-
   AC5: A search of the repository for `worktree-finish`, `worktree-purge`, `refs/mkobi/integrated` and
   `allow-unmerged` finds no live description, outside plans, task records and scratch, that still describes
-  the local fast-forward onto the default branch. Each artifact the audit reported as broken or misleading
-  is corrected, or the reason it is left is recorded in this task.
+  the local fast-forward onto the default branch. Each artifact both audits reported as broken or misleading
+  is corrected, or the reason it is left is recorded in this task (the development-process "Required PR
+  assurance gates" section and the `.github/workflows/ci.yml` comments, both batch 512 scope).
 - >-
   AC6: Every relative link and heading anchor in the changed documents resolves, every changed document
   keeps its frontmatter, and the documentation inventory still classifies each one.
@@ -152,35 +224,50 @@ tests_to_run:
 - .\Makefile.ps1 roadmap-check
 out_of_scope:
 - >-
-  Any change to `Makefile.ps1`, the lifecycle engine, the tests of tasks 547 and 548, or to the `/finish`
-  command's frontmatter contract with OpenCode.
+  Any change to `Makefile.ps1`, the lifecycle engine, the tests of tasks 547 and 548, the
+  `.agents/skills/audit-worktrees/SKILL.md` wording and protected-evidence list (task 547), or to the
+  `/finish` command's frontmatter contract with OpenCode.
 - >-
-  The "Required PR assurance gates" section of the development process, the CI gates and the files under
+  The "Required PR assurance gates" section of the development process (361-363), the stale ruleset
+  comments in `.github/workflows/ci.yml` (finding AUD-19), the CI gates and the files under
   `.github/workflows/`, GitHub repository settings and the ruleset, the reviewer verdict lane and the other
   batch 512 findings.
 - >-
-  The existing drift of the Russian register mirror beyond the one new row.
+  The existing drift of the Russian register mirror beyond the one new row and the two status cells.
 - >-
   Product code under `src/` and `frontend/`.
 documentation_impact:
   affected:
   - path: .opencode/commands/finish.md
-    action: Rewrite for the two steps, their stage lines, exit codes, evidence and removal rules.
+    action: >-
+      Rewrite for the two steps, their stage lines, the fetch, exit codes, evidence and removal rules;
+      add the readiness evidence to the protected-evidence list.
   - path: docs/11-guides/worktree-development.md
-    action: Rewrite the lifecycle for pull-request delivery, including the starting ref, the evidence table and the removal section.
+    action: >-
+      Rewrite the lifecycle for pull-request delivery, including the starting ref, Ownership and cleanup
+      (401-437), the evidence table (619-631) and the readiness evidence in the protected-evidence list,
+      and the removal section.
   - path: docs/00-overview/development-process.md
     action: State pull-request delivery in the sentence that describes how integration preserves the source branch commits.
   - path: docs/00-overview/decision-register.md
-    action: Append row D-17-2 and mark the status cell of D-17-1 as partly superseded.
+    action: >-
+      Append row D-17-2 (authority: the Product Owner confirmation in plan 113; supersedes two clauses of
+      DRL-9) and mark the status cells of D-17-1 and DRL-9 as partly superseded.
   - path: docs/00-overview/decision-register.ru.md
-    action: Append the mirrored row D-17-2 and the mirrored status of D-17-1.
+    action: Append the mirrored row D-17-2 and the mirrored status cells of D-17-1 and DRL-9.
   - path: docs/06-backend/testing.md
-    action: Describe the finish gate as it now runs and keep the test-module map current.
+    action: >-
+      Describe the finish gate as it now runs, keep the test-module map and the host-contract counts
+      (967-969) current, and correct the stale ruleset statement at 2564-2567.
+  - path: docs/10-deployment/dependency-maintenance.md
+    action: Correct the branch-protection row at 346 to the protection rules and required checks of the 2026-12-23 ruleset.
   - path: .kilo/rules/commands.md
     action: Update the finish and cleanup entries for both paths and the new target.
   - path: .ai/context/commands.md
     action: Update the finish and cleanup entries so both command references agree.
   - path: docs/11-guides/docker.md
-    action: Check and correct the wording that names the stages and the protected evidence.
+    action: >-
+      Reword the preservation sentence at 278-280 and correct the wording that names the stages and the
+      protected evidence (489-492, 1052, readiness evidence added).
   - path: docs/11-guides/docker-capacity.md
     action: Check and correct the wording that names the finish and cleanup targets.
