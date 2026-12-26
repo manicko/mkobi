@@ -589,3 +589,138 @@ the `EXTEND` that authored task `555` for decision D5) was written, and nothing 
   through `plan-tasks`.
 - **Objective continuation.** `OBJ-034` records the same planned stage whose trigger is `550`: after
   independent verification, demonstrate the flow on one real worktree and one pull request.
+
+## REPLAN from the 550 verification report (2026-12-26)
+
+The independent verification task `550` ran at the pinned revision
+`9143ddf8ed6f82bec263ec070faffd27b26dc90f`; its report,
+`.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md` (preserved by commit
+`dac94b48507f1e8ddfb49a358d867320f3966dcf`), returned `VERIFICATION_FAILED` with one blocking finding and
+one pre-existing residual. The Tech Lead re-entered `plan-tasks` as `REPLAN` with those two findings; this
+section records the disposition, the carriers, the edges and the preserved decisions of that run. Every
+section above stays inspectable and is not rewritten; `550` remains pending and open; no closed record
+(`553`, `554`, `549`, `552`, `555`) and not the validation report was edited. Evidence for this run was
+read at `dac94b48507f1e8ddfb49a358d867320f3966dcf`.
+
+### Findings and dispositions
+
+| Finding | Source | Severity | Disposition | Carrier | Evidence and re-entry |
+| --- | --- | --- | --- | --- | --- |
+| `F-1` | `550` report, section 3 (blocking) | high (`SPEC-DEVIATION`) | `reopen 554` - the closed task is cited as lineage by a new task | `556` | At `9143ddf8`, with remote default branch `trunk` and an existing local `trunk`, `worktree-finish TRUNK` selects the local-target path, moves local `refs/heads/trunk`, records integration evidence and runs `fullclean` with no merge proof: `Invoke-WorktreeFinish` compares the target with the resolved remote default branch case-sensitively, the local-target refusal asks only `Test-WorktreeProtectedBranch` (the configured protected list), and Git on a case-insensitive filesystem resolves `refs/heads/TRUNK` to `refs/heads/trunk`. It violates this plan's "Path selection", design point D8, register row `D-17-2`, `554` AC9 and `550` step 4, and fails `550` AC2. Reproduced by the report with `.ai/tmp/550-scratch/case_variant_probe.py` (fake wrapper and real `git-wt` v0.83.0). `550` re-verifies at the new pinned revision after `556` lands. |
+| `F-2` | `550` report, section 3 | medium (`BEST-PRACTICE`, pre-existing) | `new task` | `557` | At `9143ddf8`, `tests/test_planning_acceptance.py::test_the_live_evidence_tables_carry_the_amended_criteria` fails with `Extra items in the left set: ('OBJ-034', 'C2')`: the Product Owner-approved `C2` replacement recorded in `.ai/objectives.yaml` at planning commit `5e27a210` is not in the replacement set the test pins (last changed at `c6e8a64b`). `.\Makefile.ps1 test-all` exits 1 with that single failure. Repaired by naming the approved replacement in the live expectation, per `docs/00-overview/development-process.md` (Classes assigned to this lane, the live-test rule); no ledger state is edited. Verified by `550` re-entry; the objective's scope gained an appended `field: scope` amendment for the test module. |
+
+`F-1` is the only finding that fails a pass criterion of `550`; `F-2` reddens the full suite and is
+disposed as its own task because a reviewer accepts or rejects the test-pin repair on its own evidence.
+
+### Decomposition added by this replan
+
+| Unit | Type | Executor | Depends on | Split rationale |
+| --- | --- | --- | --- | --- |
+| `556` | `implementation` | DeepSeek | none | Rework carrier for `F-1`; independently executable unit with its own oracle (the refusal behaviour and a regression test). Split for risk containment and independent reviewability: the risky lifecycle fix lands, is reviewed and can be reworked alone. It cites closed `554` as lineage and changes no closed record. |
+| `557` | `implementation` | DeepSeek | none | Rework carrier for `F-2`; independently executable unit with its own oracle (the focused test, its module and `test-all`). Split for independent reviewability and parallel execution: it touches only `tests/test_planning_acceptance.py`, a file set disjoint from `556`, and either carrier can be accepted or rejected alone. |
+
+Neither is a decision cycle: the contract is unchanged and each has its own oracle, so they stay
+independent tasks rather than a batch. No finding is merged: `F-1` and `F-2` differ in carrier, file and
+oracle.
+
+### Ordering and edges
+
+- `556` and `557` are ready now; neither depends on the other.
+- `550` (`depends_on` and `verifies`) now names `556` and `557` beside `553`, `554` and `549`: `550` is
+  re-entered at the new pinned revision after both rework carriers land and re-verifies them. Its
+  requirement fields (executor, verification owner, verification steps, pass criteria, acceptance evidence,
+  tests) are unchanged; `550` stays pending and open.
+- `551` gains no edge: it already depends on `550` and stays blocked behind `550`'s pass and the Product
+  Owner's push, pull request and merge.
+- Closed `554` is cited by `556` as lineage only and is not a live prerequisite; no closed task is
+  reopened.
+
+```mermaid
+flowchart LR
+    T556["556 · DeepSeek · ready"]
+    T557["557 · DeepSeek · ready"]
+    T550["550 · Codex · pending"]
+    T551["551 · DeepSeek · pending"]
+    PO["Product Owner push, pull request and merge · product-owner · external"]
+    T556 --> T550
+    T557 --> T550
+    T550 --> T551
+    PO -.-> T551
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class T556,T557,T550,T551 task
+    class PO gate
+```
+
+Solid arrows are `depends_on` edges and run from prerequisite to dependent; the dashed arrow is the external
+Product Owner input that is not a task. Tasks `553`, `554`, `549`, `552` and `555` are closed and leave the
+active view. Legend: solid = task dependency, dashed = external gate, filled = task, outlined = gate.
+
+### Preserved decisions and unchanged contract
+
+- Binding decisions 1 to 8, design points D2 to D8 and "The delivered contract" stand and are not reopened.
+  Path selection stays as D8 states (the exact spellings `<name>`, `origin/<name>` and
+  `refs/remotes/origin/<name>` only, resolved from `refs/remotes/origin/HEAD`); the rework enforces the
+  contract line already written for the local-target path - it refuses the default branch and every
+  protected branch other than `feat/react`, because the local default branch is never moved, never used as
+  a base and never deleted.
+- `556` reports any code-versus-document deviation it finds instead of rewriting documents: the guide and
+  the `/finish` command ("Local-target path") and this plan's contract already state the refusal, so only
+  the help text of `Show-Help` inside `Makefile.ps1` changes with the code. `557` changes one test module
+  only.
+- Closed records `553`, `554`, `549`, `552` and `555`, and the validation report
+  `.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md`, are not edited. Task `552`'s 57
+  `residual_items` are unchanged; `F-1` and `F-2` come from the validation report, not from the two audit
+  reports, and no objective source was added, so the acceptance gate reads the same dispositions as before
+  (`APF-20`, `AUD-28`, `AUD-19`, `AUD-27`, and the pre-existing `F61` of `OBJ-020`).
+- `OBJ-034` keeps its statement, criteria, sources and continuation; one appended `field: scope` amendment
+  (2026-12-26) records that the `tests/test_planning_acceptance.py` expectation repair (`557`) is inside the
+  objective's scope for that repair only.
+
+### Documentation obligations added by this replan
+
+- `556`: no document changes (`no_impact_reason`); the only operator-facing prose it changes is the
+  `Show-Help` text inside `Makefile.ps1`, part of the code it changes, and the guide, the `/finish` command
+  and this plan already state the local-target refusal.
+- `557`: no document changes (`no_impact_reason`); the rule it follows is already stated in the
+  development process, and no document describes the expected replacement set.
+- The objective-level documentation obligation declared earlier in this plan is unchanged; no new
+  obligation arises.
+
+### Verification and re-entry
+
+- `550` re-verifies at the new pinned revision: the host-contract lane (now including the `trunk`
+  case-variant regression), the `550` scratch recipes, `.\Makefile.ps1 check` and `.\Makefile.ps1 test-all`,
+  which must exit 0 with the `F-2` pin repaired. At `9143ddf8` `AC2` was `FAIL` with `F-1`; `AC1` passed
+  except for the case-variant sub-case recorded as `F-1`; `AC3` to `AC6` passed.
+- Task `550` stays pending and open and is re-entered after `556` and `557` land. `551` remains blocked
+  behind `550` and the Product Owner's remote writes.
+
+### Planning handoff (this replan)
+
+| Path | Action |
+| --- | --- |
+| `.ai/tasks/todo/556-refuse-the-default-branch-on-the-local-target-path-of-worktree-finish.yaml` | New (`REPLAN`): rework carrier for `F-1`; cites closed `554` as lineage; targets `Invoke-WorktreeFinish`, `Test-WorktreeProtectedBranch`, `Show-Help` and the finish-gate contract; `depends_on: []`. |
+| `.ai/tasks/todo/557-repair-the-live-replacement-amendment-expectation-for-obj-034-c2.yaml` | New (`REPLAN`): rework carrier for `F-2`; targets `tests/test_planning_acceptance.py::test_the_live_evidence_tables_carry_the_amended_criteria`; `depends_on: []`. |
+| `.ai/tasks/todo/550-independently-verify-pull-request-delivery-worktree-lifecycle.yaml` | `depends_on` and `verifies` gain `556` and `557`; two appended attributed `amendments` entries; every requirement field unchanged; status pending. |
+| `.ai/objectives.yaml` | `OBJ-034`: one appended `field: scope` amendment (2026-12-26) naming the `tests/test_planning_acceptance.py` expectation repair (`557`); admitted fields, criteria, sources and continuation unchanged. |
+| `.ai/plans/113-pull-request-delivery-worktree-lifecycle.md` | This appended `REPLAN` section; earlier sections unchanged. |
+| `docs/ROADMAP.md` | Regenerated by `roadmap.py render`; never edited by hand. |
+
+- **Validation.** `uv run --no-sync python .ai/tools/roadmap.py render` exits 0 and a second render leaves
+  the file byte-identical; `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail, 61 warn
+  (exit 0)`, the same class counts as before, with no warning naming `550`, `556`, `557`, `OBJ-034` or
+  `MNT-02`.
+- **Render pin owed by the Implementor in the immediate follow-up commit.** Adding the two tasks moved the
+  live `roadmap-tree` region of `docs/ROADMAP.md` (markers included, lines joined with `\n`); its SHA-256
+  changed from `a23930178b0fca84d462a4796fdd096fccef6a3e895e54f23fcbc571c2e91f8b` to
+  `87ba242bf21b1adcad99c729363dd0a3899c807981d00adc7f04607aafaa7673`. `LIVE_REGION_SHA256` in
+  `tests/test_roadmap_render.py` must be re-pinned to the second value in the same commit. Until then
+  `tests/test_roadmap_render.py::test_live_region_bytes_are_pinned_to_the_baseline` and
+  `tests/test_check_task_move.py::test_the_guard_uses_the_renderers_markers_and_the_controls_pin` fail
+  naming the stale pin, while `tests/test_roadmap_render.py::test_live_region_is_current_and_idempotent`
+  passes and proves the region equals a fresh render.
+- **Open owner actions.** Unchanged from the section above: the Product Owner performs the remote writes of
+  the demonstration (blocks `551`) and synchronizes the primary checkout (`APF-20`, `AUD-28`); the Tech
+  Lead routes `AUD-19` and `AUD-27`; the four `552` pending decisions block the `MNT-02` acceptance gate
+  until their owner rules.

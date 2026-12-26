@@ -3299,6 +3299,22 @@ objectives:
       through the Makefile. The admitted scope text stays inspectable above and no criterion, obligation or
       admitted scope is removed or narrowed.
     field: scope
+  - actor: planner
+    date: 2026-12-26
+    rationale: >-
+      REPLAN from the independent verification report 550
+      (`.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md`, observed at
+      9143ddf8ed6f82bec263ec070faffd27b26dc90f and preserved at
+      dac94b48507f1e8ddfb49a358d867320f3966dcf). Finding F-2 records a pre-existing red live test,
+      `tests/test_planning_acceptance.py::test_the_live_evidence_tables_carry_the_amended_criteria`,
+      reddened by the Product Owner-approved replacement of this objective's criterion C2 (recorded at
+      planning commit 5e27a210 through AM-1); task 557 carries its repair. This appended amendment records
+      that the live expectation repair in `tests/test_planning_acceptance.py` (that test module only) is
+      inside this objective's admitted scope for that repair only, because the objective's independent
+      verification runs the full `test-all` suite and the objective's own approved amendment must be named
+      by the live expectation. The admitted scope text, the criteria and the sources stay inspectable
+      above and no criterion, obligation or admitted scope is removed or narrowed.
+    field: scope
   continuation:
     kind: planned_stage
     title: 'After independent verification (550): demonstrate the flow on one real worktree and one pull

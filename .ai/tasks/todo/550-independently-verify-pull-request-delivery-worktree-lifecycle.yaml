@@ -12,10 +12,14 @@ depends_on:
 - '553'
 - '554'
 - '549'
+- '556'
+- '557'
 verifies:
 - '553'
 - '554'
 - '549'
+- '556'
+- '557'
 source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
 source_section: Verification and acceptance
 source_findings:
@@ -140,4 +144,25 @@ amendments:
       Integration id reconciliation after merge ccbfb7d6: the OBJ-034 planning tasks 547 and 548 are
       renumbered 553 and 554 because batch 512's closed records hold those ids. depends_on and verifies
       name 553 and 554, and the live references in the record name the same tasks; every requirement is
+      unchanged.
+  - actor: planner
+    date: '2026-12-26'
+    field: depends_on
+    superseded: ['553', '554', '549']
+    rationale: >-
+      REPLAN from the independent verification report 550
+      (`.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md`, observed at
+      9143ddf8ed6f82bec263ec070faffd27b26dc90f and preserved at
+      dac94b48507f1e8ddfb49a358d867320f3966dcf): finding F-1 is carried by new task 556, which cites closed
+      task 554, and finding F-2 by new task 557. depends_on now also names 556 and 557 so that 550 is
+      re-entered after their rework lands; 553, 554 and 549 stay on the list. Every requirement field of
+      550 is unchanged and 550 stays pending and open.
+  - actor: planner
+    date: '2026-12-26'
+    field: verifies
+    superseded: ['553', '554', '549']
+    rationale: >-
+      REPLAN from the independent verification report 550: 550 re-verifies new tasks 556 (F-1) and 557
+      (F-2) at the new pinned revision after their rework lands, beside 553, 554 and 549, which stay on
+      the list. The pass criteria, verification steps, acceptance evidence, tests and executor of 550 are
       unchanged.

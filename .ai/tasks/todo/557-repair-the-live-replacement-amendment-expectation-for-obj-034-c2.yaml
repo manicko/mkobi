@@ -1,0 +1,99 @@
+id: '557'
+title: Repair the live replacement-amendment expectation for OBJ-034/C2
+type: implementation
+status: pending
+priority: medium
+risk: low
+roadmap_milestone: MNT-02
+objective: OBJ-034
+executor: DeepSeek
+verification_owner: Codex
+depends_on: []
+source_reference: .ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md
+source_section: 3. Blocking finding (F-2)
+source_findings:
+- F-2
+description: >-
+  Rework carrier for finding F-2 (test-pin drift, severity medium) of the independent verification report
+  `.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md`, observed at
+  9143ddf8ed6f82bec263ec070faffd27b26dc90f and preserved by commit
+  dac94b48507f1e8ddfb49a358d867320f3966dcf. At that revision
+  `tests/test_planning_acceptance.py::test_the_live_evidence_tables_carry_the_amended_criteria` fails: the
+  set of approved criterion-replacement amendments it pins over the live corpus omits `('OBJ-034', 'C2')`
+  (`Extra items in the left set: ('OBJ-034', 'C2')`). The Product Owner approved the `C2` replacement of
+  `OBJ-034` on 2026-12-25; `.ai/objectives.yaml` records it through the append-only amendment mechanism of
+  `AM-1` (`kind: replacement`, `state: approved`, `approved_by: product-owner`, `classification: clarifies`,
+  `change_class: inside-approved-scope`, committed at planning commit `5e27a210`). The test was last
+  changed at `c6e8a64b`, before that planning commit, and no delivery commit (`fcd6268d`, `8f9e6394`,
+  `9662748e`, `9143ddf8`, `4e256c47`) touched `.ai/objectives.yaml` or the test. `.\Makefile.ps1 test-all`
+  exits 1 with this single failure (6382 passed, 264 skipped, 1 deselected); it predates the delivery tasks
+  553, 554 and 549 and is not attributed to them.
+  Repair per `docs/00-overview/development-process.md` (Classes assigned to this lane, the live-test rule):
+  a live test reddened by state the registry legitimately records is a defect of the test and is repaired
+  by deriving the expectation from the live corpus or naming each expected finding, never by suppressing,
+  widening or filtering the assertion. Make `test_the_live_evidence_tables_carry_the_amended_criteria`
+  cover the approved `OBJ-034/C2` replacement - either by adding `('OBJ-034', 'C2')` to the expected
+  replacement set or by deriving the set so an approved replacement is covered without pinning a member
+  list a lawful admission invalidates - and name the `OBJ-034/C2` replacement in the docstring beside the
+  existing replacements (`R08`, `OBJ-006/C1`, its `TRR-R14`/`TRR-R15` replacements `C3`, `C4`, `C5` and
+  `C8`, `OBJ-019/C1`, `OBJ-031/C3` and `C5`). The equality assertion over the replacement set and every
+  evidence-table assertion stay. `.ai/objectives.yaml` and every objective, milestone, evidence, plan and
+  task record are unchanged by this task: the `C2` replacement is legitimate recorded state, and no
+  criterion, evidence row, disposition or ledger field is edited. Re-run the focused test, the module and
+  `.\Makefile.ps1 test-all`; task 550 re-verifies the repaired suite at the new pinned revision.
+files:
+- path: tests/test_planning_acceptance.py
+  targets:
+  - type: function
+    name: test_the_live_evidence_tables_carry_the_amended_criteria
+  - type: contract
+    name: >-
+      The expected approved-replacement set and the test docstring name OBJ-034/C2 beside the existing
+      replacements; the expectation stays an equality assertion over the live corpus
+acceptance_criteria:
+- >-
+  AC1: `uv run --no-sync pytest -q --no-cov
+  tests/test_planning_acceptance.py::test_the_live_evidence_tables_carry_the_amended_criteria` exits 0 at
+  the delivered revision: the test covers the Product Owner-approved `OBJ-034/C2` replacement recorded in
+  `.ai/objectives.yaml` (approved 2026-12-25, `change_class: inside-approved-scope`, committed at
+  `5e27a210`), and the docstring names it beside the existing replacements.
+- >-
+  AC2: The repair follows the live-test rule of the development process: the expectation is derived from
+  the live corpus or names the approved `OBJ-034/C2` replacement; no assertion is skipped, filtered,
+  widened or removed, the equality assertion over the replacement set stays, and the evidence-table
+  assertions and the milestones the test measures stay unchanged.
+- >-
+  AC3: `.ai/objectives.yaml`, the measured milestones, the plan, every task record, the decision registers
+  and every other test are unchanged by this task; `OBJ-034/C2` stays as recorded and no criterion,
+  evidence row, disposition or ledger field is edited.
+- >-
+  AC4: `uv run --no-sync pytest -q --no-cov tests/test_planning_acceptance.py` exits 0 at the delivered
+  revision, and `.\Makefile.ps1 test-all` exits 0 with no failure.
+acceptance_evidence:
+- 'AC1, AC2: the delivered test function and its docstring at the delivered revision, with the focused pytest output in the closure.'
+- 'AC3: the task commit diff touches only `tests/test_planning_acceptance.py` besides the task move and the re-rendered `docs/ROADMAP.md`, which shows `.ai/objectives.yaml` unchanged.'
+- 'AC4: the module run and the `.\Makefile.ps1 test-all` output at the delivered revision, re-confirmed by task 550.'
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_planning_acceptance.py::test_the_live_evidence_tables_carry_the_amended_criteria
+- uv run --no-sync pytest -q --no-cov tests/test_planning_acceptance.py
+- .\Makefile.ps1 test-all
+out_of_scope:
+- >-
+  Suppressing, skipping, widening or filtering the assertion, or removing the replacement-set check: the
+  finding is disposed as a test-pin repair, not by weakening the check. Any other failing live assertion
+  found while running the module is reported to its owner as a separate finding, not fixed here.
+- >-
+  Editing `.ai/objectives.yaml` or any objective, evidence, disposition, milestone, plan or task record:
+  the approved `OBJ-034/C2` replacement is legitimate recorded state.
+- >-
+  The lifecycle code and its tests (task 556 for F-1), the closed delivery tasks 553, 554 and 549, the
+  verification task 550 and the demonstration task 551.
+- >-
+  Product code under `src/` and `frontend/`, the files under `.github/workflows/`, GitHub repository
+  settings and the ruleset, and the reviewer verdict lane.
+documentation_impact:
+  no_impact_reason: >-
+    Test-side pin repair only: no document, command reference, register, skill or operator-facing text
+    describes the expected replacement set, and the rule the repair follows is already stated in
+    `docs/00-overview/development-process.md` (Classes assigned to this lane, the live-test rule). No
+    document changes.
