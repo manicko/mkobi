@@ -2,7 +2,7 @@ id: '554'
 former_id: '548'
 title: Rebuild worktree-finish for pull-request delivery and add worktree-close
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: MNT-02
@@ -242,3 +242,125 @@ amendments:
       allow a direct fetch for the implementation roles and state that the Makefile's fetch is not gated
       by them. The description clause that read "no agent permission table denies it" now names the rows
       and the boundary; every requirement is unchanged.
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-26
+  revision: fcd6268de3f9e04092918c46976e61ef8299660c
+  evidence:
+    - >-
+      Snapshot before editing the record: `uv run --no-sync python
+      .agents/skills/implement-multiple-tasks/scripts/check_task_move.py snapshot
+      .ai/tasks/todo/554-rebuild-worktree-finish-and-add-worktree-close-for-pull-request-delivery.yaml`
+      -> record 9e4f0752726cfbf5b891e34f4ce0ff9703104910e03f7f4ce764c2f79a588b6d,
+      protected 7a87b19557db59b6952bed678b634e745c5edb90586106048f5ea385bbd6044b.
+    - >-
+      Command and output: `uv run --no-sync pytest tests/test_makefile_worktree_finish_gate.py
+      tests/test_makefile_worktree_isolation.py -q` -> 88 passed in 420.86s (exit 0).
+      `uv run --no-sync pytest tests/test_makefile_cleanup_isolation.py -q` -> 21 passed in
+      131.25s (exit 0). `uv run --no-sync pytest tests/test_makefile_worktree_provisioning.py
+      tests/test_migration_index_policy.py -q` -> 20 passed in 34.22s (exit 0).
+      `.\Makefile.ps1 lint` -> All checks passed!; 422 files already formatted (exit 0).
+      `.\Makefile.ps1 roadmap-check` -> verdict: 0 fail, 61 warn (exit 0). `git diff --check`
+      -> exit 0 (no whitespace error; only Git's LF/CRLF notice for the rewritten test file).
+    - >-
+      Scratch remote fixture: every case creates a local bare remote with `git init -q
+      --bare -b <default_branch> <tmp>/origin.git` (`main`; `trunk` in the non-hardcoded case),
+      adds it as `origin`, pushes the local base, fetches, and resolves the symbolic ref with
+      `git remote set-head origin <default_branch>`. The local default branch stays one commit
+      behind the fetched remote default branch (empty commit created with `git commit-tree`
+      and pushed to the remote default branch only). Default-path cases start the linked
+      `feature` branch at the fetched remote default tip (a correct rebase onto it is a no-op);
+      local-target and worktree-close cases start it at the local base. Fake `git`, `git-wt`,
+      `pwsh` and `docker` wrappers on PATH log every invocation and forward to the real tool
+      or return the configured exit code; the scratch remote `for-each-ref` and every local
+      `refs/heads/*` tip are compared before and after each run.
+    - >-
+      AC1/AC2/AC3/AC5/AC6 default-branch success: stages read in order `fetch` (passed),
+      `rebase` (passed), `check` (passed), `test` (passed), `evidence` (recorded), `handoff`
+      (passed); `push` and `fullclean` never appear. `git fetch origin` runs before the rebase;
+      the rebase receives `refs/remotes/origin/main` (or `refs/remotes/origin/trunk`), never the
+      behind local default branch. No `refs/heads/*` tip changes; the worktree, its stacks and
+      the branch remain; no Docker event runs; no `git push`, `branch -d/-D` or `worktree
+      remove` event occurs; the scratch remote tips are unchanged. Readiness evidence is
+      `refs/mkobi/ready/feature` and `.ai/tmp/worktree-readiness-evidence/feature.json` with
+      `branch`, `source_tip`, `base_ref`, `base_tip`, `check: passed`, `test: passed` and
+      `recorded_at`; no `refs/mkobi/integrated/*` ref and no integration JSON are written. The
+      handoff prints the verified tip, `git push -u origin feature` and `gh pr create --base
+      main --head feature` (`trunk` in the non-hardcoded case). Target spellings `main`,
+      `origin/main` and `refs/remotes/origin/main` all select this path; no default branch name
+      is hard-coded.
+    - >-
+      AC1/AC2/AC3 default-branch negative controls: dirty tree refuses `precondition` exit 1
+      (`Commit the intended worktree changes before finishing.`) before fetch; failed fetch is
+      stage `fetch` exit 16 (`Could not fetch 'origin' ... Nothing else ran`) with no other
+      tool event and no readiness; rebase failure exits 10 (`failed or left a conflict`) with
+      only fetch/rebase; check failure exits 11 (`gate failed on the rebased tip`); test failure
+      exits 12 (`full Python test suite failed on the rebased tip`); a HEAD detached during the
+      gate fails `evidence` exit 14 (`HEAD changed from the verified rebased tip`) with no
+      readiness ref/record and no integration ref; readiness write failure exits 14
+      (`Recording readiness evidence failed`). Every case leaves all `refs/heads/*` tips
+      unchanged and the worktree in place.
+    - >-
+      AC7/AC4 already-contained and readiness-not-integration: a source tip equal to and a
+      strict ancestor of the fetched remote default branch both run only `fetch` (passed) and
+      `handoff` (already-contained), write no readiness ref/record, name `worktree-close`, and
+      print `already contained in the fetched remote default branch`, `nothing is prepared` and
+      `gate and readiness evidence are skipped`. With readiness evidence present and the branch
+      unmerged, `fullclean --worktree-only --check` exits 1 with `unmerged worktree` and names
+      `worktree-close`; `Get-GitNativeInventory` reports `Integrated` false for the worktree and
+      branch records and empty `IntegrationRefs`/`IntegrationRecords`; after worktree removal
+      `worktree-purge feature` refuses (`no recorded integration evidence`) and the readiness ref
+      remains.
+    - >-
+      AC9 local-target path and selection: target `feat/react` keeps the unchanged stages
+      `rebase`, `check`, `test`, `push`, `evidence`, `fullclean`, records integration evidence
+      with `target: feat/react` and leaves local `main` unchanged; check 11, test 12, rebase
+      10, push 13, evidence 14 and fullclean 15 failures keep their messages and no fetch runs.
+      The already-ancestor path keeps its messages and exits 0 after evidence and fullclean.
+      Protected targets `codex/experiment` and `worktree/mkobi-lucky-circuit-68f39df0` are
+      refused at `precondition` exit 1 (`refuses protected branch '...'`; `feat/react` named as
+      accepted); local `main` is refused the same way when the remote default branch is `trunk`.
+      With `refs/remotes/origin/HEAD` deleted, targets `main` and `feat/react` both refuse at
+      `precondition` exit 1 naming `refs/remotes/origin/HEAD` and `git remote set-head origin
+      --auto`, select neither path, run no fetch and move no branch.
+    - >-
+      AC8 worktree-close: success runs `precondition`, `fetch`, `merge-proof`, `fullclean`,
+      `handoff` in order. The success case executes the real guarded `fullclean --yes
+      --worktree-only` child with a recording fake Docker (which proves the 553 remote
+      ancestry guard passes), reports `worktree removal and branch purge are now allowed`,
+      `worktree-purge feature`, and the Product Owner command `git push origin --delete
+      feature` when the remote branch exists, or `already gone; nothing to delete` when it does
+      not. It removes no worktree, deletes no branch (`branch -d/-D` and `worktree remove`
+      absent), performs no `git push`, and leaves local `refs/heads/*` and scratch remote refs
+      unchanged. Precondition failures exit 1 (non-linked checkout, dirty tree, detached source
+      branch, unresolvable `refs/remotes/origin/HEAD` naming set-head). Failed fetch exits 16
+      (`Could not fetch 'origin' ... Nothing else ran`). A not-contained tip and a simulated
+      ancestry error (`merge-base --is-ancestor` exit 2) both fail `merge-proof` exit 17
+      (`not contained in the fetched remote default branch` / `Could not verify whether the
+      source tip is contained`) with the worktree, branch and remote preserved. Failed
+      `fullclean` exits 15 and prints the retry-once-then-stop rule while keeping the
+      environment.
+    - >-
+      AC10 guard/help: the refusal line is `Aborted: unmerged worktree; run the post-merge
+      closing step of pull-request delivery (worktree-close), or pass --allow-unmerged to
+      abandon it.` and both guard cases assert `worktree-close`. `Show-Help` (checked by
+      `test_help_documents_both_paths_worktree_close_and_exit_codes`) documents the
+      Pull-request path and Local-target path, `worktree-close`, `16 fetch, 17 merge-proof`,
+      `refs/mkobi/ready/*`, `.ai/tmp/worktree-readiness-evidence/`, the `fullclean` proof
+      resolved from `refs/remotes/origin/HEAD`, and no longer contains the old
+      `fast-forward, record evidence, clean stacks` line or a default-branch fast-forward.
+    - >-
+      AC11 test rebuild: `tests/test_makefile_worktree_finish_gate.py` rebuilt with the local
+      bare remote and `_run_finish` requiring an explicit target; `tests/test_makefile_worktree_isolation.py`
+      changes `test_worktree_finish_refuses_uncommitted_changes`,
+      `test_worktree_finish_records_integration_evidence` (now local target `feat/react`) and
+      adds `test_worktree_finish_default_branch_already_contained_keeps_worktree`; the guard
+      cases now assert `worktree-close`. Every existing local-target path test still passes.
+      The commit body names each new and updated case.
+    - >-
+      Post-closure roadmap checks at the delivered revision: `uv run --no-sync python
+      .ai/tools/roadmap.py render`; `uv run --no-sync python .ai/tools/roadmap.py check` ->
+      verdict: 0 fail, 61 warn (exit 0); `uv run --no-sync pytest -q --no-cov
+      tests/test_roadmap_render.py` -> 41 passed in 26.91s (exit 0).

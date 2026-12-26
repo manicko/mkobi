@@ -214,6 +214,7 @@ def test_worktree_init_attaches_one_branch_and_can_be_retried(tmp_path: Path) ->
 def test_worktree_finish_refuses_uncommitted_changes(tmp_path: Path) -> None:
     repo = tmp_path / "main-repo"
     _init_repo(repo)
+    _attach_remote(repo, tmp_path)
     linked = tmp_path / "desktop-worktree"
     _git(repo, "worktree", "add", "-b", "feature", str(linked))
     (linked / "untracked.txt").touch()
@@ -533,18 +534,21 @@ def _fake_docker_environment(tmp_path: Path, log_path: Path) -> dict[str, str]:
 
 
 def test_worktree_finish_records_integration_evidence(tmp_path: Path) -> None:
+    """The local-target path (feat/react) keeps recording integration evidence."""
     repo = tmp_path / "main-repo"
     _init_repo(repo)
+    _git(repo, "branch", "feat/react")
+    _attach_remote(repo, tmp_path)
     linked = _linked(repo, "feature", tmp_path / "finish-wt")
     tip = _git(linked, "rev-parse", "HEAD").stdout.strip()
     docker_log = tmp_path / "docker.log"
     env = _fake_docker_environment(tmp_path, docker_log)
 
-    # The source tip is already an ancestor of the target, so no Worktrunk
-    # rebase or push runs and the post-integration gate is skipped; the finish
-    # path still records the evidence it verified and cleans up.
+    # The source tip is already an ancestor of the local target, so no Worktrunk
+    # rebase or push runs and the post-integration gate is skipped; the
+    # local-target path still records the evidence it verified and cleans up.
     result = _run_in(
-        linked, str(linked / "Makefile.ps1"), "worktree-finish", "main", env=env
+        linked, str(linked / "Makefile.ps1"), "worktree-finish", "feat/react", env=env
     )
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
@@ -562,9 +566,10 @@ def test_worktree_finish_records_integration_evidence(tmp_path: Path) -> None:
     )
     assert record["branch"] == "feature"
     assert record["source_tip"] == tip
-    assert record["target"] == "main"
+    assert record["target"] == "feat/react"
     assert record["target_before"] == tip
     assert record["target_after"] == tip
+    assert not _ref_exists(repo, "refs/mkobi/ready/feature")
 
     assert docker_log.is_file(), "the fake docker ownership pre-flight never ran"
     logged = docker_log.read_text(encoding="utf-8")
@@ -573,6 +578,37 @@ def test_worktree_finish_records_integration_evidence(tmp_path: Path) -> None:
     assert not [
         line for line in logged.splitlines() if line.strip().startswith("compose ")
     ], logged
+
+
+def test_worktree_finish_default_branch_already_contained_keeps_worktree(
+    tmp_path: Path,
+) -> None:
+    """The default-branch path prepares nothing for a contained source tip."""
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _attach_remote(repo, tmp_path)
+    linked = _linked(repo, "feature", tmp_path / "contained-wt")
+    tip = _git(linked, "rev-parse", "HEAD").stdout.strip()
+    refs_before = _git(repo, "for-each-ref", "refs/heads").stdout
+    docker_log = tmp_path / "docker.log"
+    env = _fake_docker_environment(tmp_path, docker_log)
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "worktree-finish", "main", env=env
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "already contained in the fetched remote default branch" in output
+    assert "nothing is prepared" in output
+    assert "gate and readiness evidence are skipped" in output
+    assert "worktree-close" in output
+    assert linked.is_dir()
+    assert _git(linked, "rev-parse", "HEAD").stdout.strip() == tip
+    assert _git(repo, "for-each-ref", "refs/heads").stdout == refs_before
+    assert not _ref_exists(repo, "refs/mkobi/ready/feature")
+    assert not _ref_exists(repo, "refs/mkobi/integrated/feature")
+    assert not docker_log.exists(), "no Docker query may run for a contained source"
 
 
 def test_fullclean_refuses_dirty_linked_worktree(tmp_path: Path) -> None:
@@ -608,6 +644,7 @@ def test_fullclean_refuses_clean_unmerged_linked_worktree_before_docker(
     assert result.returncode == 1
     assert "unmerged worktree" in output
     assert "closing step of pull-request delivery" in output
+    assert "worktree-close" in output
     assert "--allow-unmerged" in output
     assert "worktree-finish" not in output
     assert "refs/remotes/origin/HEAD does not resolve" in output
@@ -759,6 +796,7 @@ def test_fullclean_refuses_tip_not_contained_in_remote_default_branch(
     assert "unmerged worktree" in output
     assert "fetched remote default branch" in output
     assert "closing step of pull-request delivery" in output
+    assert "worktree-close" in output
     assert "--allow-unmerged" in output
     assert "worktree-finish" not in output
     assert "git remote set-head origin --auto" not in output
