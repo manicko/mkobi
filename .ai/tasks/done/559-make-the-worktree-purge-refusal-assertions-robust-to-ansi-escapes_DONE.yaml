@@ -1,7 +1,7 @@
 id: '559'
 title: Strip ANSI escapes from PowerShell output before the worktree-purge refusal assertions
 type: implementation
-status: pending
+status: done
 priority: high
 risk: low
 roadmap_milestone: MNT-02
@@ -152,3 +152,39 @@ unblocked: >-
   `ci-host-contracts` check then re-runs on the updated head and its result is read through the
   read-only protocol of task 521. The demonstration task 551 stays after green required checks and the
   merge.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-26
+  revision: f30a177d9d250cbc84fdbbbb9779c4cac508d569
+  evidence:
+    - >-
+      Hosted verification gate (AC6), an external Product Owner action satisfied by hosted workflow
+      `ci.yml` run `51980593304` attempt 1 (event `pull_request`, conclusion `success`, URL
+      `https://github.com/manicko/mkobi/actions/runs/51980593304`) on pull request #6
+      (`https://github.com/manicko/mkobi/pull/6`) at updated head
+      `f30a177d9d250cbc84fdbbbb9779c4cac508d569`, read only through the read-only protocol of task 521:
+      all 8 checks `SUCCESS`; job `ci-host-contracts` id `160715904756` conclusion `success`; exact job
+      step list all success (steps 7-9 Count/Run/Summarise succeeded, no skipped required step); log
+      summary `collected 165 items`, `165 passed in 269.85s`, `Executed 165 of 165 collected cases with
+      no skips`, `total collected=165 executed=165 skipped=0`; per-module counts 21/16/24/43/46/15.
+      No push, trigger or rerun was performed by the agent.
+    - >-
+      Local checks at the fix commit `f30a177d9d250cbc84fdbbbb9779c4cac508d569`: `uv run --no-sync
+      pytest tests/test_makefile_worktree_isolation.py -q` -> 46 passed (AC5); focused `uv run --no-sync
+      pytest
+      tests/test_makefile_worktree_isolation.py::test_worktree_purge_refuses_branch_not_contained_in_remote_default_branch
+      -q` -> 1 passed (AC5); six-module `--collect-only` -> 165 collected, 46 in the worktree-isolation
+      module (AC4); ruff and format clean; `git diff --check` clean.
+    - >-
+      ANSI-bearing sample probe (AC1, AC2): `uv run --no-sync python .ai/tmp/559/ansi_probe.py` ->
+      `RESULT: PASS`; the self-contained probe feeds the hosted-style rendered refusal (SGR sequences
+      `\x1b[31;1m`, `\x1b[36;1m`, `\x1b[0m` and a line break inside `not contained in the fetched remote
+      default branch`) through the delivered module-local normalization and confirms both expected
+      fragments are contiguous in the result.
+    - >-
+      Snapshot before editing the record: `uv run --no-sync python
+      .agents/skills/implement-multiple-tasks/scripts/check_task_move.py snapshot
+      .ai/tasks/todo/559-make-the-worktree-purge-refusal-assertions-robust-to-ansi-escapes.yaml`
+      -> `record c04e5f090b49c8e6fdb5d35022a377c6be71e0a4cfd398bc52ebc2c56b0fd912`,
+      `protected 56ea6a9d2305bb3dd2c867956566f745dc5dff33b5b009fd894ddb2182e0c9c7`.
