@@ -1,7 +1,7 @@
 id: '558'
 title: Correct the Windows host-contract counts in the testing guide
 type: documentation
-status: pending
+status: done
 priority: medium
 risk: low
 roadmap_milestone: MNT-02
@@ -97,3 +97,48 @@ documentation_impact:
       Correct the baseline count sentence of the "Windows host-contract lane" section so its
       per-module counts and total equal a fresh `--collect-only` collection of the six host-native
       Makefile contract modules (43 finish gate and 165 in total at 9cdb1ba3); no other line changes.
+closure:
+  state: done
+  closed_by: docs-specialist
+  closed_at: 2026-12-26
+  revision: 503408318ad5cace681613d6c09679b28444bf27
+  evidence:
+    - >-
+      Snapshot before editing the record: `uv run --no-sync python
+      .agents/skills/implement-multiple-tasks/scripts/check_task_move.py snapshot
+      .ai/tasks/todo/558-correct-the-windows-host-contract-counts-in-the-testing-guide.yaml`
+      -> `record 9c3d75837495fdc504ec0c99a71e059c19d8160bdef87e360d7a713b7af11db5`,
+      `protected 2b65849ea3b6ebdb42f68d9dc48466e7425b79bb85b01e0b9774cfca855749d4`.
+    - >-
+      Positive evidence (AC1): at the delivered revision the six-module collection command
+      `uv run --no-sync pytest tests/test_makefile_cleanup_isolation.py
+      tests/test_makefile_dev_env_guard.py tests/test_makefile_test_shadow.py
+      tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py
+      tests/test_makefile_worktree_provisioning.py -q --no-cov --collect-only` collected 165 tests:
+      21 (cleanup) / 16 (dev-env guard) / 24 (shadow) / 43 (finish gate) / 46 (worktree isolation)
+      / 15 (provisioning), 165 in total. The baseline split sentence of the "Windows host-contract
+      lane" section in `docs/06-backend/testing.md` now reads exactly those counts, matching the
+      moved task expectation. The commit changes only `docs/06-backend/testing.md` besides the task
+      move, the re-rendered `docs/ROADMAP.md` and the `LIVE_REGION_SHA256` re-pin in
+      `tests/test_roadmap_render.py`.
+    - >-
+      Negative evidence (AC2): the diff of `docs/06-backend/testing.md` replaces only the two
+      count lines (`42 (finish gate)` -> `43 (finish gate)`, `164 in total` -> `165 in total`);
+      the six module names and their order, the wrapper and skip paragraphs, the `passed ==
+      collected > 0` no-skip requirement, the ruleset sentence and every other section are
+      unchanged; no test, production file, `Makefile.ps1`, lifecycle engine, CI workflow, plan,
+      register or other task record is edited. A search of `docs/` finds no other stale copy of
+      the old split.
+    - >-
+      AC3 command and output: `uv run --no-sync pytest tests/test_agent_entry_documentation.py
+      tests/test_planning_docs.py -q` could not collect `tests/test_agent_entry_documentation.py`
+      on the Windows host (`collected 0 items`, `INTERNALERROR` from `check_dependencies` ->
+      `Missing required dependencies: magic`, the documented Linux-only `libmagic` host limit);
+      `tests/test_planning_docs.py` run separately -> `33 passed in 8.13s` (exit 0).
+      `.\Makefile.ps1 roadmap-check` -> `verdict: 0 fail, 61 warn (exit 0)`;
+      `uv run --no-sync python .ai/tools/roadmap.py check` -> `verdict: 0 fail, 61 warn (exit 0)`;
+      `git diff --check` -> exit 0.
+    - >-
+      Roadmap re-pin and closure checks: after the task move and `roadmap.py render`,
+      `LIVE_REGION_SHA256` was re-pinned and `uv run --no-sync pytest -q --no-cov
+      tests/test_roadmap_render.py` -> 41 passed at the delivered revision.

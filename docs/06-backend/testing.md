@@ -976,8 +976,8 @@ container they report skips and exit zero. The CI job `ci-host-contracts` runs o
 `windows-latest` with job-level `shell: pwsh` and the locked uv environment. It
 computes the expected count with `--collect-only`, then requires
 `passed == collected > 0` and refuses any skip; the baseline split is
-21 (cleanup) / 16 (dev-env guard) / 24 (shadow) / 42 (finish gate) /
-46 (worktree isolation) / 15 (provisioning), 164 in total.
+21 (cleanup) / 16 (dev-env guard) / 24 (shadow) / 43 (finish gate) /
+46 (worktree isolation) / 15 (provisioning), 165 in total.
 
 The job is required by the live `in-required-ci` ruleset (`30135882`), a
 repository ruleset setting outside the workflow file: a workflow-only change
