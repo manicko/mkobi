@@ -69,6 +69,21 @@ _SECRET_KEYS = (
 
 _PROJECT_NAME = r"^[a-z0-9][a-z0-9_-]*$"
 
+_ANSI_CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def _normalize_output(output: str) -> str:
+    """Strip ANSI CSI escapes, then collapse whitespace and error-gutter pipes.
+
+    A hosted Windows runner renders a thrown refusal with SGR colour sequences
+    around each wrapped line, so a sequence can sit inside a phrase that a line
+    wrap split. Removing the sequences before the whitespace collapse and the
+    ``" | "`` gutter replacement keeps the asserted refusal fragments
+    contiguous without relaxing any assertion.
+    """
+    stripped = _ANSI_CSI.sub("", output)
+    return " ".join(stripped.split()).replace(" | ", " ")
+
 
 def _clean_env() -> dict[str, str]:
     """Parent environment without stack overrides, so derived values are used."""
@@ -991,7 +1006,7 @@ def test_worktree_purge_refuses_branch_not_contained_in_remote_default_branch(
     output = result.stdout + result.stderr
 
     assert result.returncode != 0, output
-    normalized = " ".join(output.split()).replace(" | ", " ")
+    normalized = _normalize_output(output)
     assert "no recorded integration evidence" in normalized
     assert "not contained in the fetched remote default branch" in normalized
     assert _branch_exists(repo, "feature")
