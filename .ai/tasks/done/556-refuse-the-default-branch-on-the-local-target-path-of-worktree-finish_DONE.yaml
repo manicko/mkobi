@@ -1,7 +1,7 @@
 id: '556'
 title: Refuse the default branch itself on the local-target path of worktree-finish
 type: implementation
-status: pending
+status: done
 priority: high
 risk: high
 roadmap_milestone: MNT-02
@@ -147,3 +147,69 @@ documentation_impact:
     "The delivered contract" says the same, so no document changes. The only operator-facing prose that
     changes is the help text inside `Makefile.ps1` (`Show-Help`), which is part of the code this task
     changes, as in task 554. Any document drift found is reported to the owner of that document.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-26
+  revision: ac4f3176b5bc00709d7be703a9186c762c55b3aa
+  evidence:
+    - >-
+      Snapshot before editing the record: `uv run --no-sync python
+      .agents/skills/implement-multiple-tasks/scripts/check_task_move.py snapshot
+      .ai/tasks/todo/556-refuse-the-default-branch-on-the-local-target-path-of-worktree-finish.yaml`
+      -> `record fc04abd11b9001cd2f4983f7c016c7b2254ae08762a8060d532e52715f09ef52`,
+      `protected 2072739f2c2d633491ffdb9c5b5c61334b700037556996ffe156f30f6bd9c3fe`.
+    - >-
+      Change at revision ac4f3176b5bc00709d7be703a9186c762c55b3aa: `Invoke-WorktreeFinish` on the
+      local-target path now resolves the target against the local heads Git reports
+      (`git for-each-ref --format=%(refname) refs/heads/`): an exact canonical name match is preferred,
+      and when the target exists only through Git's case-insensitive ref resolution on a case-insensitive
+      filesystem the single local head whose name differs only by case is the resolved target. The same
+      resolution is applied to `refs/heads/<remote default name>`; when the two canonical refs are
+      identical the target is refused at `precondition` (exit 1) with the message "The local-target path
+      refuses the default branch 'trunk' as its target (target 'TRUNK' resolves to that branch); the
+      default branch is never moved, used as a base or deleted by worktree-finish." This refusal runs
+      before `Test-WorktreeProtectedBranch`, so it takes precedence over the `feat/react` exemption, is
+      independent of `ownership.protected_branches`, hard-codes no branch name and does not change path
+      selection (D8 exact spellings remain the pull-request path). `Show-Help` now names the
+      default-branch refusal on the local-target path beside the protected-branch refusal and says the
+      fast-forward is of the local target, never the default branch. The regression test is
+      `tests/test_makefile_worktree_finish_gate.py::test_local_target_path_refuses_case_variant_of_remote_default_branch`
+      (remote default `trunk`, existing local `trunk`, target `TRUNK`; asserts exit 1 at `precondition`,
+      only refusal stage line, no `git-wt`/`pwsh`/`docker` invocation, no fetch/push/update-ref, unchanged
+      local and scratch-remote ref tips, no readiness or integration ref or JSON record, kept worktree;
+      asserts the default-branch message when the filesystem resolves the case variant and the
+      existing-local-branch message on a case-sensitive filesystem).
+    - >-
+      Negative evidence (F-1 reproduction before the change, fake Worktrunk wrapper):
+      `uv run --no-sync python .ai/tmp/550-scratch/case_variant_probe.py` -> exit 0, stages
+      `rebase, check, test, push, evidence, fullclean`, `Integrated branch 'feature' into 'TRUNK'`,
+      `trunk_before 5fd2cdc1d0ab79300a0e83b11d0d86190ebe9112`, `trunk_after
+      245095011a86b7306d7e1db774aa3d45114d68e9`, `local trunk moved: True`. Real `git-wt` v0.83.0
+      (`USE_REAL_GIT_WT=1`) -> exit 0, `◎ Pushing 1 commit to TRUNK`, `✓ Pushed to TRUNK (1 commit, 1
+      file, +1)`, `local trunk moved: True`.
+    - >-
+      AC1/AC2 positive evidence (after the change): fake wrapper probe -> exit 1, only stage line
+      `worktree-finish stage=precondition result=failed exit=1`, refusal message above, `trunk_before
+      b07151b90964f51aa6312f03577b991691d9d938` and `trunk_after
+      b07151b90964f51aa6312f03577b991691d9d938`, `local trunk moved: False`. Real `git-wt` v0.83.0
+      probe -> exit 1, same single stage line and refusal message, `trunk_before
+      e6c82cabfa37f9606b745899c520bb54b7fd28166` / `trunk_after
+      e6c82cabfa37f9606b745899c520bb54b7fd28166` unchanged, `local trunk moved: False`.
+    - >-
+      AC1, AC4, AC5 commands and outputs at the delivered revision: `uv run --no-sync pytest
+      tests/test_makefile_worktree_finish_gate.py -q` -> `43 passed in 197.50s` (exit 0);
+      `uv run --no-sync pytest tests/test_makefile_worktree_isolation.py -q` -> `46 passed in 78.93s`
+      (exit 0). Focused run of the new regression test beside the help, protected-target and
+      local-default tests -> `5 passed in 17.02s`.
+    - >-
+      AC3, AC6, AC7: the existing target-spelling, unresolvable `refs/remotes/origin/HEAD`, valid
+      local-target path and help cases pass unchanged in the module run; the delivered `Makefile.ps1`
+      diff touches only the local-target refusal and `Show-Help`; `git diff --check` -> exit 0.
+      `uv run --no-sync python .ai/tools/roadmap.py check` and `.\Makefile.ps1 roadmap-check` ->
+      `verdict: 0 fail, 61 warn (exit 0)`. Post-closure roadmap render pin:
+      `uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py` -> 41 passed.
+    - >-
+      Reported document drift (not fixed here): `docs/06-backend/testing.md:979-980` still counts
+      `42 (finish gate)` and `164 in total`; the new regression test makes the module 43 and the host
+      contract total 165. The owner of that document should update the counts.

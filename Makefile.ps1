@@ -624,8 +624,9 @@ function Show-Help {
     Write-Host "                 (refs/mkobi/ready/*, .ai/tmp/worktree-readiness-evidence/), keeps the worktree and stacks,"
     Write-Host "                 and prints the Product Owner's push and pull-request commands for the verified tip."
     Write-Host "                 An already-contained source skips the gate and readiness record and names worktree-close."
-    Write-Host "                 Local-target path (any other existing local branch; protected branches refused except feat/react):"
-    Write-Host "                 rebase -> check -> test -> push (fast-forward local target) -> evidence -> fullclean."
+    Write-Host "                 Local-target path (any other existing local branch; the default branch is refused,"
+    Write-Host "                 and protected branches are refused except feat/react):"
+    Write-Host "                 rebase -> check -> test -> push (fast-forward the local target, never the default branch) -> evidence -> fullclean."
     Write-Host "                 The gate runs on the rebased tip (~30+ min; a cut-off run is not a pass). An already-ancestor"
     Write-Host "                 source skips the gate, records evidence and cleans."
     Write-Host "                 Exit: 0 success, 1 precondition, 10 rebase, 11 check, 12 test, 13 push,"
@@ -5283,6 +5284,32 @@ function Invoke-WorktreeFinish {
     & git -C $CheckoutRoot show-ref --verify --quiet $targetRef
     if ($LASTEXITCODE -ne 0) {
         Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'The target must be an existing local branch.'
+        return
+    }
+    # Refuse the remote default branch itself on the local-target path. Git on a
+    # case-insensitive filesystem resolves a case variant of the local branch, so
+    # compare the canonical ref Git resolves the target to with the canonical ref
+    # of the remote default branch name. This is independent of the configured
+    # protected list and hard-codes no branch name.
+    $remoteDefaultLocalRef = "refs/heads/$remoteDefaultName"
+    $localHeadRefs = @(& git -C $CheckoutRoot for-each-ref --format='%(refname)' refs/heads/ 2>$null)
+    $resolvedTargetRef = $null
+    $resolvedDefaultRef = $null
+    foreach ($headRef in $localHeadRefs) {
+        $headName = [string]$headRef
+        if (-not $resolvedTargetRef -and ($headName -ceq $targetRef)) { $resolvedTargetRef = $headName }
+        if (-not $resolvedDefaultRef -and ($headName -ceq $remoteDefaultLocalRef)) { $resolvedDefaultRef = $headName }
+    }
+    if (-not $resolvedTargetRef) {
+        $targetCaseMatches = @($localHeadRefs | Where-Object { [string]$_ -ieq $targetRef })
+        if ($targetCaseMatches.Count -eq 1) { $resolvedTargetRef = [string]$targetCaseMatches[0] }
+    }
+    if (-not $resolvedDefaultRef) {
+        $defaultCaseMatches = @($localHeadRefs | Where-Object { [string]$_ -ieq $remoteDefaultLocalRef })
+        if ($defaultCaseMatches.Count -eq 1) { $resolvedDefaultRef = [string]$defaultCaseMatches[0] }
+    }
+    if ($resolvedTargetRef -and $resolvedDefaultRef -and ($resolvedTargetRef -ceq $resolvedDefaultRef)) {
+        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message "The local-target path refuses the default branch '$remoteDefaultName' as its target (target '$target' resolves to that branch); the default branch is never moved, used as a base or deleted by worktree-finish."
         return
     }
     if ((Test-WorktreeProtectedBranch -Branch $target) -and ($target -cne $IntegrationBranch)) {

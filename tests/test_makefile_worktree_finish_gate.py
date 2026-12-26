@@ -1268,6 +1268,44 @@ def test_local_target_path_refuses_local_default_branch_when_remote_default_diff
     assert _git(repo, "rev-parse", "refs/heads/main") == base
 
 
+def test_local_target_path_refuses_case_variant_of_remote_default_branch(
+    tmp_path: Path,
+) -> None:
+    repo, remote, linked, base, _remote_tip, _feature_tip = _setup(
+        tmp_path, ahead=True, remote_base=False, default_branch="trunk"
+    )
+    _git(repo, "branch", "trunk", base)
+    env, log_path = _fake_env(tmp_path)
+    refs_before = _ref_tips(repo)
+    remote_before = _remote_tips(remote)
+    case_insensitive = _ref_exists(repo, "refs/heads/TRUNK")
+
+    result = _run_finish(linked, env, "TRUNK")
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 1, output
+    assert _stage_results(output) == [("precondition", "failed", 1)]
+    if case_insensitive:
+        assert "refuses the default branch 'trunk'" in output
+    else:
+        assert "The target must be an existing local branch." in output
+    events = _events(log_path)
+    assert _tool_sequence(events) == []
+    git_commands = _git_commands(events)
+    assert "fetch" not in git_commands
+    assert "push" not in git_commands
+    assert "update-ref" not in git_commands
+    assert _ref_tips(repo) == refs_before
+    assert _remote_tips(remote) == remote_before
+    assert _git(repo, "rev-parse", "refs/heads/trunk") == base
+    assert not _ref_exists(repo, "refs/mkobi/ready/feature")
+    assert not _ref_exists(repo, "refs/mkobi/integrated/feature")
+    assert not (repo / _READINESS_DIR / "feature.json").exists()
+    assert not (repo / _EVIDENCE_DIR / "feature.json").exists()
+    assert linked.is_dir()
+    assert _git(linked, "branch", "--show-current") == "feature"
+
+
 @pytest.mark.parametrize("target", ["main", "feat/react"])
 def test_unresolvable_remote_default_head_refuses_every_target(
     tmp_path: Path, target: str
