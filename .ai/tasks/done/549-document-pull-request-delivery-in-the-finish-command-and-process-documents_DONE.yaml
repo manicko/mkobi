@@ -1,7 +1,7 @@
 id: '549'
 title: Document pull-request delivery in the finish command and the process documents
 type: documentation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: MNT-02
@@ -280,3 +280,79 @@ amendments:
       Integration id reconciliation after merge ccbfb7d6: the OBJ-034 planning tasks 547 and 548 are
       renumbered 553 and 554 because batch 512's closed records hold those ids. depends_on names 554, and
       the live references to the two tasks name 553 and 554; every requirement is unchanged.
+closure:
+  state: done
+  closed_by: docs-specialist
+  closed_at: 2026-12-26
+  revision: 8f9e63941b9ba7f9e9248b272470c96710731c3b
+  evidence:
+    - >-
+      Documentation and agent-text changes at revision 8f9e63941b9ba7f9e9248b272470c96710731c3b, the
+      delivered contract of tasks 553 and 554 read from Makefile.ps1 (`Show-Help`,
+      `Invoke-WorktreeFinish`, `Invoke-WorktreeFinishDefaultBranch`, `Invoke-WorktreeClose`,
+      `Assert-WorktreeCleanupAllowed`) and the host-contract tests: `.opencode/commands/finish.md`
+      rewritten for the two steps (`worktree-finish <default-branch>`: precondition 1, fetch 16, rebase
+      10, check 11, test 12, evidence 14, handoff 0; `worktree-close`: precondition 1, fetch 16,
+      merge-proof 17, fullclean 15, handoff 0), both steps fetching origin, the readiness record
+      `refs/mkobi/ready/*` and `.ai/tmp/worktree-readiness-evidence/`, the Product Owner push/PR/merge
+      and printed remote-branch deletion commands, the unchanged abandonment path, the local-target path
+      for `feat/react` kept protected for purge, and the readiness evidence added to the
+      protected-evidence list. `docs/11-guides/worktree-development.md` rewritten for pull-request
+      delivery (starting ref `origin/main` explicitly after a fetch, routine workflow, Ownership and
+      cleanup, evidence table with readiness evidence, protected-evidence enumeration, purge rule with
+      remote-ancestry proof, removal section with the closing step, local-target path kept); task 555's
+      Fetch-permissions note preserved verbatim.
+    - >-
+      `docs/00-overview/decision-register.md` and `docs/00-overview/decision-register.ru.md` each gain
+      row `D-17-2` (PR-only delivery, no local default branch moved, local gate kept, `worktree-close`
+      containment proof before cleanup/removal/purge, agents never push, authority the Product Owner
+      confirmation of 2026-12-24 recorded in plan 113 Admission, append-only `AM-1`, rejected local
+      fast-forward, supersedes only the delivery mechanism of `D-17-1` and two clauses of `DRL-9`,
+      rest of `DRL-9` and `DRL-7`/`DRL-10`/`DRL-11`/`DRL-14` stand); only the status cells of `D-17-1`
+      and `DRL-9` changed in both mirrors, every other cell verbatim, no Russian drift repaired.
+      `docs/00-overview/development-process.md` changes only the sentence under Decision records that
+      describes how integration preserves the source branch commits; its "Required PR assurance gates"
+      section already states the live ruleset from batch 512 at this revision and is left untouched
+      (batch 512 scope / `AUD-19`; the stale comments in `.github/workflows/ci.yml` are left for the
+      same reason).
+    - >-
+      `docs/06-backend/testing.md`: the finish-gate paragraph describes the pull-request preparation
+      path and `worktree-close`, and the Windows host-contract baseline is updated to the collected
+      counts at this revision: 21 (cleanup) / 16 (dev-env guard) / 24 (shadow) / 42 (finish gate) /
+      46 (worktree isolation) / 15 (provisioning), 164 in total (collected with
+      `uv run --no-sync pytest --collect-only -q --no-cov <six modules>`). The ruleset statement at
+      2564-2567 already states the live `in-required-ci` ruleset and check composition at this
+      revision; it is batch 512 scope and left with its check list unchanged.
+      `docs/10-deployment/dependency-maintenance.md` row 346 corrected to the 2026-12-23 ruleset (pull
+      request only, required checks, strict up-to-date) and keeps "interaction with required checks is
+      untested". `.kilo/rules/commands.md` and `.ai/context/commands.md` agree on both `worktree-finish`
+      paths and the new `worktree-close`. `docs/11-guides/docker.md` rewords the preservation sentence
+      (existing target names and codes 0/1/10-15 preserved, `worktree-close` and 16/17 added), adds
+      readiness evidence to the protected-evidence list and the watch-stop target list;
+      `docs/11-guides/docker-capacity.md` names `worktree-close` beside `worktree-finish`.
+    - >-
+      Command and output: `uv run --no-sync pytest tests/test_agent_entry_documentation.py
+      tests/test_planning_docs.py -q` -> exit 3 at collection, before any test ran: importing
+      `mkobi.main` raises `SystemExit 1` from `check_dependencies` because the Windows host lacks the
+      runtime dependencies and the module is designed to collect in the test container only; no
+      repository assertion ran. Run separately: `uv run --no-sync pytest tests/test_planning_docs.py -q`
+      -> 33 passed (exit 0), covering docs-wide links and anchors, frontmatter and id integrity, the
+      documentation inventory and the review records.
+    - >-
+      Command and output: `.\Makefile.ps1 roadmap-check` -> verdict: 0 fail, 61 warn (exit 0);
+      `uv run --no-sync python .ai/tools/roadmap.py check` -> verdict: 0 fail, 61 warn (exit 0);
+      `git diff --check` -> exit 0 (only the LF/CRLF notice for `.opencode/commands/finish.md`).
+      `uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py` -> 41 passed before the render
+      re-pin (the closure render and re-pin are part of the same commit).
+    - >-
+      AC5 search (command and result): `git grep -n -I -E
+      'worktree-finish|worktree-purge|refs/mkobi/integrated|allow-unmerged' -- . ':!.ai/plans/*'
+      ':!.ai/tasks/*' ':!.ai/tmp/*'` -> 196 live hits; filtering those lines for `fast-forward` leaves
+      only the historical row `D-17-1` in both registers (status cell marked partly superseded by
+      `D-17-2`), the new `D-17-2` row (its rejected alternative and supersession clause), the corrected
+      `development-process.md` sentence (pull request merge commit; local-target path only) and the
+      corrected `worktree-development.md` integration table row (local-target path only). No live
+      description outside plans, task records and scratch still presents a local fast-forward onto the
+      default branch as delivery. Left with the recorded reason: the "Required PR assurance gates"
+      section of `development-process.md` and `.github/workflows/ci.yml` comments (batch 512 scope,
+      `AUD-19`).

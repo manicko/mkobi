@@ -303,7 +303,7 @@ Two homes divide the class by reach, not by importance:
 
 - A decision belongs to the register when it constrains future work: a product rule, a numeric policy such as a volume budget, a published contract, a layering or ownership boundary, a retention window.
 - A local rationale stays in the commit body: why this helper, why this ordering, why this test shape.
-- Integration preserves the source branch's commits: `worktree-finish` rebases them onto the target and fast-forwards, so the branch's commits and their messages survive as written. Commit history is not the record of decisions — the register is — but it stays the readable sequence of the work, and a squash merge is not used. The acceptance commit still names the task and the milestone, because after the acceptance purge that commit is the only route from the code back to the work.
+- Integration preserves the source branch's commits: a change reaches the default branch only through a pull request merged on GitHub as a merge commit, and `worktree-finish` rebases the source onto the fetched remote default branch before the Product Owner pushes it, so the branch's commits and their messages survive as written. On the local-target path `worktree-finish` rebases them onto the local target and fast-forwards it; no path creates a squash merge. Commit history is not the record of decisions — the register is — but it stays the readable sequence of the work. The acceptance commit still names the task and the milestone, because after the acceptance purge that commit is the only route from the code back to the work.
 - The register is not a log of every change and must not grow into one. A row that would describe an implementation step rather than a constraint belongs in the commit.
 
 ## Checks

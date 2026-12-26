@@ -343,7 +343,7 @@ Transitive closure can widen a proposal. The same workspace's `tsx` `4.21.0` -> 
 | uv installer pair | No manager; manual, as described under `Containment`. | Tech Lead (manual maintenance) |
 | `github` platform discovery | Needs a token; the unauthenticated GitHub API returned a rate-limit warning during the lookup run. | CI maintainer (task 210) |
 | Scheduling, PR and branch creation | Not exercisable locally; the `local` platform cannot create branches or pull requests. | CI maintainer (210) |
-| Token scope and branch protection | No token exists and no protection rules are configured; interaction with required checks is untested. | CI maintainer (210) |
+| Token scope and branch protection | No token exists; `main` is protected by the ruleset of 2026-12-23 (pull request only, required checks, strict up-to-date); interaction with required checks is untested. | CI maintainer (210) |
 | Per-proposal label and priority application | The configuration resolves correctly, but label application happens at PR creation and is not observable locally. | CI maintainer (210) |
 | Age-floor exemption for a fix released inside the window | The precedence is proven from the resolved branch configuration (`minimumReleaseAge: null` on security branches), but no current advisory fix is new enough to observe the timing itself: the newest fix in the receipt is weeks old. | CI maintainer (210) |
 

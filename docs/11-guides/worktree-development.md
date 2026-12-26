@@ -18,8 +18,8 @@ related:
 | Worktree creation, registration, list refresh and removal | Native OpenCode. Project configuration selects `.worktrees` and disables the `worktrunk` strategy plugin. |
 | Session location and terminal state | OpenCode. Move the session at a turn boundary and close terminals using the source directory before removal. |
 | Branch attachment and local environment | Native OpenCode. Desktop runs `git worktree add --detach <dir> <ref>`, so the checkout starts detached. The project startup command (`commands.start`) then runs `Makefile.ps1 worktree-init` in that worktree; it attaches a branch only when the checkout is detached, then provisions local `.env` and locked dependencies. |
-| Review, commit, pre-merge checks and integration | Git and Worktrunk CLI. `worktree-finish` runs the explicit stages `rebase` (`git-wt step rebase -- <target>`, no hooks, target unchanged) → `check` → full Python `test` on the rebased tip → `push` (`git-wt step push -- <target>`, fast-forward) → `evidence` → `fullclean`. It creates no merge commit or squash (the source branch's individual commits are preserved) and keeps the worktree. There are no `pre-start` or `pre-remove` hooks. A manual `git-wt merge --no-commit --no-squash --no-remove -- <target>` still runs the single `pre-merge` hook (`Makefile.ps1 check`). Use an explicit target and keep the worktree. |
-| Runtime cleanup | Operator, explicitly before removal; native Desktop removal runs no Makefile cleanup and no repository guard. Cleanup is env-independent and uses the declarative lifecycle engine (`.ai/tools/docker_resource_lifecycle.ps1` with `docker/resource-lifecycle.json`): `down`, `clean`, `fullclean` and `worktree-finish` first stop the dev project's project-scoped Compose Watch host process (both `docker.exe` wrapper and `docker-compose.exe` child) through a stateless process lookup even when no Docker resource remains; `clean` removes containers and networks for the checkout's dev, test and acceptance projects through the scoped Compose down plan and keeps every volume (including the external acceptance staging volume); `fullclean --yes --worktree-only` checks ownership and integration and removes containers, networks, project-labeled images through `down --rmi local` plus the explicit owned-tag fallback, and all declared project-owned volumes of an isolated checkout (PostgreSQL, Redis, app data, caches and staging) after project-label verification, while unclassified, foreign and unlabelled volumes are preserved and the label-guarded external acceptance staging volume follows its own guard; it never passes `-v` or `--rmi all` and runs no global or build-cache prune. Primary-checkout protected persistent volumes remain protected in primary/default scope. `worktree-purge` deletes the branch after removal. |
+| Review, commit, pre-merge checks and integration | Git, Worktrunk CLI and the Product Owner. Delivery goes through a pull request: `worktree-finish <default-branch>` (also `origin/<name>` or `refs/remotes/origin/<name>`) runs the explicit stages `fetch` (`git fetch origin`) → `rebase` (`git-wt step rebase -- <fetched remote default branch>`, no hooks, no local branch moved) → `check` → full Python `test` on the rebased tip → `evidence` (readiness evidence outside the worktree) → `handoff`, keeps the worktree and its stacks and prints the Product Owner's push and pull-request commands; the Product Owner pushes, opens and merges the pull request, and agents never push. After the pull request merged, the explicit closing step `worktree-close` runs `fetch` → `merge-proof` → `fullclean` → `handoff`. The local-target path for an existing local branch such as `feat/react` keeps `rebase` (`git-wt step rebase -- <target>`, no hooks, target unchanged) → `check` → `test` → `push` (`git-wt step push -- <target>`, fast-forward local target) → `evidence` → `fullclean`, and refuses the default branch and every protected branch except `feat/react`. The pull-request merge is a merge commit, so the source branch's individual commits are preserved; no path creates a squash merge. There are no `pre-start` or `pre-remove` hooks. A manual `git-wt merge --no-commit --no-squash --no-remove -- <target>` still runs the single `pre-merge` hook (`Makefile.ps1 check`). Use an explicit target and keep the worktree. |
+| Runtime cleanup | Operator, explicitly before removal; native Desktop removal runs no Makefile cleanup and no repository guard. Cleanup is env-independent and uses the declarative lifecycle engine (`.ai/tools/docker_resource_lifecycle.ps1` with `docker/resource-lifecycle.json`): `down`, `clean`, `fullclean`, `worktree-finish` and `worktree-close` first stop the dev project's project-scoped Compose Watch host process (both `docker.exe` wrapper and `docker-compose.exe` child) through a stateless process lookup even when no Docker resource remains; `clean` removes containers and networks for the checkout's dev, test and acceptance projects through the scoped Compose down plan and keeps every volume (including the external acceptance staging volume); `fullclean --yes --worktree-only` checks ownership and integration and removes containers, networks, project-labeled images through `down --rmi local` plus the explicit owned-tag fallback, and all declared project-owned volumes of an isolated checkout (PostgreSQL, Redis, app data, caches and staging) after project-label verification, while unclassified, foreign and unlabelled volumes are preserved and the label-guarded external acceptance staging volume follows its own guard; it never passes `-v` or `--rmi all` and runs no global or build-cache prune. Primary-checkout protected persistent volumes remain protected in primary/default scope. `worktree-purge` deletes the branch after removal. |
 
 ## OpenCode setup and routine workflow
 
@@ -39,24 +39,37 @@ related:
    ```
 
 3. Create a worktree in Desktop and explicitly select the intended starting
-   ref. Desktop runs `git worktree add --detach`, so the new checkout starts
-   DETACHED at that commit and has no branch until `worktree-init` attaches one.
-   The selected commit must contain the Makefile target. After `worktree-init`,
-   check the resulting path, branch and environment with
+   ref. After a fetch, select `origin/main` explicitly until the primary
+   checkout's local `main` is synchronized with it: the local branch may lag,
+   and the remote-tracking ref is the up-to-date start for a pull-request
+   delivery. Desktop runs `git worktree add --detach`, so the new checkout
+   starts DETACHED at that commit and has no branch until `worktree-init`
+   attaches one. The selected commit must contain the Makefile target. After
+   `worktree-init`, check the resulting path, branch and environment with
    `Makefile.ps1 stack-info --json`. Rerun `worktree-init` from the existing
    worktree after a recoverable failure.
-4. Commit the intended changes. Invoke `/finish feat/react` for the current
-   integration branch, or supply another explicit local target. The equivalent
-   shell command is `Makefile.ps1 worktree-finish feat/react`. The command
-   requires a linked worktree, an attached source branch, a clean tree, and an
-   existing local target that differs from the source. It resolves Worktrunk
-   from `$env:WORKTRUNK_BIN` or `git-wt` on PATH; both `wt` and `git-wt` v0.83.0
-   are currently on PATH. The stages are explicit and each prints a named
+4. Commit the intended changes. Step 1 prepares the pull request with
+   `/finish main` or the equivalent shell command
+   `Makefile.ps1 worktree-finish <default-branch>`. The target names the remote
+   default branch exactly as the symbolic ref `refs/remotes/origin/HEAD`
+   resolves it: its short branch name (`main`), its remote-tracking ref
+   `refs/remotes/origin/main`, or the shorthand `origin/main`. The command
+   requires a linked worktree, an attached source branch, a clean tree, a source
+   branch other than the default branch and a resolvable
+   `refs/remotes/origin/HEAD`; when it does not resolve, every target is refused
+   at `precondition` (exit `1`) and the refusal names
+   `git remote set-head origin --auto`. It resolves Worktrunk from
+   `$env:WORKTRUNK_BIN` or `git-wt` on PATH; both `wt` and `git-wt` v0.83.0 are
+   currently on PATH. The stages are explicit and each prints a named
    `worktree-finish stage=<stage> result=<result> exit=<code>` line:
 
-   - `rebase`: `git-wt step rebase -- <target>` rebases the source onto the
-     target with no hooks and leaves the target unmoved. A conflict leaves the
-     rebase open for the operator.
+   - `fetch`: `git fetch origin` updates remote-tracking refs only. A failed
+     fetch stops the step at `fetch` (exit `16`) with nothing else run: no
+     rebase, gate, evidence or cleanup. The step cannot run offline; fetch
+     from a host with network and retry.
+   - `rebase`: `git-wt step rebase -- <fetched remote default branch>` rebases
+     the source onto the fetched remote default branch with no hooks and moves
+     no local branch. A conflict leaves the rebase open for the operator.
    - `check`: `Makefile.ps1 check` runs on the rebased tip as a child process
      from the source worktree (top-level preflight applies). An isolated check
      provisions its test Redis secrets and migrates its test database before
@@ -64,77 +77,144 @@ related:
    - `test`: the full Python suite (`Makefile.ps1 test`) runs on the rebased
      tip. Together `check` + `test` take ~30+ minutes; a cut-off run is not a
      pass.
-   - `push`: re-verifies HEAD is still the rebased tip (the gate must not
-     commit), then `git-wt step push -- <target>` fast-forwards the target
-     without hooks and verifies the target tip equals the rebased tip.
-   - `evidence`: records `refs/mkobi/integrated/<key>` and the JSON record for
-     the verified tips.
-   - `fullclean`: `fullclean --yes --worktree-only` cleans this worktree's
-     Docker stacks.
+   - `evidence`: re-reads HEAD and refuses to record anything when it no longer
+     equals the verified rebased tip (exit `14`), then records readiness
+     evidence outside the worktree: the ref `refs/mkobi/ready/<key>` and the
+     JSON record `<primary>/.ai/tmp/worktree-readiness-evidence/<key>.json`
+     naming the source branch, the verified source tip, the base ref and its
+     tip, the gate results and the time.
+   - `handoff`: prints the verified source tip, keeps the worktree and its
+     stacks, and prints the Product Owner's push command
+     (`git push -u origin <source-branch>`) and pull-request creation command
+     (`gh pr create --base <default-branch> --head <source-branch>`). It
+     performs no remote write itself; the Product Owner pushes the branch and
+     opens the pull request, and the agent never pushes, merges or deletes a
+     remote branch.
 
-   Exit codes map to the stage: `0` success, `1` precondition refusal, `10`
-   rebase failed/conflict (source left in rebase; target unchanged; no gate,
-   evidence or fullclean), `11` `check` failed on the rebased tip (source left
-   rebased; target unchanged; no evidence/fullclean; stacks may remain), `12`
-   `test` failed on the rebased tip (same), `13` push refused/failed (target
-   moved, HEAD changed, or push error; target untouched), `14` evidence failed
-   after the push (rerun recovers through the already-ancestor path), `15`
-   `fullclean` failed after integration and evidence (retry
-   `fullclean --yes --worktree-only` once, then stop). The retry-once rule
-   applies only to exit `15`.
+   **Readiness is not integration.** A readiness ref or record never satisfies
+   the cleanup guard, the resume-only `fullclean --yes --worktree-only`,
+   `worktree-purge` or the lifecycle audit, and it lives outside
+   `refs/mkobi/integrated/`. The step moves, creates and deletes no local
+   branch, runs no `fullclean`, removes nothing and keeps the worktree and its
+   stacks, because review findings may need them again.
+
+   Exit codes map to the stage: `0` success (`handoff` reached), `1`
+   precondition refusal, `10` rebase failed/conflict (source left in rebase; no
+   local branch moved; no gate, readiness evidence or cleanup), `11` `check`
+   failed on the rebased tip (source left rebased; no local branch moved; no
+   readiness evidence or cleanup; stacks may remain), `12` `test` failed on the
+   rebased tip (same), `14` `evidence` recording failed, `16` `fetch` failed
+   (nothing else ran). `13` push and `15` fullclean never run on this path and
+   keep their meaning on the local-target path.
 
    **Fetch permissions.** The git permission rows govern only a direct
    `git fetch` command an agent runs; the `git fetch` that `worktree-finish` and
    `worktree-close` run as a child process of a Makefile invocation is not gated
    by them and remains governed by the permission on the Makefile command.
 
-   When the source tip is already an ancestor of the target, nothing is being
-   integrated: the command prints that explicit statement, skips the rebase,
-   `check`, `test` and `push`, and proceeds to evidence + `fullclean` with the
-   unchanged target. A hook-approval refusal belongs to a manual `git-wt merge`
-   (which runs the `pre-merge` hook) and must never be bypassed with
-   `--no-hooks`; `worktree-finish` uses `step rebase`/`step push` and invokes no
-   hooks.
+   When the source tip is already contained in the fetched remote default
+   branch, nothing is prepared: the command prints that the pull request has
+   merged and names the closing step, skips the gate and the readiness record,
+   and reports `handoff` `already-contained` with exit `0`. A hook-approval
+   refusal belongs to a manual `git-wt merge` (which runs the `pre-merge` hook)
+   and must never be bypassed with `--no-hooks`; `worktree-finish` uses `step
+   rebase` (and `step push` on the local-target path) and invokes no hooks.
 
-   **The target must not move onto an unverified integrated result.** The gate
-   is `check` **and** the full Python `test` suite, and both run on the rebased
-   tip *before* the target fast-forwards; a red result keeps the target where
-   it was. Observed instance: the target was moved to the integrated tip before
-   its check set completed, and the check set then found 14 inherited failures
-   and 5 roadmap prefix collisions. "No new regressions" and "the gate passed"
-   are different claims, and only the second licenses a move. `D-17-1` in the
-   decision register records this ruling.
+   **A target never moves onto an unverified integration.** On the default
+   branch no local branch moves at all: delivery reaches `main` only through a
+   pull request merged on GitHub, and the hosted required checks on the merge
+   result are the verification that lets `main` move (`D-17-2`). The local gate
+   (`check` **and** the full Python `test` suite on the rebased tip) stays
+   mandatory before the handoff and has no skip flag. On the local-target path
+   the gate is `check` **and** the full Python `test` suite, and both run on the
+   rebased tip *before* the target fast-forwards; a red result keeps the target
+   where it was. Observed instance: the target was moved to the integrated tip
+   before its check set completed, and the check set then found 14 inherited
+   failures and 5 roadmap prefix collisions. "No new regressions" and "the gate
+   passed" are different claims, and only the second licenses a move. `D-17-1`
+   and `D-17-2` in the decision register record these rulings.
 
-   `/finish` wraps
-   steps 4 and 5 and asks the user to confirm the destination and the removal
-   before anything is deleted.
-5. Move the session to the target checkout and close terminals using the source
+   **Local-target path.** Any other existing local branch that is not the
+   default branch, for example the integration branch `feat/react`, keeps the
+   local-target path of `C4`: `Makefile.ps1 worktree-finish feat/react`. The
+   target must exist locally, differ from the source branch and be neither the
+   default branch nor a protected branch other than `feat/react`; its stages
+   are `rebase` → `check` → `test` → `push` (fast-forward the local target) →
+   `evidence` → `fullclean`, with exit codes `10`–`15`. When the source tip is
+   already an ancestor of the target, nothing is being integrated: the command
+   prints that explicit statement, skips the rebase, `check`, `test` and `push`,
+   and proceeds to evidence + `fullclean` with the unchanged target.
+   `feat/react` remains a protected branch and is never purged.
+
+   `/finish` wraps steps 4, 5 and 6 and asks the user to confirm the
+   destination and the removal only after `worktree-close` succeeded.
+5. After the Product Owner reports that the pull request merged, run step 2:
+   `/finish` or `Makefile.ps1 worktree-close`. The command requires a linked
+   worktree, an attached source branch, a clean tree and a resolvable
+   `refs/remotes/origin/HEAD`, and prints
+   `worktree-close stage=<stage> result=<result> exit=<code>`:
+
+   - `fetch`: `git fetch origin`. A failed fetch stops the step at `fetch`
+     (exit `16`) with nothing else run: no merge proof and no cleanup.
+   - `merge-proof`: proves the source tip is an ancestor of the fetched remote
+     default branch. A source tip that is not contained, an unresolvable source
+     tip or an ancestry error fails the stage with exit `17`, and nothing is
+     cleaned, removed or deleted; a pull request closed without merging keeps
+     its environment and `--allow-unmerged` remains the abandonment path.
+   - `fullclean`: only after the proof passes does the step run
+     `fullclean --yes --worktree-only`, whose own guard passes through the same
+     proof. Exit `15` applies the retry-once rule: retry
+     `fullclean --yes --worktree-only` once, then stop.
+   - `handoff`: reports that worktree removal and branch purge are now allowed,
+     removes no worktree and purges no branch, and prints the Product Owner's
+     command that deletes the remote branch
+     (`git push origin --delete <source-branch>`) or reports that it is already
+     gone. The Product Owner executes the printed deletion command; the step
+     performs no remote write.
+
+   Only the success of `worktree-close` (`handoff`, exit `0`) allows removal and
+   purge.
+6. Move the session to the target checkout and close terminals using the source
    path. Wait for the session move to take effect before removing the worktree
    through OpenCode without force. Confirm both facts: `git worktree list` no
    longer shows the worktree, and `git branch --list 'worktree/<slug>-<hash8>'`
-   still shows the branch. If the branch is unexpectedly gone, restore it with
+   still shows the branch. If the branch is unexpectedly gone after a
+   local-target finish, restore it with
    `git branch <name> $(git rev-parse refs/mkobi/integrated/<key>)`, because the
-   evidence ref keeps the tip reachable. After removal, run
-   `Makefile.ps1 worktree-purge <source-branch>`; purge resolves the primary
-   checkout itself, so any checkout of this repository works. It deletes the
-   branch only when the recorded integration evidence still matches the exact
-   tip, and a refusal leaves the branch available. If the source branch name was
-   lost, recover it with `git branch --list 'worktree/*'`.
+   integration evidence ref keeps the tip reachable; after a pull-request
+   delivery the merged commits are already in the fetched remote default
+   branch. After removal, run `Makefile.ps1 worktree-purge <source-branch>`;
+   purge resolves the primary checkout itself, so any checkout of this
+   repository works. It deletes the branch only when the recorded integration
+   evidence still matches the exact tip or the branch tip is contained in the
+   fetched remote default branch (resolved from `refs/remotes/origin/HEAD`, read
+   without fetching), and a refusal leaves the branch available. If the source
+   branch name was lost, recover it with `git branch --list 'worktree/*'`.
 
 `/finish` deliberately uses a second turn or a separate Desktop action for
-removal. Native removal is an explicit operation that runs no `Makefile.ps1`
-cleanup and no repository guard. Either complete `worktree-finish`, which
-records integration evidence and runs `fullclean` after integration, or, for an
+removal, and it asks removal questions only in the closing step after the
+merge proof. Native removal is an explicit operation that runs no
+`Makefile.ps1` cleanup and no repository guard. Either complete step 1 and,
+after the Product Owner reports the pull request merged, step 2
+(`worktree-close`, which proves containment and runs `fullclean`), or, for an
 abandoned worktree, review the Git state and run
-`fullclean --yes --worktree-only --allow-unmerged` before removing it through
-Desktop. The root `.env` is private to that checkout. Share individual ignored
-fixture files only with a reviewed allowlist.
+`fullclean --yes --worktree-only --allow-unmerged` -- with an explicit operator
+cancellation decision, and never counting as integration -- before removing it
+through Desktop. The root `.env` is private to that checkout. Share individual
+ignored fixture files only with a reviewed allowlist.
 
 The operator drives the lifecycle; provisioning itself is automatic. Desktop
 create (detached) triggers the project startup command (`worktree-init`) -> work
--> `worktree-finish` (`rebase` -> `check` + full `test` on the rebased tip ->
-fast-forward target -> evidence -> `fullclean`) or `fullclean --yes
---worktree-only` -> remove via Desktop -> `worktree-purge <source-branch>`.
+-> commit -> `worktree-finish <default-branch>` (prepare the pull request:
+`fetch` -> `rebase` onto the fetched remote default branch -> `check` +
+full `test` -> `evidence` -> `handoff`) -> Product Owner pushes the branch,
+opens and merges the pull request -> `worktree-close` (`fetch` -> `merge-proof`
+-> `fullclean` -> `handoff`) -> remove via Desktop -> `worktree-purge
+<source-branch>` -> Product Owner executes the printed remote-branch deletion
+command. The local-target path (`worktree-finish feat/react`: `rebase` ->
+`check` + full `test` -> fast-forward local target -> `evidence` ->
+`fullclean`) and `fullclean --yes --worktree-only` for an abandoned worktree
+keep working as before.
 
 See the [OpenCode plugin controls](https://opencode.ai/docs/plugins/#control),
 [worktree and session tools](https://opencode.ai/docs/tools/) and
@@ -199,7 +279,9 @@ Run from the worktree root or with an absolute script path:
 .\Makefile.ps1 check
 .\Makefile.ps1 down
 .\Makefile.ps1 test-down
-.\Makefile.ps1 worktree-finish feat/react
+.\Makefile.ps1 worktree-finish main        # prepare a PR: fetch -> rebase -> check -> test -> evidence -> handoff
+.\Makefile.ps1 worktree-finish feat/react  # local-target path: rebase -> check -> test -> push -> evidence -> fullclean
+.\Makefile.ps1 worktree-close              # after the PR merged: fetch -> merge-proof -> fullclean -> handoff
 .\Makefile.ps1 fullclean --yes --worktree-only
 .\Makefile.ps1 fullclean --yes --worktree-only --allow-unmerged   # explicit cancellation/abandonment
 .\Makefile.ps1 worktree-purge <source-branch>   # after removal; works from any checkout
@@ -209,8 +291,9 @@ Run from the worktree root or with an absolute script path:
 .\Makefile.ps1 docker-lifecycle legacy-cleanup --preflight
 ```
 
-`worktree-finish` keeps its explicit stage names and exit codes and its cleanup
-stage is scoped to this checkout's projects: `docker compose down --rmi local
+Both `worktree-finish` paths and `worktree-close` keep their explicit stage
+names and exit codes; the cleanup stage is scoped to this checkout's projects:
+`docker compose down --rmi local
 --remove-orphans` with the declared profiles, the explicit owned-tag fallback,
 and project-owned volumes according to the declared scope disposition. For an
 isolated linked or derived checkout, terminal cleanup removes all declared
@@ -396,7 +479,7 @@ Cleanup across the three projects is env-independent:
 - The dev project's Compose Watch client (`docker compose ... watch --no-up
   frontend`) is a project-scoped host process with a `docker.exe` wrapper and a
   `docker-compose.exe` child and owns no Docker resource. `down`, `clean`,
-  `fullclean` and `worktree-finish` stop both by stateless `Win32_Process`
+  `fullclean`, `worktree-finish` and `worktree-close` stop both by stateless `Win32_Process`
   command-line matching (`compose`, `-p <project>` and `watch`) before the
   existing teardown, even when only an abandoned client remains. No registry,
   PID file, lease or Worktrunk hook is added; `worktree-init` still never
@@ -404,17 +487,26 @@ Cleanup across the three projects is env-independent:
   hook.
 
 Task completion and cleanup completion are strictly separate gates (ruling
-`DRL-9`). `worktree-finish` preserves its stage names, exit codes and gate; a
-failed `check`, `test` or `push` (exit `11`–`13`) or an interrupted run never
-authorises terminal environment deletion and leaves stacks, images, build cache
-and volumes in place. Cleanup is authorised only after the mandatory stages
-record success through integration evidence, or after explicit task
-cancellation. Resume-only cleanup after recorded success is
-`fullclean --yes --worktree-only`; explicit cancellation/abandonment is
-`fullclean --yes --worktree-only --allow-unmerged`. Both are explicit entry
-paths that never re-run or bypass the mandatory stages. The integration evidence
-record `<primary>/.ai/tmp/worktree-integration/<key>.json`, the
-`refs/mkobi/integrated/*` refs, active task/session evidence and research,
+`DRL-9`, superseded in part by `D-17-2`). On the default-branch path
+`worktree-finish` prepares the pull request and keeps the worktree and its
+stacks; a second explicit step, `worktree-close`, proves containment in the
+fetched remote default branch before any cleanup, removal or purge. On the
+local-target path `worktree-finish` preserves its stage names, exit codes and
+gate; a failed `check`, `test` or `push` (exit `11`–`13`) or an interrupted run
+never authorises terminal environment deletion and leaves stacks, images, build
+cache and volumes in place. A failed `merge-proof` (exit `17`) or a failed
+`fetch` (exit `16`) cleans nothing either. Cleanup is authorised only after the
+gate recorded success plus containment in the fetched remote default branch
+(`D-17-2`), after recorded success through integration evidence on the
+local-target path, or after explicit task cancellation. Resume-only cleanup
+after recorded success is `fullclean --yes --worktree-only`; explicit
+cancellation/abandonment is `fullclean --yes --worktree-only --allow-unmerged`
+and never counts as integration. Both are explicit entry paths that never
+re-run or bypass the mandatory stages. The integration evidence record
+`<primary>/.ai/tmp/worktree-integration/<key>.json`, the
+`refs/mkobi/integrated/*` refs, the readiness evidence record
+`<primary>/.ai/tmp/worktree-readiness-evidence/<key>.json`, the
+`refs/mkobi/ready/*` refs, active task/session evidence and research,
 validation and audit evidence under `.ai/tmp` are protected from
 temporary-artifact deletion by the declared protected patterns.
 
@@ -449,9 +541,13 @@ audit.
 The same command also refuses a clean but unmerged or dirty linked worktree
 before any Docker query. It proceeds only when the source tip is an ancestor of
 `feat/react`, is contained in the fetched remote default branch, or matches
-recorded integration evidence; `--allow-unmerged` is the explicit override for
-intentionally abandoning a worktree. `worktree-finish` records that evidence
-automatically.
+recorded integration evidence; the readiness record and the `refs/mkobi/ready/*`
+ref are not integration evidence and never satisfy the guard.
+`--allow-unmerged` is the explicit override for intentionally abandoning a
+worktree and never writes integration evidence. `worktree-finish` records
+integration evidence automatically on the local-target path; `worktree-close`
+runs the guarded cleanup only after the merge proof passes, and its refusal
+names `worktree-close` and `--allow-unmerged`.
 
 ## Working-environment lifecycle, audit and batch cleanup
 
@@ -575,8 +671,8 @@ the read-only `docker-lifecycle disk-budget [--json]` report, measured provenanc
 and named refusal outcomes are documented in
 [Import Capacity and Container Resources](docker-capacity.md#docker-vm-host-and-vhdx-disk-budgets).
 Only the explicit `docker-lifecycle disk-budget` command evaluates and refuses on
-those budgets; build, rebuild, `worktree-finish` and lifecycle cleanup targets do
-not invoke it automatically.
+those budgets; build, rebuild, `worktree-finish`, `worktree-close` and lifecycle
+cleanup targets do not invoke it automatically.
 The Docker WSL data VHDX host path is configurable and its file size is reported
 separately from the free-space thresholds. VHDX compaction or shrinking is a
 separate host-level operation with its own trigger, preflight and operator
@@ -599,23 +695,42 @@ Native removal remains unguarded with respect to integration; the Makefile
 workflow is the safe path because it proves integration before teardown and
 records the proof outside the worktree.
 
-Pre-removal, choose one path:
+Pre-removal, delivery goes through a pull request and cleanup closes it in two
+explicit steps:
 
-- `Makefile.ps1 worktree-finish <target>` rebases the committed work onto the
-  target, runs `check` and the full Python `test` suite on the rebased tip,
-  fast-forwards the target only on a green result, records evidence and then
-  runs the scoped `fullclean`. Stage exit codes are `10`–`15` as documented in
-  step 4; the already-ancestor path skips the gate and exits `0` after evidence
-  and `fullclean`.
+- Step 1, preparation: `Makefile.ps1 worktree-finish <default-branch>` fetches
+  the remote, rebases the committed work onto the fetched remote default branch,
+  runs `check` and the full Python `test` suite on the rebased tip, records
+  readiness evidence outside the worktree and keeps the worktree and its stacks.
+  Stage exit codes are `10`, `11`, `12`, `14` and `16` as documented in step 4.
+  The Product Owner pushes the branch and opens the pull request; the agent
+  never pushes, merges or deletes a remote branch. An already-contained source
+  skips the gate and readiness record and names `worktree-close`.
+- Step 2, closing: only after the Product Owner reports that the pull request
+  merged, `Makefile.ps1 worktree-close` fetches the remote, proves the source
+  tip is an ancestor of the fetched remote default branch (exit `17` on
+  failure; nothing cleaned, removed or deleted) and only then runs the guarded
+  `fullclean --yes --worktree-only` (exit `15`, retry once). Its `handoff`
+  reports that removal and purge are allowed and prints the Product Owner's
+  `git push origin --delete <source-branch>` command, which the Product Owner
+  executes, or reports that the remote branch is already gone. Only its success
+  allows the removal questions, the native worktree removal and
+  `worktree-purge`.
+- The local-target path, for an existing local branch such as `feat/react`,
+  keeps `Makefile.ps1 worktree-finish <target>`: rebase, `check` and full `test`
+  on the rebased tip, fast-forward the local target only on a green result,
+  evidence and the scoped `fullclean`; stage exit codes `10`–`15`.
 - `Makefile.ps1 fullclean --yes --worktree-only` is the resume-only cleanup path
   after recorded success; it refuses a dirty or unmerged worktree and proceeds
   only with recorded evidence, ancestry of `feat/react`, or containment in the
   fetched remote default branch (resolved from `refs/remotes/origin/HEAD`, read
-  without fetching).
+  without fetching). The readiness record and `refs/mkobi/ready/*` are never
+  integration evidence.
   `Makefile.ps1 fullclean --yes --worktree-only --allow-unmerged` is the explicit
-  cancellation/abandonment path. Neither entry path re-runs or bypasses the
-  mandatory `worktree-finish` stages, and neither reports success while a project
-  or protected-data check fails.
+  cancellation/abandonment path, unchanged; it needs an explicit operator
+  cancellation decision and never counts as integration. Neither entry path
+  re-runs or bypasses the mandatory stages, and neither reports success while a
+  project or protected-data check fails.
 
 Post-removal, `Makefile.ps1 worktree-purge <branch>` runs after the directory is
 gone; it resolves the primary checkout itself, so any checkout of the repository
@@ -639,21 +754,26 @@ the tip recoverable, and task 259 replaced this heuristic with the tree-based
 proof above. A branch that is already gone is a successful no-op, so the command
 is retryable.
 
-Recorded integration evidence lives in two places, both outside the worktree,
-and the fetched remote default branch ancestry is an additional read-only proof:
+Integration evidence, readiness evidence and the remote-ancestry proof live
+outside the worktree; the readiness evidence is never an integration proof:
 
 | Artifact | Location |
 | --- | --- |
-| Durable Git ref | `refs/mkobi/integrated/<sanitized-branch>` |
-| JSON record | `<primary-checkout>/.ai/tmp/worktree-integration/<sanitized-branch>.json` |
+| Durable integration Git ref | `refs/mkobi/integrated/<sanitized-branch>` |
+| Integration JSON record | `<primary-checkout>/.ai/tmp/worktree-integration/<sanitized-branch>.json` |
+| Durable readiness Git ref (never an integration proof) | `refs/mkobi/ready/<sanitized-branch>` |
+| Readiness JSON record (never an integration proof) | `<primary-checkout>/.ai/tmp/worktree-readiness-evidence/<sanitized-branch>.json` |
 | Remote default branch ancestry | remote-tracking ref named by `refs/remotes/origin/HEAD` (read only, never fetched; unresolvable means no proof) |
 
-`<sanitized-branch>` replaces `/` with `-`. The JSON record carries `branch`,
-`source_tip`, `target`, `target_before`, `target_after` and `recorded_at`. Protected
-branches (`feat/react`, `main`, `codex/*` and the preserved evidence branch
-`worktree/mkobi-lucky-circuit-68f39df0`) are never purged. Never force-delete a
-branch on the mere absence or cleanliness of its worktree. If a branch or commit
-is lost, recover it with `git reflog` or by resetting to the tips recorded above.
+`<sanitized-branch>` replaces `/` with `-`. The integration JSON record carries
+`branch`, `source_tip`, `target`, `target_before`, `target_after` and
+`recorded_at`; the readiness JSON record carries `branch`, `source_tip`,
+`base_ref`, `base_tip`, `check`, `test` and `recorded_at`. Protected branches
+(`feat/react`, `main`, `codex/*` and the preserved evidence branch
+`worktree/mkobi-lucky-circuit-68f39df0`) are never purged: `feat/react` stays
+protected for purge and for the lifecycle engine. Never force-delete a branch on
+the mere absence or cleanliness of its worktree. If a branch or commit is lost,
+recover it with `git reflog` or by resetting to the tips recorded above.
 
 Native Desktop removal has no repository guard: treat every removal through the
 Desktop menu as a manual step outside these controls, and use the Makefile path
@@ -680,7 +800,7 @@ Local-only (ignored) state:
 | --- | --- |
 | `.env` | Generated/edited local development values |
 | `.venv/`, `frontend/node_modules/` | Host dependency trees |
-| `.ai/tmp/` | Dependency stamps and scratch evidence; executable integration records under `.ai/tmp/worktree-integration/`, active task/session evidence and research/validation evidence are protected completion evidence |
+| `.ai/tmp/` | Dependency stamps and scratch evidence; executable integration records under `.ai/tmp/worktree-integration/`, readiness records under `.ai/tmp/worktree-readiness-evidence/`, active task/session evidence and research/validation evidence are protected completion evidence |
 | `backups/`, `data/tmp_uploads/` | Mutable local data; protected from generic cleanup |
 
 The test container mounts `src/`, `tests/`, `docker/`, `docs/`, `alembic/`,
@@ -695,10 +815,11 @@ mounted into a container beyond the environment file Compose already reads.
   configuration; run it with the absolute path of the worktree's `Makefile.ps1`.
 - **Worktrunk**: the single `pre-merge` `check` hook remains for a manual
   `git-wt merge`; the `worktree-finish` post-rebase gate (`check` + full `test`)
-  does not invoke hooks (`step rebase`/`step push` run none). The OpenCode
-  project startup command (`worktree-init`) provides provisioning, and the
-  explicit `worktree-finish` or `fullclean --yes --worktree-only` steps own
-  cleanup; there are no `pre-start` or `pre-remove` hooks.
+  does not invoke hooks (`step rebase`/`step push` run none), and
+  `worktree-close` invokes none either. The OpenCode project startup command
+  (`worktree-init`) provides provisioning, and the explicit `worktree-finish`,
+  `worktree-close` or `fullclean --yes --worktree-only` steps own cleanup; there
+  are no `pre-start` or `pre-remove` hooks.
 - **Both**: use `stack-info --json` as the identity/readiness record. Do not set
   `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`, `-p`, ports or `IMAGE_TAG` in a hook.
 - `MKOBI_STACK_NAMESPACE` and `MKOBI_STACK_PORT_BASE` are the only tooling
@@ -723,10 +844,11 @@ mounted into a container beyond the environment file Compose already reads.
   is not nested inside the live checkout must set `MKOBI_STACK_NAMESPACE` or be
   placed under the live checkout to avoid identity collision; the ownership
   pre-flight refuses to operate on a stack created from another path.
-- The full lifecycle (finish → session move → removal → purge) has been exercised
-  end to end by the task 286 acceptance run (record:
+- The local-target lifecycle (finish on a local target → session move → removal
+  → purge) has been exercised end to end by the task 286 acceptance run (record:
   `.ai/tasks/done/286-run-worktree-lifecycle-acceptance_DONE.yaml`). With Docker
-  unavailable the command now stops at the post-rebase `check` stage (exit `11`,
+  unavailable the command stops at the post-rebase `check` stage (exit `11`,
   the compose ownership pre-flight inside `check`), so the source branch is left
-  already rebased while the target stays unchanged; a "Docker stopped" attempt
-  cannot reach the push, evidence or cleanup stages.
+  already rebased while no local branch moved; a "Docker stopped" attempt cannot
+  reach the evidence or cleanup stages. The pull-request delivery adds
+  `worktree-close` after the Product Owner reports the merge.
