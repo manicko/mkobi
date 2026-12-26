@@ -1,7 +1,7 @@
 id: '552'
 title: Dispose the pull-request delivery audit findings
 type: audit
-status: pending
+status: done
 priority: high
 risk: low
 roadmap_milestone: MNT-02
@@ -553,3 +553,153 @@ amendments:
       recorded evidence and their `verified_no_change` disposition - the observed state at 0d85c9ec was
       that no fetch rule existed; the question is now decided and no longer pending. No other disposition
       changed.
+
+closure:
+  state: done
+  closed_by: auditor
+  closed_at: 2026-12-26
+  revision: 9662748ecf99b05d08e254ebc0bb4cd96962e51f
+  evidence:
+    - >-
+      Snapshot before editing the record: `uv run --no-sync python
+      .agents/skills/implement-multiple-tasks/scripts/check_task_move.py snapshot
+      .ai/tasks/todo/552-dispose-the-pull-request-delivery-audit-findings.yaml` -> record
+      08e994b57239e95bf47c4121d288d54326b3a6507dd46ce3eba985cf0b1b391f, protected
+      827891f5d18d5e43edf850f304b752056c4f89594f87fa20001e6dab70b553b3 (the expected
+      values). Only the lifecycle fields `status` and `closure` are edited here.
+    - >-
+      Delivered revision `9662748ecf99b05d08e254ebc0bb4cd96962e51f` (HEAD; carriers 553 closed
+      2026-12-25 at `4e256c47`, 554 closed 2026-12-26 at `fcd6268d`, 549 closed 2026-12-26 at
+      `8f9e6394`, and task 555 closed at `4e256c47`). Every confirmation below was read at this
+      revision.
+    - >-
+      AC1 confirmed: `residual_items` carries 57 entries, exactly one for each of APF-01 to APF-25 and
+      AUD-01 to AUD-32 and equal to `source_findings`; every disposition is from the documented
+      vocabulary - 44 `new task` (owner `DeepSeek`, each naming its carrier 553, 554 or 549), 9
+      `verified_no_change` (owner `tech-lead`), 4 `pending_decision` (owner `product-owner` for APF-20
+      and AUD-28, owner `tech-lead` for AUD-19 and AUD-27); every entry carries an owner and a
+      `detail` with the carrier or the reason. `research_verdict` is `go`. The description names both
+      source reports and each observed revision: `.ai/tmp/audit-pr-flow/report.md` (APF-01 to APF-25)
+      at `0d85c9ec9864fcbc1d87939393b239417b8140e3` and `.ai/tmp/audit-pr-flow/auditor-report.md`
+      (AUD-01 to AUD-32) at the same revision with the planning drafts uncommitted. This closure
+      changes none of those fields; the post-commit verify reports the protected digest
+      `827891f5d18d5e43edf850f304b752056c4f89594f87fa20001e6dab70b553b3` unchanged.
+    - >-
+      AC2 `new task` carrier 553: exists as
+      `.ai/tasks/done/553-accept-remote-default-branch-ancestry-as-integration-proof_DONE.yaml`
+      (status done, closure.state done) and covers APF-05, APF-06, APF-07, APF-11, APF-17, APF-18,
+      APF-19, AUD-06, AUD-07, AUD-08, AUD-12, AUD-24, AUD-25, AUD-26 in `source_findings`. Targets
+      observed at the delivered revision: `Test-WorktreeIntegrated` at `Makefile.ps1:4984` with the
+      remote-ancestry proof at 4996-5001, the guard refusal naming the post-merge closing step at
+      5038, `Invoke-WorktreePurge`, `Get-GitNativeInventory` with the read-only remote proof at
+      `.ai/tools/docker_resource_lifecycle.ps1:1625-1711` (no fetch, no write), the protected-evidence
+      list of `.agents/skills/audit-worktrees/SKILL.md:160-161,403-405` naming `refs/mkobi/ready/*`
+      and `.ai/tmp/worktree-readiness-evidence/<key>.json`, and the three host-contract test modules.
+    - >-
+      AC2 `new task` carrier 554: exists as
+      `.ai/tasks/done/554-rebuild-worktree-finish-and-add-worktree-close-for-pull-request-delivery_DONE.yaml`
+      (status done, closure.state done) and covers APF-01, APF-02, APF-03, APF-04, APF-08, APF-10,
+      APF-17, AUD-01, AUD-02, AUD-03, AUD-04, AUD-05, AUD-09, AUD-10, AUD-22, AUD-23 in
+      `source_findings`. Targets observed: `Invoke-WorktreeFinishDefaultBranch` at `Makefile.ps1:5121`
+      (stage `fetch` exit 16, readiness evidence ref and record at 4869-4872, handoff printing
+      `git push -u origin <branch>` and `gh pr create` at 5227-5229), `Invoke-WorktreeClose` at 5430
+      with `precondition`, `fetch` 16, `merge-proof` 17, `fullclean`, `handoff`, `Show-Help` at
+      626-638 naming both paths, `worktree-close` and exit codes `16 fetch, 17 merge-proof`, the
+      guard message naming `worktree-close` at 5038, `tests/test_makefile_worktree_finish_gate.py`
+      rebuilt on a local bare remote (278, 303) and the finish cases of
+      `tests/test_makefile_worktree_isolation.py` (583-605).
+    - >-
+      AC2 `new task` carrier 549: exists as
+      `.ai/tasks/done/549-document-pull-request-delivery-in-the-finish-command-and-process-documents_DONE.yaml`
+      (status done, closure.state done) and covers APF-09, APF-11, APF-12, APF-13, APF-14, APF-15,
+      APF-16, AUD-11, AUD-12, AUD-13, AUD-14, AUD-15, AUD-16, AUD-17, AUD-18, AUD-20, AUD-21, AUD-26
+      in `source_findings`. Targets observed: `.opencode/commands/finish.md` (two steps,
+      `worktree-close` at 104-109, readiness record at 68-69 and 95-96),
+      `docs/11-guides/worktree-development.md` (pull-request lifecycle, `refs/mkobi/ready`,
+      `worktree-close`), `docs/00-overview/decision-register.md:239` and
+      `docs/00-overview/decision-register.ru.md` row `D-17-2` with the status cells of `D-17-1` and
+      `DRL-9` marked partly superseded, `docs/00-overview/development-process.md:306`,
+      `.kilo/rules/commands.md:219,258` and `.ai/context/commands.md:320,355`, `docs/11-guides/docker.md`
+      277-279 and 1054 with `docker-capacity.md:500,514`, `docs/06-backend/testing.md:979-980` counts
+      (21 cleanup / 16 dev-env guard / 24 shadow / 42 finish gate / 46 worktree isolation / 15
+      provisioning, 164 in total) and `docs/10-deployment/dependency-maintenance.md:346` (ruleset of
+      2026-12-23).
+    - >-
+      AC2 carrier coverage cross-check: every `new task` item names at least one carrier whose
+      `source_findings` includes it (44 of 44). Five details name a second task beside their
+      `source_findings` carrier, and each second reference is covered: APF-06 and AUD-07 name
+      554 AC10, which states that the guard refusal names `worktree-close`; APF-19 names the protected
+      evidence lists of the documents that 549 adds in AC1 and AC2 (the requirement of AUD-26, which
+      549 carries); APF-14 and AUD-16 name the host-contract counts that 553 and 554 change and that
+      549 carries at `docs/06-backend/testing.md:979-980`.
+    - >-
+      AC2 `verified_no_change` re-confirmed at the delivered revision, nine of nine, none overturned.
+      APF-21: `.github/workflows/ci.yml:37-39` (`pull_request`, `workflow_dispatch`),
+      `dependency-maintenance.yml:24-39` (`pull_request`, `schedule`, `workflow_dispatch`) and
+      `performance-qualification.yml:49-50` (`workflow_dispatch`) still assume no push to `main`; the
+      stale `ci.yml` comment is the separate finding AUD-19. APF-22: `renovate.json:23` still
+      declares `"automerge": false`. APF-23: "integrated" in `.ai/tools/planning_acceptance.py` is the
+      batch's integrated acceptance (227, 1736, 1770) and unrelated to branch integration.
+    - >-
+      AC2 `verified_no_change` (continued). APF-24: `git push *` is `ask` for tech-lead
+      (`.opencode/agents/tech-lead.md:124`) and `git push*` is `deny` only for test-engineer
+      (`.kilo/agents/test-engineer.md:137`, `.codex/agent-permissions.md:128`); "agents never push"
+      stays prose at `docs/00-overview/development-process.md:391` (line moved from 365); the clause
+      that no permission table held a `git fetch` rule is the pinned `0d85c9ec` observation, and at
+      the delivered revision task 555 (`4e256c47`) has recorded the explicit `git fetch*` rows
+      (`.codex/agent-permissions.md:118` and the note at 285), which the recorded amendment of
+      2026-12-25 already carries as decided D5 with the disposition unchanged. APF-25: `Makefile.ps1`
+      still prefers `origin/main` as a base - the `--base` help line at 2316 (`default: origin/main,
+      then main`) and the candidate loop at 2600 (`@('origin/main', 'main')`); the line numbers moved
+      from 2303 and 2587 and the behaviour holds. AUD-29: "lifecycle" in
+      `tests/test_check_task_move.py` is the task lifecycle (8, 242-248, 535-536);
+      `tests/test_makefile_worktree_provisioning.py:159` calls `fullclean --yes --worktree-only`;
+      `tests/test_migration_index_policy.py:31` names `fullclean`.
+    - >-
+      AC2 `verified_no_change` (continued). AUD-30: the workflow triggers are `pull_request`,
+      `schedule` and `workflow_dispatch` (as for APF-21); `.github/CODEOWNERS:1-2` states that the
+      reviewer approves and the Product Owner merges; `renovate.json:23` declares `automerge: false`.
+      AUD-31: `AGENTS.md` names no branch model; `git push *` is `ask` for tech-lead and `deny` for
+      test-engineer on the same lines as APF-24; "agents never push" at
+      `development-process.md:391`; the `git fetch*` rows now exist through task 555 as the amendment
+      records. AUD-32: "integrated" in `.ai/tools/planning_acceptance.py` is batch acceptance;
+      `.ai/tools/planning_migrate.py` runs only `git log` (270-310); unrelated to branch integration.
+    - >-
+      AC3 `pending_decision` owners, requests and what each unblocks, re-confirmed without resolving
+      any. APF-20 (owner `product-owner`): synchronize the primary checkout `C:\py_dev\mkobi`;
+      re-verified read-only at the delivered revision - local `main` `4cec23eb`, 51 commits behind
+      `origin/main` `23d46730`, one uncommitted change (`.kilo/agent-manager.json`). Unblocks a
+      current primary checkout as the destination of 551 step 4 and the MNT-02 acceptance gate;
+      blocks no task of plan 113. AUD-28 (owner `product-owner`): same condition as APF-20, with the
+      request and what it unblocks consolidated there.
+    - >-
+      AC3 `pending_decision` (continued). AUD-19 (owner `tech-lead`): decide whether batch 512
+      corrects the stale "main has no branch protection or ruleset" comments in
+      `.github/workflows/ci.yml` or records a reason - the comments at 25-28, 916, 1083 and 1150 are
+      all still present at the delivered revision; unblocks the MNT-02 acceptance gate; no task of
+      this objective. AUD-27 (owner `tech-lead`): decide whether live MNT-02 todo task `435`
+      (status pending, objective OBJ-020; it waits for a hosted run triggered by a push to
+      `feat/react`, which `ci.yml:37-39` does not provide) is re-owned to the pull-request flow or to
+      batch 512 and the Product Owner; unblocks task 435 readiness and the MNT-02 acceptance gate.
+    - >-
+      Checks before the commit. `uv run --no-sync python .ai/tools/roadmap.py check` -> verdict: 0
+      fail, 61 warn (exit 0), no warning naming 552, OBJ-034 or MNT-02. `git diff --check` -> exit 0.
+      `uv run --no-sync python .ai/tools/roadmap.py milestone accept-check MNT-02` -> verdict: refused
+      (exit 1). Blockers: `[mandatory-objective]` OBJ-020 and OBJ-034 still active;
+      `[undisposed-finding]` the four pending decisions APF-20 and AUD-28 (owner `product-owner`) and
+      AUD-19 and AUD-27 (owner `tech-lead`), with the pre-existing F61 of OBJ-020 (owner
+      `maintainer`); `[unproven-criterion]` OBJ-020/C1-C2 and OBJ-034/C1-C6 in both the
+      `accepts_when` and the `criterion` classes. Advisory: the nine `verified_no_change` items carry
+      no blocker. No disposed finding produces a blocker, the four pending decisions stay visible
+      with their owner, and this task resolves none of them.
+    - >-
+      AC4 scope: this record and its closure change no product code, test, document, workflow, tool
+      or plan. The commit stages only the moved task record (`todo` -> `done`), the
+      `docs/ROADMAP.md` render and the `LIVE_REGION_SHA256` re-pin in `tests/test_roadmap_render.py`.
+      `residual_items`, `research_verdict`, `description`, `acceptance_criteria`, `source_findings`,
+      `out_of_scope`, `documentation_impact` and `amendments` are unchanged.
+    - >-
+      Post-closure roadmap checks at the delivered revision: `uv run --no-sync python
+      .ai/tools/roadmap.py render`; `uv run --no-sync python .ai/tools/roadmap.py check` -> verdict: 0
+      fail, 61 warn (exit 0); `uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py` ->
+      41 passed in 16.07s (exit 0).
