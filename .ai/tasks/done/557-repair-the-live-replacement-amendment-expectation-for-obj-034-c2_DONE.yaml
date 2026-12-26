@@ -1,7 +1,7 @@
 id: '557'
 title: Repair the live replacement-amendment expectation for OBJ-034/C2
 type: implementation
-status: pending
+status: done
 priority: medium
 risk: low
 roadmap_milestone: MNT-02
@@ -97,3 +97,55 @@ documentation_impact:
     describes the expected replacement set, and the rule the repair follows is already stated in
     `docs/00-overview/development-process.md` (Classes assigned to this lane, the live-test rule). No
     document changes.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-26
+  revision: 3c09704b3874843783ffe3c060033b3bd703fe00
+  evidence:
+    - >-
+      Snapshot before editing the record: `uv run --no-sync python
+      .agents/skills/implement-multiple-tasks/scripts/check_task_move.py snapshot
+      .ai/tasks/todo/557-repair-the-live-replacement-amendment-expectation-for-obj-034-c2.yaml`
+      -> `record 9e0cb15dcedc0c04033ece722fc10a50dbadda47fc51ecabe81b1070e52951c5`,
+      `protected 4c0978f1b212505212809ce149676ea313953f5f6d48b7c5b9e9e527d4ec53d9`.
+    - >-
+      Change at revision 3c09704b3874843783ffe3c060033b3bd703fe00:
+      `tests/test_planning_acceptance.py::test_the_live_evidence_tables_carry_the_amended_criteria`
+      names the Product Owner-approved `OBJ-034/C2` replacement (approved 2026-12-25,
+      `change_class: inside-approved-scope`, recorded in `.ai/objectives.yaml` at planning
+      commit `5e27a210`) in its docstring beside R08, OBJ-006/C1 with C3, C4, C5 and C8,
+      OBJ-019/C1 and OBJ-031/C3 and C5, and includes `('OBJ-034', 'C2')` in the expected
+      approved-replacement set. The expectation stays an equality assertion over the live
+      corpus; every evidence-table assertion and the three measured milestones (`PWF-01`,
+      `EB-01`, `AMD-01`) stay unchanged; no skip, filter, widening or removal. The commit
+      changes only `tests/test_planning_acceptance.py` besides the task move and the
+      re-rendered `docs/ROADMAP.md`; `.ai/objectives.yaml` and every objective, plan,
+      register, milestone and task record are unchanged.
+    - >-
+      Negative evidence (F-2 reproduction before the repair): `uv run --no-sync pytest -q
+      --no-cov
+      tests/test_planning_acceptance.py::test_the_live_evidence_tables_carry_the_amended_criteria`
+      -> `1 failed in 2.48s`, `AssertionError` at `tests/test_planning_acceptance.py:2085`,
+      `Extra items in the left set: ('OBJ-034', 'C2')`.
+    - >-
+      AC1/AC2 command and output after the repair: `uv run --no-sync pytest -q --no-cov
+      tests/test_planning_acceptance.py::test_the_live_evidence_tables_carry_the_amended_criteria`
+      -> `1 passed in 10.95s` (exit 0).
+    - >-
+      AC4 command and output: `uv run --no-sync pytest -q --no-cov
+      tests/test_planning_acceptance.py` -> `62 passed in 21.39s` (exit 0).
+      `.\Makefile.ps1 test-all` -> exit 0, `6383 passed, 264 skipped, 1 deselected, 60
+      warnings in 2325.04s (0:38:45)`, with
+      `tests/test_planning_acceptance.py::test_the_live_evidence_tables_carry_the_amended_criteria
+      PASSED` in the container run. Before the repair the same suite exited 1 with this
+      single failure (task 550 report row 8).
+    - >-
+      Roadmap and closure checks: `.\Makefile.ps1 roadmap-check` -> `verdict: 0 fail, 61 warn
+      (exit 0)`; `uv run --no-sync python .ai/tools/roadmap.py check` -> `verdict: 0 fail,
+      61 warn (exit 0)`; `git diff --check` -> exit 0. After closure the roadmap render
+      re-pins `LIVE_REGION_SHA256` and `uv run --no-sync pytest -q --no-cov
+      tests/test_roadmap_render.py` -> 41 passed. Positive evidence for 550 replay: the
+      reported F-2 failing test now passes and `test-all` is green at this revision;
+      negative control: no other live assertion, measured milestone or evidence row was
+      changed or suppressed.
