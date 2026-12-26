@@ -80,7 +80,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MD-01](roadmap/r-04-theiss-row-reduction.md#md-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
-| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
+| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | 2 | 551 - Demonstrate pull-request delivery on one worktree and one pull request |
 | [PERF-03](roadmap/r-05-dashboard-performance.md#perf-03) | planned | tech-lead | 0 | No open task names this milestone; owner must plan work or record the decision |
 | [PERF-04](roadmap/r-05-dashboard-performance.md#perf-04) | planned | tech-lead | 2 | 512 in progress; next member 518 - Independently verify continuous assurance and regression controls |
 <!-- END:now -->
@@ -106,7 +106,7 @@ credential. The registry wins on any disagreement, and prose outside the markers
 | [MAINT-02](roadmap/r-06-maintenance-quality.md#maint-02) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [EB-01](roadmap/r-07-execution-batch.md#eb-01) | in-progress | tech-lead | active 1 | 1 / 0 / 1 | 414 blocked - prerequisite 413 is cancelled and never satisfies a dependent |
 | [MNT-01](roadmap/r-08-maintenance.md#mnt-01) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
-| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 1 | 1 / 0 / 1 | 435 blocked - The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readiness clears only when that run exists, not when a workflow file is re-read. |
+| [MNT-02](roadmap/r-08-maintenance.md#mnt-02) | planned | maintainer | active 2 | 2 / 1 / 1 | 551 - Demonstrate pull-request delivery on one worktree and one pull request |
 | [PERF-03](roadmap/r-05-dashboard-performance.md#perf-03) | planned | tech-lead | active 1 | 0 / 0 / 0 | No open task names this milestone; owner must plan work or record the decision |
 | [PERF-04](roadmap/r-05-dashboard-performance.md#perf-04) | planned | tech-lead | active 1 | 2 / 0 / 0 | 512 in progress; next member 518 - Independently verify continuous assurance and regression controls |
 
@@ -166,6 +166,7 @@ flowchart TD
     o_OBJ_031["OBJ-031 · achieved"]
     o_OBJ_032["OBJ-032 · active"]
     o_OBJ_033["OBJ-033 · active"]
+    o_OBJ_034["OBJ-034 · active"]
     m_DAI_01 --> o_OBJ_008
     m_DAI_02 --> o_OBJ_023
     m_DAI_02 --> o_OBJ_024
@@ -177,6 +178,7 @@ flowchart TD
     m_MD_01 --> o_OBJ_027
     m_MNT_01 --> o_OBJ_019
     m_MNT_02 --> o_OBJ_020
+    m_MNT_02 --> o_OBJ_034
     m_PA_ING_05 --> o_OBJ_002
     m_PA_ING_06 --> o_OBJ_003
     m_PA_ING_07 --> o_OBJ_025
@@ -192,7 +194,7 @@ flowchart TD
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     class m_DAI_01,m_DAI_02,m_EB_01,m_IA_01,m_M03,m_MAINT_01,m_MAINT_02,m_MD_01,m_MNT_01,m_MNT_02,m_PA_ING_05,m_PA_ING_06,m_PA_ING_07,m_PERF_03,m_PERF_04,m_TRR_01,m_TRR_02 milestone
-    class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016,o_OBJ_017,o_OBJ_018,o_OBJ_019,o_OBJ_020,o_OBJ_021,o_OBJ_022,o_OBJ_023,o_OBJ_024,o_OBJ_025,o_OBJ_026,o_OBJ_027,o_OBJ_028,o_OBJ_029,o_OBJ_030,o_OBJ_031,o_OBJ_032,o_OBJ_033 objective
+    class o_OBJ_001,o_OBJ_002,o_OBJ_003,o_OBJ_004,o_OBJ_005,o_OBJ_006,o_OBJ_007,o_OBJ_008,o_OBJ_009,o_OBJ_010,o_OBJ_011,o_OBJ_012,o_OBJ_013,o_OBJ_014,o_OBJ_015,o_OBJ_016,o_OBJ_017,o_OBJ_018,o_OBJ_019,o_OBJ_020,o_OBJ_021,o_OBJ_022,o_OBJ_023,o_OBJ_024,o_OBJ_025,o_OBJ_026,o_OBJ_027,o_OBJ_028,o_OBJ_029,o_OBJ_030,o_OBJ_031,o_OBJ_032,o_OBJ_033,o_OBJ_034 objective
 ```
 
 ## Milestone hierarchies
@@ -471,21 +473,29 @@ flowchart TD
 flowchart TD
     g_blocker_OBJ_020["blocked · Hosted CI verification waits on the maintainer's push of the integrated feat/react branch (missing: The integrated `feat/react` branch is not pushed,…"]
     g_external_435_0["blocked_by · The maintainer's push of the integrated `feat/react` branch. Nothing is pushed now, so no hosted CI run exists at an integrated revision; readines…"]
+    g_stage_OBJ_034["planned · After independent verification (550): demonstrate the flow on one real worktree and one pull request (551); the Product Owner pushes, opens and merge…"]
     m_MNT_02["MNT-02 · Hosted CI verification on the integrated branch · planned"]
     o_OBJ_020["OBJ-020 · active"]
+    o_OBJ_034["OBJ-034 · active · C2 (amended)"]
     t_435["435 · blocked · verification"]
+    t_551["551 · ready · operational"]
     g_blocker_OBJ_020 -.-> o_OBJ_020
     g_external_435_0 -.-> t_435
+    g_stage_OBJ_034 -.-> o_OBJ_034
     m_MNT_02 --> o_OBJ_020
+    m_MNT_02 --> o_OBJ_034
     o_OBJ_020 --> t_435
+    o_OBJ_034 --> t_551
     classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class g_blocker_OBJ_020,g_external_435_0 blocker
+    class g_stage_OBJ_034 gate
     class m_MNT_02 milestone
-    class o_OBJ_020 objective
-    class t_435 task
+    class o_OBJ_020,o_OBJ_034 objective
+    class t_435,t_551 task
 ```
 
 ### PERF-03 · Architecture & Production Readiness
@@ -615,6 +625,14 @@ A criterion is listed only when an approved replacement moved its effective text
 - Admitted: Tests and the owning documentation are updated and repository checks pass at a pinned revision, with no change to environment lifecycle, `Makefile.ps1`, Worktrunk, CORS/proxy/healthcheck behaviour, frontend application code, vitest/build behaviour, dependency manifests, container CPU limits or host-side Vite.
 - Effective: Tests and the owning documentation are updated and repository checks pass at a pinned revision, with no change to CORS/proxy/healthcheck behaviour, frontend application code, vitest/build behaviour, dependency manifests, container CPU limits or host-side Vite; changes to environment lifecycle, Makefile.ps1 and the Worktrunk hooks are permitted only as the owner ruling of 2026-12-17 authorises: without changing user-facing commands or the agreed responsibility zones of the tools, with automatic start, stop and restart, worktree isolation, freshness of synced files, cleanup of abandoned watch processes within the existing workspace-hygiene mechanisms and no accumulation of additional images, volumes or temporary data, with no third-party dependency, no custom sync mechanism and no permanent maintenance of two alternative development processes, and with the final cutover made only after the candidate lane measurement against the current implementation confirms the improvement and the operability of all mechanisms.
 
+### OBJ-034/C2
+
+- Classification: clarifies
+- Authority: The Product Owner confirmation of 2026-12-24 recorded in the Admission section of .ai/plans/113-pull-request-delivery-worktree-lifecycle.md (the admitted statement of OBJ-034), recorded through the append-only amendment mechanism of AM-1
+- Approved by: product-owner on 2026-12-25
+- Admitted: A second explicit step, run after the pull request has merged, verifies after a fetch that the source tip is contained in the remote default branch; only then does it run `fullclean`, allow worktree removal and branch purge, and delete the remote branch.
+- Effective: A second explicit step (`Makefile.ps1 worktree-close`), run after the pull request has merged, verifies after a fetch that the source tip is contained in the remote default branch; only then does it run `fullclean`, allow worktree removal and branch purge, and print the Product Owner's command that deletes the remote branch (or report that the remote branch is already gone). The Product Owner executes that deletion; the closing step performs no remote write, and the deletion completes the criterion.
+
 ## Dependency graph
 
 ```mermaid
@@ -661,12 +679,14 @@ Colour is an entity cue; the label carries the state.
 ## Integrity findings
 
 - **continuity** · `OBJ-006` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
+- **continuity** · `OBJ-012` — records the continuation 'Visible dimension notice: the machine-readable count exists, the visible one is undecided\n' due 2026-12-24, which is overdue. Owner `maintainer`: act on it or re-record the deferral.
 - **continuity** · `OBJ-023` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-024` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-026` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-027` — is active with no continuation: no ready task serves it and it records no planned stage, decision, gate or owned blocker. Owner `tech-lead`: supply a ready task, a planned stage with a trigger, a pending decision, an owned blocker or a ready acceptance gate.
 - **continuity** · `OBJ-032` — records the planned stage 'Integrated acceptance of released readiness batch 505 (member 511 validation) and the OBJ-032 outcome after dispatch' whose trigger '505' is met, so it is a stale placeholder. Owner `tech-lead`: replace it with the next real stage.
 - **continuity** · `OBJ-033` — records the planned stage 'Dispatch assurance batch 512 after independent reference qualification' whose trigger '505' is met, so it is a stale placeholder. Owner `tech-lead`: replace it with the next real stage.
+- **continuity** · `OBJ-034` — records the planned stage 'After independent verification (550): demonstrate the flow on one real worktree and one pull request (551); the Product Owner pushes, opens and merges the pull request, and the maintainer records the MNT-02 claims for OBJ-034 before the acceptance gate' whose trigger '550' is met, so it is a stale placeholder. Owner `tech-lead`: replace it with the next real stage.
 - **dependency** · `028` prerequisite `098` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `106` prerequisite `105` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.
 - **dependency** · `154` prerequisite `153` — is neither a task in either queue nor a retired id with an archive receipt. Owner `maintainer`: resolve the reference as a durable receipt, repair it with its reason, or record the missing prerequisite as a visible blocker.

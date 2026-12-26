@@ -1914,6 +1914,160 @@ Write-Output ("READONLY=" + $audit.ReadOnly)
     assert index_path.read_bytes() == index_before
 
 
+def _init_remote_default(repo: Path, tmp_path: Path) -> Path:
+    remote = tmp_path / "origin.git"
+    subprocess.run(
+        ["git", "init", "-q", "--bare", "-b", "main", str(remote)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    _git(repo, "remote", "add", "origin", str(remote))
+    _git(repo, "push", "-q", "-u", "origin", "main")
+    _git(repo, "remote", "set-head", "origin", "main")
+    return remote
+
+
+def _write_git_wrapper(tmp_path: Path) -> tuple[Path, Path]:
+    real_git = shutil.which("git")
+    assert real_git is not None
+    log_path = tmp_path / "git-calls.log"
+    wrapper = tmp_path / "git-wrapper.ps1"
+    wrapper.write_text(
+        f"Add-Content -LiteralPath {_ps_quote(str(log_path))} "
+        "-Value (($args | ForEach-Object { [string]$_ }) -join ' ')\n"
+        f"& {_ps_quote(real_git)} @args\n"
+        "exit $LASTEXITCODE\n",
+        encoding="utf-8",
+    )
+    return wrapper, log_path
+
+
+def test_git_inventory_accepts_remote_default_branch_ancestry(
+    tmp_path: Path,
+) -> None:
+    """AC6/AC7/AC9: Integrated includes remote default ancestry and stays read-only."""
+    repo = tmp_path / "primary"
+    _init_git_repo(repo)
+    _init_remote_default(repo, tmp_path)
+    attached = tmp_path / "attached-wt"
+    unmerged = tmp_path / "unmerged-wt"
+    _git(repo, "worktree", "add", "-q", "-b", "feature-remote", str(attached))
+    remote_tip = _commit_file(attached, "remote.txt", "remote work")
+    _git(repo, "reset", "--hard", remote_tip)
+    _git(repo, "push", "-q", "origin", "main")
+    _git(repo, "branch", "feature-remote-sibling", remote_tip)
+    _git(repo, "worktree", "add", "-q", "-b", "feature-unmerged", str(unmerged))
+    _commit_file(unmerged, "unmerged.txt", "local only")
+
+    sessions = _create_session_db(tmp_path / "opencode.db", [])
+    state = {"containers": [], "networks": [], "images": [], "volumes": []}
+    env, _state_path, _log_path, _opencode_log, _bin = _fake_env(
+        tmp_path, state, session_db=sessions
+    )
+    wrapper, git_log = _write_git_wrapper(tmp_path)
+    config_data = _test_config(
+        tmp_path,
+        {
+            "opencode": {
+                "database_path": str(sessions),
+                "sessions_query": _load_config()["opencode"]["sessions_query"],
+                "delete_command": ["opencode", "session", "delete"],
+            },
+        },
+    )
+    config_data["native_tools"]["git"] = str(wrapper)
+    config_path = _write_config(tmp_path / "config.json", config_data)
+
+    refs_before = _git(repo, "for-each-ref").stdout
+    worktrees_before = _git(repo, "worktree", "list", "--porcelain").stdout
+    body = r"""
+$audit = Get-WorkingEnvironmentAudit -Config $config -CheckoutRoot REPO_ROOT
+Write-Output (ConvertTo-DockerLifecycleJson -Value $audit)
+""".replace("REPO_ROOT", _ps_quote(str(repo)))
+    result = _run_engine(tmp_path, body, config_path, env=env)
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    audit = json.loads(
+        next(line for line in output.splitlines() if line.startswith("{"))
+    )
+    environments = {
+        environment["Key"]: environment for environment in audit["Environments"]
+    }
+
+    attached_env = environments[_normalized_path(attached)]
+    assert attached_env["Surfaces"]["worktree"]["Clean"] is True
+    assert attached_env["Surfaces"]["worktree"]["Integrated"] is True
+    assert attached_env["Surfaces"]["branch"]["Branches"][0]["Integrated"] is True
+    assert attached_env["Classification"] == "CANDIDATE_REVIEW"
+    assert attached_env["Reasons"] == ["clean-integrated-inactive-candidate"]
+
+    sibling = environments["branch:feature-remote-sibling"]
+    assert sibling["Surfaces"]["branch"]["Branches"][0]["Integrated"] is True
+    assert sibling["Classification"] == "CANDIDATE_REVIEW"
+    assert sibling["Reasons"] == ["clean-integrated-inactive-candidate"]
+
+    unmerged_env = environments[_normalized_path(unmerged)]
+    assert unmerged_env["Surfaces"]["worktree"]["Integrated"] is False
+    assert unmerged_env["Surfaces"]["branch"]["Branches"][0]["Integrated"] is False
+    assert unmerged_env["Classification"] == "RETAIN_FOR_PHASE_2"
+    assert "clean-integrated-inactive-candidate" not in unmerged_env["Reasons"]
+
+    git_calls = git_log.read_text(encoding="utf-8").splitlines()
+    assert any(
+        "symbolic-ref --quiet refs/remotes/origin/HEAD" in call for call in git_calls
+    ), git_calls
+    assert any(
+        f"merge-base --is-ancestor {remote_tip} refs/remotes/origin/main" in call
+        for call in git_calls
+    ), git_calls
+    forbidden = ("fetch", "push", "update-ref", "remote ", "branch -d", "branch -D")
+    for call in git_calls:
+        assert not any(token in call for token in forbidden), call
+    assert _git(repo, "for-each-ref").stdout == refs_before
+    assert _git(repo, "worktree", "list", "--porcelain").stdout == worktrees_before
+
+
+def test_git_inventory_requires_resolvable_remote_default_head(
+    tmp_path: Path,
+) -> None:
+    """AC5/AC6: an unresolvable symbolic ref grants no remote ancestry proof."""
+    repo = tmp_path / "primary"
+    _init_git_repo(repo)
+    _init_remote_default(repo, tmp_path)
+    attached = tmp_path / "attached-wt"
+    _git(repo, "worktree", "add", "-q", "-b", "feature-remote", str(attached))
+    remote_tip = _commit_file(attached, "remote.txt", "remote work")
+    _git(repo, "reset", "--hard", remote_tip)
+    _git(repo, "push", "-q", "origin", "main")
+    _git(repo, "branch", "feature-remote-sibling", remote_tip)
+    _git(repo, "symbolic-ref", "-d", "refs/remotes/origin/HEAD")
+
+    config_data = _test_config(tmp_path)
+    config_path = _write_config(tmp_path / "config.json", config_data)
+    body = r"""
+$inventory = Get-GitNativeInventory -Config $config -CheckoutRoot REPO_ROOT
+Write-Output (ConvertTo-DockerLifecycleJson -Value $inventory)
+""".replace("REPO_ROOT", _ps_quote(str(repo)))
+    result = _run_engine(tmp_path, body, config_path)
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    inventory = json.loads(
+        next(line for line in output.splitlines() if line.startswith("{"))
+    )
+    worktree = next(
+        item for item in inventory["Worktrees"] if item["Branch"] == "feature-remote"
+    )
+    assert worktree["Integrated"] is False
+    branch = next(
+        item
+        for item in inventory["Branches"]
+        if item["Name"] == "feature-remote-sibling"
+    )
+    assert branch["Integrated"] is False
+
+
 # ---------------------------------------------------------------------------
 # Whole-environment batch cleanup completeness
 # ---------------------------------------------------------------------------

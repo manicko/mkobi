@@ -274,10 +274,11 @@ The reusable development-process mechanism is
 contains no MKOBI project names, paths, tag patterns or budget literals. MKOBI's
 resource, ownership, retention and budget declarations live in
 `docker/resource-lifecycle.json`. The declarations are consumed by `clean`,
-`fullclean`, `worktree-finish`, `test-acceptance`, the Docker build targets and
-the additive `docker-lifecycle` command surface; existing target names, finish
-stage names and exit codes `0/1/10–15` are preserved (rulings `DRL-6` and
-`DRL-7`).
+`fullclean`, `worktree-finish`, `worktree-close`, `test-acceptance`, the Docker
+build targets and the additive `docker-lifecycle` command surface; the existing
+target names and exit codes `0/1/10–15` are preserved, with `worktree-close`
+and exit codes `16` (`fetch`) and `17` (`merge-proof`) added for pull-request
+delivery (rulings `DRL-6`, `DRL-7` and `D-17-2`).
 
 Native mechanisms stay authoritative and are coordinated, not duplicated:
 Compose project/service/working-directory labels, project and tag identity,
@@ -488,8 +489,9 @@ heartbeat or registry exists. The finish/cleanup separation, resume-only cleanup
 [Worktree development](worktree-development.md#ownership-and-cleanup) and
 `.opencode/commands/finish.md`. Protected completion evidence
 (`<primary>/.ai/tmp/worktree-integration/<key>.json`, `refs/mkobi/integrated/*`,
-active task/session evidence and research/validation evidence under `.ai/tmp`) is
-not removable temporary-artifact cleanup.
+readiness evidence `<primary>/.ai/tmp/worktree-readiness-evidence/<key>.json` and
+`refs/mkobi/ready/*`, active task/session evidence and research/validation
+evidence under `.ai/tmp`) is not removable temporary-artifact cleanup.
 
 Whole-environment batch cleanup requires explicit operator authorisation with
 preflight and confirmation, refuses current/primary environments, active sessions
@@ -1049,7 +1051,7 @@ teardown and is never modified. The additive lifecycle/audit commands are in
   hidden detached native `docker compose watch --no-up frontend` client after a
   healthy `up`, keeps `restart` re-creating it, stops both the `docker.exe`
   wrapper and `docker-compose.exe` child on
-  `down`/`clean`/`fullclean`/`worktree-finish`, and runs `dev-watch` attached
+  `down`/`clean`/`fullclean`/`worktree-finish`/`worktree-close`, and runs `dev-watch` attached
   with `up --remove-orphans --watch`.
 
 ### Frontend Development

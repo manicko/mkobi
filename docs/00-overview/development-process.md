@@ -303,7 +303,7 @@ Two homes divide the class by reach, not by importance:
 
 - A decision belongs to the register when it constrains future work: a product rule, a numeric policy such as a volume budget, a published contract, a layering or ownership boundary, a retention window.
 - A local rationale stays in the commit body: why this helper, why this ordering, why this test shape.
-- Integration preserves the source branch's commits: `worktree-finish` rebases them onto the target and fast-forwards, so the branch's commits and their messages survive as written. Commit history is not the record of decisions — the register is — but it stays the readable sequence of the work, and a squash merge is not used. The acceptance commit still names the task and the milestone, because after the acceptance purge that commit is the only route from the code back to the work.
+- Integration preserves the source branch's commits: a change reaches the default branch only through a pull request merged on GitHub as a merge commit, and `worktree-finish` rebases the source onto the fetched remote default branch before the Product Owner pushes it, so the branch's commits and their messages survive as written. On the local-target path `worktree-finish` rebases them onto the local target and fast-forwards it; no path creates a squash merge. Commit history is not the record of decisions — the register is — but it stays the readable sequence of the work. The acceptance commit still names the task and the milestone, because after the acceptance purge that commit is the only route from the code back to the work.
 - The register is not a log of every change and must not grow into one. A row that would describe an implementation step rather than a constraint belongs in the commit.
 
 ## Checks
@@ -349,6 +349,31 @@ One compatibility rule governs the first two rows while the window is open: a le
 
 A test that observes the live corpus derives its expectation from that corpus, or names each finding it expects with the finding's owner; it never pins a count, a total or a member list that a lawful admission invalidates. A live test reddened by state the registry legitimately records is a defect of the test, not of the corpus, and it is repaired by deriving the expectation - as `399` did for two stale live assertions at `177cb192` and the sibling repair at `40eaf034` did for the live claim count - never by widening the class, filtering the finding or suppressing the assertion. This is the test-side complement of the re-render and re-pin rule in [Closure](#closure), not a restatement of it.
 
+## Merge gate
+
+Every change reaches `main` through a pull request; direct pushes to `main` are
+rejected by the live `in-required-ci` ruleset (`30135882`), which is active
+with no bypass actors and carries `deletion` and `non_fast_forward`.
+
+- A pull request's required checks must be successful on its head SHA, and
+  under the live strict up-to-date policy the branch must be up to date with
+  the base: when the base moves, the pull request must be updated and its
+  required checks must pass again before it can merge.
+- Independent approval by the agent reviewer is required. The live ruleset
+  carries a `pull_request` rule with 1 approving review, code-owner review,
+  stale approvals dismissed on push, approval of the most recent push and merge
+  commits only; `.github/CODEOWNERS` on `main` is `* @mkobot`.
+- The Product Owner merges directly, or GitHub merges through auto-merge on a
+  pull request where the Product Owner enabled it. The Product Owner policy is:
+  auto-merge only on pull requests the Product Owner opened themselves that do
+  not change the gate surface, never on pull requests from forks; gate-surface
+  pull requests are merged by the Product Owner after reading the reviewer's
+  summary. The gate surface is workflows, `.ai/tools/`, `Makefile.ps1`,
+  exception manifests and the protected reference, agent definitions under
+  `.codex/`, `.opencode/`, `.kilo/`, `.agents/`, and `AGENTS.md`.
+- Required checks are pinned to their source GitHub Actions (`integration_id`
+  15368); see [PR assurance gates](../06-backend/testing.md#pr-assurance-gates-task-516).
+
 ## Required PR assurance gates
 
 `.github/workflows/ci.yml` runs on every `pull_request` and `workflow_dispatch`
@@ -357,11 +382,12 @@ with `permissions: contents: read`. The six preserved job handles are
 `ci-config`, `ci-deployable-images` and `ci-host-contracts`. Two new
 always-reporting handles were added for the continuous assurance gates:
 `ci-assurance-static` (deterministic architecture and static-quality checks) and
-`ci-assurance-performance` (bounded runtime comparison). They are named handles
-in the file, not configured required checks: `main` has no branch protection or
-ruleset today, so the Product Owner must add the new handles as required checks
-outside the repository. No claim of required enforcement is made before that
-action. A push without an open pull request is not assumed to run the workflow,
+`ci-assurance-performance` (bounded runtime comparison). They are required
+checks of the live `in-required-ci` ruleset (`30135882`), configured outside the
+repository file: all eight contexts are pinned to GitHub Actions
+(`integration_id` 15368) with the strict up-to-date policy, so a pull request
+whose base moved must be updated and its required checks must pass again before
+it can merge. A push without an open pull request is not assumed to run the workflow,
 and agents never push or dispatch; hosted evidence is read only through the 521
 protocol.
 

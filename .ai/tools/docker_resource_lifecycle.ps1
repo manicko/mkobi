@@ -1621,6 +1621,25 @@ function Get-GitNativeInventory {
     foreach ($entry in $integrationRecords) { $recordKeyMap[[string]$entry.Key] = $entry }
 
     $targetBranch = [string]$Config['ownership']['integration_target_branch']
+    # Resolve the fetched remote default branch from the symbolic ref
+    # refs/remotes/origin/HEAD. This is a read only: no fetch and no write.
+    $remoteDefaultRef = $null
+    $remoteHeadResult = Invoke-LifecycleReadOnlyGit -Config $Config -Arguments @(
+        '-C', $CheckoutRoot, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'
+    )
+    if ($remoteHeadResult.ExitCode -eq 0) {
+        $candidate = ''
+        foreach ($line in @($remoteHeadResult.Lines)) {
+            $text = ([string]$line).Trim()
+            if ($text) { $candidate = $text; break }
+        }
+        if ($candidate) {
+            $remoteDefaultExists = Invoke-LifecycleReadOnlyGit -Config $Config -Arguments @(
+                '-C', $CheckoutRoot, 'show-ref', '--verify', '--quiet', $candidate
+            )
+            if ($remoteDefaultExists.ExitCode -eq 0) { $remoteDefaultRef = $candidate }
+        }
+    }
     $checkedOut = @{}
     foreach ($worktree in $worktrees) {
         $rawPath = [string]$worktree.Path
@@ -1659,6 +1678,12 @@ function Get-GitNativeInventory {
                 )
                 if ($ancestor.ExitCode -eq 0) { $integrated = $true }
             }
+            if (-not $integrated -and $remoteDefaultRef) {
+                $remoteAncestor = Invoke-LifecycleReadOnlyGit -Config $Config -Arguments @(
+                    '-C', $CheckoutRoot, 'merge-base', '--is-ancestor', [string]$worktree.Head, $remoteDefaultRef
+                )
+                if ($remoteAncestor.ExitCode -eq 0) { $integrated = $true }
+            }
             $worktree.Integrated = $integrated
         }
     }
@@ -1680,6 +1705,12 @@ function Get-GitNativeInventory {
                 '-C', $CheckoutRoot, 'merge-base', '--is-ancestor', [string]$branch.Tip, "refs/heads/$targetBranch"
             )
             if ($ancestor.ExitCode -eq 0) { $branch.Integrated = $true }
+        }
+        if (-not $branch.Integrated -and $remoteDefaultRef) {
+            $remoteAncestor = Invoke-LifecycleReadOnlyGit -Config $Config -Arguments @(
+                '-C', $CheckoutRoot, 'merge-base', '--is-ancestor', [string]$branch.Tip, $remoteDefaultRef
+            )
+            if ($remoteAncestor.ExitCode -eq 0) { $branch.Integrated = $true }
         }
     }
 

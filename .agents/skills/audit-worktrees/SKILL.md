@@ -43,9 +43,11 @@ mechanism shipped in `.ai/tools/docker_resource_lifecycle.ps1` and invoked as
 in skill prose or ad-hoc scripts, and do not create a second audit of Docker or
 Git beside it. The mechanism reads native facts:
 
-- Git worktree list, local branches, status and `refs/mkobi/integrated/*`
-  integration evidence (remote-tracking refs and actual remote heads are
-  supplemental read-only queries in §1, not mechanism output);
+- Git worktree list, local branches, status, `refs/mkobi/integrated/*`
+  integration evidence and containment in the fetched remote default branch
+  (the remote-tracking ref named by `refs/remotes/origin/HEAD`; other
+  remote-tracking refs and actual remote heads are supplemental read-only
+  queries in §1, not mechanism output);
 - Worktrunk `wt list --format json` facts;
 - native OpenCode session records and their `busy`, `suspended` and `idle` state
   (read-only; `busy` and `suspended` are active, `idle` is inactive, and
@@ -155,16 +157,19 @@ surface:
   declared ephemeral paths in the environment directory, with protected status.
   Protect completion evidence and in-flight scratch: the integration evidence
   record `<primary>/.ai/tmp/worktree-integration/<key>.json`, `refs/mkobi/integrated/*`,
-  active task/session evidence, and research, validation and audit evidence under
-  `.ai/tmp` (including declared evidence directories, numbered task scratch,
-  report/evidence files and `*-amendments*`). Protect checkout `backups/`,
+  the readiness evidence record `<primary>/.ai/tmp/worktree-readiness-evidence/<key>.json`,
+  `refs/mkobi/ready/*`, active task/session evidence, and research, validation
+  and audit evidence under `.ai/tmp` (including declared evidence directories,
+  numbered task scratch, report/evidence files and `*-amendments*`). Protect checkout `backups/`,
   `data/tmp_uploads/`, `docker/secrets/`, `.env` and other declared protected
   paths. Rebuildable dependency trees (`.venv`, `frontend/node_modules`,
   `frontend/dist`) are ephemeral only where policy declares them so.
 
 The mechanism's Git inventory covers local branches, worktrees, status and
-integration evidence; it does not include remote-tracking branches or actual
-remote heads. Safe read-only Git queries may independently verify a single item
+integration evidence, including ancestry in the fetched remote default branch
+resolved from `refs/remotes/origin/HEAD` (read only, never fetched); it does not
+include remote-tracking branches or actual remote heads. Safe read-only Git
+queries may independently verify a single item
 or gather those omitted remote facts, but they do not replace the mechanism's
 inventory:
 
@@ -395,8 +400,9 @@ requires ALL of:
    ref/path and action.
 4. Durable preservation of all potentially valuable work and knowledge, without
    relying on reflog expiry, dangling objects, or another item also marked for
-   removal; completion evidence (`refs/mkobi/integrated/*` and the primary
-   `.ai/tmp/worktree-integration/<key>.json`) stays intact.
+   removal; completion evidence (`refs/mkobi/integrated/*`, `refs/mkobi/ready/*`
+   and the primary `.ai/tmp/worktree-integration/<key>.json`,
+   `.ai/tmp/worktree-readiness-evidence/<key>.json`) stays intact.
 5. Cross-item dependency checks against the entire proposed cleanup set, ensuring
    no other active or reuse environment depends on the item.
 

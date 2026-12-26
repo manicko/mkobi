@@ -214,6 +214,7 @@ def test_worktree_init_attaches_one_branch_and_can_be_retried(tmp_path: Path) ->
 def test_worktree_finish_refuses_uncommitted_changes(tmp_path: Path) -> None:
     repo = tmp_path / "main-repo"
     _init_repo(repo)
+    _attach_remote(repo, tmp_path)
     linked = tmp_path / "desktop-worktree"
     _git(repo, "worktree", "add", "-b", "feature", str(linked))
     (linked / "untracked.txt").touch()
@@ -483,6 +484,36 @@ def _linked(repo: Path, branch: str, directory: Path) -> Path:
     return directory
 
 
+def _init_bare_remote(path: Path) -> Path:
+    subprocess.run(  # noqa: S603 - fixed argv built by this module
+        ["git", "init", "-q", "--bare", "-b", "main", str(path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    return path
+
+
+def _attach_remote(repo: Path, tmp_path: Path) -> Path:
+    """Add a local bare origin and resolve refs/remotes/origin/HEAD."""
+    remote = _init_bare_remote(tmp_path / "origin.git")
+    _git(repo, "remote", "add", "origin", str(remote))
+    _git(repo, "push", "-q", "-u", "origin", "main")
+    _git(repo, "remote", "set-head", "origin", "main")
+    return remote
+
+
+def _ref_exists(repo: Path, ref: str) -> bool:
+    result = subprocess.run(  # noqa: S603 - fixed argv built by this module
+        ["git", "-C", str(repo), "show-ref", "--verify", "--quiet", ref],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    return result.returncode == 0
+
+
 def _fake_docker_environment(tmp_path: Path, log_path: Path) -> dict[str, str]:
     """Return an environment with a recording fake docker ahead of PATH.
 
@@ -503,18 +534,21 @@ def _fake_docker_environment(tmp_path: Path, log_path: Path) -> dict[str, str]:
 
 
 def test_worktree_finish_records_integration_evidence(tmp_path: Path) -> None:
+    """The local-target path (feat/react) keeps recording integration evidence."""
     repo = tmp_path / "main-repo"
     _init_repo(repo)
+    _git(repo, "branch", "feat/react")
+    _attach_remote(repo, tmp_path)
     linked = _linked(repo, "feature", tmp_path / "finish-wt")
     tip = _git(linked, "rev-parse", "HEAD").stdout.strip()
     docker_log = tmp_path / "docker.log"
     env = _fake_docker_environment(tmp_path, docker_log)
 
-    # The source tip is already an ancestor of the target, so no Worktrunk
-    # rebase or push runs and the post-integration gate is skipped; the finish
-    # path still records the evidence it verified and cleans up.
+    # The source tip is already an ancestor of the local target, so no Worktrunk
+    # rebase or push runs and the post-integration gate is skipped; the
+    # local-target path still records the evidence it verified and cleans up.
     result = _run_in(
-        linked, str(linked / "Makefile.ps1"), "worktree-finish", "main", env=env
+        linked, str(linked / "Makefile.ps1"), "worktree-finish", "feat/react", env=env
     )
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
@@ -532,9 +566,10 @@ def test_worktree_finish_records_integration_evidence(tmp_path: Path) -> None:
     )
     assert record["branch"] == "feature"
     assert record["source_tip"] == tip
-    assert record["target"] == "main"
+    assert record["target"] == "feat/react"
     assert record["target_before"] == tip
     assert record["target_after"] == tip
+    assert not _ref_exists(repo, "refs/mkobi/ready/feature")
 
     assert docker_log.is_file(), "the fake docker ownership pre-flight never ran"
     logged = docker_log.read_text(encoding="utf-8")
@@ -543,6 +578,37 @@ def test_worktree_finish_records_integration_evidence(tmp_path: Path) -> None:
     assert not [
         line for line in logged.splitlines() if line.strip().startswith("compose ")
     ], logged
+
+
+def test_worktree_finish_default_branch_already_contained_keeps_worktree(
+    tmp_path: Path,
+) -> None:
+    """The default-branch path prepares nothing for a contained source tip."""
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _attach_remote(repo, tmp_path)
+    linked = _linked(repo, "feature", tmp_path / "contained-wt")
+    tip = _git(linked, "rev-parse", "HEAD").stdout.strip()
+    refs_before = _git(repo, "for-each-ref", "refs/heads").stdout
+    docker_log = tmp_path / "docker.log"
+    env = _fake_docker_environment(tmp_path, docker_log)
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "worktree-finish", "main", env=env
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "already contained in the fetched remote default branch" in output
+    assert "nothing is prepared" in output
+    assert "gate and readiness evidence are skipped" in output
+    assert "worktree-close" in output
+    assert linked.is_dir()
+    assert _git(linked, "rev-parse", "HEAD").stdout.strip() == tip
+    assert _git(repo, "for-each-ref", "refs/heads").stdout == refs_before
+    assert not _ref_exists(repo, "refs/mkobi/ready/feature")
+    assert not _ref_exists(repo, "refs/mkobi/integrated/feature")
+    assert not docker_log.exists(), "no Docker query may run for a contained source"
 
 
 def test_fullclean_refuses_dirty_linked_worktree(tmp_path: Path) -> None:
@@ -577,8 +643,12 @@ def test_fullclean_refuses_clean_unmerged_linked_worktree_before_docker(
 
     assert result.returncode == 1
     assert "unmerged worktree" in output
-    assert "worktree-finish" in output
+    assert "closing step of pull-request delivery" in output
+    assert "worktree-close" in output
     assert "--allow-unmerged" in output
+    assert "worktree-finish" not in output
+    assert "refs/remotes/origin/HEAD does not resolve" in output
+    assert "git remote set-head origin --auto" in output
     assert "Cannot verify ownership" not in output
 
 
@@ -638,6 +708,153 @@ def test_fullclean_allows_ancestor_of_integration_branch(tmp_path: Path) -> None
     assert result.returncode == 0, output
     assert "guard passed" in output
     assert "unmerged worktree" not in output
+
+
+def test_fullclean_allows_tip_equal_to_remote_default_branch(tmp_path: Path) -> None:
+    """AC1/AC9/D7: a tip equal to the fetched remote default branch is contained."""
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _attach_remote(repo, tmp_path)
+    linked = _linked(repo, "feature", tmp_path / "remote-contained-wt")
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--worktree-only", "--check"
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "guard passed" in output
+    assert "unmerged worktree" not in output
+    assert not _ref_exists(repo, "refs/mkobi/integrated/feature")
+    assert not _ref_exists(repo, "refs/heads/feat/react")
+
+
+def test_fullclean_without_check_allows_remote_default_branch_containment(
+    tmp_path: Path,
+) -> None:
+    """AC2: fullclean --worktree-only without --check also passes the guard."""
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _attach_remote(repo, tmp_path)
+    linked = _linked(repo, "feature", tmp_path / "remote-contained-full-wt")
+    docker_log = tmp_path / "docker.log"
+    env = _fake_docker_environment(tmp_path, docker_log)
+
+    result = _run_in(
+        linked,
+        str(linked / "Makefile.ps1"),
+        "fullclean",
+        "--yes",
+        "--worktree-only",
+        env=env,
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "unmerged worktree" not in output
+    assert "dev: nothing to remove" in output
+    assert docker_log.is_file(), "the fake docker ownership pre-flight never ran"
+
+
+def test_fullclean_allows_remote_default_branch_ancestor_not_equal(
+    tmp_path: Path,
+) -> None:
+    """AC1: an ancestor of the fetched remote default branch is contained."""
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _attach_remote(repo, tmp_path)
+    linked = _linked(repo, "feature", tmp_path / "remote-ancestor-wt")
+    _commit_file(repo, "on-main.txt", "advance remote main")
+    _git(repo, "push", "-q", "origin", "main")
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--worktree-only", "--check"
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "guard passed" in output
+    assert "unmerged worktree" not in output
+
+
+def test_fullclean_refuses_tip_not_contained_in_remote_default_branch(
+    tmp_path: Path,
+) -> None:
+    """AC2/AC9 negative: a tip outside the fetched remote default branch refuses."""
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _attach_remote(repo, tmp_path)
+    linked = _linked(repo, "feature", tmp_path / "remote-unmerged-wt")
+    _commit_file(linked, "feature.txt", "feature work")
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--worktree-only", "--check"
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 1, output
+    assert "unmerged worktree" in output
+    assert "fetched remote default branch" in output
+    assert "closing step of pull-request delivery" in output
+    assert "worktree-close" in output
+    assert "--allow-unmerged" in output
+    assert "worktree-finish" not in output
+    assert "git remote set-head origin --auto" not in output
+    assert "Cannot verify ownership" not in output
+
+
+def test_fullclean_refuses_when_remote_default_head_does_not_resolve(
+    tmp_path: Path,
+) -> None:
+    """AC5: an unresolvable refs/remotes/origin/HEAD grants no proof."""
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _attach_remote(repo, tmp_path)
+    _git(repo, "symbolic-ref", "-d", "refs/remotes/origin/HEAD")
+    linked = _linked(repo, "feature", tmp_path / "unresolved-head-wt")
+
+    result = _run_in(
+        linked, str(linked / "Makefile.ps1"), "fullclean", "--worktree-only", "--check"
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 1, output
+    assert "unmerged worktree" in output
+    assert "refs/remotes/origin/HEAD does not resolve" in output
+    assert "git remote set-head origin --auto" in output
+    assert "Cannot verify ownership" not in output
+
+
+def test_fullclean_allow_unmerged_does_not_record_evidence_or_authorize_purge(
+    tmp_path: Path,
+) -> None:
+    """AC4: abandonment never writes evidence and never makes purge delete it."""
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _attach_remote(repo, tmp_path)
+    linked = _linked(repo, "feature", tmp_path / "abandon-remote-wt")
+    _commit_file(linked, "feature.txt", "feature work")
+
+    result = _run_in(
+        linked,
+        str(linked / "Makefile.ps1"),
+        "fullclean",
+        "--worktree-only",
+        "--allow-unmerged",
+        "--check",
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert "guard passed" in output
+    assert not _ref_exists(repo, "refs/mkobi/integrated/feature")
+    assert not (repo / _EVIDENCE_DIR / "feature.json").exists()
+
+    _git(repo, "worktree", "remove", "--force", str(linked))
+    purge = _run_in(repo, str(repo / "Makefile.ps1"), "worktree-purge", "feature")
+    purge_output = purge.stdout + purge.stderr
+    assert purge.returncode != 0
+    assert "no recorded integration evidence" in purge_output
+    assert _branch_exists(repo, "feature")
 
 
 def test_worktree_purge_deletes_integrated_branch(tmp_path: Path) -> None:
@@ -711,6 +928,92 @@ def test_worktree_purge_refuses_checked_out_branch(tmp_path: Path) -> None:
 
     assert result.returncode != 0
     assert "checked out" in output
+    assert _branch_exists(repo, "feature")
+
+
+def test_worktree_purge_deletes_branch_contained_in_remote_default_branch(
+    tmp_path: Path,
+) -> None:
+    """AC3: remote default branch containment with no recorded evidence purges."""
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _attach_remote(repo, tmp_path)
+    _git(repo, "branch", "feature", "refs/remotes/origin/main")
+    tip = _git(repo, "rev-parse", "feature").stdout.strip()
+
+    result = _run_in(repo, str(repo / "Makefile.ps1"), "worktree-purge", "feature")
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "Deleted integrated branch 'feature'" in output
+    assert not _branch_exists(repo, "feature")
+    assert not _ref_exists(repo, "refs/mkobi/integrated/feature")
+    assert tip == _git(repo, "rev-parse", "refs/remotes/origin/main").stdout.strip()
+
+
+def test_worktree_purge_force_deletes_remote_contained_branch_with_justification(
+    tmp_path: Path,
+) -> None:
+    """AC3: safe delete is preferred; a -D fallback prints a justification."""
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    base = _git(repo, "rev-parse", "main").stdout.strip()
+    _attach_remote(repo, tmp_path)
+    _commit_file(repo, "remote-main.txt", "advance remote main")
+    _git(repo, "push", "-q", "origin", "main")
+    remote_tip = _git(repo, "rev-parse", "refs/remotes/origin/main").stdout.strip()
+    _git(repo, "branch", "feature", remote_tip)
+    # Local main is behind the fetched remote default branch, so `git branch -d`
+    # refuses even though the remote ancestry proof holds.
+    _git(repo, "reset", "--hard", base)
+
+    result = _run_in(repo, str(repo / "Makefile.ps1"), "worktree-purge", "feature")
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "Justification" in output
+    assert "fetched remote default branch" in output
+    assert not _branch_exists(repo, "feature")
+
+
+def test_worktree_purge_refuses_branch_not_contained_in_remote_default_branch(
+    tmp_path: Path,
+) -> None:
+    """AC3/AC9 negative: purge refuses a tip outside the remote default branch."""
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _attach_remote(repo, tmp_path)
+    base = _git(repo, "rev-parse", "main").stdout.strip()
+    advanced = _commit_on(repo, base, "unmerged feature work")
+    _git(repo, "update-ref", "refs/heads/feature", advanced)
+
+    result = _run_in(repo, str(repo / "Makefile.ps1"), "worktree-purge", "feature")
+    output = result.stdout + result.stderr
+
+    assert result.returncode != 0, output
+    normalized = " ".join(output.split()).replace(" | ", " ")
+    assert "no recorded integration evidence" in normalized
+    assert "not contained in the fetched remote default branch" in normalized
+    assert _branch_exists(repo, "feature")
+
+
+def test_worktree_purge_refuses_unresolvable_remote_default_head(
+    tmp_path: Path,
+) -> None:
+    """AC5: purge names the unresolvable symbolic ref and how to set it."""
+    repo = tmp_path / "main-repo"
+    _init_repo(repo)
+    _attach_remote(repo, tmp_path)
+    _git(repo, "symbolic-ref", "-d", "refs/remotes/origin/HEAD")
+    _git(repo, "branch", "feature", "refs/remotes/origin/main")
+
+    result = _run_in(repo, str(repo / "Makefile.ps1"), "worktree-purge", "feature")
+    output = result.stdout + result.stderr
+
+    assert result.returncode != 0, output
+    assert "no recorded integration evidence" in output
+    assert "refs/remotes/origin/HEAD does not resolve" in output
+    assert "git remote set-head origin --auto" in output
     assert _branch_exists(repo, "feature")
 
 

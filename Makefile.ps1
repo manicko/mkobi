@@ -617,13 +617,26 @@ function Show-Help {
     Write-Host "  worktree-init  Attach a branch if needed and provision a linked worktree"
     Write-Host "                 --env-only    only .env (no installs, no port check)"
     Write-Host "                 --skip-deps   skip dependency installs; --skip-ports skip ports"
-    Write-Host "  worktree-finish <target>  Rebase, gate (check + full test), fast-forward, record evidence, clean stacks"
-    Write-Host "                 Stages: rebase -> check -> test -> push (fast-forward) -> evidence -> fullclean."
-    Write-Host "                 The gate runs on the rebased tip before the target moves (~30+ min; a cut-off"
-    Write-Host "                 run is not a pass). An already-ancestor source integrates nothing, skips the gate,"
-    Write-Host "                 records evidence and cleans."
+    Write-Host "  worktree-finish <target>  Prepare pull-request delivery, or integrate into a local target"
+    Write-Host "                 Pull-request path (<name>, origin/<name> or refs/remotes/origin/<name>):"
+    Write-Host "                 fetch -> rebase onto fetched remote default branch -> check -> test -> evidence -> handoff."
+    Write-Host "                 Fetches origin first; records readiness evidence outside the worktree"
+    Write-Host "                 (refs/mkobi/ready/*, .ai/tmp/worktree-readiness-evidence/), keeps the worktree and stacks,"
+    Write-Host "                 and prints the Product Owner's push and pull-request commands for the verified tip."
+    Write-Host "                 An already-contained source skips the gate and readiness record and names worktree-close."
+    Write-Host "                 Local-target path (any other existing local branch; the default branch is refused,"
+    Write-Host "                 and protected branches are refused except feat/react):"
+    Write-Host "                 rebase -> check -> test -> push (fast-forward the local target, never the default branch) -> evidence -> fullclean."
+    Write-Host "                 The gate runs on the rebased tip (~30+ min; a cut-off run is not a pass). An already-ancestor"
+    Write-Host "                 source skips the gate, records evidence and cleans."
     Write-Host "                 Exit: 0 success, 1 precondition, 10 rebase, 11 check, 12 test, 13 push,"
-    Write-Host "                 14 evidence, 15 fullclean (retry fullclean --yes --worktree-only once, then stop)."
+    Write-Host "                 14 evidence, 15 fullclean, 16 fetch, 17 merge-proof."
+    Write-Host "  worktree-close            Close a worktree after its pull request merged"
+    Write-Host "                 Stages: fetch -> merge-proof -> fullclean -> handoff. Proves the source tip is contained"
+    Write-Host "                 in the fetched remote default branch before the guarded fullclean; keeps the worktree"
+    Write-Host "                 and branch for OpenCode removal and worktree-purge and prints the Product Owner's"
+    Write-Host "                 remote-branch deletion command."
+    Write-Host "                 Exit: 0 success, 1 precondition, 15 fullclean, 16 fetch, 17 merge-proof."
     Write-Host "  worktree-purge <branch>   Delete an integrated temporary branch after worktree removal"
     Write-Host "  stack-info     Print checkout identity, projects, ports, env and deps"
     Write-Host "                 --json        machine-readable readiness record for hooks"
@@ -755,8 +768,9 @@ function Show-Help {
     Write-Host "  fullclean      Same, plus remove this checkout's volumes and the label-guarded"
     Write-Host "                 external acceptance staging volume (prompts first)"
     Write-Host "                 --worktree-only requires a linked Git worktree"
-    Write-Host "                 A linked worktree is cleaned only when integrated (evidence or"
-    Write-Host "                 ancestry of feat/react); --allow-unmerged overrides for abandonment"
+    Write-Host "                 A linked worktree is cleaned only with integration proof: recorded evidence,"
+    Write-Host "                 ancestry of feat/react, or containment in the fetched remote default branch"
+    Write-Host "                 (resolved from refs/remotes/origin/HEAD); --allow-unmerged overrides for abandonment"
     Write-Host "                 --yes / -y / -Force  non-interactive (for manager hooks)"
     Write-Host "                 --check stops after the guard (no Docker teardown)"
     Write-Host "                 Cleanup is env-independent: .env.example and fixed non-secret placeholders"
@@ -4826,6 +4840,70 @@ function ConvertTo-IntegrationEvidenceKey {
     return ($Branch -replace '/', '-')
 }
 
+function Test-WorktreeProtectedBranch {
+    # Protected branches come from the declarative lifecycle policy when the
+    # engine is available; the preserved evidence branch always stays protected.
+    param([string] $Branch)
+    if (-not $Branch) { return $false }
+    if ($Branch -ceq 'worktree/mkobi-lucky-circuit-68f39df0') { return $true }
+    $config = Get-DockerLifecycleConfig -Optional
+    if ($config) {
+        foreach ($pattern in @($config['ownership']['protected_branches'])) {
+            if ($Branch -like [string]$pattern) { return $true }
+        }
+        return $false
+    }
+    return ($Branch -ceq 'main' -or $Branch -ceq $IntegrationBranch -or $Branch -like 'codex/*')
+}
+
+function Write-WorktreeReadinessEvidence {
+    # Persist preparation readiness under its own identity, outside the worktree.
+    # A readiness ref or record is never an integration proof.
+    param(
+        [string] $Root,
+        [string] $Branch,
+        [string] $SourceTip,
+        [string] $BaseRef,
+        [string] $BaseTip
+    )
+    $key = ConvertTo-IntegrationEvidenceKey -Branch $Branch
+    $refName = "refs/mkobi/ready/$key"
+    $mainRoot = Get-MainWorktreeRoot -Root $Root
+    if (-not $mainRoot) { throw 'Could not resolve the primary worktree for readiness evidence.' }
+    $directory = Join-Path $mainRoot '.ai/tmp/worktree-readiness-evidence'
+    if (Test-Path -LiteralPath $directory -PathType Leaf) {
+        throw "Readiness evidence path '$directory' is not a directory."
+    }
+    New-Item -ItemType Directory -Force -Path $directory | Out-Null
+    $record = [ordered]@{
+        branch      = $Branch
+        source_tip  = $SourceTip
+        base_ref    = $BaseRef
+        base_tip    = $BaseTip
+        check       = 'passed'
+        test        = 'passed'
+        recorded_at = (Get-Date).ToUniversalTime().ToString('o')
+    }
+    $path = Join-Path $directory "$key.json"
+    $temp = "$path.tmp"
+    $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $temp -Encoding utf8
+    & git -C $Root update-ref $refName $SourceTip
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+        throw "Could not record readiness ref '$refName'."
+    }
+    try {
+        Move-Item -LiteralPath $temp -Destination $path -Force
+    }
+    catch {
+        & git -C $Root update-ref -d $refName
+        Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    $short = if ($SourceTip.Length -gt 12) { $SourceTip.Substring(0, 12) } else { $SourceTip }
+    Write-Host "Recorded readiness evidence: $refName -> $short"
+}
+
 function Get-WorktreeIntegrationEvidence {
     # Return the recorded evidence only when the ref and the JSON agree; a
     # partial or unreadable record counts as no evidence.
@@ -4891,9 +4969,23 @@ function Write-WorktreeIntegrationEvidence {
     Write-Host "Recorded integration evidence: $refName -> $short"
 }
 
+function Get-RemoteDefaultBranchRef {
+    # The remote default branch is a Git fact read from the symbolic ref
+    # refs/remotes/origin/HEAD and is declared nowhere a second time. This is a
+    # read: it never fetches, writes or guesses a local branch.
+    param([string] $Root)
+    $symbolic = & git -C $Root symbolic-ref --quiet refs/remotes/origin/HEAD 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $symbolic) { return $null }
+    $ref = ([string]$symbolic).Trim()
+    & git -C $Root show-ref --verify --quiet $ref
+    if ($LASTEXITCODE -ne 0) { return $null }
+    return $ref
+}
+
 function Test-WorktreeIntegrated {
-    # Integrated when recorded evidence matches the current tip, or when the
-    # tip is already an ancestor of the default integration branch.
+    # Integrated when recorded evidence matches the current tip, when the tip
+    # is already an ancestor of the default integration branch, or when the tip
+    # is contained in the fetched remote default branch.
     param([string] $Root, [string] $Branch, [string] $Tip)
     $evidence = Get-WorktreeIntegrationEvidence -Root $Root -Branch $Branch
     if ($evidence -and $evidence.Ref -eq $Tip -and $evidence.SourceTip -eq $Tip) {
@@ -4903,6 +4995,11 @@ function Test-WorktreeIntegrated {
     & git -C $Root show-ref --verify --quiet $integrationRef
     if ($LASTEXITCODE -eq 0) {
         & git -C $Root merge-base --is-ancestor $Tip $integrationRef
+        if ($LASTEXITCODE -eq 0) { return $true }
+    }
+    $remoteDefaultRef = Get-RemoteDefaultBranchRef -Root $Root
+    if ($remoteDefaultRef) {
+        & git -C $Root merge-base --is-ancestor $Tip $remoteDefaultRef
         if ($LASTEXITCODE -eq 0) { return $true }
     }
     return $false
@@ -4938,8 +5035,12 @@ function Assert-WorktreeCleanupAllowed {
     if (Test-WorktreeIntegrated -Root $CheckoutRoot -Branch $branch -Tip $tip) { return $true }
 
     $label = if ($branch) { "'$branch'" } else { 'the detached HEAD' }
-    Write-Host 'Aborted: unmerged worktree; run worktree-finish <target> or pass --allow-unmerged.' -ForegroundColor Red
-    Write-Host "  $label is not integrated into '$IntegrationBranch' and has no integration evidence." -ForegroundColor Red
+    $remoteDefaultRef = Get-RemoteDefaultBranchRef -Root $CheckoutRoot
+    Write-Host 'Aborted: unmerged worktree; run the post-merge closing step of pull-request delivery (worktree-close), or pass --allow-unmerged to abandon it.' -ForegroundColor Red
+    Write-Host "  $label is not integrated into the fetched remote default branch or '$IntegrationBranch' and has no integration evidence." -ForegroundColor Red
+    if (-not $remoteDefaultRef) {
+        Write-Host '  refs/remotes/origin/HEAD does not resolve, so the remote default branch ancestry proof is unavailable; set it with: git remote set-head origin --auto' -ForegroundColor Red
+    }
     return $false
 }
 
@@ -5004,23 +5105,141 @@ function Write-WorktreeFinishStageResult {
     # One named stage line per start/outcome, with an explicit exit code. Sets
     # the aggregate LASTEXITCODE so every caller and test sees the contract:
     # 0 success, 1 precondition, 10 rebase, 11 check, 12 test, 13 push,
-    # 14 evidence, 15 fullclean.
-    param([string] $Stage, [string] $Result, [int] $ExitCode, [string] $Message = '')
-    $line = "worktree-finish stage=$Stage result=$Result exit=$ExitCode"
+    # 14 evidence, 15 fullclean, 16 fetch, 17 merge-proof.
+    param(
+        [string] $Stage,
+        [string] $Result,
+        [int] $ExitCode,
+        [string] $Message = '',
+        [string] $Tool = 'worktree-finish'
+    )
+    $line = "$Tool stage=$Stage result=$Result exit=$ExitCode"
     if ($ExitCode -eq 0) { Write-Host $line -ForegroundColor Green } else { Write-Host $line -ForegroundColor Red }
     if ($Message) { [Console]::Error.WriteLine($Message) }
     $global:LASTEXITCODE = $ExitCode
 }
 
+function Invoke-WorktreeFinishDefaultBranch {
+    # Pull-request preparation (plan 113, design points D2-D8). Fetches origin,
+    # rebases the source onto the fetched remote default branch, runs the local
+    # gate on the rebased tip, records readiness evidence outside the worktree
+    # and hands off to the Product Owner. No local branch target moves, no
+    # fullclean runs and no remote write happens here.
+    param(
+        [string] $Root,
+        [string] $Branch,
+        [string] $Target,
+        [string] $RemoteDefaultRef
+    )
+    $worktrunk = if ($env:WORKTRUNK_BIN) { $env:WORKTRUNK_BIN } else { 'git-wt' }
+
+    Write-Host "worktree-finish stage=fetch start remote=origin target=$Target" -ForegroundColor Cyan
+    & git -C $Root fetch origin
+    $fetchExit = $LASTEXITCODE
+    if ($fetchExit -ne 0) {
+        Write-WorktreeFinishStageResult -Stage 'fetch' -Result 'failed' -ExitCode 16 -Message "Could not fetch 'origin' (exit $fetchExit). Nothing else ran: no rebase, gate, evidence or cleanup."
+        return
+    }
+    $baseTipRaw = & git -C $Root rev-parse --verify --quiet $RemoteDefaultRef
+    if ($LASTEXITCODE -ne 0 -or -not $baseTipRaw) {
+        Write-WorktreeFinishStageResult -Stage 'fetch' -Result 'failed' -ExitCode 16 -Message "The fetch completed but the fetched remote default branch '$RemoteDefaultRef' could not be read."
+        return
+    }
+    $baseTip = ([string]$baseTipRaw).Trim()
+    Write-WorktreeFinishStageResult -Stage 'fetch' -Result 'passed' -ExitCode 0
+
+    & git -C $Root merge-base --is-ancestor HEAD $RemoteDefaultRef
+    $containedExit = $LASTEXITCODE
+    if ($containedExit -gt 1) {
+        Write-WorktreeFinishStageResult -Stage 'rebase' -Result 'failed' -ExitCode 10 -Message "Could not verify whether the source tip is contained in the fetched remote default branch '$RemoteDefaultRef' (exit $containedExit). Nothing was prepared or cleaned."
+        return
+    }
+    if ($containedExit -eq 0) {
+        Write-Host "The source tip is already contained in the fetched remote default branch '$RemoteDefaultRef': nothing is prepared, the gate and readiness evidence are skipped. The pull request has merged; run worktree-close." -ForegroundColor Yellow
+        Write-WorktreeFinishStageResult -Stage 'handoff' -Result 'already-contained' -ExitCode 0
+        $global:LASTEXITCODE = 0
+        return
+    }
+
+    $headBeforeRaw = & git -C $Root rev-parse HEAD
+    if ($LASTEXITCODE -ne 0 -or -not $headBeforeRaw) {
+        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'Could not resolve this worktree''s HEAD.'
+        return
+    }
+    Write-Host "worktree-finish stage=rebase start target=$RemoteDefaultRef" -ForegroundColor Cyan
+    & $worktrunk -C $Root step rebase -- $RemoteDefaultRef
+    $rebaseExit = $LASTEXITCODE
+    if ($rebaseExit -ne 0) {
+        Write-WorktreeFinishStageResult -Stage 'rebase' -Result 'failed' -ExitCode 10 -Message "The rebase onto the fetched remote default branch '$RemoteDefaultRef' failed or left a conflict (exit $rebaseExit). The rebase/conflict is left for the operator; no local target branch was moved and no gate, readiness evidence or cleanup ran."
+        return
+    }
+    $rebasedRaw = & git -C $Root rev-parse HEAD
+    if ($LASTEXITCODE -ne 0 -or -not $rebasedRaw) {
+        Write-WorktreeFinishStageResult -Stage 'rebase' -Result 'failed' -ExitCode 10 -Message 'The rebase completed but the rebased tip could not be read.'
+        return
+    }
+    $verifiedTip = ([string]$rebasedRaw).Trim()
+    Write-WorktreeFinishStageResult -Stage 'rebase' -Result 'passed' -ExitCode 0
+
+    Write-Host "worktree-finish stage=check start: running 'check' on the rebased tip (estimated 30+ minutes; a cut-off run is not a pass) ..." -ForegroundColor Cyan
+    & pwsh -NoProfile -NonInteractive -File $PSCommandPath check
+    $checkExit = $LASTEXITCODE
+    if ($checkExit -ne 0) {
+        Write-WorktreeFinishStageResult -Stage 'check' -Result 'failed' -ExitCode 11 -Message "The 'check' gate failed on the rebased tip (exit $checkExit). The source is left rebased; no local target branch was moved, no readiness evidence was recorded and no cleanup ran."
+        return
+    }
+    Write-WorktreeFinishStageResult -Stage 'check' -Result 'passed' -ExitCode 0
+
+    Write-Host "worktree-finish stage=test start: running the full Python test suite on the rebased tip (estimated 30+ minutes; a cut-off run is not a pass) ..." -ForegroundColor Cyan
+    & pwsh -NoProfile -NonInteractive -File $PSCommandPath test
+    $testExit = $LASTEXITCODE
+    if ($testExit -ne 0) {
+        Write-WorktreeFinishStageResult -Stage 'test' -Result 'failed' -ExitCode 12 -Message "The full Python test suite failed on the rebased tip (exit $testExit). The source is left rebased; no local target branch was moved, no readiness evidence was recorded and no cleanup ran."
+        return
+    }
+    Write-WorktreeFinishStageResult -Stage 'test' -Result 'passed' -ExitCode 0
+
+    $headNowRaw = & git -C $Root rev-parse HEAD
+    if ($LASTEXITCODE -ne 0 -or -not $headNowRaw) {
+        Write-WorktreeFinishStageResult -Stage 'evidence' -Result 'failed' -ExitCode 14 -Message 'Could not re-read HEAD after the gate; no readiness evidence was recorded.'
+        return
+    }
+    $headNow = ([string]$headNowRaw).Trim()
+    if ($headNow -ne $verifiedTip) {
+        Write-WorktreeFinishStageResult -Stage 'evidence' -Result 'failed' -ExitCode 14 -Message "HEAD changed from the verified rebased tip '$verifiedTip' to '$headNow' during the gate; refusing to record readiness evidence or hand off."
+        return
+    }
+
+    Write-Host "worktree-finish stage=evidence start" -ForegroundColor Cyan
+    try {
+        Write-WorktreeReadinessEvidence -Root $Root -Branch $Branch -SourceTip $verifiedTip -BaseRef $RemoteDefaultRef -BaseTip $baseTip
+    }
+    catch {
+        Write-WorktreeFinishStageResult -Stage 'evidence' -Result 'failed' -ExitCode 14 -Message "Recording readiness evidence failed: $($_.Exception.Message)"
+        return
+    }
+    Write-WorktreeFinishStageResult -Stage 'evidence' -Result 'recorded' -ExitCode 0
+
+    Write-Host "worktree-finish stage=handoff start" -ForegroundColor Cyan
+    $baseShort = $RemoteDefaultRef -replace '^refs/remotes/origin/', ''
+    Write-Host "Verified source tip: $verifiedTip on branch '$Branch' (rebased onto the fetched remote default branch '$RemoteDefaultRef' at $baseTip)." -ForegroundColor Green
+    Write-Host "The worktree and its stacks are kept; a readiness ref and record were written outside the worktree and are not integration evidence."
+    Write-Host 'Product Owner push command:'
+    Write-Host "  git push -u origin $Branch"
+    Write-Host 'Product Owner pull-request creation command:'
+    Write-Host "  gh pr create --base $baseShort --head $Branch"
+    Write-WorktreeFinishStageResult -Stage 'handoff' -Result 'passed' -ExitCode 0
+    $global:LASTEXITCODE = 0
+}
+
 function Invoke-WorktreeFinish {
-    # Explicit sequencing so the target never moves onto an unverified integrated
-    # result: rebase (no hooks, target unchanged) -> `check` -> full `test` on
-    # the rebased tip -> fast-forward target -> evidence -> fullclean. An
-    # already-ancestor source integrates nothing, skips the gate, and records
-    # evidence for the unchanged target.
+    # Two paths selected from the symbolic ref refs/remotes/origin/HEAD
+    # (plan 113, design point D8): the pull-request preparation path when the
+    # target names the fetched remote default branch, and the unchanged
+    # local-target path for any other existing local branch.
     param([string[]] $Argv)
     if ($Argv.Count -ne 1 -or $Argv[0] -like '-*') {
-        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'Usage: Makefile.ps1 worktree-finish <local-target-branch>'
+        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'Usage: Makefile.ps1 worktree-finish <default-branch|local-target-branch>'
         return
     }
     if (-not $Stack.LinkedWorktree) {
@@ -5029,12 +5248,35 @@ function Invoke-WorktreeFinish {
     }
 
     $target = $Argv[0]
-    $targetRef = "refs/heads/$target"
     $branch = & git -C $CheckoutRoot branch --show-current
     if ($LASTEXITCODE -ne 0 -or -not $branch) {
         Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'Attach a source branch before finishing the worktree.'
         return
     }
+    $remoteDefaultRef = Get-RemoteDefaultBranchRef -Root $CheckoutRoot
+    if (-not $remoteDefaultRef) {
+        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message "Could not resolve the remote default branch from refs/remotes/origin/HEAD. Set the symbolic ref with: git remote set-head origin --auto. Neither the pull-request path nor the local-target path is selected and no branch is moved."
+        return
+    }
+    $remoteDefaultName = $remoteDefaultRef -replace '^refs/remotes/origin/', ''
+    $defaultPath = ($target -ceq $remoteDefaultName) -or
+        ($target -ceq $remoteDefaultRef) -or
+        ($target -ceq "origin/$remoteDefaultName")
+    if ($defaultPath) {
+        if ($branch -ceq $remoteDefaultName) {
+            Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'The source branch must not be the default branch.'
+            return
+        }
+        $changes = & git -C $CheckoutRoot status --porcelain --untracked-files=normal
+        if ($LASTEXITCODE -ne 0 -or $changes) {
+            Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'Commit the intended worktree changes before finishing.'
+            return
+        }
+        Invoke-WorktreeFinishDefaultBranch -Root $CheckoutRoot -Branch $branch -Target $target -RemoteDefaultRef $remoteDefaultRef
+        return
+    }
+
+    $targetRef = "refs/heads/$target"
     if ("refs/heads/$branch" -ceq $targetRef) {
         Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'The source and target branches must differ.'
         return
@@ -5042,6 +5284,36 @@ function Invoke-WorktreeFinish {
     & git -C $CheckoutRoot show-ref --verify --quiet $targetRef
     if ($LASTEXITCODE -ne 0) {
         Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'The target must be an existing local branch.'
+        return
+    }
+    # Refuse the remote default branch itself on the local-target path. Git on a
+    # case-insensitive filesystem resolves a case variant of the local branch, so
+    # compare the canonical ref Git resolves the target to with the canonical ref
+    # of the remote default branch name. This is independent of the configured
+    # protected list and hard-codes no branch name.
+    $remoteDefaultLocalRef = "refs/heads/$remoteDefaultName"
+    $localHeadRefs = @(& git -C $CheckoutRoot for-each-ref --format='%(refname)' refs/heads/ 2>$null)
+    $resolvedTargetRef = $null
+    $resolvedDefaultRef = $null
+    foreach ($headRef in $localHeadRefs) {
+        $headName = [string]$headRef
+        if (-not $resolvedTargetRef -and ($headName -ceq $targetRef)) { $resolvedTargetRef = $headName }
+        if (-not $resolvedDefaultRef -and ($headName -ceq $remoteDefaultLocalRef)) { $resolvedDefaultRef = $headName }
+    }
+    if (-not $resolvedTargetRef) {
+        $targetCaseMatches = @($localHeadRefs | Where-Object { [string]$_ -ieq $targetRef })
+        if ($targetCaseMatches.Count -eq 1) { $resolvedTargetRef = [string]$targetCaseMatches[0] }
+    }
+    if (-not $resolvedDefaultRef) {
+        $defaultCaseMatches = @($localHeadRefs | Where-Object { [string]$_ -ieq $remoteDefaultLocalRef })
+        if ($defaultCaseMatches.Count -eq 1) { $resolvedDefaultRef = [string]$defaultCaseMatches[0] }
+    }
+    if ($resolvedTargetRef -and $resolvedDefaultRef -and ($resolvedTargetRef -ceq $resolvedDefaultRef)) {
+        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message "The local-target path refuses the default branch '$remoteDefaultName' as its target (target '$target' resolves to that branch); the default branch is never moved, used as a base or deleted by worktree-finish."
+        return
+    }
+    if ((Test-WorktreeProtectedBranch -Branch $target) -and ($target -cne $IntegrationBranch)) {
+        Write-WorktreeFinishStageResult -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message "The local-target path refuses protected branch '$target' as its target; only the integration branch '$IntegrationBranch' is accepted among protected branches."
         return
     }
     $changes = & git -C $CheckoutRoot status --porcelain --untracked-files=normal
@@ -5182,6 +5454,92 @@ function Invoke-WorktreeFinish {
     $global:LASTEXITCODE = 0
 }
 
+function Invoke-WorktreeClose {
+    # Closing step of pull-request delivery (plan 113, design points D3/D4).
+    # Fetches origin, proves the source tip is an ancestor of the fetched remote
+    # default branch, then runs the guarded fullclean. It removes no worktree,
+    # purges no branch and performs no remote write.
+    param([string[]] $Argv)
+    if ($Argv.Count -ne 0) {
+        Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'Usage: Makefile.ps1 worktree-close'
+        return
+    }
+    if (-not $Stack.LinkedWorktree) {
+        Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'worktree-close requires a linked Git worktree.'
+        return
+    }
+    $branch = & git -C $CheckoutRoot branch --show-current
+    if ($LASTEXITCODE -ne 0 -or -not $branch) {
+        Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'Attach a source branch before closing the worktree.'
+        return
+    }
+    $changes = & git -C $CheckoutRoot status --porcelain --untracked-files=normal
+    if ($LASTEXITCODE -ne 0 -or $changes) {
+        Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message 'Commit or discard the worktree changes before closing it.'
+        return
+    }
+    $remoteDefaultRef = Get-RemoteDefaultBranchRef -Root $CheckoutRoot
+    if (-not $remoteDefaultRef) {
+        Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'precondition' -Result 'failed' -ExitCode 1 -Message "Could not resolve the remote default branch from refs/remotes/origin/HEAD. Set the symbolic ref with: git remote set-head origin --auto."
+        return
+    }
+    Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'precondition' -Result 'passed' -ExitCode 0
+
+    Write-Host 'worktree-close stage=fetch start remote=origin' -ForegroundColor Cyan
+    & git -C $CheckoutRoot fetch origin
+    $fetchExit = $LASTEXITCODE
+    if ($fetchExit -ne 0) {
+        Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'fetch' -Result 'failed' -ExitCode 16 -Message "Could not fetch 'origin' (exit $fetchExit). Nothing else ran: no merge proof and no cleanup."
+        return
+    }
+    Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'fetch' -Result 'passed' -ExitCode 0
+
+    Write-Host "worktree-close stage=merge-proof start base=$remoteDefaultRef" -ForegroundColor Cyan
+    $tipRaw = & git -C $CheckoutRoot rev-parse --verify HEAD
+    if ($LASTEXITCODE -ne 0 -or -not $tipRaw) {
+        Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'merge-proof' -Result 'failed' -ExitCode 17 -Message 'Could not resolve the source tip to prove the merge; nothing was cleaned, removed or deleted.'
+        return
+    }
+    $tip = ([string]$tipRaw).Trim()
+    & git -C $CheckoutRoot merge-base --is-ancestor $tip $remoteDefaultRef
+    $ancestryExit = $LASTEXITCODE
+    if ($ancestryExit -eq 1) {
+        Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'merge-proof' -Result 'failed' -ExitCode 17 -Message "The source tip '$tip' is not contained in the fetched remote default branch '$remoteDefaultRef'; nothing was cleaned, removed or deleted. A pull request closed without merging keeps its environment and --allow-unmerged remains the abandonment path."
+        return
+    }
+    if ($ancestryExit -ne 0) {
+        Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'merge-proof' -Result 'failed' -ExitCode 17 -Message "Could not verify whether the source tip is contained in the fetched remote default branch '$remoteDefaultRef' (exit $ancestryExit); nothing was cleaned, removed or deleted."
+        return
+    }
+    Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'merge-proof' -Result 'passed' -ExitCode 0
+
+    Write-Host 'worktree-close stage=fullclean start' -ForegroundColor Cyan
+    & pwsh -NoProfile -NonInteractive -File $PSCommandPath fullclean --yes --worktree-only
+    $cleanExit = $LASTEXITCODE
+    if ($cleanExit -ne 0) {
+        Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'fullclean' -Result 'failed' -ExitCode 15 -Message "The merge proof passed, but 'fullclean --yes --worktree-only' failed (exit $cleanExit). Retry 'pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 fullclean --yes --worktree-only' once, then stop if it still fails."
+        return
+    }
+    Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'fullclean' -Result 'passed' -ExitCode 0
+
+    Write-Host 'worktree-close stage=handoff start' -ForegroundColor Cyan
+    Write-Host "The merge proof passed for '$branch' at ${tip}: worktree removal and branch purge are now allowed." -ForegroundColor Green
+    Write-Host "This step removes no worktree and purges no branch: remove the worktree through OpenCode, then run: Makefile.ps1 worktree-purge $branch"
+    $remoteHeads = & git -C $CheckoutRoot ls-remote --heads origin "refs/heads/$branch" 2>$null
+    $lsRemoteExit = $LASTEXITCODE
+    $remoteBranchExists = ($lsRemoteExit -eq 0 -and @($remoteHeads | Where-Object { ([string]$_).Trim() }).Count -gt 0)
+    if ($remoteBranchExists) {
+        Write-Host "The remote branch 'origin/$branch' still exists; the Product Owner deletes it with:"
+        Write-Host "  git push origin --delete $branch"
+    }
+    else {
+        Write-Host "The remote branch 'origin/$branch' is already gone; nothing to delete."
+    }
+    Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'handoff' -Result 'passed' -ExitCode 0
+    $global:LASTEXITCODE = 0
+}
+
+
 function Get-WorktreeContainedSourceTree {
     # Squash integration rewrites commit identities, so ancestry can fail even
     # when the target holds the source content. Prove it with exact objects: the
@@ -5200,7 +5558,8 @@ function Get-WorktreeContainedSourceTree {
 
 function Invoke-WorktreePurge {
     # Delete a temporary local branch after its worktree directory is gone, but
-    # only when the exact integrated tip is recorded. Runs from a checkout that
+    # only when the exact integrated tip is recorded or the branch tip is
+    # contained in the fetched remote default branch. Runs from a checkout that
     # does not hold the branch; the guard never force-deletes on absence alone.
     param([string[]] $Argv)
     if ($Argv.Count -ne 1 -or $Argv[0] -like '-*') {
@@ -5243,50 +5602,77 @@ function Invoke-WorktreePurge {
     if ($LASTEXITCODE -ne 0 -or -not $tip) { throw "Could not resolve '$branch'." }
     $tip = ([string]$tip).Trim()
 
+    $remoteDefaultRef = Get-RemoteDefaultBranchRef -Root $CheckoutRoot
     $evidence = Get-WorktreeIntegrationEvidence -Root $CheckoutRoot -Branch $branch
-    if (-not $evidence) {
-        throw "Refusing to purge '$branch': no recorded integration evidence."
-    }
-    if ($evidence.Ref -ne $tip -or $evidence.SourceTip -ne $tip) {
-        throw "Refusing to purge '$branch': the branch tip changed since integration was recorded."
-    }
+    if ($evidence) {
+        if ($evidence.Ref -ne $tip -or $evidence.SourceTip -ne $tip) {
+            throw "Refusing to purge '$branch': the branch tip changed since integration was recorded."
+        }
 
-    $targetRef = if ($evidence.Target) { "refs/heads/$($evidence.Target)" } else { $null }
-    if ($targetRef) {
-        & git -C $CheckoutRoot show-ref --verify --quiet $targetRef
-        if ($LASTEXITCODE -eq 0) {
-            & git -C $CheckoutRoot merge-base --is-ancestor $branchRef $targetRef
+        $targetRef = if ($evidence.Target) { "refs/heads/$($evidence.Target)" } else { $null }
+        if ($targetRef) {
+            & git -C $CheckoutRoot show-ref --verify --quiet $targetRef
             if ($LASTEXITCODE -eq 0) {
-                # Prefer the safe delete. Its own check is against the primary
-                # checkout's HEAD/upstream, so it can refuse a branch that is
-                # provably integrated into a different explicit target. Fall back
-                # to -D only because the ancestry proof above already succeeded.
-                & git -C $CheckoutRoot branch -d $branch 2>$null
+                & git -C $CheckoutRoot merge-base --is-ancestor $branchRef $targetRef
                 if ($LASTEXITCODE -eq 0) {
+                    # Prefer the safe delete. Its own check is against the primary
+                    # checkout's HEAD/upstream, so it can refuse a branch that is
+                    # provably integrated into a different explicit target. Fall back
+                    # to -D only because the ancestry proof above already succeeded.
+                    & git -C $CheckoutRoot branch -d $branch 2>$null
+                    if ($LASTEXITCODE -eq 0) {
+                        Write-Host "Deleted integrated branch '$branch'." -ForegroundColor Green
+                        return
+                    }
+                    Write-Host "Justification: '$branch' at $tip is proven an ancestor of recorded target '$($evidence.Target)', so it is safe to force-delete even though git branch -d checks the primary HEAD/upstream." -ForegroundColor Yellow
+                    & git -C $CheckoutRoot branch -D $branch
+                    if ($LASTEXITCODE -ne 0) { throw "git branch -D refused '$branch'." }
                     Write-Host "Deleted integrated branch '$branch'." -ForegroundColor Green
                     return
                 }
-                Write-Host "Justification: '$branch' at $tip is proven an ancestor of recorded target '$($evidence.Target)', so it is safe to force-delete even though git branch -d checks the primary HEAD/upstream." -ForegroundColor Yellow
-                & git -C $CheckoutRoot branch -D $branch
-                if ($LASTEXITCODE -ne 0) { throw "git branch -D refused '$branch'." }
-                Write-Host "Deleted integrated branch '$branch'." -ForegroundColor Green
-                return
             }
+        }
+
+        # Squash and rebase integration rewrite commit identities, so the source tip
+        # is not an ancestor. Accept the purge only under an exact content proof: the
+        # recorded source tip's tree must appear in the recorded target's history.
+        # Recorded target movement alone says nothing about what the target holds.
+        $sourceTree = Get-WorktreeContainedSourceTree -Root $CheckoutRoot `
+            -SourceTip $evidence.SourceTip -TargetAfter $evidence.TargetAfter
+        if ($sourceTree) {
+            Write-Host "Justification: the tree of '$branch' at $tip ($sourceTree) appears in the recorded target '$($evidence.Target)' history at $($evidence.TargetAfter), so the rewritten source branch is safe to delete." -ForegroundColor Yellow
+            & git -C $CheckoutRoot branch -D $branch
+            if ($LASTEXITCODE -ne 0) { throw "git branch -D refused '$branch'." }
+            Write-Host "Deleted squash-integrated branch '$branch'." -ForegroundColor Green
+            return
         }
     }
 
-    # Squash and rebase integration rewrite commit identities, so the source tip
-    # is not an ancestor. Accept the purge only under an exact content proof: the
-    # recorded source tip's tree must appear in the recorded target's history.
-    # Recorded target movement alone says nothing about what the target holds.
-    $sourceTree = Get-WorktreeContainedSourceTree -Root $CheckoutRoot `
-        -SourceTip $evidence.SourceTip -TargetAfter $evidence.TargetAfter
-    if ($sourceTree) {
-        Write-Host "Justification: the tree of '$branch' at $tip ($sourceTree) appears in the recorded target '$($evidence.Target)' history at $($evidence.TargetAfter), so the rewritten source branch is safe to delete." -ForegroundColor Yellow
-        & git -C $CheckoutRoot branch -D $branch
-        if ($LASTEXITCODE -ne 0) { throw "git branch -D refused '$branch'." }
-        Write-Host "Deleted squash-integrated branch '$branch'." -ForegroundColor Green
-        return
+    if ($remoteDefaultRef) {
+        & git -C $CheckoutRoot merge-base --is-ancestor $branchRef $remoteDefaultRef
+        if ($LASTEXITCODE -eq 0) {
+            # Prefer the safe delete. Its own check is against the primary
+            # checkout's HEAD/upstream, so it can refuse a branch that is
+            # contained in the fetched remote default branch. Fall back to -D
+            # only because the ancestry proof above already succeeded.
+            & git -C $CheckoutRoot branch -d $branch 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "Deleted integrated branch '$branch'." -ForegroundColor Green
+                return
+            }
+            Write-Host "Justification: '$branch' at $tip is contained in the fetched remote default branch '$remoteDefaultRef', so it is safe to force-delete even though git branch -d checks the primary HEAD/upstream." -ForegroundColor Yellow
+            & git -C $CheckoutRoot branch -D $branch
+            if ($LASTEXITCODE -ne 0) { throw "git branch -D refused '$branch'." }
+            Write-Host "Deleted integrated branch '$branch'." -ForegroundColor Green
+            return
+        }
+    }
+
+    if (-not $evidence) {
+        if ($remoteDefaultRef) {
+            throw "Refusing to purge '$branch': no recorded integration evidence and the branch tip is not contained in the fetched remote default branch '$remoteDefaultRef'."
+        }
+        throw "Refusing to purge '$branch': no recorded integration evidence and refs/remotes/origin/HEAD does not resolve (set it with 'git remote set-head origin --auto'), so the remote default branch ancestry proof is unavailable."
     }
 
     throw "Refusing to purge '$branch': the recorded source tree is absent from recorded target '$($evidence.Target)' history, so integration cannot be proven."
@@ -6829,6 +7215,7 @@ switch ($TargetKey) {
     'init'             { Invoke-Init -Argv $Rest }
     'worktree-init'    { Invoke-Init -Argv $Rest -AttachBranch }
     'worktree-finish'  { Invoke-WorktreeFinish -Argv $Rest }
+    'worktree-close'   { Invoke-WorktreeClose -Argv $Rest }
     'worktree-purge'   { Invoke-WorktreePurge -Argv $Rest }
     'stack-info'       { Invoke-StackInfo -Argv $Rest }
     'up'               { Invoke-Up }

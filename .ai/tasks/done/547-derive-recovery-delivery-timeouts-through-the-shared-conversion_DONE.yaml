@@ -1,0 +1,202 @@
+id: '547'
+title: Derive recovery delivery timeouts through the shared whole-second conversion
+type: implementation
+status: done
+priority: high
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+batch_parent: '512'
+depends_on: []
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: EXTEND — 2026-12-24 (R512-RECOVERY-TIMEOUT-01 and R512-REVIEW-LANE-01; observed HEAD 23d46730)
+source_findings:
+- R512-RECOVERY-TIMEOUT-01
+description: >-
+  Finding R512-RECOVERY-TIMEOUT-01 (Tech Lead hand-off to batch 512,
+  `.ai/tmp/batch-512/finding-review-lane-and-recovery-timeout.md`, 2026-12-24; observed at HEAD
+  `23d467306a594689bdc7bd148333e7bef2ee9044`, the merge of PR #4, working tree clean; hosted run
+  51409629029 attempt 1, job `ci-backend-tests` id 158850091974, step 13 "Backend test suite
+  (test-all)", failed
+  `tests/dashboard_packages/test_batch_recovery.py::test_initial_and_recovery_delivery_have_the_same_admitted_timeout`
+  with `assert [900, 899] == [900, 900]` at line 972; attempt 2 of the same run at
+  `f4cecab5352d5fcc0a50893e872ff2d515b3bcf3` passed, so the failure is intermittent). Root
+  cause: the initial delivery path converts the deadline with the shared helper
+  `src/mkobi/services/ingestion_batch_service.py::_delivery_timeout_seconds`
+  (`max(1, math.ceil(round(deadline - now_monotonic, 6)))`, introduced for the initial path by
+  closed task 436 at commit `2948d0d8`), while the recovery delivery path
+  `src/mkobi/services/ingestion_batch_reconciliation.py::IngestionBatchReconciler._deliver`
+  still uses a bare truncation `int(deadline - now_mono)` although its comment claims the
+  shared deadline helper (the recovery path dates from `1365fa941` and was not converted).
+  Depending on the float round trip the result is 899 s instead of the admitted 900 s: a
+  recovered delivery receives a broker timeout one second shorter than the initial delivery of
+  the same batch, which is a production inconsistency, not only test noise. Closed 436 (and
+  closed 317, which corrected only the initial path's truncation) cannot be reopened; this new
+  member cites closed 436 as lineage in this description without adding a scheduler edge (436
+  is outside batch 512; the member has no task prerequisites) and without editing any closed
+  record. Required
+  fix: convert the recovery path to the one shared conversion so initial and recovery delivery
+  derive the same whole-second timeout, with no threshold, policy or deadline semantics change;
+  add a deterministic test pinning the recovery-path conversion at an instant where the float
+  round trip rounds down, next to the existing initial-path conversion test
+  (`test_delivery_timeout_conversion_pins_the_admitted_whole_second`), without widening the
+  existing test's tolerance. 518 verifies the fix.
+files:
+- path: src/mkobi/services/ingestion_batch_reconciliation.py
+  targets:
+  - type: method
+    name: IngestionBatchReconciler._deliver
+  - type: contract
+    name: Recovery delivery derives its broker timeout from the shared whole-second conversion
+- path: tests/dashboard_packages/test_batch_recovery.py
+  targets:
+  - type: function
+    name: test_delivery_timeout_conversion_pins_the_admitted_whole_second
+  - type: function
+    name: test_initial_and_recovery_delivery_have_the_same_admitted_timeout
+  - type: contract
+    name: Recovery-path whole-second delivery timeout conversion at a float round-down instant
+acceptance_criteria:
+- >-
+  Recovery conversion: `IngestionBatchReconciler._deliver` derives `timeout_seconds` through
+  the one shared `_delivery_timeout_seconds(deadline, now_mono)` conversion imported from
+  `mkobi.services.ingestion_batch_service`; the bare `int(deadline - now_mono)` truncation is
+  removed and the existing comment claiming the shared deadline helper becomes accurate. No
+  second copy of the conversion is added, and `_delivery_timeout_seconds` itself
+  (`max(1, math.ceil(round(deadline - now_monotonic, 6)))`) is unchanged.
+- >-
+  Same whole-second timeout on both paths: for the same admitted execution budget and the same
+  monotonic instant, initial delivery (`IngestionBatchService`) and recovery delivery
+  (`IngestionBatchReconciler._deliver`) derive the same whole-second timeout, including at an
+  instant where the float round trip `(instant + budget) - instant` rounds down and a bare
+  truncation would deliver `budget - 1` (the observed `[900, 899]` versus `[900, 900]`).
+- >-
+  No semantics change: no threshold, policy, deadline, clamp, floor, grace, schema,
+  persisted-field or migration change; `effective_deadline`, `ensure_batch_delivery`,
+  `admitted_execution_policy`, the persisted deadline clamp, the `>= 1` second floor and
+  live-settings independence are unchanged; no new dependency or module.
+- >-
+  Deterministic round-down pin: a new deterministic test in
+  `tests/dashboard_packages/test_batch_recovery.py` next to
+  `test_delivery_timeout_conversion_pins_the_admitted_whole_second` pins the recovery-path
+  conversion at a concrete instant where the float round trip rounds down. The test asserts the
+  arithmetic of its chosen instant (a bare `int(deadline - now_mono)` yields `budget - 1` while
+  `_delivery_timeout_seconds(deadline, instant)` yields `budget`), drives the recovery path
+  `IngestionBatchReconciler._deliver` at that instant through the module's existing monotonic
+  clock seam (for example patching the reconciliation module's `time` like the initial-path
+  test patches the service module's), and asserts the recovery delivery receives the admitted
+  whole second (900) and equals the initial-path timeout. No sleep, retry, timing margin or
+  skip/xfail marker is used.
+- >-
+  Existing tests preserved: `test_initial_and_recovery_delivery_have_the_same_admitted_timeout`
+  keeps its `[900, 900]` assertion and tolerance unchanged;
+  `test_delivery_timeout_conversion_pins_the_admitted_whole_second` and every other
+  delivery/deadline/worker test are unchanged.
+- >-
+  Evidence: record the failing hosted observation, the deterministic round-down arithmetic
+  before the fix (the recovery expression yields `budget - 1`), the after-fix observation
+  (initial and recovery both deliver `budget`), the exact commands and outputs, and scoped ruff
+  check/format results in the closure for independent replay by 518.
+acceptance_evidence:
+- >-
+  Hosted flake evidence: run 51409629029 attempt 1, job `ci-backend-tests` id 158850091974,
+  step 13, `test_initial_and_recovery_delivery_have_the_same_admitted_timeout` failed at line
+  972 `assert [900, 899] == [900, 900]`; attempt 2 of the same run at
+  `f4cecab5352d5fcc0a50893e872ff2d515b3bcf3` passed. Root cause read at `111ce8a4` and
+  identical on `main` 23d46730: the initial path calls `_delivery_timeout_seconds` (introduced
+  in `2948d0d8`, closed 436); recovery `_deliver` uses `int(deadline - now_mono)` (since
+  `1365fa941`) despite its comment.
+- >-
+  Diff evidence: recovery path now uses the shared conversion; the formula, thresholds, policy
+  and deadline semantics are unchanged; the new deterministic round-down test exists beside the
+  initial-path conversion pin; the existing tests are unmodified.
+- >-
+  Commands and outputs: targeted module and `-k` runs
+  (`test-select tests/dashboard_packages/test_batch_recovery.py`), the sibling batch
+  publication/transport suites, scoped `ruff check` and `ruff format --check`; before/after
+  delivered timeout values at the pinned round-down instant recorded in the closure.
+tests_to_run:
+- .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_recovery.py -q
+- .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_recovery.py -q -k "conversion or admitted_timeout or delivery_timeout"
+- .\Makefile.ps1 test-select tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_transport.py -q
+- uv run --no-sync ruff check src/mkobi/services/ingestion_batch_reconciliation.py tests/dashboard_packages/test_batch_recovery.py
+- uv run --no-sync ruff format --check src/mkobi/services/ingestion_batch_reconciliation.py tests/dashboard_packages/test_batch_recovery.py
+out_of_scope:
+- >-
+  Changing the conversion formula in `_delivery_timeout_seconds`, the `>= 1` floor, RQ grace,
+  `effective_deadline`, `ensure_batch_delivery`, `admitted_execution_policy`, the persisted
+  deadline clamp, any threshold/policy/deadline semantics, schema, persisted field or
+  migration; duplicating the conversion helper in the reconciliation module or adding a new
+  module or dependency.
+- >-
+  Widening the tolerance of `test_initial_and_recovery_delivery_have_the_same_admitted_timeout`,
+  loosening its `[900, 900]` assertion, modifying
+  `test_delivery_timeout_conversion_pins_the_admitted_whole_second` or any other
+  delivery/deadline/worker test; retries, sleeps, timing margins or skip/xfail markers.
+- >-
+  Changing the initial delivery path or any other production behaviour; changing
+  `docs/06-backend/testing.md` (its managed-batch delivery timing rule already states this
+  contract) or other documentation.
+- >-
+  Editing closed records (317, 436, 513-546) or open 518/522 fields, any other task, task
+  statuses, milestone state, `.ai/roadmap.yaml`, `.github/CODEOWNERS`, the ruleset or GitHub
+  settings, or `tests/test_roadmap_render.py` (re-pinned by the Implementor); pushing, merging
+  or dispatching.
+documentation_impact:
+  no_impact_reason: >-
+    The managed-batch delivery timing rule is already documented in `docs/06-backend/testing.md`:
+    the broker `job_timeout` a batch is delivered with is its admitted execution duration as an
+    exact whole second, clamped to the remaining persisted lifetime, and truncating shortens an
+    admitted `2400` s to `2399` s. This fix aligns the recovery delivery path with that recorded
+    contract; no documented behaviour, command, configuration key or operator procedure changes.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-24
+  revision: 36739af52f476d59f544a0413e003245d6aea867
+  evidence:
+  - >-
+    Hosted failure observation (R512-RECOVERY-TIMEOUT-01): run 51409629029 attempt 1, job
+    `ci-backend-tests` id 158850091974, step 13 "Backend test suite (test-all)", failed
+    `tests/dashboard_packages/test_batch_recovery.py::test_initial_and_recovery_delivery_have_the_same_admitted_timeout`
+    with `assert [900, 899] == [900, 900]` at line 972; attempt 2 of the same run at
+    `f4cecab5352d5fcc0a50893e872ff2d515b3bcf3` passed, so the failure was intermittent. Root
+    cause: the initial path converts through `_delivery_timeout_seconds`
+    (`max(1, math.ceil(round(deadline - now_monotonic, 6)))`, introduced in `2948d0d8`, closed
+    436), while recovery `_deliver` still used a bare `int(deadline - now_mono)` (since
+    `1365fa941`) despite its comment.
+  - >-
+    Deterministic round-down arithmetic at the pinned instant (budget 900): instant `124.003`,
+    `(124.003 + 900.0) - 124.003 = 899.9999999999999`; before the fix
+    `int(deadline - now_mono) == 899`, after the fix `_delivery_timeout_seconds(deadline, now_mono) == 900`.
+    Negative control: temporarily reverting `_deliver` to `int(deadline - now_mono)` made the new
+    test fail with `assert [900, 899] == [900, 900]`; the shared conversion was then restored.
+  - >-
+    Fix and test: `src/mkobi/services/ingestion_batch_reconciliation.py::IngestionBatchReconciler._deliver`
+    now imports and calls the shared `_delivery_timeout_seconds(deadline, now_mono)` from
+    `mkobi.services.ingestion_batch_service`; the bare truncation is removed and the comment now
+    holds. `_delivery_timeout_seconds`, thresholds, policy, clamps, floor, grace, schema,
+    persisted fields, `effective_deadline`, `ensure_batch_delivery` and `admitted_execution_policy`
+    are unchanged; no module or dependency added. The new deterministic test
+    `test_recovery_delivery_timeout_conversion_pins_the_admitted_whole_second` beside
+    `test_delivery_timeout_conversion_pins_the_admitted_whole_second` asserts the round-down
+    arithmetic, drives `_deliver` at instant `124.003` through
+    `mkobi.services.ingestion_batch_reconciliation.time`, and asserts initial and recovery both
+    deliver `900` (`[900, 900]`). Existing
+    `test_initial_and_recovery_delivery_have_the_same_admitted_timeout` (`[900, 900]`, tolerance
+    unchanged), `test_delivery_timeout_conversion_pins_the_admitted_whole_second` and every other
+    delivery/deadline/worker test are unchanged; no sleep, retry, timing margin or skip/xfail.
+  - >-
+    Exact commands and outputs at this revision: `.\Makefile.ps1 test-select
+    tests/dashboard_packages/test_batch_recovery.py -q` -> 35 passed in 56.10s; `.\Makefile.ps1
+    test-select tests/dashboard_packages/test_batch_recovery.py -q -k "conversion or
+    admitted_timeout or delivery_timeout"` -> 4 passed, 31 deselected in 6.00s; `.\Makefile.ps1
+    test-select tests/dashboard_packages/test_batch_publication.py
+    tests/dashboard_packages/test_batch_transport.py -q` -> 84 passed in 193.30s;
+    `uv run --no-sync ruff check src/mkobi/services/ingestion_batch_reconciliation.py
+    tests/dashboard_packages/test_batch_recovery.py` -> All checks passed!; `uv run --no-sync ruff
+    format --check src/mkobi/services/ingestion_batch_reconciliation.py
+    tests/dashboard_packages/test_batch_recovery.py` -> 2 files already formatted; `.\Makefile.ps1
+    roadmap-check` -> verdict 0 fail, 57 warn (exit 0, pre-existing warnings outside 547);
+    `.\Makefile.ps1 config-check --offline` -> verdict clean (exit 0).

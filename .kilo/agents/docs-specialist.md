@@ -17,7 +17,9 @@ permission:
     "*/README": allow
     CHANGELOG: allow
     "*/CHANGELOG": allow
-  bash: allow
+  bash:
+    "*": allow
+    "git fetch *": deny
   mcp: deny
   question: allow
 ---
