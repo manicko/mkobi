@@ -851,3 +851,151 @@ filled = task, outlined = gate.
   the demonstration (blocks `551`) and synchronizes the primary checkout (`APF-20`, `AUD-28`); the Tech
   Lead routes `AUD-19` and `AUD-27`; the four `552` pending decisions block the `MNT-02` acceptance gate
   until their owner rules.
+
+## REPLAN from the hosted PR #6 `ci-host-contracts` failure (2026-12-26)
+
+The hosted required check `ci-host-contracts` of pull request #6 (`https://github.com/manicko/mkobi/pull/6`,
+head `d8ad83a3fba65ea8dc6ef694ceed3fd055d03d38`) failed in workflow `ci.yml` run `51945983356` (event
+`pull_request`), job `160606946787`, step "Run the host contract modules": `1 failed, 164 passed in
+321.61s`. The failing test is
+`tests/test_makefile_worktree_isolation.py::test_worktree_purge_refuses_branch_not_contained_in_remote_default_branch`
+at line 996, `assert "not contained in the fetched remote default branch" in normalized`. The output the
+hosted Windows runner captured carries PowerShell's coloured error rendering - escape sequences
+(`\x1b[31;1m`, `\x1b[36;1m`, `\x1b[0m`) inserted at the wrap points of the long refusal thrown by
+`Invoke-WorktreePurge` - so the contiguous-substring assertion fails after
+`normalized = " ".join(output.split()).replace(" | ", " ")`; line 995 (`"no recorded integration
+evidence"`) passed because its phrase sits before an inserted sequence. The same test passed on the local
+Windows host (module 46 passed, task `553` closure evidence, and the `553`/`550` evidence chain), where
+the child's redirected output carried no escape sequences. The Tech Lead read the hosted evidence through
+the read-only protocol of task `521` (captured output at `.ai/tmp/521/pr6-host.log`, scratch) and
+re-entered `plan-tasks` as `REPLAN` with finding `F-PR6-HOST-CONTRACTS-01`, because the hosted result
+invalidates the delivered hosted-CI verdict: pull request #6 cannot merge until the required
+`ci-host-contracts` check passes. This section records the disposition, the carrier, the edges and the
+preserved decisions of that run. Every section above stays inspectable and is not rewritten; no closed
+record (`553`, `554`, `549`, `552`, `555`, `556`, `557`, `558`, `550`) and not the validation report was
+edited; `551` stays pending and `550` stays closed `done`. Evidence for this run was read at
+`d8ad83a3fba65ea8dc6ef694ceed3fd055d03d38`.
+
+### Finding and disposition
+
+| Finding | Source | Severity | Disposition | Carrier | Evidence and re-entry |
+| --- | --- | --- | --- | --- | --- |
+| `F-PR6-HOST-CONTRACTS-01` | hosted workflow `ci.yml` run `51945983356`, job `160606946787` (PR #6 head `d8ad83a3`, read through the read-only protocol of task `521`) | high (blocking the required check and the PR #6 merge) | `reopen 553` - the closed task is cited as lineage by a new task | `559` | At `d8ad83a3`, `tests/test_makefile_worktree_isolation.py::test_worktree_purge_refuses_branch_not_contained_in_remote_default_branch` (delivered by `553`, commit `fcd6268d`) normalizes the child output with `" ".join(output.split()).replace(" | ", " ")` and asserts the contiguous phrase `not contained in the fetched remote default branch` at line 996. The hosted output contains `\x1b[31;1mException: \x1b[0m...\x1b[31;1mremote default branch 'refs/remotes/origin/main'.\x1b[0m`: the assertion fails although the refusal message is correct; local Windows host runs carry no escape sequences. `559` makes the normalization ANSI-proof while keeping the fragments, the return-code and `_branch_exists` assertions strict; the hosted check on the updated PR #6 head, after the Product Owner re-push, is its verification gate. |
+
+`F-PR6-HOST-CONTRACTS-01` is carried by one implementation task because the repair is a test-side
+normalization with its own oracle (the hosted `ci-host-contracts` check on the updated PR #6 head plus
+the local module); no item is merged or split.
+
+### Decomposition added by this replan
+
+| Unit | Type | Executor | Depends on | Split rationale |
+| --- | --- | --- | --- | --- |
+| `559` | `implementation` | `DeepSeek` | none | Rework carrier for `F-PR6-HOST-CONTRACTS-01`; independently executable unit with its own oracle (the ANSI-proof normalization and the local module, then the hosted `ci-host-contracts` check on the updated PR #6 head). Split for risk containment and independent reviewability: it touches only `tests/test_makefile_worktree_isolation.py`, changes no product message, `Makefile.ps1`, workflow or document, cites closed `553` as lineage and changes no closed record. |
+
+It is not a decision cycle: the contract is unchanged and the unit has its own oracle, so it stays an
+independent task rather than a batch.
+
+### Ordering and edges
+
+- `559` is ready now; it depends on nothing, because the refusal message and the test exist at
+  `d8ad83a3` and the failure is observable in the hosted run.
+- `551` (`depends_on`) now names `559` beside `550` (closed): the demonstration runs on the PR #6 head
+  that includes `559`, and pull request #6 merges only after the hosted required check passes on that
+  head. Its requirement fields (title, description, acceptance criteria, evidence, out_of_scope) are
+  unchanged; `551` stays pending and open and gains one appended attributed `amendments` entry.
+- Closed `550` is not edited: it closed at `d8ad83a3` with `VERIFICATION_PASSED` on the local evidence,
+  and its result is insufficient only in the hosted respect recorded here. Closed `553` (the carrier of
+  the test and its normalization) is cited by `559` as lineage only; no closed task is reopened.
+- The hosted `ci-host-contracts` check on the updated PR #6 head is `559`'s external verification gate,
+  triggered by the Product Owner's re-push; no agent pushes, dispatches or reruns (binding decision 4),
+  and hosted evidence is read only through the read-only protocol of task `521`. The reviewer approval of
+  PR #6 follows the green required checks on that head.
+
+```mermaid
+flowchart LR
+    T559["559 · DeepSeek · ready"]
+    T551["551 · DeepSeek · pending"]
+    PO["Product Owner re-push, hosted checks and merge · product-owner · external"]
+    T559 --> T551
+    PO -.-> T551
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class T559,T551 task
+    class PO gate
+```
+
+Solid arrows are `depends_on` edges and run from prerequisite to dependent; the dashed arrow is the
+external Product Owner input that is not a task (the re-push that reruns the hosted check, the merge and
+the other remote writes). Tasks `553`, `554`, `549`, `552`, `555`, `556`, `557`, `558` and `550` are
+closed and leave the active view. Legend: solid = task dependency, dashed = external gate, filled = task,
+outlined = gate.
+
+### Preserved decisions and unchanged contract
+
+- Binding decisions 1 to 8, design points D2 to D8 and "The delivered contract" stand and are not
+  reopened. The refusal message of `Invoke-WorktreePurge` ("Refusing to purge '<branch>': no recorded
+  integration evidence and the branch tip is not contained in the fetched remote default branch
+  '<ref>'.") is the delivered contract; production code is king, so the test side adapts and no message,
+  threshold, policy or scope changes.
+- Closed records `553`, `554`, `549`, `552`, `555`, `556`, `557`, `558` and `550`, and the validation
+  report `.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md`, are not edited. Task
+  `552`'s 57 `residual_items` are unchanged; `F-PR6-HOST-CONTRACTS-01` comes from the hosted run, not
+  from the two audit reports, and no objective source was added, so the acceptance gate reads the same
+  dispositions as before (`APF-20`, `AUD-28`, `AUD-19`, `AUD-27`, and the pre-existing `F61` of
+  `OBJ-020`).
+- `OBJ-034` keeps its statement, criteria, sources and continuation and gains no amendment: the
+  host-contract tests that pin the lifecycle are already inside its admitted scope and the plan's
+  objective-level obligation. The ledger is unchanged by this replan.
+- The threshold and policy decisions, the pending decisions of task `552`, the ordering of `551` after
+  `550` and `559` and the Product Owner's remote writes are unchanged.
+
+### Documentation obligations added by this replan
+
+- `559`: no document changes (`no_impact_reason`); no document describes the normalization of the
+  worktree-isolation test output, the refusal message and the documented behaviour of `worktree-purge`
+  are unchanged, and no collected case is added or removed, so the six host-native module counts stay
+  165 and the baseline count sentence of `docs/06-backend/testing.md` (corrected by `558`) stays true.
+- The objective-level documentation obligation declared earlier in this plan is unchanged; no new
+  obligation arises.
+
+### Verification and re-entry
+
+- `559` is proven by the local module and focused test and by the hosted `ci-host-contracts` check on the
+  updated PR #6 head after the Product Owner re-push: 165 collected, 165 passed, no skip, read through
+  the read-only protocol of task `521`.
+- `551` remains blocked behind the green required checks on the updated PR #6 head, the Product Owner's
+  merge, and the demonstration's own recorded evidence.
+- No closed task is re-entered; `550`'s local `VERIFICATION_PASSED` verdict at `d8ad83a3` stands for the
+  local evidence and is not rewritten.
+
+### Planning handoff (this replan)
+
+| Path | Action |
+| --- | --- |
+| `.ai/tasks/todo/559-make-the-worktree-purge-refusal-assertions-robust-to-ansi-escapes.yaml` | New (`REPLAN`): rework carrier for `F-PR6-HOST-CONTRACTS-01`; cites closed `553` as lineage; targets `tests/test_makefile_worktree_isolation.py::test_worktree_purge_refuses_branch_not_contained_in_remote_default_branch` and the module's output normalization; `depends_on: []`. |
+| `.ai/tasks/todo/551-demonstrate-pull-request-delivery-on-one-worktree-and-pull-request.yaml` | `depends_on` gains `559`; one appended attributed `amendments` entry; every requirement field unchanged; status pending. |
+| `.ai/plans/113-pull-request-delivery-worktree-lifecycle.md` | This appended `REPLAN` section; earlier sections unchanged. |
+| `docs/ROADMAP.md` | Regenerated by `roadmap.py render`; never edited by hand. |
+
+- **Validation.** `uv run --no-sync python .ai/tools/roadmap.py render` exits 0 and a second render
+  leaves the file byte-identical; `uv run --no-sync python .ai/tools/roadmap.py check` reports
+  `0 fail, 62 warn (exit 0)` - one more `continuity` warning than the `61` recorded earlier in this plan,
+  the pre-existing `OBJ-034` continuation warning whose `planned_stage` trigger `550` is met (owner
+  `tech-lead`; present before this run and not introduced by it) - with no warning naming `559`, `551`
+  or `MNT-02`, and no class count moved by this run.
+- **Render pin owed by the Implementor in the immediate follow-up commit.** Adding task `559`, amending
+  `551` and appending this section moved the live `roadmap-tree` region of `docs/ROADMAP.md` (markers
+  included, lines joined with `\n`); its SHA-256 changed from
+  `d3bf1bc5095021b21b1c3c47726029588f667decb123f449ecb4a6a43e60e79d` to
+  `cd201fcd570b83eeb8b4c156c8542d684c3d0d287bef36c80934af1eda213d93`. `LIVE_REGION_SHA256` in
+  `tests/test_roadmap_render.py` must be re-pinned to the second value in the same commit. Until then
+  `tests/test_roadmap_render.py::test_live_region_bytes_are_pinned_to_the_baseline` and
+  `tests/test_check_task_move.py::test_the_guard_uses_the_renderers_markers_and_the_controls_pin` fail
+  naming the stale pin, while `tests/test_roadmap_render.py::test_live_region_is_current_and_idempotent`
+  passes and proves the region equals a fresh render.
+- **Open owner actions.** The Product Owner re-pushes the PR #6 branch with the fix commit and then,
+  on green required checks and reviewer approval, merges PR #6; the Product Owner also performs the
+  remote writes of the demonstration (blocks `551`) and synchronizes the primary checkout (`APF-20`,
+  `AUD-28`); the Tech Lead routes `AUD-19` and `AUD-27` and replaces the stale `OBJ-034` continuation
+  placeholder its trigger `550` has met; the four `552` pending decisions block the `MNT-02` acceptance
+  gate until their owner rules.

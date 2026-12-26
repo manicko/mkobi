@@ -9,6 +9,7 @@ objective: OBJ-034
 executor: DeepSeek
 depends_on:
 - '550'
+- '559'
 source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
 source_section: Verification and acceptance
 source_findings:
@@ -99,3 +100,12 @@ amendments:
       Integration id reconciliation after merge ccbfb7d6: the OBJ-034 planning tasks 547 and 548 are
       renumbered 553 and 554 because batch 512's closed records hold those ids. The one live reference in
       the description names 553, 554 and 549 to 550; every requirement is unchanged.
+  - actor: planner
+    date: '2026-12-26'
+    field: depends_on
+    rationale: >-
+      REPLAN from the hosted ci-host-contracts failure of pull request #6 (finding
+      F-PR6-HOST-CONTRACTS-01, run 51945983356, job 160606946787): task 559 normalises the PowerShell
+      child output of the worktree-isolation refusal assertions and is the live prerequisite whose fix
+      lets the required hosted check pass on the pull request #6 head. '559' is appended to depends_on
+      beside '550'; the description, acceptance criteria, evidence and out_of_scope are unchanged.

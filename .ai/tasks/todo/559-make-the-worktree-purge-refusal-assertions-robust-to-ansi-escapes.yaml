@@ -1,0 +1,154 @@
+id: '559'
+title: Strip ANSI escapes from PowerShell output before the worktree-purge refusal assertions
+type: implementation
+status: pending
+priority: high
+risk: low
+roadmap_milestone: MNT-02
+objective: OBJ-034
+executor: DeepSeek
+verification_owner: Codex
+depends_on: []
+source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
+source_section: REPLAN from the hosted PR #6 ci-host-contracts failure (2026-12-26), finding F-PR6-HOST-CONTRACTS-01
+source_findings:
+- F-PR6-HOST-CONTRACTS-01
+description: >-
+  Rework carrier for finding F-PR6-HOST-CONTRACTS-01, the hosted validation failure of pull request #6
+  (`https://github.com/manicko/mkobi/pull/6`, head `d8ad83a3fba65ea8dc6ef694ceed3fd055d03d38`). Hosted
+  workflow `ci.yml` run `51945983356` (event `pull_request`), job `ci-host-contracts` id `160606946787`,
+  step "Run the host contract modules", failed with `1 failed, 164 passed in 321.61s`:
+  `tests/test_makefile_worktree_isolation.py::test_worktree_purge_refuses_branch_not_contained_in_remote_default_branch`
+  asserts at line 996 (`assert "not contained in the fetched remote default branch" in normalized`)
+  against the child output normalized as
+  `normalized = " ".join(output.split()).replace(" | ", " ")`. The captured output of the hosted Windows
+  runner carries PowerShell's coloured error rendering: the long refusal thrown by `Invoke-WorktreePurge`
+  ("Refusing to purge '<branch>': no recorded integration evidence and the branch tip is not contained in
+  the fetched remote default branch '<ref>'.") wraps in the hosted console, and the rendering inserts
+  ANSI escape sequences at the wrap points (`\x1b[31;1mException: \x1b[0m...`, `\x1b[36;1m...`,
+  `\x1b[31;1mremote default branch 'refs/remotes/origin/main'.\x1b[0m`). Whitespace collapsing joins the
+  wrapped lines with one space but leaves the escape sequences inside the asserted phrase, so the
+  contiguous-substring assertion fails; line 995 (`"no recorded integration evidence"`) passed because its
+  phrase sits before an inserted sequence. The same test passed on the local Windows host (module 46
+  passed, task 553 closure evidence), where the child's redirected output carried no escape sequences.
+  The test and its normalization line were delivered by task 553 (commit `fcd6268d`) and the module
+  carries the purge contract of `Invoke-WorktreePurge`; the closed records 553, 554, 549, 550, 556, 557 and
+  558 are cited here as lineage only and are not edited, because the closed result is insufficient in one
+  respect: its output normalization is not robust to the hosted runner's ANSI-bearing rendering.
+  Required outcome, with no product or contract change: make the test's output normalization robust to
+  ANSI escape sequences on the hosted Windows runner - strip ANSI CSI escape sequences (SGR colour codes
+  such as `\x1b[31;1m` and `\x1b[0m` and any other CSI sequence the error rendering emits) from the child
+  output before the whitespace collapse and before the existing `" | "` replacement, or, equivalently,
+  disable colour for the isolated PowerShell child in a way that demonstrably applies to the real child
+  process - while keeping the assertion strict. The exact expected fragments `"no recorded integration
+  evidence"` and `"not contained in the fetched remote default branch"`, the non-zero return-code
+  assertion and the `_branch_exists(repo, "feature")` refusal assertion stay unchanged; no assertion is
+  weakened, skipped, removed or filtered, and no expected fragment is shortened. Inspect the sibling
+  assertions of the same host-contract module for the same ANSI exposure - any assertion matching a
+  multi-word fragment of PowerShell error-rendered refusal text where a wrap point can fall inside the
+  phrase - and repair only the minimal same-cause test normalization there; report anything broader
+  instead of widening the task. Do not change the product refusal messages, `Makefile.ps1`, the lifecycle
+  engine, the CI workflow, the guide or any unrelated test. Re-run the focused test and the full module
+  locally; the hosted `ci-host-contracts` check on the updated pull-request head, after the Product Owner
+  re-pushes the branch, is the verification gate that proves the fix where it failed.
+files:
+- path: tests/test_makefile_worktree_isolation.py
+  targets:
+  - type: function
+    name: test_worktree_purge_refuses_branch_not_contained_in_remote_default_branch
+  - type: contract
+    name: >-
+      The module's output normalization removes ANSI CSI escape sequences before collapsing whitespace
+      and matching refusal fragments, and every same-cause refusal assertion of the module uses it
+acceptance_criteria:
+- >-
+  AC1: `tests/test_makefile_worktree_isolation.py::test_worktree_purge_refuses_branch_not_contained_in_remote_default_branch`
+  passes when the PowerShell child output carries ANSI escape sequences as the hosted runner renders
+  them: the module-local output normalization removes ANSI CSI escape sequences (SGR colour sequences
+  such as `\x1b[31;1m`, `\x1b[36;1m` and `\x1b[0m`, and any other CSI sequence the rendering emits) before
+  the whitespace is collapsed to single spaces and before the existing `" | "` replacement is applied;
+  the expected fragments `"no recorded integration evidence"` and `"not contained in the fetched remote
+  default branch"`, the non-zero return-code assertion and the `_branch_exists(repo, "feature")` refusal
+  assertion are kept exactly, with unchanged strictness.
+- >-
+  AC2: The normalized result of an ANSI-bearing sample of the refusal message is proven to contain both
+  expected fragments: the sample reproduces the hosted rendering - the escape sequences named in AC1 and
+  a line break inside the phrase `not contained in the fetched remote default branch` - and the
+  normalization returns the contiguous phrase; the probe command and its output are recorded in the
+  closure evidence. The sample is self-contained and does not depend on the scratch hosted log
+  `.ai/tmp/521/pr6-host.log` still being present.
+- >-
+  AC3: The sibling assertions of `tests/test_makefile_worktree_isolation.py` are inspected for the same
+  cause - an assertion over PowerShell error-rendered refusal text where a line-wrap point can fall
+  inside the asserted phrase - and the same normalization is applied only where that exposure exists.
+  No expected fragment literal changes, no assertion is skipped, removed, weakened, filtered or
+  restructured, no other test module changes, and anything broader (for example the same exposure in
+  another host-contract module) is reported to the Tech Lead instead of being fixed here.
+- >-
+  AC4: No collected test case is added or removed: the six host-native modules still collect 165 cases
+  (21 cleanup / 16 dev-env guard / 24 shadow / 43 finish gate / 46 worktree isolation / 15 provisioning),
+  so the baseline count sentence of `docs/06-backend/testing.md` stays true and is not edited. If the
+  implementor concludes a new collected case is needed, the finding is reported instead of widening this
+  task.
+- >-
+  AC5: At the delivered revision
+  `uv run --no-sync pytest tests/test_makefile_worktree_isolation.py -q` exits 0 (46 passed) and the
+  focused run
+  `uv run --no-sync pytest tests/test_makefile_worktree_isolation.py::test_worktree_purge_refuses_branch_not_contained_in_remote_default_branch -q`
+  exits 0.
+- >-
+  AC6: Hosted verification gate, an external Product Owner action: after the fix commit the Product
+  Owner re-pushes the pull request #6 branch, and the hosted `ci-host-contracts` check on the updated
+  head passes with the collected count fully passed and no skip (165 collected, 165 passed, no skipped),
+  read through the read-only protocol of task 521; the closure evidence records the workflow run URL,
+  the job id, the updated head revision and the summary line. The agent pushes nothing, triggers nothing
+  and reruns nothing.
+- >-
+  AC7: Nothing outside the test-side normalization changes: `Makefile.ps1` (including the refusal
+  message of `Invoke-WorktreePurge` and `Assert-WorktreeCleanupAllowed`), `.ai/tools/docker_resource_lifecycle.ps1`,
+  `.github/workflows/ci.yml`, the other host-contract modules, `docs/06-backend/testing.md`, this plan,
+  the registers and every other task record are unchanged by this task.
+acceptance_evidence:
+- 'AC1, AC2: the delivered normalization and its use at the delivered revision, with the ANSI-bearing sample probe output in the closure.'
+- 'AC3, AC7: the delivered diff of `tests/test_makefile_worktree_isolation.py` names every assertion that now uses the normalization and touches no other test, production file, workflow or document besides the task move and the re-rendered `docs/ROADMAP.md`.'
+- 'AC4: the `--collect-only` output of the six host-native modules at the delivered revision (165 in total, 46 in the worktree-isolation module).'
+- 'AC5: the module and focused pytest outputs at the delivered revision.'
+- 'AC6: the hosted workflow run URL, job id and summary line of `ci-host-contracts` on the updated pull request #6 head after the Product Owner re-push, read through the read-only protocol of task 521.'
+tests_to_run:
+- uv run --no-sync pytest tests/test_makefile_worktree_isolation.py -q
+- uv run --no-sync pytest tests/test_makefile_worktree_isolation.py::test_worktree_purge_refuses_branch_not_contained_in_remote_default_branch -q
+- uv run --no-sync pytest tests/test_makefile_cleanup_isolation.py tests/test_makefile_dev_env_guard.py tests/test_makefile_test_shadow.py tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py tests/test_makefile_worktree_provisioning.py -q --no-cov --collect-only
+out_of_scope:
+- >-
+  Editing `Makefile.ps1`, the refusal or exception messages, `.ai/tools/docker_resource_lifecycle.ps1`
+  or `.github/workflows/ci.yml`: the product message and the CI job are correct and the contract is
+  unchanged; the repair is on the test side only. The workflow comment drift (`AUD-19`) and the live
+  task `435` (`AUD-27`) stay with their owners.
+- >-
+  Adding, removing, skipping, filtering or weakening assertions or test cases, shortening an expected
+  fragment, or moving the normalization into a shared helper module or another test module: broader
+  exposure, including a sibling host-contract module, is reported to the Tech Lead as a separate finding.
+- >-
+  Updating `docs/06-backend/testing.md`: the collected counts stay 165, so the baseline sentence task
+  558 corrected stays true; any document drift found is reported to the owner of that document.
+- >-
+  Pushing the branch, creating or re-running the hosted workflow, merging pull request #6, deleting a
+  remote branch or editing GitHub repository settings and the ruleset: Product Owner actions (binding
+  decision 4); hosted evidence is read only through the read-only protocol of task 521.
+- >-
+  Editing the closed records 553, 554, 549, 550, 552, 555, 556, 557, 558 or the validation report
+  `.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md`: 553 is cited as lineage only.
+- >-
+  The demonstration task 551, product code under `src/` and `frontend/`, and the reviewer verdict lane.
+documentation_impact:
+  no_impact_reason: >-
+    Test-side output normalization only. No document describes how the worktree-isolation tests
+    normalize the PowerShell child output, the refusal message and the documented behaviour of
+    `worktree-purge` are unchanged, and no collected case is added or removed, so the six host-native
+    module counts stay 165 and the baseline count sentence of `docs/06-backend/testing.md` (corrected by
+    task 558) stays true. No document changes.
+unblocked: >-
+  The Product Owner re-pushes the pull request #6 branch with the fix commit; the hosted
+  `ci-host-contracts` check then re-runs on the updated head and its result is read through the
+  read-only protocol of task 521. The demonstration task 551 stays after green required checks and the
+  merge.
