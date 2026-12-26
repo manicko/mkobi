@@ -1,0 +1,99 @@
+id: '558'
+title: Correct the Windows host-contract counts in the testing guide
+type: documentation
+status: pending
+priority: medium
+risk: low
+roadmap_milestone: MNT-02
+objective: OBJ-034
+executor: docs-specialist
+verification_owner: Codex
+depends_on: []
+source_reference: .ai/tasks/done/556-refuse-the-default-branch-on-the-local-target-path-of-worktree-finish_DONE.yaml
+source_section: closure.evidence - reported document drift (not fixed by 556)
+source_findings:
+- F-556-DOC-COUNTS-01
+description: >-
+  Documentation-drift carrier for finding F-556-DOC-COUNTS-01, reported and deliberately not fixed by
+  the closure evidence of task 556 (commit 9cdb1ba3406f0ca3dc6216268fb8ee2b2c314e48). The finding is a
+  direct consequence of the regression test 556 added and was discovered after the closures of the
+  delivery tasks 553, 554 and 549; those closed records, and the closed records 552, 555, 556 and 557,
+  are cited here as lineage only and are not edited, because their results are insufficient in one
+  respect. `docs/06-backend/testing.md`, section "Windows host-contract lane", states the baseline
+  split of the six host-native Makefile contract modules as "21 (cleanup) / 16 (dev-env guard) / 24
+  (shadow) / 42 (finish gate) / 46 (worktree isolation) / 15 (provisioning), 164 in total". Task 556
+  added the regression test
+  `tests/test_makefile_worktree_finish_gate.py::test_local_target_path_refuses_case_variant_of_remote_default_branch`
+  to the finish-gate module, so the finish-gate module now collects 43 cases and the six modules
+  collect 165 in total. Observed at revision 9cdb1ba3406f0ca3dc6216268fb8ee2b2c314e48 with
+  `uv run --no-sync pytest <module> -q --no-cov --collect-only`: 21, 16, 24, 43, 46, 15 (165 in
+  total). The CI job `ci-host-contracts` computes the expected count from `--collect-only` at run time
+  and hard-codes no number, so only the document is stale. Required outcome: re-verify the six module
+  counts with `--collect-only` at the revision the task delivers, then correct only that baseline
+  split sentence so its per-module counts and total equal the collected counts of the six modules at
+  that revision (43 for the finish gate and 165 in total at 9cdb1ba3). The module names, the rest of
+  the "Windows host-contract lane" section (the wrapper description, the skip behaviour inside the
+  `test-app` image, the `passed == collected > 0` and no-skip requirement, the ruleset statement),
+  every other section of the document, every test, `Makefile.ps1`, the lifecycle engine and the CI
+  workflow stay unchanged. If the collected counts have moved again by another task before this one
+  runs, the record states the counts it observed and the sentence carries those observed counts; a
+  second stale sentence is reported, not silently widened into this task.
+files:
+- path: docs/06-backend/testing.md
+  targets:
+  - type: section
+    name: Windows host-contract lane
+  - type: contract
+    name: >-
+      The baseline split sentence of the six host-native Makefile contract modules
+      (per-module collected counts and total)
+acceptance_criteria:
+- >-
+  AC1: At the delivered revision,
+  `uv run --no-sync pytest tests/test_makefile_cleanup_isolation.py tests/test_makefile_dev_env_guard.py tests/test_makefile_test_shadow.py tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py tests/test_makefile_worktree_provisioning.py -q --no-cov --collect-only`
+  is run and the baseline split sentence of the "Windows host-contract lane" section in
+  `docs/06-backend/testing.md` records exactly the per-module collected counts of the six modules and
+  their total; at 9cdb1ba3 that is 21 (cleanup) / 16 (dev-env guard) / 24 (shadow) / 43 (finish gate)
+  / 46 (worktree isolation) / 15 (provisioning), 165 in total.
+- >-
+  AC2: Only the stale count sentence changes. The six module names and their order, the wrapper and
+  skip paragraphs, the statement that the CI job computes the expected count with `--collect-only`
+  and requires `passed == collected > 0` with no skip, the ruleset sentence, every other section of
+  `docs/06-backend/testing.md`, every test and production file, `Makefile.ps1`, the lifecycle engine,
+  `.github/workflows/ci.yml`, the plans, registers and task records are unchanged by this task.
+- >-
+  AC3: The document's claims stay true after the edit: the recorded counts equal a fresh
+  `--collect-only` collection of the six modules at the delivered revision and nothing in the section
+  contradicts the new numbers; `.\Makefile.ps1 roadmap-check` exits 0 with no new failure, and the
+  documentation tests pass.
+acceptance_evidence:
+- 'AC1, AC3: the corrected sentence at the delivered revision and the `--collect-only` output for the six modules recorded in the commit body and the closure evidence; task 550 re-confirms it at the new pinned revision.'
+- 'AC2: the delivered diff touches only `docs/06-backend/testing.md` besides the task move and the re-rendered `docs/ROADMAP.md`.'
+- 'AC3: `uv run --no-sync pytest tests/test_agent_entry_documentation.py tests/test_planning_docs.py -q` and `.\Makefile.ps1 roadmap-check` outputs at the delivered revision.'
+tests_to_run:
+- uv run --no-sync pytest tests/test_makefile_cleanup_isolation.py tests/test_makefile_dev_env_guard.py tests/test_makefile_test_shadow.py tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py tests/test_makefile_worktree_provisioning.py -q --no-cov --collect-only
+- uv run --no-sync pytest tests/test_agent_entry_documentation.py tests/test_planning_docs.py -q
+- .\Makefile.ps1 roadmap-check
+out_of_scope:
+- >-
+  Editing any test, `Makefile.ps1`, the lifecycle engine or `.github/workflows/ci.yml`: the host
+  contract suite and the CI count computation are correct; only the guide's count sentence is stale.
+  Any other drift found in `docs/06-backend/testing.md` is reported to its owner, not fixed here.
+- >-
+  Editing the closed records 549, 552, 553, 554, 555, 556 and 557 or the validation report
+  `.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md`: 556 is cited as lineage
+  only.
+- >-
+  The other items of the 550 verification cycle (F-1 closed as 556, F-2 closed as 557, the advisory
+  observations A-1 and A-2), the four pending decisions of task 552 (APF-20, AUD-28, AUD-19, AUD-27)
+  and the demonstration task 551.
+- >-
+  Product code under `src/` and `frontend/`, GitHub repository settings and the ruleset, and the
+  reviewer verdict lane.
+documentation_impact:
+  affected:
+  - path: docs/06-backend/testing.md
+    action: >-
+      Correct the baseline count sentence of the "Windows host-contract lane" section so its
+      per-module counts and total equal a fresh `--collect-only` collection of the six host-native
+      Makefile contract modules (43 finish gate and 165 in total at 9cdb1ba3); no other line changes.

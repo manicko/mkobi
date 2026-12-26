@@ -724,3 +724,130 @@ active view. Legend: solid = task dependency, dashed = external gate, filled = t
   the demonstration (blocks `551`) and synchronizes the primary checkout (`APF-20`, `AUD-28`); the Tech
   Lead routes `AUD-19` and `AUD-27`; the four `552` pending decisions block the `MNT-02` acceptance gate
   until their owner rules.
+
+## REPLAN from the closure evidence of task 556 (2026-12-26)
+
+The closure evidence of task `556` (commit `9cdb1ba3406f0ca3dc6216268fb8ee2b2c314e48`, done) reports a
+documentation drift it deliberately did not fix: `docs/06-backend/testing.md` still records the Windows
+host-contract split as `21 (cleanup) / 16 (dev-env guard) / 24 (shadow) / 42 (finish gate) / 46 (worktree
+isolation) / 15 (provisioning), 164 in total`, while the regression test `556` added to
+`tests/test_makefile_worktree_finish_gate.py` makes that module 43 and the total 165. The Tech Lead
+re-entered `plan-tasks` as `REPLAN` with that finding (`F-556-DOC-COUNTS-01`); this section records the
+disposition, the carrier, the edges and the preserved decisions of that run. Every section above stays
+inspectable and is not rewritten; `550` remains pending and open; no closed record (`553`, `554`, `549`,
+`552`, `555`, `556`, `557`) and not the validation report was edited. Evidence for this run was read at
+`9cdb1ba3406f0ca3dc6216268fb8ee2b2c314e48`, and the six module counts were re-verified there with
+`uv run --no-sync pytest <module> -q --no-cov --collect-only`: 21, 16, 24, 43, 46, 15 (165 in total). The
+CI job `ci-host-contracts` computes its expected count from `--collect-only` at run time and hard-codes no
+number, so only the guide is stale.
+
+### Finding and disposition
+
+| Finding | Source | Severity | Disposition | Carrier | Evidence and re-entry |
+| --- | --- | --- | --- | --- | --- |
+| `F-556-DOC-COUNTS-01` | `556` closure evidence, commit `9cdb1ba3` (reported, not fixed) | low (documentation drift, blocking `550` AC3 at re-verification) | `reopen 556` - the closed task is cited as lineage by a new task | `558` | At `9cdb1ba3`, `docs/06-backend/testing.md:979-980` (section "Windows host-contract lane") states `42 (finish gate)` and `164 in total`; the finish-gate module collects 43 cases and the six modules 165, because `556` added `tests/test_makefile_worktree_finish_gate.py::test_local_target_path_refuses_case_variant_of_remote_default_branch`. `549` wrote the sentence from the pre-556 counts and is closed; `556` reported the drift rather than editing a document, as its out-of-scope clause required. `558` corrects the one sentence after re-verifying the counts with `--collect-only`. `550` re-verifies at the new pinned revision. |
+
+`F-556-DOC-COUNTS-01` is carried by one documentation task because the repair is two numbers in one
+sentence with its own oracle (a fresh `--collect-only` collection); no item is merged or split.
+
+### Decomposition added by this replan
+
+| Unit | Type | Executor | Depends on | Split rationale |
+| --- | --- | --- | --- | --- |
+| `558` | `documentation` | `docs-specialist` | none | Documentation-drift carrier for `F-556-DOC-COUNTS-01`; independently executable unit with its own oracle (the corrected count sentence equals a fresh `--collect-only` collection of the six host-native modules). Split for independent reviewability and low risk containment: it touches only `docs/06-backend/testing.md`, cites closed `556` as lineage and changes no test, code or closed record. |
+
+It is not a decision cycle: the contract is unchanged and the unit has its own oracle, so it stays an
+independent task rather than a batch.
+
+### Ordering and edges
+
+- `558` is ready now; it depends on nothing, because `556` and `557` are closed and the drift is already
+  observable at `9cdb1ba3`.
+- `550` (`depends_on` and `verifies`) now names `558` beside `553`, `554`, `549`, `556` and `557`: `550` is
+  re-entered at the new pinned revision after `558` lands and re-verifies it, including that the corrected
+  counts match a fresh collection and that no other sentence of the guide went stale. Its requirement
+  fields (executor, verification owner, verification steps, pass criteria, acceptance evidence, tests) are
+  unchanged; `550` stays pending and open.
+- `551` gains no edge: it already depends on `550` and stays blocked behind `550`'s pass and the Product
+  Owner's push, pull request and merge.
+- Closed `556` is cited by `558` as lineage only and is not a live prerequisite; no closed task is
+  reopened.
+
+```mermaid
+flowchart LR
+    T558["558 · docs-specialist · ready"]
+    T550["550 · Codex · pending"]
+    T551["551 · DeepSeek · pending"]
+    PO["Product Owner push, pull request and merge · product-owner · external"]
+    T558 --> T550
+    T550 --> T551
+    PO -.-> T551
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class T558,T550,T551 task
+    class PO gate
+```
+
+Solid arrows are `depends_on` edges and run from prerequisite to dependent; the dashed arrow is the
+external Product Owner input that is not a task. Tasks `553`, `554`, `549`, `552`, `555`, `556` and `557`
+are closed and leave the active view. Legend: solid = task dependency, dashed = external gate,
+filled = task, outlined = gate.
+
+### Preserved decisions and unchanged contract
+
+- Binding decisions 1 to 8, design points D2 to D8 and "The delivered contract" stand and are not
+  reopened; `556`'s default-branch refusal on the local-target path is the delivered contract and stays.
+- Closed records `553`, `554`, `549`, `552`, `555`, `556` and `557`, and the validation report
+  `.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md`, are not edited. Task `552`'s 57
+  `residual_items` are unchanged; `F-556-DOC-COUNTS-01` comes from the `556` closure evidence, not from
+  the two audit reports, and no objective source was added, so the acceptance gate reads the same
+  dispositions as before (`APF-20`, `AUD-28`, `AUD-19`, `AUD-27`, and the pre-existing `F61` of
+  `OBJ-020`).
+- `OBJ-034` keeps its statement, criteria, sources and continuation and gains no amendment: the
+  `docs/06-backend/testing.md` host-contract counts are already inside its admitted scope and the plan's
+  objective-level documentation obligation, which `549` carried; the ledger is unchanged by this replan.
+- The threshold and policy decisions, the pending decisions of task `552` and the ordering `551` after
+  `550` and the Product Owner's remote writes are unchanged.
+
+### Documentation obligations added by this replan
+
+- `558`: `affected` - `docs/06-backend/testing.md`, the baseline count sentence of the "Windows
+  host-contract lane" section, corrected to a fresh `--collect-only` collection of the six host-native
+  modules (43 finish gate and 165 in total at `9cdb1ba3`). No other line changes.
+- The objective-level documentation obligation declared earlier in this plan is unchanged; no new
+  obligation arises.
+
+### Verification and re-entry
+
+- `550` re-verifies at the new pinned revision: beside the host-contract lane and `.\Makefile.ps1
+  test-all`, it confirms that the counts the testing guide records equal a fresh `--collect-only`
+  collection of the six modules, and re-checks `AC3` against the corrected document.
+- Task `550` stays pending and open and is re-entered after `558` lands. `551` remains blocked behind `550`
+  and the Product Owner's remote writes.
+
+### Planning handoff (this replan)
+
+| Path | Action |
+| --- | --- |
+| `.ai/tasks/todo/558-correct-the-windows-host-contract-counts-in-the-testing-guide.yaml` | New (`REPLAN`): documentation-drift carrier for `F-556-DOC-COUNTS-01`; cites closed `556` as lineage; targets `docs/06-backend/testing.md` section "Windows host-contract lane" and its baseline count sentence; `depends_on: []`. |
+| `.ai/tasks/todo/550-independently-verify-pull-request-delivery-worktree-lifecycle.yaml` | `depends_on` and `verifies` gain `558`; two appended attributed `amendments` entries; every requirement field unchanged; status pending. |
+| `.ai/plans/113-pull-request-delivery-worktree-lifecycle.md` | This appended `REPLAN` section; earlier sections unchanged. |
+| `docs/ROADMAP.md` | Regenerated by `roadmap.py render`; never edited by hand. |
+
+- **Validation.** `uv run --no-sync python .ai/tools/roadmap.py render` exits 0 and a second render leaves
+  the file byte-identical; `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail, 61 warn
+  (exit 0)`, the same class counts as before, with no warning naming `550`, `558`, `OBJ-034` or `MNT-02`.
+- **Render pin owed by the Implementor in the immediate follow-up commit.** Adding task `558`, amending
+  `550` and appending this section moved the live `roadmap-tree` region of `docs/ROADMAP.md` (markers
+  included, lines joined with `\n`); its SHA-256 changed from
+  `a23930178b0fca84d462a4796fdd096fccef6a3e895e54f23fcbc571c2e91f8b` to
+  `309155f9098bfed032138d984098f83027c343197b55e580dce0c372357c8deb`. `LIVE_REGION_SHA256` in
+  `tests/test_roadmap_render.py` must be re-pinned to the second value in the same commit. Until then
+  `tests/test_roadmap_render.py::test_live_region_bytes_are_pinned_to_the_baseline` and
+  `tests/test_check_task_move.py::test_the_guard_uses_the_renderers_markers_and_the_controls_pin` fail
+  naming the stale pin, while `tests/test_roadmap_render.py::test_live_region_is_current_and_idempotent`
+  passes and proves the region equals a fresh render.
+- **Open owner actions.** Unchanged from the section above: the Product Owner performs the remote writes of
+  the demonstration (blocks `551`) and synchronizes the primary checkout (`APF-20`, `AUD-28`); the Tech
+  Lead routes `AUD-19` and `AUD-27`; the four `552` pending decisions block the `MNT-02` acceptance gate
+  until their owner rules.

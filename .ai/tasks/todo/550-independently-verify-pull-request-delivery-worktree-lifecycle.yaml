@@ -14,12 +14,14 @@ depends_on:
 - '549'
 - '556'
 - '557'
+- '558'
 verifies:
 - '553'
 - '554'
 - '549'
 - '556'
 - '557'
+- '558'
 source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
 source_section: Verification and acceptance
 source_findings:
@@ -166,3 +168,23 @@ amendments:
       (F-2) at the new pinned revision after their rework lands, beside 553, 554 and 549, which stay on
       the list. The pass criteria, verification steps, acceptance evidence, tests and executor of 550 are
       unchanged.
+  - actor: planner
+    date: '2026-12-26'
+    field: depends_on
+    superseded: ['553', '554', '549', '556', '557']
+    rationale: >-
+      REPLAN from the closure evidence of task 556 (commit 9cdb1ba3406f0ca3dc6216268fb8ee2b2c314e48):
+      finding F-556-DOC-COUNTS-01 records that `docs/06-backend/testing.md` still counts 42 finish-gate
+      cases and 164 in total after 556 added the regression test that makes the module 43 and the total
+      165; new task 558 carries that two-line documentation repair. depends_on now also names 558 so that
+      550 is re-entered after the repair lands; 553, 554, 549, 556 and 557 stay on the list. Every
+      requirement field of 550 is unchanged and 550 stays pending and open.
+  - actor: planner
+    date: '2026-12-26'
+    field: verifies
+    superseded: ['553', '554', '549', '556', '557']
+    rationale: >-
+      REPLAN from the closure evidence of task 556: 550 re-verifies new task 558 (the corrected
+      host-contract counts in `docs/06-backend/testing.md`) at the new pinned revision after the repair
+      lands, beside 553, 554, 549, 556 and 557, which stay on the list. The pass criteria, verification
+      steps, acceptance evidence, tests and executor of 550 are unchanged.
