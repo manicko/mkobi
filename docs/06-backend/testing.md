@@ -2572,7 +2572,8 @@ six preserved job handles (`ci-static-and-frontend`, `ci-backend-tests`,
   `mkobi-qual-<run_key>` Compose project and run-scoped scratch, cleans up with
   `if: always()`, and uploads sanitized artifacts retained 7 days.
 
-The live `in-required-ci` ruleset (`30135882`) requires all eight contexts:
+The live `in-required-ci` ruleset (`30135882`, observed read-only on 2026-12-27)
+requires nine contexts with the strict up-to-date policy:
 
 - `ci-static-and-frontend`
 - `ci-backend-tests`
@@ -2582,11 +2583,30 @@ The live `in-required-ci` ruleset (`30135882`) requires all eight contexts:
 - `ci-host-contracts`
 - `ci-assurance-static`
 - `ci-assurance-performance`
+- `agent-review`
 
-Each required check is pinned to its source GitHub Actions (`integration_id`
-15368), and the ruleset sets the strict up-to-date policy: a pull request whose
-base moved must be updated and its required checks must pass again before it
-can merge. The six existing handles, triggers (`pull_request`,
+The first eight required checks are pinned to their source GitHub Actions
+(`integration_id` 15368); `agent-review` is pinned to GitHub App
+(`integration_id` 6375994) and is the independent reviewer verdict mechanism,
+never a GitHub approval review, and a commit status with the same context never
+substitutes for the App check. The live `pull_request` rule requires zero
+approving reviews and no code-owner review, does not dismiss stale reviews on
+push, does not require approval of the most recent push, requires
+`require_extra_approval_for_unattributed_changes: true`, sets
+`required_review_thread_resolution: false` and allows merge commits only
+(`allowed_merge_methods: ["merge"]`); `.github/CODEOWNERS` on `main` remains
+`* @mkobot` but is not a required approval. The ruleset sets the strict
+up-to-date policy: a pull request whose base moved must be updated and its
+required checks must pass again before it can merge. The reviewer verifies the
+other eight required checks are `success` on the exact head SHA, re-reads the
+head immediately before publishing, and publishes the SHA-pinned `agent-review`
+check run through the GitHub Checks API with the process-local
+`GH_REVIEW_TOKEN`; the procedure is the
+[PR review lane reference](../../.agents/skills/validate-implementation/references/pr-review-lane.md)
+and
+[agent-verification-playbook Recipe 18](../99-reference/agent-verification-playbook.md#recipe-18--revision-pinned-pr-review-with-the-process-local-gh_review_token).
+The ruleset, `.github/CODEOWNERS` and every GitHub setting are unchanged by this
+documentation. The six existing handles, triggers (`pull_request`,
 `workflow_dispatch`), `contents: read` permission, concurrency group, pinned
 action SHAs and per-job timeouts are unchanged; there is no `push` trigger, no
 workflow `paths:` filter and no job-level `if` skip for a required gate.

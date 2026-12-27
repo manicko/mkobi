@@ -352,17 +352,43 @@ A test that observes the live corpus derives its expectation from that corpus, o
 ## Merge gate
 
 Every change reaches `main` through a pull request; direct pushes to `main` are
-rejected by the live `in-required-ci` ruleset (`30135882`), which is active
-with no bypass actors and carries `deletion` and `non_fast_forward`.
+rejected by the live `in-required-ci` ruleset (`30135882`, observed read-only on
+2026-12-27), which is active, targets `conditions.ref_name.include`
+`~DEFAULT_BRANCH` with no bypass actors (`bypass_actors: []`), and carries
+`deletion` and `non_fast_forward`.
 
-- A pull request's required checks must be successful on its head SHA, and
-  under the live strict up-to-date policy the branch must be up to date with
-  the base: when the base moves, the pull request must be updated and its
-  required checks must pass again before it can merge.
-- Independent approval by the agent reviewer is required. The live ruleset
-  carries a `pull_request` rule with 1 approving review, code-owner review,
-  stale approvals dismissed on push, approval of the most recent push and merge
-  commits only; `.github/CODEOWNERS` on `main` is `* @mkobot`.
+- The live ruleset requires nine status checks on a pull request's head SHA
+  under the strict up-to-date policy (`strict_required_status_checks_policy:
+  true`), so when the base moves the pull request must be updated and its
+  required checks must pass again before it can merge. Eight contexts are
+  pinned to GitHub Actions (`integration_id` 15368):
+  `ci-static-and-frontend`, `ci-backend-tests`, `ci-postgresql18-parity`,
+  `ci-config`, `ci-deployable-images`, `ci-host-contracts`,
+  `ci-assurance-static` and `ci-assurance-performance`. The ninth,
+  `agent-review`, is pinned to GitHub App (`integration_id` 6375994).
+- The independent reviewer verdict is the `agent-review` check run, never a
+  GitHub approval review. The live `pull_request` rule requires zero approving
+  reviews and no code-owner review (`required_approving_review_count: 0`,
+  `require_code_owner_review: false`), sets `dismiss_stale_reviews_on_push`,
+  `require_last_push_approval` and `required_review_thread_resolution` false,
+  requires `require_extra_approval_for_unattributed_changes: true` and allows
+  merge commits only (`allowed_merge_methods: ["merge"]`). `.github/CODEOWNERS`
+  on `main` is still `* @mkobot`; it is present, but the ruleset requires no
+  code-owner approval.
+- The reviewer verifies the eight other required status checks are `success` on
+  the exact pull request head SHA and the strict up-to-date condition holds,
+  re-reads the head immediately before publishing, and publishes the required
+  `agent-review` check run pinned to that exact head SHA through the GitHub
+  Checks API; the procedure is the
+  [PR review lane reference](../../.agents/skills/validate-implementation/references/pr-review-lane.md)
+  and
+  [agent verification playbook Recipe 18](../99-reference/agent-verification-playbook.md#recipe-18--revision-pinned-pr-review-with-the-process-local-gh_review_token).
+  The lane fails closed, publishes nothing when an input is missing, and never
+  pushes, merges, dispatches, reruns, cancels, changes settings or prints a
+  credential.
+- This section records the gate as observed read-only; the `in-required-ci`
+  ruleset and `.github/CODEOWNERS` are repository settings owned by the Product
+  Owner and were not changed by this documentation.
 - The Product Owner merges directly, or GitHub merges through auto-merge on a
   pull request where the Product Owner enabled it. The Product Owner policy is:
   auto-merge only on pull requests the Product Owner opened themselves that do
@@ -372,7 +398,8 @@ with no bypass actors and carries `deletion` and `non_fast_forward`.
   exception manifests and the protected reference, agent definitions under
   `.codex/`, `.opencode/`, `.kilo/`, `.agents/`, and `AGENTS.md`.
 - Required checks are pinned to their source GitHub Actions (`integration_id`
-  15368); see [PR assurance gates](../06-backend/testing.md#pr-assurance-gates-task-516).
+  15368), except `agent-review`, pinned to GitHub App (`integration_id`
+  6375994); see [PR assurance gates](../06-backend/testing.md#pr-assurance-gates-task-516).
 
 ## Required PR assurance gates
 
@@ -382,14 +409,27 @@ with `permissions: contents: read`. The six preserved job handles are
 `ci-config`, `ci-deployable-images` and `ci-host-contracts`. Two new
 always-reporting handles were added for the continuous assurance gates:
 `ci-assurance-static` (deterministic architecture and static-quality checks) and
-`ci-assurance-performance` (bounded runtime comparison). They are required
-checks of the live `in-required-ci` ruleset (`30135882`), configured outside the
-repository file: all eight contexts are pinned to GitHub Actions
-(`integration_id` 15368) with the strict up-to-date policy, so a pull request
-whose base moved must be updated and its required checks must pass again before
-it can merge. A push without an open pull request is not assumed to run the workflow,
-and agents never push or dispatch; hosted evidence is read only through the 521
-protocol.
+`ci-assurance-performance` (bounded runtime comparison). The live
+`in-required-ci` ruleset (`30135882`, observed read-only on 2026-12-27),
+configured outside the repository file, requires nine contexts with the strict
+up-to-date policy: these eight contexts pinned to GitHub Actions
+(`integration_id` 15368) plus `agent-review` pinned to GitHub App
+(`integration_id` 6375994). The `pull_request` rule requires zero approving
+reviews and no code-owner review, allows merge commits only
+(`allowed_merge_methods: ["merge"]`), requires
+`require_extra_approval_for_unattributed_changes: true` and sets
+`dismiss_stale_reviews_on_push`, `require_last_push_approval` and
+`required_review_thread_resolution` false; `.github/CODEOWNERS` on `main` is
+still `* @mkobot` but is not a required approval. Under strict up-to-date a pull
+request whose base moved must be updated and its required checks must pass again
+before it can merge. The independent reviewer verdict is the SHA-pinned
+`agent-review` check run published through the GitHub Checks API, never a GitHub
+approval review; the procedure is in
+[agent verification playbook Recipe 18](../99-reference/agent-verification-playbook.md#recipe-18--revision-pinned-pr-review-with-the-process-local-gh_review_token).
+The ruleset, `.github/CODEOWNERS` and every GitHub setting are unchanged by this
+documentation. A push without an open pull request is not assumed to run the
+workflow, and agents never push or dispatch; hosted evidence is read only
+through the 521 protocol.
 
 Every PR runs the deterministic gates with no skip, each through one canonical
 callable entry point: the 514 pure-AST guards (`tests/test_api_layering.py`,
