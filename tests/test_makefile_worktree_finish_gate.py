@@ -12,12 +12,13 @@ local bare remote and:
   full ~30+ minute gate never runs here;
 - a recording fake ``docker.cmd`` on ``PATH``;
 - a recording fake ``git.cmd`` on ``PATH`` that forwards to the real Git and
-  can simulate an ancestry error;
+  can simulate an ancestry error or a failed ``git ls-remote`` query;
 - the outer PowerShell invoked by its absolute path so the fake ``pwsh.cmd``
   only affects the child gate processes.
 
 The exit-code contract is pinned: 0 success, 1 precondition, 10 rebase, 11
-check, 12 test, 13 push, 14 evidence, 15 fullclean, 16 fetch, 17 merge-proof.
+check, 12 test, 13 push, 14 evidence, 15 fullclean, 16 fetch, 17 merge-proof,
+18 handoff.
 The migration-check prerequisite is covered by extracting the shipping
 functions and proving the test Redis secret files exist before the first
 test-compose call.
@@ -79,6 +80,8 @@ if tool == "git":
         and "--is-ancestor" in args
     ):
         raise SystemExit(int(os.environ["FAKE_GIT_ANCESTRY_EXIT"]))
+    if os.environ.get("FAKE_GIT_LS_REMOTE_EXIT") and "ls-remote" in args:
+        raise SystemExit(int(os.environ["FAKE_GIT_LS_REMOTE_EXIT"]))
     completed = subprocess.run([os.environ["FAKE_REAL_GIT"], *args])
     raise SystemExit(completed.returncode)
 
@@ -1408,6 +1411,62 @@ def test_worktree_close_reports_remote_branch_already_gone(tmp_path: Path) -> No
     assert _ref_tips(repo) == refs_before
     assert _remote_tips(remote) == remote_before
     assert "push" not in _git_commands(_events(log_path))
+
+
+def test_worktree_close_failed_remote_query_exits_18_and_makes_no_absence_claim(
+    tmp_path: Path,
+) -> None:
+    repo, remote, linked, base, _remote_tip, feature_tip = _setup_close(
+        tmp_path, merged=True, remote_branch=True
+    )
+    env, log_path = _fake_env(
+        tmp_path,
+        extra_env={
+            "FAKE_PWSH_FULLCLEAN_REAL": "1",
+            "FAKE_GIT_LS_REMOTE_EXIT": "128",
+        },
+    )
+    refs_before = _ref_tips(repo)
+    remote_before = _remote_tips(remote)
+
+    result = _run_close(linked, env)
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 18, output
+    assert _stage_results(output, "worktree-close") == [
+        ("precondition", "passed", 0),
+        ("fetch", "passed", 0),
+        ("merge-proof", "passed", 0),
+        ("fullclean", "passed", 0),
+        ("handoff", "failed", 18),
+    ]
+    assert "already gone" not in output
+    assert "worktree-close stage=handoff result=passed exit=0" not in output
+    assert "worktree removal and branch purge are now allowed" not in output
+    assert "git push origin --delete" not in output
+    assert "worktree-purge" not in output
+    assert "The remote-branch state is undetermined" in output
+    assert "exited 128" in output
+    assert "The remote branch was not deleted" in output
+    assert "performed no remote write" in output
+    assert "removed no worktree" in output
+    assert "purged no branch" in output
+    assert "git ls-remote --heads origin feature" in output
+    assert linked.is_dir()
+    assert _ref_exists(repo, "refs/heads/feature")
+    assert _ref_tips(repo) == refs_before
+    assert _remote_tips(remote) == remote_before
+    events = _events(log_path)
+    git_commands = _git_commands(events)
+    assert "fetch" in git_commands
+    assert "ls-remote" in git_commands
+    assert "push" not in git_commands
+    for argv in _git_calls(events):
+        subcommand = _git_subcommand(argv)
+        assert not (subcommand == "branch" and ("-d" in argv or "-D" in argv))
+        assert not (subcommand == "worktree" and "remove" in argv)
+    assert _git(repo, "rev-parse", "refs/heads/feature") == feature_tip
+    assert _git(repo, "rev-parse", "refs/heads/main") == base
 
 
 def test_worktree_close_requires_linked_worktree(tmp_path: Path) -> None:

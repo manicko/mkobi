@@ -277,8 +277,8 @@ resource, ownership, retention and budget declarations live in
 `fullclean`, `worktree-finish`, `worktree-close`, `test-acceptance`, the Docker
 build targets and the additive `docker-lifecycle` command surface; the existing
 target names and exit codes `0/1/10–15` are preserved, with `worktree-close`
-and exit codes `16` (`fetch`) and `17` (`merge-proof`) added for pull-request
-delivery (rulings `DRL-6`, `DRL-7` and `D-17-2`).
+and exit codes `16` (`fetch`), `17` (`merge-proof`) and `18` (`handoff`) added
+for pull-request delivery (rulings `DRL-6`, `DRL-7` and `D-17-2`).
 
 Native mechanisms stay authoritative and are coordinated, not duplicated:
 Compose project/service/working-directory labels, project and tag identity,

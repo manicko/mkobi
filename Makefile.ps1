@@ -636,7 +636,7 @@ function Show-Help {
     Write-Host "                 in the fetched remote default branch before the guarded fullclean; keeps the worktree"
     Write-Host "                 and branch for OpenCode removal and worktree-purge and prints the Product Owner's"
     Write-Host "                 remote-branch deletion command."
-    Write-Host "                 Exit: 0 success, 1 precondition, 15 fullclean, 16 fetch, 17 merge-proof."
+    Write-Host "                 Exit: 0 success, 1 precondition, 15 fullclean, 16 fetch, 17 merge-proof, 18 handoff."
     Write-Host "  worktree-purge <branch>   Delete an integrated temporary branch after worktree removal"
     Write-Host "  stack-info     Print checkout identity, projects, ports, env and deps"
     Write-Host "                 --json        machine-readable readiness record for hooks"
@@ -5105,7 +5105,7 @@ function Write-WorktreeFinishStageResult {
     # One named stage line per start/outcome, with an explicit exit code. Sets
     # the aggregate LASTEXITCODE so every caller and test sees the contract:
     # 0 success, 1 precondition, 10 rebase, 11 check, 12 test, 13 push,
-    # 14 evidence, 15 fullclean, 16 fetch, 17 merge-proof.
+    # 14 evidence, 15 fullclean, 16 fetch, 17 merge-proof, 18 handoff.
     param(
         [string] $Stage,
         [string] $Result,
@@ -5523,11 +5523,18 @@ function Invoke-WorktreeClose {
     Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'fullclean' -Result 'passed' -ExitCode 0
 
     Write-Host 'worktree-close stage=handoff start' -ForegroundColor Cyan
-    Write-Host "The merge proof passed for '$branch' at ${tip}: worktree removal and branch purge are now allowed." -ForegroundColor Green
-    Write-Host "This step removes no worktree and purges no branch: remove the worktree through OpenCode, then run: Makefile.ps1 worktree-purge $branch"
+    # Query the remote branch before any handoff success line: an empty
+    # successful response and a failed query are different facts, and only a
+    # failed query is a fail-closed handoff failure (exit 18).
     $remoteHeads = & git -C $CheckoutRoot ls-remote --heads origin "refs/heads/$branch" 2>$null
     $lsRemoteExit = $LASTEXITCODE
-    $remoteBranchExists = ($lsRemoteExit -eq 0 -and @($remoteHeads | Where-Object { ([string]$_).Trim() }).Count -gt 0)
+    if ($lsRemoteExit -ne 0) {
+        Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'handoff' -Result 'failed' -ExitCode 18 -Message "The remote-branch state is undetermined: 'git ls-remote --heads origin refs/heads/$branch' exited $lsRemoteExit, so the remote branch '$branch' is neither confirmed present nor confirmed absent. The remote branch was not deleted, this step performed no remote write, removed no worktree and purged no branch. Determine the remote-branch state read-only with: git ls-remote --heads origin $branch before any deletion, then rerun worktree-close."
+        return
+    }
+    Write-Host "The merge proof passed for '$branch' at ${tip}: worktree removal and branch purge are now allowed." -ForegroundColor Green
+    Write-Host "This step removes no worktree and purges no branch: remove the worktree through OpenCode, then run: Makefile.ps1 worktree-purge $branch"
+    $remoteBranchExists = (@($remoteHeads | Where-Object { ([string]$_).Trim() }).Count -gt 0)
     if ($remoteBranchExists) {
         Write-Host "The remote branch 'origin/$branch' still exists; the Product Owner deletes it with:"
         Write-Host "  git push origin --delete $branch"

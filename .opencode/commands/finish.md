@@ -131,13 +131,20 @@ and a resolvable `refs/remotes/origin/HEAD`. The command prints
   and foreign, unlabelled and unclassified volumes are preserved; unmanaged
   persistent data is never targeted. No per-finish build-cache or daemon-global
   prune runs, and the report must state when any project remains or fails.
-- `handoff` (`0`): reports that worktree removal and branch purge are now
-  allowed. It removes no worktree and purges no branch: removal stays a native
-  OpenCode action and purge stays `Makefile.ps1 worktree-purge <source-branch>`.
-  It then prints the Product Owner's command that deletes the remote branch
+- `handoff` (`0` or `18`): first queries the remote branch read-only with
+  `git ls-remote --heads origin refs/heads/<source-branch>`. When that query
+  exits `0`: it reports that worktree removal and branch purge are now allowed,
+  removes no worktree and purges no branch (removal stays a native OpenCode
+  action and purge stays `Makefile.ps1 worktree-purge <source-branch>`), and
+  prints the Product Owner's command that deletes the remote branch
   (`git push origin --delete <source-branch>`), which the Product Owner
-  executes, or reports that the remote branch is already gone, and performs no
-  remote write.
+  executes, or reports that the remote branch is already gone only on an empty
+  exit `0` response; it performs no remote write. When the query exits
+  non-zero, the stage fails closed with exit `18`: the remote-branch state is
+  undetermined, no absence is claimed, no `handoff` success line is printed and
+  nothing is removed, purged or deleted. Determine the remote-branch state
+  read-only with `git ls-remote --heads origin <source-branch>` before any
+  deletion, then rerun `worktree-close`.
 
 Only the success of `worktree-close` (`handoff`, exit `0`) allows the removal
 questions below, the native worktree removal and `worktree-purge`.
@@ -159,6 +166,9 @@ Map the exit code to the failed stage before doing anything else:
   applies only to exit `15`.
 - `16` `fetch` failed; nothing else ran.
 - `17` `merge-proof` failed; nothing was cleaned, removed or deleted.
+- `18` `handoff` failed: the remote-branch query (`git ls-remote`) failed, no
+  absence is claimed and nothing was removed, purged or deleted. Only `handoff`
+  exit `0` allows removal and purge.
 
 ## Local-target path
 

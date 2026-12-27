@@ -165,15 +165,21 @@ related:
      `fullclean --yes --worktree-only`, whose own guard passes through the same
      proof. Exit `15` applies the retry-once rule: retry
      `fullclean --yes --worktree-only` once, then stop.
-   - `handoff`: reports that worktree removal and branch purge are now allowed,
-     removes no worktree and purges no branch, and prints the Product Owner's
-     command that deletes the remote branch
-     (`git push origin --delete <source-branch>`) or reports that it is already
-     gone. The Product Owner executes the printed deletion command; the step
-     performs no remote write.
+   - `handoff`: queries the remote branch read-only first with
+     `git ls-remote --heads origin refs/heads/<source-branch>`. An exit 0
+     response with a matching head prints the Product Owner's command that
+     deletes the remote branch (`git push origin --delete <source-branch>`); an
+     empty exit 0 response reports that the remote branch is already gone. A
+     non-zero `git ls-remote` exit fails the stage with exit `18`: the
+     remote-branch state is reported as undetermined, no absence is claimed and
+     no removal, purge or deletion is authorised. On both exit 0 paths the stage
+     reports that worktree removal and branch purge are now allowed, removes no
+     worktree and purges no branch. The Product Owner executes the printed
+     deletion command; the step performs no remote write.
 
    Only the success of `worktree-close` (`handoff`, exit `0`) allows removal and
-   purge.
+   purge; a `handoff` failure (exit `18`) claims no absence and allows no
+   removal.
 6. Move the session to the target checkout and close terminals using the source
    path. Wait for the session move to take effect before removing the worktree
    through OpenCode without force. Confirm both facts: `git worktree list` no
@@ -209,12 +215,15 @@ create (detached) triggers the project startup command (`worktree-init`) -> work
 `fetch` -> `rebase` onto the fetched remote default branch -> `check` +
 full `test` -> `evidence` -> `handoff`) -> Product Owner pushes the branch,
 opens and merges the pull request -> `worktree-close` (`fetch` -> `merge-proof`
--> `fullclean` -> `handoff`) -> remove via Desktop -> `worktree-purge
-<source-branch>` -> Product Owner executes the printed remote-branch deletion
-command. The local-target path (`worktree-finish feat/react`: `rebase` ->
-`check` + full `test` -> fast-forward local target -> `evidence` ->
-`fullclean`) and `fullclean --yes --worktree-only` for an abandoned worktree
-keep working as before.
+-> `fullclean` -> `handoff`: its remote-branch query distinguishes an empty
+exit 0 response (`already gone`) from a matching head (printed deletion
+command), and a failed query exits `18` with no absence claim) -> remove via
+Desktop -> `worktree-purge <source-branch>` -> Product Owner executes the
+printed remote-branch deletion command. The local-target path
+(`worktree-finish feat/react`: `rebase` -> `check` + full `test` ->
+fast-forward local target -> `evidence` -> `fullclean`) and
+`fullclean --yes --worktree-only` for an abandoned worktree keep working as
+before.
 
 See the [OpenCode plugin controls](https://opencode.ai/docs/plugins/#control),
 [worktree and session tools](https://opencode.ai/docs/tools/) and
@@ -495,7 +504,9 @@ local-target path `worktree-finish` preserves its stage names, exit codes and
 gate; a failed `check`, `test` or `push` (exit `11`–`13`) or an interrupted run
 never authorises terminal environment deletion and leaves stacks, images, build
 cache and volumes in place. A failed `merge-proof` (exit `17`) or a failed
-`fetch` (exit `16`) cleans nothing either. Cleanup is authorised only after the
+`fetch` (exit `16`) cleans nothing either. A failed `handoff` (exit `18`, the
+remote-branch query failed) claims no absence and removes, purges and deletes
+nothing. Cleanup is authorised only after the
 gate recorded success plus containment in the fetched remote default branch
 (`D-17-2`), after recorded success through integration evidence on the
 local-target path, or after explicit task cancellation. Resume-only cleanup
@@ -711,11 +722,14 @@ explicit steps:
   tip is an ancestor of the fetched remote default branch (exit `17` on
   failure; nothing cleaned, removed or deleted) and only then runs the guarded
   `fullclean --yes --worktree-only` (exit `15`, retry once). Its `handoff`
-  reports that removal and purge are allowed and prints the Product Owner's
-  `git push origin --delete <source-branch>` command, which the Product Owner
-  executes, or reports that the remote branch is already gone. Only its success
-  allows the removal questions, the native worktree removal and
-  `worktree-purge`.
+  queries the remote branch with `git ls-remote --heads origin
+  refs/heads/<source-branch>` and reports that removal and purge are allowed
+  and prints the Product Owner's `git push origin --delete <source-branch>`
+  command, which the Product Owner executes, or reports that the remote branch
+  is already gone only on an empty exit 0 response. A failed query fails
+  `handoff` with exit `18`, claims no absence and authorises no removal or
+  purge. Only its success allows the removal questions, the native worktree
+  removal and `worktree-purge`.
 - The local-target path, for an existing local branch such as `feat/react`,
   keeps `Makefile.ps1 worktree-finish <target>`: rebase, `check` and full `test`
   on the rebased tip, fast-forward the local target only on a green result,

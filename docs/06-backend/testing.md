@@ -955,7 +955,9 @@ worktree and its stacks; no local branch moves, and the Product Owner pushes
 the branch and opens the pull request (`D-17-2`). After the pull request
 merged, the explicit `worktree-close` step fetches `origin`, proves the source
 tip is contained in the fetched remote default branch (`merge-proof`, exit 17)
-and only then runs the guarded `fullclean` (exit 15, retry once). On the
+and only then runs the guarded `fullclean` (exit 15, retry once); its `handoff`
+stage queries the remote branch with `git ls-remote` and fails the `handoff`
+stage with exit 18 when that query fails, without claiming it absent. On the
 local-target path the gate still runs before the local target fast-forwards
 (`D-17-1`). The gate takes ~30+ minutes and a cut-off run is not a pass. An
 already-contained source on the default-branch path skips the gate and readiness
@@ -976,8 +978,8 @@ container they report skips and exit zero. The CI job `ci-host-contracts` runs o
 `windows-latest` with job-level `shell: pwsh` and the locked uv environment. It
 computes the expected count with `--collect-only`, then requires
 `passed == collected > 0` and refuses any skip; the baseline split is
-21 (cleanup) / 16 (dev-env guard) / 24 (shadow) / 43 (finish gate) /
-46 (worktree isolation) / 15 (provisioning), 165 in total.
+21 (cleanup) / 16 (dev-env guard) / 24 (shadow) / 44 (finish gate) /
+46 (worktree isolation) / 15 (provisioning), 166 in total.
 
 The job is required by the live `in-required-ci` ruleset (`30135882`), a
 repository ruleset setting outside the workflow file: a workflow-only change
