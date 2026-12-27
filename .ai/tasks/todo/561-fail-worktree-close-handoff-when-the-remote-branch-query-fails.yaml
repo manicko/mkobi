@@ -1,0 +1,224 @@
+id: '561'
+title: Fail worktree-close at the handoff stage when the remote branch query fails
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: MNT-02
+objective: OBJ-034
+executor: DeepSeek
+verification_owner: Codex
+depends_on: []
+source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
+source_section: REPLAN from the PR #6 review finding on the worktree-close remote-branch query (2026-12-27), finding F-PR6-REVIEW-REMOTE-BRANCH-01
+source_findings:
+- F-PR6-REVIEW-REMOTE-BRANCH-01
+description: >-
+  Rework carrier for finding F-PR6-REVIEW-REMOTE-BRANCH-01, item 2 (P2) of the independent pull request #6
+  review `#pullrequestreview-6519764235` from reviewer `mkobot` (state `CHANGES_REQUESTED`, 2026-12-27,
+  pull request `https://github.com/manicko/mkobi/pull/6`, head
+  `96eecb3c4453ba5001dba53bd7eec0e40a034492`). In `Makefile.ps1`, `Invoke-WorktreeClose` runs the handoff
+  stage after the merge proof and `fullclean` passed: it queries the remote with
+  `$remoteHeads = & git -C $CheckoutRoot ls-remote --heads origin "refs/heads/$branch" 2>$null`, reads
+  `$lsRemoteExit = $LASTEXITCODE` and sets `$remoteBranchExists = ($lsRemoteExit -eq 0 -and
+  @($remoteHeads | Where-Object { ([string]$_).Trim() }).Count -gt 0)`. When `ls-remote` exits nonzero (for
+  example a failing git shim returns 128 after a successful fetch, ancestry proof and `fullclean`), the
+  `$remoteBranchExists` expression is false and the script falls into the `else` branch: it prints
+  "The remote branch 'origin/<branch>' is already gone; nothing to delete.", then
+  `Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'handoff' -Result 'passed' -ExitCode 0`
+  and sets `$global:LASTEXITCODE = 0`. The reviewer reproduced this at the pinned function with
+  `git ls-remote` returning 128 and observed the `already gone` sentence and
+  `worktree-close stage=handoff result=passed exit=0`. An empty successful response and a failed query are
+  different facts and must not collapse into one absence claim. Task 554 delivered `Invoke-WorktreeClose`
+  and task 549 delivered the documents that enumerate its stage contract and exit codes; both are closed
+  and are cited here as lineage only and are not edited, because their result is insufficient in this one
+  respect: the handoff stage cannot distinguish an empty successful `ls-remote` response from a failed
+  query. Required outcome, with no other contract change: keep exit 0 with at least one matching remote head
+  printing the existing "The remote branch 'origin/<branch>' still exists; the Product Owner deletes it
+  with:" lines and `  git push origin --delete $branch`, and keep exit 0 with an empty successful response
+  printing the existing "The remote branch 'origin/<branch>' is already gone; nothing to delete."
+  sentence, both ending in `worktree-close stage=handoff result=passed exit=0` with exit 0; and make a
+  nonzero `git ls-remote` exit a typed handoff failure with the dedicated exit code 18
+  (`worktree-close stage=handoff result=failed exit=18`, plan 113 design point D9 and the appended
+  exit-code addendum of the REPLAN section) that fails closed: it must not print the `already gone`
+  sentence, must not print `handoff result=passed exit=0`, must not print the removal-allowed, purge or
+  deletion-command success lines, must print a failure message that names the remote-branch state as
+  undetermined with the `git ls-remote` exit code, states that the remote branch was not deleted and the
+  step performed no remote write, removed no worktree and purged no branch, and tells the operator to
+  determine the remote-branch state read-only with `git ls-remote --heads origin <branch>` before any
+  deletion, and must exit with code 18 after recording that stage line. Run the remote query at the start
+  of the `handoff` stage, before any handoff success line, so a failed query emits no success claim; on
+  the two exit 0 paths the existing messages and order are preserved. Preserve the precondition (1), fetch
+  (16), merge-proof (17) and fullclean (15, retry-once rule) stages, their messages and exit codes, the
+  `--allow-unmerged` abandonment path, `Test-WorktreeIntegrated`, `Assert-WorktreeCleanupAllowed`,
+  `Invoke-WorktreePurge`, both `worktree-finish` paths and the rule that `worktree-close` removes no
+  worktree, purges no branch and performs no remote write. Add the regression test in
+  `tests/test_makefile_worktree_finish_gate.py`: extend the module's recording fake `git` shim with an
+  environment variable that makes `git ls-remote` exit 128 without reaching the real Git, and add a test
+  that sets it after a successful fetch, ancestry proof and `fullclean` and asserts exit code 18, the stage
+  sequence precondition/fetch/merge-proof/fullclean passed and `handoff` failed with 18, no `already gone`
+  and no `handoff result=passed` output, the typed failure fragments, unchanged local and remote ref tips,
+  the kept worktree and branch, and no `push`, branch delete or worktree remove git command. Preserve the
+  existing success, already-gone and help tests. The operator-facing text inside `Makefile.ps1`
+  (`Show-Help` and the `Write-WorktreeFinishStageResult` exit-code contract comment) names exit 18
+  (`handoff`), and the documents that enumerate the stage contract, the exit-code set or the host-contract
+  counts are updated as `documentation_impact` lists; `.kilo/rules/commands.md`,
+  `.ai/context/commands.md` and `docs/11-guides/docker-capacity.md` were inspected and need no change,
+  because they name only the unchanged stage chain and no exit-code set. Report any broader drift instead
+  of widening this task.
+files:
+- path: Makefile.ps1
+  targets:
+  - type: function
+    name: Invoke-WorktreeClose
+  - type: function
+    name: Show-Help
+  - type: function
+    name: Write-WorktreeFinishStageResult
+  - type: contract
+    name: >-
+      The worktree-close handoff stage distinguishes an empty successful git ls-remote response (branch
+      absent, already-gone sentence, handoff passed exit 0) from a failed query (typed handoff failure
+      exit 18, no absence claim, no handoff passed line, non-zero exit)
+- path: tests/test_makefile_worktree_finish_gate.py
+  targets:
+  - type: contract
+    name: >-
+      The fake git shim can fail git ls-remote with a configured exit code, and a regression case pins the
+      failed-query handoff failure exit 18 with no absence claim and unchanged refs
+  - type: function
+    name: _FAKE_TOOL_PY
+acceptance_criteria:
+- >-
+  AC1: When `git ls-remote --heads origin "refs/heads/$branch"` exits non-zero at the `handoff` stage after
+  `precondition`, `fetch`, `merge-proof` and `fullclean` passed, `worktree-close` emits the exact stage line
+  `worktree-close stage=handoff result=failed exit=18` and exits with code 18; the output contains no
+  `already gone` sentence, no `worktree-close stage=handoff result=passed exit=0` line, no removal-allowed
+  or `worktree-purge` success line and no `git push origin --delete` deletion-command success line; the
+  failure message names the remote-branch state as undetermined with the non-zero `git ls-remote` exit
+  code, states that the remote branch was not deleted, the step performed no remote write, removed no
+  worktree and purged no branch, and names the read-only command `git ls-remote --heads origin <branch>` to
+  determine the remote-branch state.
+- >-
+  AC2: The two successful-query paths are preserved exactly: exit 0 with at least one non-empty matching
+  ref line prints `The remote branch 'origin/<branch>' still exists; the Product Owner deletes it with:`
+  and `  git push origin --delete <branch>` and ends in `worktree-close stage=handoff result=passed
+  exit=0` with exit 0; exit 0 with an empty response prints `The remote branch 'origin/<branch>' is
+  already gone; nothing to delete.` and ends in `worktree-close stage=handoff result=passed exit=0` with
+  exit 0. Only a non-zero `ls-remote` exit takes the failure path, and the remote query runs at the start
+  of the `handoff` stage before any handoff success line.
+- >-
+  AC3: `tests/test_makefile_worktree_finish_gate.py` extends the recording fake `git` shim with an
+  environment variable (for example `FAKE_GIT_LS_REMOTE_EXIT`) that makes `git ls-remote` exit with the
+  configured code without reaching the real Git, and adds the regression case
+  `test_worktree_close_failed_remote_query_exits_18_and_makes_no_absence_claim`, which combines a
+  successful real fetch, ancestry proof and `fullclean` with an `ls-remote` exit of 128 in a merged worktree
+  whose remote branch exists. The case asserts exit code 18, the stage sequence `precondition` passed 0, `fetch`
+  passed 0, `merge-proof` passed 0, `fullclean` passed 0, `handoff` failed 18, absence of `already gone`
+  and of any `handoff` passed line, the typed failure message fragments, unchanged local and remote ref
+  tips, the kept worktree and branch, `ls-remote` invoked, and no `push`, branch delete or worktree
+  remove git command. The existing
+  `test_worktree_close_success_merged_prints_handoff_and_keeps_environment`,
+  `test_worktree_close_reports_remote_branch_already_gone` and
+  `test_help_documents_both_paths_worktree_close_and_exit_codes` still pass.
+- >-
+  AC4: No other stage or behaviour changes: the `precondition` (1), `fetch` (16), `merge-proof` (17) and
+  `fullclean` (15, retry-once rule) semantics, messages and exit codes, the `--allow-unmerged` abandonment
+  path, `Test-WorktreeIntegrated`, `Assert-WorktreeCleanupAllowed`, `Invoke-WorktreePurge`,
+  `Get-RemoteDefaultBranchRef` and both `worktree-finish` paths are unchanged; `worktree-close` still
+  removes no worktree, purges no branch and performs no remote write; no other code path emits exit 18;
+  exit code 2 (unknown argument of `fullclean`) is unchanged.
+- >-
+  AC5: The operator-facing text inside `Makefile.ps1` names the new code: the `Show-Help` `worktree-close`
+  exit line names `18` (`handoff`), the `Write-WorktreeFinishStageResult` contract comment lists `18
+  handoff`, and the module docstring exit-code contract of
+  `tests/test_makefile_worktree_finish_gate.py` lists 18. No exit code is renumbered or reused.
+- >-
+  AC6: The documents the objective obligation names are updated to match the delivered contract:
+  `docs/11-guides/worktree-development.md` (the step 2 `handoff` bullet, the task-completion and cleanup
+  note and the workflow summary state the empty-response versus failed-query distinction and exit 18),
+  `.opencode/commands/finish.md` (the `handoff` stage bullet and the exit-code list add `18` `handoff`
+  failed: the remote-branch query failed, no absence is claimed and only `handoff` exit 0 allows removal),
+  `docs/11-guides/docker.md` (the preservation sentence adds exit `18` (`handoff`)) and
+  `docs/06-backend/testing.md` (the "Windows host-contract lane" baseline counts become `44 (finish gate)`
+  and `166 in total`; the `worktree-close` sentence in the `check`/`test` gate description names the
+  `handoff` failure exit `18`). No other document changes; any drift found is reported to its owner.
+- >-
+  AC7: At the delivered revision `uv run --no-sync pytest tests/test_makefile_worktree_finish_gate.py -q`
+  exits 0 with 44 passed; the six host-native modules collect 44 in the finish-gate module and 166 in
+  total (`tests/test_makefile_cleanup_isolation.py` 21, `tests/test_makefile_dev_env_guard.py` 16,
+  `tests/test_makefile_test_shadow.py` 24, `tests/test_makefile_worktree_finish_gate.py` 44,
+  `tests/test_makefile_worktree_isolation.py` 46, `tests/test_makefile_worktree_provisioning.py` 15);
+  `uv run --no-sync pytest tests/test_makefile_worktree_isolation.py -q` exits 0 with 46 passed.
+- >-
+  AC8: Hosted verification gate, an external Product Owner action: after the fix commit the Product Owner
+  re-pushes the pull request #6 branch, and the hosted `ci-host-contracts` check on the updated head
+  passes with 166 collected, 166 passed and no skip, read through the read-only protocol of task 521; the
+  closure evidence records the workflow run URL, the job id, the updated head revision and the summary
+  line. The independent reviewer re-review of the updated head is the external verdict lane. The agent
+  pushes nothing, triggers nothing and reruns nothing.
+- >-
+  AC9: Boundaries hold: no closed record (`553`, `554`, `549`, `550`, `552`, `555`, `556`, `557`, `558`,
+  `559`), no validation report, no objective ledger, register, roadmap registry or batch 512 record is
+  edited; product code under `src/` and `frontend/`, `.github/workflows/`, GitHub settings, the ruleset
+  and CODEOWNERS are unchanged; no dependency is added; task `551`'s demonstration is not run here.
+acceptance_evidence:
+- 'AC1, AC2: the delivered `Invoke-WorktreeClose` handoff branch and its message at the delivered revision, with the `--collect-only` count of the six host-native modules (44 finish gate, 166 total).'
+- 'AC3, AC7: the module and focused pytest outputs at the delivered revision, and the `--collect-only` output of the six host-native modules.'
+- 'AC5, AC6: the delivered diff of `Makefile.ps1` (help text and contract comment), `tests/test_makefile_worktree_finish_gate.py` (docstring, shim and new case) and the four documents against their new text.'
+- 'AC4, AC9: the delivered diff names no other code, stage, document, register, workflow or closed record.'
+- 'AC8: the hosted workflow run URL, job id and summary line of `ci-host-contracts` on the updated pull request #6 head after the Product Owner re-push, read through the read-only protocol of task 521, and the independent reviewer verdict on that head.'
+tests_to_run:
+- uv run --no-sync pytest tests/test_makefile_worktree_finish_gate.py -q
+- uv run --no-sync pytest tests/test_makefile_worktree_finish_gate.py::test_worktree_close_failed_remote_query_exits_18_and_makes_no_absence_claim -q
+- uv run --no-sync pytest tests/test_makefile_worktree_isolation.py -q
+- uv run --no-sync pytest tests/test_makefile_cleanup_isolation.py tests/test_makefile_dev_env_guard.py tests/test_makefile_test_shadow.py tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py tests/test_makefile_worktree_provisioning.py -q --no-cov --collect-only
+- uv run --no-sync python .ai/tools/roadmap.py check
+out_of_scope:
+- >-
+  Editing the closed records `553`, `554`, `549`, `550`, `552`, `555`, `556`, `557`, `558`, `559` or the
+  validation report `.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md`: closed `554`
+  (code and finish-gate tests) and closed `549` (documents naming the exit-code set) are cited as lineage
+  only and are not reopened or edited.
+- >-
+  Changing any other stage's contract: `precondition`, `fetch` (16), `merge-proof` (17), `fullclean` (15,
+  retry-once), `--allow-unmerged`, the integration proof and its readers, `worktree-purge`, both
+  `worktree-finish` paths, the readiness evidence and the `Show-Help` text of `worktree-finish` beyond
+  naming exit 18 for `worktree-close`; renumbering or reusing an existing exit code.
+- >-
+  Adding a new collected case beyond the one regression test in `tests/test_makefile_worktree_finish_gate.py`:
+  no case is removed, skipped, filtered or weakened, and no sibling module changes.
+- >-
+  Editing `.kilo/rules/commands.md`, `.ai/context/commands.md`, `docs/11-guides/docker-capacity.md`, the
+  decision registers, the objective ledger, the roadmap registry, `.github/workflows/ci.yml` or task `560`
+  of batch 512: the two command mirrors and the capacity guide name only the unchanged stage chain and no
+  exit-code set; any drift found is reported to the owner of that document.
+- >-
+  Pushing the branch, creating or re-running the hosted workflow, merging pull request #6, deleting a
+  remote branch or editing GitHub repository settings, the ruleset or CODEOWNERS: Product Owner actions
+  (plan 113 binding decision 4); hosted evidence is read only through the read-only protocol of task 521.
+- >-
+  The demonstration task `551` and any change to its requirements, the batch 512 merge-gate work
+  (`F-PR6-REVIEW-MERGE-GATE-01`, task `560`), product code under `src/` and `frontend/`, and the reviewer
+  verdict lane.
+documentation_impact:
+  affected:
+  - path: docs/11-guides/worktree-development.md
+    action: >-
+      update the step 2 `handoff` bullet, the task-completion and cleanup note and the workflow summary to
+      state the empty-response versus failed-query distinction and exit 18
+  - path: .opencode/commands/finish.md
+    action: >-
+      update the `handoff` stage bullet and the exit-code list with `18` `handoff` failed and the
+      fail-closed no-absence-claim rule
+  - path: docs/06-backend/testing.md
+    action: >-
+      update the Windows host-contract counts to 44 (finish gate) and 166 in total and name the handoff
+      failure exit 18 in the worktree-close sentence
+  - path: docs/11-guides/docker.md
+    action: add exit 18 (handoff) to the preservation sentence beside 16 (fetch) and 17 (merge-proof)
+unblocked: >-
+  The Product Owner re-pushes the pull request #6 branch with the fix commit (and the batch 512 merge-gate
+  fix), the hosted `ci-host-contracts` check then re-runs on the updated head, and the independent
+  reviewer re-reviews that head; the demonstration task 551 stays after green required checks, the merge
+  and this fix.

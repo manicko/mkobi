@@ -999,3 +999,179 @@ outlined = gate.
   `AUD-28`); the Tech Lead routes `AUD-19` and `AUD-27` and replaces the stale `OBJ-034` continuation
   placeholder its trigger `550` has met; the four `552` pending decisions block the `MNT-02` acceptance
   gate until their owner rules.
+
+## REPLAN from the PR #6 review finding on the `worktree-close` remote-branch query (2026-12-27)
+
+The independent reviewer `mkobot` returned `CHANGES_REQUESTED` on pull request #6
+(`https://github.com/manicko/mkobi/pull/6`) in review `#pullrequestreview-6519764235` (submitted 2026-12-27,
+head `96eecb3c4453ba5001dba53bd7eec0e40a034492`). Its item 2 (finding
+`F-PR6-REVIEW-REMOTE-BRANCH-01`) is the only finding of this replan; item 1 (the merge gate, task `560` of
+batch 512) is outside this objective and is not absorbed. The Tech Lead re-entered `plan-tasks` as `REPLAN`
+with that finding; this section records the disposition, the carrier, the edges, the exit-code extension and
+the preserved decisions of that run. Every section above stays inspectable and is not rewritten; no closed
+record (`553`, `554`, `549`, `552`, `555`, `556`, `557`, `558`, `559`, `550`) and not the validation report
+was edited; `551` stays pending and `550` stays closed `done`. Evidence for this run was read at
+`96eecb3c4453ba5001dba53bd7eec0e40a034492`.
+
+### Finding and disposition
+
+| Finding | Source | Severity | Disposition | Carrier | Evidence and re-entry |
+| --- | --- | --- | --- | --- | --- |
+| `F-PR6-REVIEW-REMOTE-BRANCH-01` | independent PR #6 review `#pullrequestreview-6519764235` by `mkobot` (state `CHANGES_REQUESTED`, 2026-12-27, head `96eecb3c4453ba5001dba53bd7eec0e40a034492`), item 2 (P2) | medium (reviewer P2; blocks the PR #6 approval, the required checks and the merge) | `reopen 554` - the closed task is cited as lineage by a new task | `561` | At `96eecb3c`, the `handoff` block of `Invoke-WorktreeClose` in `Makefile.ps1` (current lines 5528-5539, semantic anchor the `handoff` stage after the `fullclean` stage) runs `$remoteHeads = & git -C $CheckoutRoot ls-remote --heads origin "refs/heads/$branch" 2>$null`, reads `$lsRemoteExit = $LASTEXITCODE` and computes `$remoteBranchExists = ($lsRemoteExit -eq 0 -and @($remoteHeads | Where-Object { ([string]$_).Trim() }).Count -gt 0)`. A nonzero `ls-remote` exit makes `$remoteBranchExists` false, so the `else` branch runs: it prints `The remote branch 'origin/$branch' is already gone; nothing to delete.` and then `Write-WorktreeFinishStageResult -Tool 'worktree-close' -Stage 'handoff' -Result 'passed' -ExitCode 0` with exit 0. The reviewer reproduced this at the pinned function with `git ls-remote` returning 128 after a successful fetch, ancestry proof and `fullclean`, and observed the `already gone` sentence and `worktree-close stage=handoff result=passed exit=0`. An empty successful response (exit 0, no matching refs) and a failed query (nonzero exit) are different facts and must not collapse into one absence claim. Closed `554` (code and the finish-gate tests) and closed `549` (the documents that name the exit-code set) are cited as lineage; neither is edited. `561` makes the failed query a typed `handoff` failure with exit 18 and a host-contract regression case; the updated PR #6 head, its hosted `ci-host-contracts` check and the independent reviewer re-review are the verification gates. |
+
+`F-PR6-REVIEW-REMOTE-BRANCH-01` is carried by one implementation task because the repair is one fail-closed
+branch in one function with its oracle (the new host-contract case plus the existing success and
+already-gone cases) and the documents that enumerate the code it adds; no item is merged or split.
+
+### Exit-code extension resolved by this replan (design point D9)
+
+The finding requires a typed `handoff` failure with an explicit nonzero exit code; plan design point D3
+defined `handoff` only as the success marker and the exit table above stops at 17. This replan resolves the
+extension once, so no task chooses a ruling:
+
+| # | Question | Resolution | Authority | Rejected alternative |
+| --- | --- | --- | --- | --- |
+| D9 | Which exit code and stage name does a failed remote-branch query at the `handoff` stage of `worktree-close` use? | The `handoff` stage fails closed with the new exit code `18` (`handoff` failed): the stage line is `worktree-close stage=handoff result=failed exit=18`, emitted through the existing `Write-WorktreeFinishStageResult` helper with a message that names the remote-branch state as undetermined and the nonzero `git ls-remote` exit code, prints no absence claim and no handoff success line, and returns before the removal-allowed, purge and deletion-command success lines. Exit 0 with a non-empty matching head keeps the printed `git push origin --delete <branch>` deletion command; exit 0 with an empty response keeps the `already gone` sentence; only a nonzero query exit selects 18. Codes 0, 1, 2 and 10-17 stay unchanged and none is renumbered or reused; the addendum row below appends to the "Exit codes" table above without rewriting it. | The reviewer requirement of PR #6 review `6519764235` item 2; plan design point D3's own resolution that each new stage receives its own code and the single code-to-stage mapping of the `/finish` command; criterion `C5` (every broken or misleading artifact is corrected or left with a recorded reason and tests pin the stages, the proof and the exit codes). Recorded by the Tech Lead `REPLAN` of 2026-12-27: it extends D3 and reopens no admitted criterion, binding decision or ruling. | Treating any nonzero `ls-remote` exit as absence and reporting `handoff` passed exit 0: the false absence claim the review reproduced. Reusing `fetch` (16) or `merge-proof` (17) for a handoff failure: two stages would share a code and break the single code-to-stage mapping. A second exit-code range: rejected by D3 already. |
+
+**Exit-code table addendum (this replan).** The table in "The delivered contract" gains one row:
+
+| Code | Meaning |
+| --- | --- |
+| 18 | `handoff` failed: the remote-branch query (`git ls-remote`) failed; no absence is claimed, no handoff success line is emitted, nothing was removed, purged or deleted (new, design point D9) |
+
+### Decomposition added by this replan
+
+| Unit | Type | Executor | Depends on | Split rationale |
+| --- | --- | --- | --- | --- |
+| `561` | `implementation` | `DeepSeek` | none | Rework carrier for `F-PR6-REVIEW-REMOTE-BRANCH-01`; independently executable unit with its own oracle (the `handoff` stage contract and the new host-contract regression case). Split for risk containment and independent reviewability: the lifecycle exit-code fix lands with its test and the four documents that name the code, is reviewed alone and can be reworked alone. It cites closed `554` and `549` as lineage and changes no closed record. |
+
+It is not a decision cycle: the reviewer requirement, `C5` and design point D9 fix the contract, and the unit
+has its own oracle, so it stays an independent task rather than a batch. No independent verification task is
+authored: as for `559`, the hosted required check `ci-host-contracts` on the updated PR #6 head (read through
+the read-only protocol of task `521`) and the independent reviewer's re-review on that head are the external
+verification gates, and the task carries `verification_owner: Codex`; `550` is closed and only the hosted
+result was insufficient and is replaced by the same external gates.
+
+### Ordering and edges
+
+- `561` is ready now; it depends on nothing, because the defect is observable at `96eecb3c` and the functions
+  it changes exist.
+- `551` (`depends_on`) now names `561` beside `550` and `559`: the live demonstration records the closing
+  step in AC3, and this fix makes a failed remote-branch query a failed `handoff` instead of a false
+  `handoff` success, so the demonstration cannot run before the fix is terminal. `551` gains no `verifies`
+  edge: it is `type: operational`, not a verification task, so a verifier relation would be an invalid
+  edge. Its requirement fields (title, description, acceptance criteria, evidence, out_of_scope) are
+  unchanged; `551` stays pending and open and gains one appended attributed `amendments` entry.
+- Closed `550` is not edited (closed `VERIFICATION_PASSED` on the local evidence at `d8ad83a3`), and closed
+  `554` and `549` are cited by `561` as lineage only; no closed task is reopened.
+- The batch 512 merge-gate finding (`F-PR6-REVIEW-MERGE-GATE-01`, task `560`, plan 112) is a different
+  target, milestone and owner and is untouched by this run.
+- The hosted `ci-host-contracts` check on the updated PR #6 head is `561`'s external verification gate,
+  triggered by the Product Owner's re-push; no agent pushes, dispatches or reruns (binding decision 4).
+
+```mermaid
+flowchart LR
+    T561["561 · DeepSeek · ready"]
+    T551["551 · DeepSeek · pending"]
+    PO["Product Owner re-push, hosted checks and merge · product-owner · external"]
+    T561 --> T551
+    PO -.-> T551
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class T561,T551 task
+    class PO gate
+```
+
+Solid arrows are `depends_on` edges and run from prerequisite to dependent; the dashed arrow is the external
+Product Owner input that is not a task (the re-push that reruns the hosted check, the merge and the other
+remote writes). Tasks `553`, `554`, `549`, `552`, `555`, `556`, `557`, `558`, `559` and `550` are closed and
+leave the active view. Legend: solid = task dependency, dashed = external gate, filled = task, outlined =
+gate.
+
+### Preserved decisions and unchanged contract
+
+- Binding decisions 1 to 8, design points D1 to D8 (D9 is added above), criteria `C1` to `C6` and "The
+  delivered contract" stand, except that the `handoff` stage of `worktree-close` now distinguishes an empty
+  successful `git ls-remote` response from a failed query as D9 states. `worktree-close` still never
+  performs a remote write: the Product Owner executes the printed deletion command (design point D4 and
+  binding decision 7), and `C2`'s closing step keeps its reading.
+- `worktree-close` keeps exit 0 with a non-empty matching head printing `git push origin --delete <branch>`,
+  exit 0 with an empty successful response printing `already gone`, and all existing success messages; the
+  `precondition` (1), `fetch` (16), `merge-proof` (17) and `fullclean` (15, retry-once) stages, their
+  messages and exit codes, `--allow-unmerged`, `Test-WorktreeIntegrated`,
+  `Assert-WorktreeCleanupAllowed`, `Invoke-WorktreePurge` and both `worktree-finish` paths are unchanged;
+  `worktree-close` still removes no worktree, purges no branch and performs no remote write.
+- Closed records `553`, `554`, `549`, `552`, `555`, `556`, `557`, `558`, `559` and `550`, and the validation
+  report `.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md`, are not edited. Task
+  `552`'s 57 `residual_items` are unchanged; `F-PR6-REVIEW-REMOTE-BRANCH-01` comes from the independent
+  review, not from the two audit reports, and no objective source was added, so the acceptance gate reads
+  the same dispositions as before (`APF-20`, `AUD-28`, `AUD-19`, `AUD-27`, and the pre-existing `F61` of
+  `OBJ-020`).
+- `OBJ-034` keeps its statement, criteria, sources and continuation and gains no amendment: the lifecycle,
+  its host-contract tests and the documents that name its exit codes are already inside its admitted scope
+  and the plan's objective-level documentation obligation. The ledger is unchanged by this replan.
+- No GitHub setting, ruleset, CODEOWNERS entry, workflow file or dependency changes; batch 512 and task
+  `560` are not absorbed.
+
+### Documentation obligations added by this replan
+
+- `561`: `affected` - `docs/11-guides/worktree-development.md` (the step 2 `handoff` bullet, the
+  task-completion and cleanup note and the workflow summary), `.opencode/commands/finish.md` (the
+  `handoff` stage bullet and the exit-code list), `docs/06-backend/testing.md` (the "Windows host-contract
+  lane" baseline counts become `44 (finish gate)` and `166 in total`, and the `worktree-close` sentence in
+  the `check`/`test` gate description names the `handoff` failure exit `18`), and `docs/11-guides/docker.md`
+  (the preservation sentence adds exit `18` (`handoff`)).
+- Inspected and unchanged, with the reason: `.kilo/rules/commands.md` and `.ai/context/commands.md` name
+  only the unchanged `worktree-close` stage chain and no exit-code set; `docs/11-guides/docker-capacity.md`
+  names `worktree-close` only as a command that does not invoke `disk-budget`; the decision registers
+  (`D-17-2`, `DRL-9`) and the objective ledger are not edited.
+- The objective-level documentation obligation declared earlier in this plan is unchanged; no new
+  obligation arises.
+
+### Verification and re-entry
+
+- `561` is proven locally by `tests/test_makefile_worktree_finish_gate.py` (44 passed, including the new
+  failed-query regression case and the preserved success, already-gone and help cases),
+  `tests/test_makefile_worktree_isolation.py` (46 passed) and the six-module `--collect-only` count (44
+  finish gate, 166 in total); the hosted `ci-host-contracts` check on the updated PR #6 head (166
+  collected, 166 passed, no skip), after the Product Owner re-push and read through the read-only protocol
+  of task `521`, and the independent reviewer re-review on that head are the external verification gates.
+- `551` remains blocked behind the green required checks on the updated PR #6 head, the Product Owner's
+  merge, and the demonstration's own recorded evidence; its AC3 records `worktree-close` stage lines ending
+  at `handoff` with exit 0, which a failed remote-branch query can no longer produce falsely.
+- No closed task is re-entered; `550`'s local `VERIFICATION_PASSED` verdict at `d8ad83a3` stands for the
+  local evidence and is not rewritten.
+
+### Planning handoff (this replan)
+
+| Path | Action |
+| --- | --- |
+| `.ai/tasks/todo/561-fail-worktree-close-handoff-when-the-remote-branch-query-fails.yaml` | New (`REPLAN`): rework carrier for `F-PR6-REVIEW-REMOTE-BRANCH-01`; cites closed `554` and `549` as lineage; targets `Invoke-WorktreeClose`, `Show-Help`, `Write-WorktreeFinishStageResult` and `tests/test_makefile_worktree_finish_gate.py`; `depends_on: []`. |
+| `.ai/tasks/todo/551-demonstrate-pull-request-delivery-on-one-worktree-and-pull-request.yaml` | `depends_on` gains `561`; one appended attributed `amendments` entry; every requirement field unchanged; status pending. |
+| `.ai/plans/113-pull-request-delivery-worktree-lifecycle.md` | This appended `REPLAN` section; earlier sections unchanged. |
+| `docs/ROADMAP.md` | Regenerated by `roadmap.py render`; never edited by hand. |
+
+- **Validation.** `uv run --no-sync python .ai/tools/roadmap.py render` exits 0 and a second render leaves
+  the file byte-identical; `uv run --no-sync python .ai/tools/roadmap.py check` reports `0 fail, 62 warn
+  (exit 0)`, the same class counts and warnings as at `96eecb3c` - including the pre-existing `OBJ-034`
+  stale `planned_stage` continuity warning whose trigger `550` is met and whose quoted stage text names
+  `551` (owner `tech-lead`; present before this run and not introduced by it) - with no new warning and no
+  warning naming `561` or `MNT-02`.
+- **Render pin owed by the Implementor in the immediate follow-up commit.** Adding task `561`, amending
+  `551` and appending this section moved the live `roadmap-tree` region of `docs/ROADMAP.md` (markers
+  included, lines joined with `\n`); its SHA-256 changed from
+  `09c8d514da9b1660c8555beeb590fea86f5a0af0ccb3d175ff8b5b7a338a89bd` (the region committed by `3fb35a6b`,
+  whose own re-pin from `d3bf1bc5095021b21b1c3c47726029588f667decb123f449ecb4a6a43e60e79d` was still owed)
+  to `b4b234e5b09f4d01eabc95d6b6b68501362c6b3d582a3fccb985dde2a9943608`. `LIVE_REGION_SHA256` in `tests/test_roadmap_render.py` (still
+  `d3bf1bc5095021b21b1c3c47726029588f667decb123f449ecb4a6a43e60e79d`) must be re-pinned to the new value
+  in the same commit. Until then
+  `tests/test_roadmap_render.py::test_live_region_bytes_are_pinned_to_the_baseline` and
+  `tests/test_check_task_move.py::test_the_guard_uses_the_renderers_markers_and_the_controls_pin` fail
+  naming the stale pin, while `tests/test_roadmap_render.py::test_live_region_is_current_and_idempotent`
+  passes and proves the region equals a fresh render.
+- **Open owner actions.** Unchanged from the section above: the Product Owner re-pushes the PR #6 branch
+  with the fix commits (this `561` fix and the batch 512 merge-gate fix `560`) and then, on green required
+  checks and reviewer approval, merges PR #6; the Product Owner also performs the remote writes of the
+  demonstration (blocks `551`) and synchronizes the primary checkout (`APF-20`, `AUD-28`); the Tech Lead
+  routes `AUD-19` and `AUD-27` and replaces the stale `OBJ-034` continuation placeholder its trigger `550`
+  has met; the four `552` pending decisions block the `MNT-02` acceptance gate until their owner rules.

@@ -10,6 +10,7 @@ executor: DeepSeek
 depends_on:
 - '550'
 - '559'
+- '561'
 source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
 source_section: Verification and acceptance
 source_findings:
@@ -109,3 +110,14 @@ amendments:
       child output of the worktree-isolation refusal assertions and is the live prerequisite whose fix
       lets the required hosted check pass on the pull request #6 head. '559' is appended to depends_on
       beside '550'; the description, acceptance criteria, evidence and out_of_scope are unchanged.
+  - actor: planner
+    date: '2026-12-27'
+    field: depends_on
+    rationale: >-
+      REPLAN from the independent PR #6 review 6519764235 (mkobot, CHANGES_REQUESTED, head
+      96eecb3c4453ba5001dba53bd7eec0e40a034492), item 2 / finding F-PR6-REVIEW-REMOTE-BRANCH-01: task 561
+      makes a failed `git ls-remote` in the `worktree-close` handoff stage a typed exit 18 failure instead
+      of a false 'already gone' success, so the closing step the demonstration records in AC3 cannot report
+      a false handoff success. '561' is appended to depends_on beside '550' and '559'; the description,
+      acceptance criteria, evidence and out_of_scope are unchanged, and no `verifies` edge is added
+      because 551 is an operational demonstration, not an independent verification task.
