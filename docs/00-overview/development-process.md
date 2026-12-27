@@ -386,6 +386,29 @@ rejected by the live `in-required-ci` ruleset (`30135882`, observed read-only on
   The lane fails closed, publishes nothing when an input is missing, and never
   pushes, merges, dispatches, reruns, cancels, changes settings or prints a
   credential.
+- A reviewer session starts only through the operator-local launcher
+  `& "$env:USERPROFILE\.mkobot\Start-Review.ps1"` in `CLI` or `Desktop` mode
+  (`-Mode CLI|Desktop`, default `CLI`). The launcher decrypts
+  `%USERPROFILE%\.mkobot\review-token.dpapi` (Windows DPAPI, readable only by
+  that Windows account) into a process-local `GH_REVIEW_TOKEN`, preserves
+  `-Runner codex|opencode` for `CLI` (running `-Runner codex` as
+  `codex --no-daemon @RunnerArgs` so the reviewer never attaches to or starts
+  the shared app-server daemon, and leaving `-Runner opencode` unchanged), and
+  in `Desktop` mode launches the package `chatgpt-desktop.exe` execution alias as
+  its child after failing closed when `CODEX_APP_SERVER_USE_LOCAL_DAEMON` is set
+  or a package `ChatGPT.exe` is already running (the deterministic message
+  `Codex Desktop is already running (ChatGPT.exe PID <pids>) and cannot receive
+  this session's environment. Fully exit Codex Desktop from the tray (Quit);
+  confirm no ChatGPT.exe from OpenAI.Codex remains; then rerun Start-Review.ps1
+  -Mode Desktop.` sets no token and never kills or attaches to the unowned
+  Desktop), waits on the launched package `ChatGPT.exe` process tree, and
+  removes `Env:GH_REVIEW_TOKEN` in `finally`. A Desktop reviewer session must use
+  a local Desktop thread; durable, remote and cloud Desktop threads are out of
+  scope and unsupported. A session started without the launcher has no
+  `GH_REVIEW_TOKEN` and fails closed without publishing anything. The full
+  launcher contract, rejected alternatives, fail-closed cases and verification
+  criteria for both modes are in
+  [agent verification playbook Recipe 18](../99-reference/agent-verification-playbook.md#recipe-18--revision-pinned-pr-review-with-the-process-local-gh_review_token).
 - This section records the gate as observed read-only; the `in-required-ci`
   ruleset and `.github/CODEOWNERS` are repository settings owned by the Product
   Owner and were not changed by this documentation.
