@@ -2808,3 +2808,160 @@ flowchart LR
   commit. `uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py` therefore reports one
   expected failure on `test_live_region_bytes_are_pinned_to_the_baseline` until that re-pin; all
   other 40 tests pass.
+
+## REPLAN — 2026-12-27 (F-PR6-REVIEW-MERGE-GATE-01 active merge gate and SHA-pinned publication procedure; observed HEAD 96eecb3c)
+
+- **State, caller and evidence.** Planner attribution: explicit Tech Lead delegation carrying the
+  independent PR #6 review `6519764235` from reviewer `mkobot` (state `CHANGES_REQUESTED`,
+  submitted `2026-12-27T06:50:23Z`, commit `96eecb3c4453ba5001dba53bd7eec0e40a034492`, PR
+  `https://github.com/manicko/mkobi/pull/6`). Observed at HEAD
+  `96eecb3c4453ba5001dba53bd7eec0e40a034492` (working tree clean). Batch 512 members 513-548,
+  540-547 and 522 are closed done; 518 is open and pending; 512 is in-progress. Live facts
+  reproduced read-only with `gh api repos/manicko/mkobi/rules/branches/main` and
+  `gh api repos/manicko/mkobi/rulesets/30135882`: ruleset `in-required-ci` (`30135882`) is
+  active, target branch, `conditions.ref_name.include` `~DEFAULT_BRANCH`, `bypass_actors: []`,
+  rules `deletion`, `non_fast_forward`, `required_status_checks`
+  (`strict_required_status_checks_policy: true`, `do_not_enforce_on_create: false`) with NINE
+  required contexts — the eight existing contexts pinned to GitHub Actions `integration_id`
+  15368 (`ci-assurance-static`, `ci-assurance-performance`, `ci-static-and-frontend`,
+  `ci-backend-tests`, `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`,
+  `ci-host-contracts`) plus `agent-review` pinned to GitHub App `integration_id` `6375994` — and
+  a `pull_request` rule with `required_approving_review_count: 0`,
+  `require_code_owner_review: false`, `dismiss_stale_reviews_on_push: false`,
+  `require_last_push_approval: false`, `require_extra_approval_for_unattributed_changes: true`,
+  `required_review_thread_resolution: false` and `allowed_merge_methods: ["merge"]` (ruleset
+  `updated_at` `2026-12-24T12:47:04.718+03:00`). `.github/CODEOWNERS` on `main` is still
+  `* @mkobot`, but the ruleset requires no approval. PR #6 head `96eecb3c` has CI run
+  `51989072626` attempt 2 with all eight CI jobs `success` and NO `agent-review` check run
+  (`mergeStateStatus: BLOCKED`), so the pinned head cannot merge under the live gate. The live
+  docs at the observed head still describe eight checks and a required code-owner approval:
+  `docs/00-overview/development-process.md` (Merge gate; Required PR assurance gates),
+  `docs/06-backend/testing.md` (PR assurance gates (task 516)),
+  `docs/00-overview/decision-register.md` (row `PERF-R23`),
+  `docs/99-reference/agent-verification-playbook.md` (Recipe 18),
+  `.agents/skills/validate-implementation/SKILL.md` (section 9),
+  `.agents/skills/validate-implementation/references/review-design.md` and both validator role
+  texts. Both role texts also link the missing
+  `.agents/skills/validate-implementation/references/pr-review-lane.md` (added by `0d85c9ec`,
+  absent from the tree after merge `ccbfb7d6`; `git cat-file -e
+  HEAD:.agents/skills/validate-implementation/references/pr-review-lane.md` exits 128); that
+  role-text link is outside the docs-link and skill-link check classes, which is why `check` did
+  not catch it. Closed 548 documented the gate as live on 2026-12-24 and is cited as lineage;
+  its record is not reopened or edited.
+- **Finding and disposition.** `F-PR6-REVIEW-MERGE-GATE-01` (owner batch 512, closed 548
+  lineage) → `new task` **560** (`.ai/tasks/todo/560-record-the-active-merge-gate-and-the-sha-pinned-agent-review-publication-procedure.yaml`,
+  documentation, docs-specialist, priority high, risk medium, `batch_parent: '512'`,
+  `depends_on: ['548']`, objective `OBJ-033`, milestone `PERF-04`, `source_findings:
+  [F-PR6-REVIEW-MERGE-GATE-01]`). The finding is a reviewer P1 that contradicts the
+  merge-gate documentation delivered by closed 548; closed 548 is cited by the new member and
+  states why its result is insufficient, and no closed record is edited.
+- **New member 560.** Records the active live gate accurately in the operator and agent
+  documents without claiming a setting was changed: `docs/00-overview/development-process.md`
+  (Merge gate, Required PR assurance gates), `docs/06-backend/testing.md` (PR assurance gates
+  (task 516)) and `docs/00-overview/decision-register.md` (append exactly one new append-only
+  row `PERF-R24` recording the active gate and the publication procedure; mark the status of
+  `PERF-R23` `superseded by PERF-R24` under the register's own supersession rule without
+  rewriting its historical decision/rejected/consequence/evidence text; no invented authority).
+  Fixes the missing link target: creates
+  `.agents/skills/validate-implementation/references/pr-review-lane.md` with the usable
+  procedure and resolving links, or points both role texts to an existing authoritative
+  section/file; no broken links. Provides a usable SHA-pinned publication procedure: pin the
+  review to the PR head SHA; verify the eight other required checks are `success` on that
+  exact SHA and the strict up-to-date condition holds; no blocking finding; re-read the head
+  immediately before publishing; publish the required `agent-review` check run (GitHub App
+  `6375994`) through the GitHub Checks API `POST /repos/manicko/mkobi/check-runs` with
+  `name: agent-review`, the exact `head_sha`, `status: completed`, `conclusion: success`
+  (approval) or `failure` with blocking findings, and a bounded summary naming verdict, pinned
+  SHA, evidence and findings; use the process-local `GH_REVIEW_TOKEN` from the reviewer launcher
+  (mapped to process-local `GH_TOKEN` only inside the limited shell and removed in `finally`,
+  `gh` CLI only, no new helper or dependency); never print, store or log the token; never push,
+  merge, dispatch, rerun, cancel, change settings or secrets; fail closed when the launcher
+  was not used, the token is absent or lacks the capability to create a check run attributed
+  to App `6375994` (verify the created check run's `app.id` or the HTTP failure), the head
+  moved, or any other required check is not `success` on the exact SHA — publish nothing and
+  name the exact missing input. Where the available token/scope cannot publish checks, 560
+  documents the exact prerequisite (a GitHub App installation token for integration id
+  `6375994`, installed on the repository, with `checks: write`, supplied through the same
+  launcher variable) and the fail-closed behaviour without inventing credentials or granting
+  authority. Updates playbook Recipe 18 (currently `APPROVE`/`REQUEST_CHANGES` review
+  submission and eight checks), `SKILL.md` section 9, `review-design.md` and BOTH validator
+  role texts `.codex/agents/validator.toml` and `.opencode/agents/validator.md` identically
+  (reconciling the two review-lane blocks each role text currently carries into one consistent
+  procedure; same rules and wording, only the runtime format differs), and searches all live
+  docs/skills/playbook/validator texts for stale eight-check, required-approval or
+  CODEOWNERS-required statements and corrects them. The `agent-review` check run is the
+  independent verdict mechanism, never a GitHub approval review; a commit status with the same
+  context never substitutes; Product Owner still merges and the auto-merge policy is unchanged.
+  Documentation and agent-instructions only; no code, product, CI, workflow, settings,
+  ruleset, CODEOWNERS, threshold, reference or manifest change.
+- **Edges and unchanged records.** Added task edge `548 -> 560`; 518 is amended to add `560`
+  to `depends_on` (`560 -> 518`) and `verifies`, and `F-PR6-REVIEW-MERGE-GATE-01` to
+  `source_findings` (original lists kept verbatim in its `amendments` `superseded`; executor,
+  pass criteria, steps, evidence, `tests_to_run` and `documentation_impact` unchanged).
+  `batch_context.updates` appended on 512 at `96eecb3c...`; no other parent field changed.
+  Closed 513-548, 540-547 and 522 records, the objective ledger, statuses, milestone state and
+  the append-only register history (beyond the `PERF-R23` status mark and the appended
+  `PERF-R24` row by 560) are untouched; nothing is reopened; no acceptance is recorded.
+- **Preserved decisions and constraints.** Batch 512 constraints, `PERF-R12` through
+  `PERF-R23` (560 appends `PERF-R24` without rewriting any existing row text), thresholds,
+  noise rules, floors, budgets, the protected reference and manifest, authority, closed
+  records and 518 requirement fields stand and are not reopened. The agent reviewer remains
+  independent and the Product Owner merges; the auto-merge policy is unchanged. Nothing is
+  changed on GitHub (ruleset `30135882`, `.github/CODEOWNERS`, settings, credentials or App
+  installation) by this plan or by 560; no new dependency is added.
+- **Split rationale.** One independently executable unit (`documentation`, docs-specialist)
+  with its own oracle (the corrected documents, register row and resolving procedure), kept
+  whole because every file states the same active-gate facts and one publication procedure and
+  splitting them would let the documents disagree. Not a decision cycle: the live gate is an
+  observed fact set by the Product Owner-owned repository setting and the reviewer requested
+  the recording; no ruling is unmade, only the credential prerequisite and fail-closed
+  behaviour are documented. Not merged with the PR #6 review P2 (OBJ-034/MNT-02
+  `worktree-close` `git ls-remote` failure): different target, milestone and owner; it is
+  routed to a separate MNT-02 planning request and not absorbed here.
+- **Pending decisions, blockers and handoff.** No unmade ruling blocks 560; its only
+  prerequisite is closed 548 (`depends_on: ['548']`), so it is dispatchable. The publication
+  credential capability is a verification item inside 560, not a new decision: where the
+  installed review token cannot create a check run attributed to App `6375994`, the task
+  records the exact prerequisite and fail-closed behaviour, and the Product Owner (owner of
+  GitHub settings and credentials) supplies it; nothing is invented or granted here. 518 waits
+  on 560 in addition to its existing external gates (`R513-HOSTED-ACTIONS`, Product Owner;
+  `VI-512-hosted-02`, Maintainer; the Product Owner-authorized hosted controls). Next
+  actions: (1) Tech Lead dispatches 560 (docs-specialist); (2) the Implementor re-pins
+  `LIVE_REGION_SHA256` (value below) in the same commit; (3) the PR #6 review P2 is routed to
+  the separate MNT-02 planning request; (4) after 560 closes, 518 re-verifies the active
+  merge-gate documents, register row and SHA-pinned publication procedure. PR #6 head
+  `96eecb3c` carries no `agent-review` check, so it cannot merge under the live gate until the
+  corrected procedure is applied to an updated head by the Product Owner's process; agents
+  never push, merge or dispatch, and no hosted evidence is assumed.
+- **Validation and render note.** `uv run --no-sync python .ai/tools/roadmap.py render`
+  updated `docs/ROADMAP.md` (560 in the PERF-04 hierarchy, the batch 512 internal-order graph,
+  the open-task graph and the Now block, which reads "512 in progress; next member 560 - Record
+  the active merge gate and the SHA-pinned agent-review publication procedure"; PERF-04 now
+  has 3 open tasks: 512, 560, 518); a second render reports the Now block and milestone tree
+  already current. `uv run --no-sync python .ai/tools/roadmap.py check` exits 0 with 0 fail and
+  62 warnings (the pre-existing baseline at the observed head; the OBJ-033 stale planned-stage
+  continuity warning is one of them, unchanged and not repaired here). The new
+  `LIVE_REGION_SHA256` is `09c8d514da9b1660c8555beeb590fea86f5a0af0ccb3d175ff8b5b7a338a89bd`
+  (previous `d3bf1bc5095021b21b1c3c47726029588f667decb123f449ecb4a6a43e60e79d`); the planner
+  does not edit tests, so the outer Implementor must re-pin it in `tests/test_roadmap_render.py`
+  in the same commit. Until that re-pin, `tests/test_roadmap_render.py` reports the expected
+  one failure on `test_live_region_bytes_are_pinned_to_the_baseline`.
+
+```mermaid
+flowchart LR
+    B["512 · DeepSeek · in-progress"]
+    T548["548 · docs-specialist · done"]
+    T560["560 · docs-specialist · pending"]
+    T518["518 · Codex · pending"]
+    GHR["R513-HOSTED-ACTIONS · PO · open acceptance prerequisite"]
+    G2["VI-512-hosted-02 · Maintainer · open"]
+    T548 --> T560
+    T560 --> T518
+    GHR -.-> T518
+    G2 -.-> T518
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class B,T548,T560,T518 task
+    class GHR,G2 gate
+```
+
