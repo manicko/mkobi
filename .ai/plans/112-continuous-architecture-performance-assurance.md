@@ -3473,3 +3473,61 @@ flowchart LR
     class GHR,G2 gate
 ```
 
+## REPLAN — 2026-12-27 (R512-REVIEWER-ON-DEMAND-01)
+
+**Finding and authority.** At main `912b94643827406259c624f60c9fee7b6eaaa1f2`, the already-open normal local
+Codex Desktop shell reported `Test-Path Env:GH_REVIEW_TOKEN` false. The variable was absent at Windows
+process, user and machine scope. The legacy DPAPI file exists; its contents were not read. The earlier
+review-shell probe authenticated a PAT as `mkobot` but installation/repositories returned HTTP 403.
+Task 563 delivered the special launcher, with normal Desktop and real App-token proof still deferred.
+A read-only check of the live main rules confirmed the required `agent-review` context is pinned to App
+`6375994`. PR #7 has already merged and cannot serve as the live open-PR publication control. The Product
+Owner now requires the regular local Codex Desktop and OpenCode review paths with no special launch.
+The Codex Desktop package and installed `codex` and `opencode` entry points exist on the host. Evidence for
+OpenCode uses its normal installed entry point and records the actual mode.
+
+**Disposition and design boundary.** R512-REVIEWER-ON-DEMAND-01 → reopen 563 through new
+[implementation member 564](../tasks/todo/564-acquire-review-credentials-on-demand.yaml),
+owned by DeepSeek. The closed 560/562/563 records remain unchanged and resolve the prerequisite edges
+`560 → 564`, `562 → 564` and `563 → 564`. Use the 562 environment findings rather than repeating
+launcher research. Create a single narrow review operation: plain review request → trusted local
+command → verified App issuer → repository-scoped short-lived credential → allowed GitHub calls. Both
+clients use this command and one protected credential source. Credential delivery no longer depends
+on client process inheritance. The trade-off is one-time App credential enrollment when a verified
+issuer is unavailable. The old launcher stays optional for explicitly requested legacy compatibility. There is one implementation slice
+because command, process scope and operating instructions are one user path. Existing independent
+verification member 518 independently owns the live and negative evidence, avoiding a sibling gate.
+
+**Dispatch and evidence.** The 564 implementation can begin with mocked issuance and read-only
+preflight. Append `564 → 518` and retain every previous dependency. When the operator has configured
+the existing issuer or enrolled the App credential, Codex verifies operation-local token presence and
+cleanup and scoped authenticated repository/PR reads from the already-open ordinary Codex Desktop chat
+and the normal installed OpenCode entry point. Record an unavailable client or authorization as named missing
+evidence; proof in one client does not prove the other. Distinguish that proof from a hosted write. If live write evidence is needed, the Product Owner
+must designate an open PR and authorize publication; do not test against merged PR #7 or publish
+merely because 564 is ready. 518 records the exact missing credential or authorization and owner
+if affected live evidence remains pending.
+
+**Documentation obligation for OBJ-033.** Task 564 adds one append-only successor to PERF-R25 for
+credential transport in both clients and updates Recipe 18, the development-process merge subsection, the
+validate-implementation lane and both validator role texts around one routine action. PERF-R24 stays
+in force: independent review pins the verdict to the exact PR head, checks required CI and verifies App
+6375994; the Product Owner merges through the PR and no repository rule changes. No credential, code,
+remote change or milestone transition is made during this replan. See GitHub's
+[installation-token guidance](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
+and [check-run API](https://docs.github.com/en/rest/checks/runs#create-a-check-run).
+
+```mermaid
+flowchart LR
+    T560["560 · documentation · done"]
+    T562["562 · DeepSeek · done"]
+    T563["563 · DeepSeek · done"]
+    T564["564 · DeepSeek · ready"]
+    T518["518 · Codex · pending"]
+    T560 --> T564
+    T562 --> T564
+    T563 --> T564
+    T564 --> T518
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    class T560,T562,T563,T564,T518 task
+```
