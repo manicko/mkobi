@@ -918,3 +918,25 @@ amendments:
     configuration or logs, and updated documentation and verification criteria; verified on 562
     and 563). The previous list stays verbatim in superseded; pass criteria, steps, executor,
     evidence, tests_to_run and documentation_impact are unchanged.
+- actor: tech-lead
+  date: '2026-12-27'
+  field: acceptance_criteria
+  rationale: >-
+    RECONCILE 2026-12-27 (task 562 research verdict go-with-changes; report
+    .ai/research/562-codex-desktop-reviewer-launcher.md, 494 lines, observed at HEAD
+    f2352d4abd4f8f89fd53d88798af06a9588a3a27; residual items R562-1..R562-7 disposed
+    `reopen 563`). Task 563 carries the attributed go-with-changes amendments (AC8-AC12: the
+    Desktop child launch through the package App Execution Alias chatgpt-desktop.exe with package
+    ChatGPT.exe discovery and wait; the already-running-Desktop fail-closed preflight by package
+    process path before decryption with the exact operator message and no kill or attach; the
+    CLI `--no-daemon` daemon isolation with the unchanged opencode path; the
+    CODEX_APP_SERVER_USE_LOCAL_DAEMON fail-closed rule and local-Desktop-thread scope with
+    durable/remote/cloud excluded; the operator-run fresh-Desktop acceptance record with cleanup
+    proof, negative controls and the effective shell_environment_policy assertion; the lockstep
+    documentation content and the one appended PERF-R25 row). This verification therefore also
+    independently checks the amended 563 requirements and the recorded operator proof, including
+    that the review architecture, approval rules, access rights, PERF-R24 publication procedure,
+    merge gate, in-required-ci ruleset, .github/CODEOWNERS and GitHub settings are unchanged. No
+    518 requirement field changes: depends_on, verifies, source_findings, pass criteria,
+    verification_steps, acceptance_evidence, tests_to_run and documentation_impact stay verbatim
+    and no edge is added.

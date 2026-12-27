@@ -915,6 +915,40 @@ batch_context:
       513-561 and 522; no status or milestone state changed, no acceptance, no GitHub setting,
       token or service change, no implementation code written by this EXTEND; plan 112 records
       the same EXTEND.
+  - revision: f2352d4abd4f8f89fd53d88798af06a9588a3a27
+    note: >-
+      RECONCILE 2026-12-27 (observed HEAD f2352d4abd4f8f89fd53d88798af06a9588a3a27; worktree
+      clean except the untracked research report .ai/research/562-codex-desktop-reviewer-launcher.md;
+      562 still pending its implementor closure; 518 open and pending; 512 in-progress;
+      closed 513-561 and 522 not edited): research task 562 returned research_verdict
+      go-with-changes (report 494 lines, residual items R562-1..R562-7, dummy-variable local probe
+      with no real token read or decrypted). Under the research gate protocol the named
+      adjustments were written into open implementation task 563 as attributed amendments before
+      dispatch, with the original requirements kept inspectable: description appended with the
+      R562-1..R562-7 adjustments block; acceptance criteria AC8 (Desktop child launch through the
+      package App Execution Alias chatgpt-desktop.exe, package ChatGPT.exe discovery and wait,
+      already-running-Desktop fail-closed preflight by package process path before decryption
+      with the exact operator message and no kill/attach, typed rejection of -Runner/-RunnerArgs
+      in Desktop mode, fail closed on missing alias or no new package process), AC9 (-Runner
+      codex CLI runs `& $Runner --no-daemon @RunnerArgs`, opencode unchanged, shared daemon never
+      restarted or stopped), AC10 (fail closed when CODEX_APP_SERVER_USE_LOCAL_DAEMON is set;
+      local Desktop thread only, durable/remote/cloud out of scope; shell_environment_policy risk
+      documented), AC11 (lockstep documentation content, extended rejected-alternatives list,
+      exactly one appended PERF-R25 row) and AC12 (operator-run fresh-Desktop acceptance record
+      with cleanup proof, existing-Desktop and session-without-the-launcher negative controls,
+      effective shell_environment_policy assertion, honest 562 live-Desktop limitation,
+      independent verification by 518) appended after unchanged AC1-AC7; source_findings appended
+      with R562-1..R562-7 (previous list verbatim in superseded); acceptance_evidence appended;
+      blocked_by records the independent-review-before-dispatch gate (owner Tech Lead). Residual
+      dispositions for 562 closure: R562-1..R562-7 `reopen 563`. 518 carries the matching
+      attributed acceptance_criteria amendment (task 562 go-with-changes) without any requirement
+      field or edge change. Edges unchanged: 562 -> 563 and 562 -> 518 / 563 -> 518 stay as
+      recorded. Preserved and not reopened: batch 512 constraints, PERF-R12 through PERF-R24,
+      thresholds, noise rules, floors, budgets, the protected reference and manifest, DPAPI
+      storage, review architecture (agent-review App 6375994, Product Owner merges), approval
+      rules, access rights, merge gate, ruleset and CODEOWNERS, authority, closed records 513-561
+      and 522; no status or milestone state changed, no acceptance, no GitHub setting, token,
+      service or implementation-code change; plan 112 records the same RECONCILE.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

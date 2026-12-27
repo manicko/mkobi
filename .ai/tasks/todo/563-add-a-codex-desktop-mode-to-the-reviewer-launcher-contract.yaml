@@ -10,11 +10,25 @@ executor: DeepSeek
 verification_owner: Codex
 depends_on:
 - '562'
+blocked_by:
+- >-
+  Independent review of the amended 563 requirements under task 562's go-with-changes verdict
+  (report .ai/research/562-codex-desktop-reviewer-launcher.md; residual items R562-1..R562-7,
+  attributed amendment recorded 2026-12-27 at HEAD f2352d4a). Clears when the Tech Lead has the
+  amended requirements independently reviewed and removes this gate; 562 must also be closed with
+  its verdict and residual dispositions recorded. Owner: Tech Lead.
 batch_parent: '512'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: EXTEND — 2026-12-27 (R512-REVIEWER-DESKTOP-01 Codex Desktop reviewer launcher; observed HEAD 954003d1)
 source_findings:
 - R512-REVIEWER-DESKTOP-01
+- R562-1
+- R562-2
+- R562-3
+- R562-4
+- R562-5
+- R562-6
+- R562-7
 description: |-
   Implementation carrier for finding R512-REVIEWER-DESKTOP-01 — the approved Product Owner/user
   development plan of 2026-12-27 for the independent reviewer launcher. It is released only by the
@@ -70,6 +84,122 @@ description: |-
   Windows account and its DPAPI secret; the implementor executes the documented install/parity and
   non-destructive proofs and records the exact commands and outcomes. No token value is ever
   printed, echoed, stored, committed or logged.
+
+  562 RESEARCH VERDICT - go-with-changes, recorded 2026-12-27 before dispatch (attributed amendment;
+  see `amendments`). The durable report `.ai/research/562-codex-desktop-reviewer-launcher.md`
+  (494 lines, observed at HEAD f2352d4a) answered the research question with verdict
+  `go-with-changes`: the mechanism is proven at component level with a dummy-variable local probe
+  (no real token read or decrypted), exact adjustments are required, and the live fresh-Desktop
+  proof is an operator-run acceptance step. Residual items `R562-1`..`R562-7` are disposed
+  `reopen 563` (this open task is amended in place; see the RECONCILE entry of 2026-12-27 in plan
+  112) and 562's closure records the same disposition for each. The original requirements above
+  stay inspectable and unchanged; the adjustments below are part of this task's requirements from
+  2026-12-27 and require independent review of the amended requirements before 563 is released.
+
+  R562-1 Desktop launch mechanism. Desktop mode launches Codex Desktop as a launcher child through
+  the package App Execution Alias `%LOCALAPPDATA%\Microsoft\WindowsApps\chatgpt-desktop.exe`
+  (manifest application `App`, executable `app/ChatGPT.exe`, alias `chatgpt-desktop.exe`). `codex
+  app` is rejected: `run_windows_app_open_or_install` performs ShellExecute/protocol activation of
+  `codex://...` through `Start-Process` and returns without a child process or environment
+  transport. Direct execution of the versioned `WindowsApps\OpenAI.Codex_*\app\ChatGPT.exe` path
+  is not a supported interface and is not used. The alias stub exits immediately after starting
+  the packaged app, so the launcher polls up to about 30 seconds for new package `ChatGPT.exe`
+  process(es) whose creation time is at or after the launch time (small clock tolerance, e.g. 2 s)
+  and fails closed non-zero if none appear; it then waits on the launched package `ChatGPT.exe`
+  process tree (never the alias PID) so the token lifetime is bounded to the launcher-started
+  Desktop session, and removes `Env:GH_REVIEW_TOKEN` in `finally`. No token, approval or workspace
+  argument is placed on argv (the alias needs none; the operator opens the review workspace in the
+  Desktop UI).
+
+  R562-2 Already-running Desktop fails closed before decryption. Before decrypting or setting any
+  token, the launcher enumerates `Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'"` and
+  matches `ExecutablePath -like '*\WindowsApps\OpenAI.Codex_*\app\ChatGPT.exe'`. `codex doctor` is
+  not the detector (it reported `desktop.app.version.details.running = "false"` while 11 package
+  `ChatGPT.exe` processes existed). If any match exists the launcher exits non-zero with a
+  deterministic typed message naming the PIDs and the exact operator action: fully exit Codex
+  Desktop from the tray (Quit), confirm no `ChatGPT.exe` from `OpenAI.Codex` remains, then rerun
+  `Start-Review.ps1 -Mode Desktop`; it sets no token, never kills and never attaches to the
+  unowned Desktop (a second launch forwards activation to the single-instance primary, whose
+  environment cannot receive the variable). It fails closed likewise when the execution alias is
+  missing (`Codex Desktop execution alias not found: <path>...`) or when no new package
+  `ChatGPT.exe` appears after launch.
+
+  R562-3 Shared background app-server daemon is outside the credential boundary. `daemon_auto_start`
+  is effectively enabled; the codex CLI TUI attaches to the existing shared detached app-server
+  daemon (environment fixed when that daemon started, no per-client isolation; observed daemon PID
+  8980 carrying no launcher variable) or auto-starts one that would retain the token after the
+  launcher exits. In `-Mode CLI` with `-Runner codex` the launcher invokes
+  `& $Runner --no-daemon @RunnerArgs` (root flag before the remaining/subcommand arguments:
+  `codex --no-daemon resume|exec|review ...` is accepted at the root, while `exec`/`review` reject
+  the flag placed after the subcommand). `-Runner opencode` stays `& $Runner @RunnerArgs`. The
+  launcher never calls `codex app-server daemon start|restart|stop` and never restarts or stops
+  the shared or unowned daemon.
+
+  R562-4 Desktop local-host requirement and scope. A Desktop reviewer session must use a local
+  Desktop thread served by the Desktop-spawned stdio app-server, which inherits `process.env`
+  (`env = { ...process.env, LOG_FORMAT, RUST_LOG, CODEX_INTERNAL_ORIGINATOR_OVERRIDE }`; it
+  deletes only Codex-internal variables; `GH_REVIEW_TOKEN` is not stripped and is not in
+  `NON_INHERITABLE_ENV_VARS`; the source `shell_environment_policy` default is `inherit: All`,
+  `ignore_default_excludes = true`). The launcher fails closed in Desktop mode, before decrypting,
+  when `CODEX_APP_SERVER_USE_LOCAL_DAEMON` is set: Desktop's local host would then route through
+  the shared daemon over websocket instead of spawning its local stdio app-server. Durable,
+  remote and cloud Desktop threads (the separate `durable` host) are out of scope and are
+  documented as unsupported for the review lane. The `shell_environment_policy` excludes risk is
+  documented (a default exclude or an exclude matching `*TOKEN*`, or
+  `ignore_default_excludes = false`, would hide the variable from agent shell commands even when
+  the app-server holds it; `%USERPROFILE%\.codex\config.toml` currently carries no such setting).
+
+  R562-5 Operator-run fresh-Desktop acceptance. 562 executed component proofs only (exact-version
+  source `rust-v0.180.0`, the installed manifest and `app.asar`, a packaged-app alias
+  environment-inheritance probe with the Notepad package, the observed Desktop local stdio
+  app-server spawn, and an isolated app-server `command/exec` probe with a dummy variable); a live
+  fresh-Desktop launch and a live Desktop agent command were not executed because an unowned
+  Desktop was running (main PID 13140) and must not be killed, and no Desktop UI automation
+  exists. AC5(c) is therefore an operator-run acceptance: confirm `GH_REVIEW_TOKEN` is absent from
+  User/Machine environment, project or Codex configuration, argv and logs; fully exit Codex
+  Desktop including tray/background processes and verify no package `ChatGPT.exe` remains; run
+  the installed launcher with `-Mode Desktop`; in a local Desktop thread for the review workspace
+  have the agent run the read-only authenticated GitHub verification as mkobot with no manually
+  supplied token (the GitHub App `6375994` installation/identity read; no check run, review,
+  settings change or other GitHub write); close Desktop; record the launcher exit and cleanup
+  proof and that the variable is absent from current/User/Machine environment, configuration,
+  argv, logs, transcripts and the diff. Include the existing-Desktop negative control (non-zero
+  exit with the already-running message and no token) and the session-without-the-launcher
+  fail-closed control. State the 562 live-Desktop limitation honestly; 518 independently verifies
+  the recorded operator proof.
+
+  R562-6 Effective shell policy assertion. In the isolated probe `thread/shellCommand` returned
+  `{}` and did not run the marker command within 15 s (inconclusive; likely needs an active turn),
+  so the agent-command environment path rests on exact-version source (`shell_environment.rs`,
+  `process_manager.rs`) and the `command/exec` probe (inherited present, `env` null unset, override
+  present). Desktop acceptance must assert the effective `shell_environment_policy` does not
+  exclude `*TOKEN*` and must observe the real Desktop agent command seeing `GH_REVIEW_TOKEN` (the
+  operator acceptance in AC5(c)).
+
+  R562-7 Preserved contract, hygiene and document scope. Keep the named parameter order
+  (`-SecretFile` default `%USERPROFILE%\.mkobot\review-token.dpapi`, `-Mode`
+  `ValidateSet('CLI','Desktop')` default `CLI`, `-Runner` `ValidateSet('codex','opencode')`
+  default `codex`, `[Parameter(ValueFromRemainingArguments)] $RunnerArgs`, `PositionalBinding =
+  $false`), the same DPAPI decryption (`Get-Content -LiteralPath $SecretFile |
+  ConvertTo-SecureString` and `[System.Net.NetworkCredential]::new('', $secure).Password`, never
+  printed), and reject `-Runner` (explicitly bound) or non-empty `-RunnerArgs` in Desktop mode
+  with a typed non-zero error and no token. Remove `Env:GH_REVIEW_TOKEN` in `finally`; never write
+  the token to a User or Machine environment variable, project or Codex configuration, argv, log,
+  transcript, report or artifact; add no service, dependency, credential store or helper. Document
+  in lockstep (Recipe 18, validate-implementation `SKILL.md` section 9, `review-design.md`,
+  `pr-review-lane.md`, both validator role texts identically after TOML decoding,
+  development-process Merge gate, and exactly one appended append-only `PERF-R25` row): both
+  modes, the process-local token boundary, the already-running-Desktop handling with the exact
+  message, the rejected alternatives established by 562 (`codex app` protocol activation; direct
+  execution of the versioned `WindowsApps` executable path; a launcher-owned or restarted shared
+  app-server daemon; attaching to an existing Desktop that cannot receive the environment; an
+  app-server protocol `env` override as insufficient coverage for agent commands; a global
+  Windows environment variable; project or Codex configuration; the token on argv; a new
+  service, daemon or helper; a personal token), the CLI `--no-daemon` rule and the unchanged
+  `opencode` path, the Desktop local-thread requirement and durable/remote/cloud exclusion, the
+  `CODEX_APP_SERVER_USE_LOCAL_DAEMON` fail-closed rule and the revised verification criteria.
+  Review architecture, approval rules, access rights, `PERF-R24`, merge-gate rules, rulesets,
+  `.github/CODEOWNERS` and GitHub settings stay unchanged.
 files:
 - path: docs/99-reference/agent-verification-playbook.md
   targets:
@@ -192,11 +322,76 @@ acceptance_criteria:
   `.\Makefile.ps1 roadmap-check` exits 0, `uv run --no-sync pytest -q --no-cov
   tests/test_planning_docs.py` passes, and `uv run --no-sync pytest -q --no-cov
   tests/test_roadmap_render.py` passes after the live region pin is re-pinned in the same commit.
+- >-
+  AC8 (go-with-changes amendment R562-1, R562-2): In `Desktop` mode the versioned launcher starts
+  Codex Desktop as its child through the package App Execution Alias
+  `%LOCALAPPDATA%\Microsoft\WindowsApps\chatgpt-desktop.exe` (never `codex app`, never direct
+  execution of the versioned `WindowsApps` executable path), polls up to about 30 seconds for new
+  package `ChatGPT.exe` process(es) created at or after launch and fails closed non-zero when none
+  appear, waits on the launched package `ChatGPT.exe` process tree (never the alias PID) so the
+  token lifetime is bounded to the launcher-started session, removes `Env:GH_REVIEW_TOKEN` in
+  `finally`, and puts no token, approval or workspace argument on argv. Before decrypting or
+  setting any token it detects an already-running Desktop by package process path
+  (`Win32_Process` `ChatGPT.exe` with `ExecutablePath` under
+  `WindowsApps\OpenAI.Codex_*\app\ChatGPT.exe`, not `codex doctor`), exits non-zero with the
+  deterministic typed message naming the PIDs and the exact operator action (fully exit Codex
+  Desktop from the tray, confirm no package `ChatGPT.exe` remains, rerun
+  `Start-Review.ps1 -Mode Desktop`), sets no token, never kills or attaches to the unowned
+  Desktop, and fails closed when the execution alias is missing. It rejects explicitly bound
+  `-Runner` or non-empty `-RunnerArgs` in Desktop mode with a typed non-zero error and no token.
+  This criterion selects the detect-and-fail-closed alternative named in AC2 and refuses the
+  launcher-owned-restart wording of AC2's examples.
+- >-
+  AC9 (go-with-changes amendment R562-3): In `CLI` mode with `-Runner codex` the versioned
+  launcher invokes `& $Runner --no-daemon @RunnerArgs` with the root flag before the
+  remaining/subcommand arguments, so the reviewer session uses the embedded app-server and never
+  attaches to or auto-starts the shared detached background app-server daemon; `-Runner opencode`
+  stays `& $Runner @RunnerArgs` and every other CLI invocation is unchanged. The launcher never
+  calls `codex app-server daemon start|restart|stop` and never restarts or stops the shared or
+  unowned daemon. The daemon rejection and the unchanged `opencode` path are documented.
+- >-
+  AC10 (go-with-changes amendment R562-4): Desktop mode fails closed, before decrypting, when
+  `CODEX_APP_SERVER_USE_LOCAL_DAEMON` is set (Desktop's local host would attach to the shared
+  daemon instead of its local stdio app-server). The documentation states that a Desktop reviewer
+  session must be a local Desktop thread on the Desktop-spawned stdio app-server and that durable/
+  remote/cloud Desktop threads are out of scope and unsupported for the review lane, records the
+  `shell_environment_policy` excludes risk, and keeps the violation of either boundary fail-closed.
+- >-
+  AC11 (go-with-changes amendment R562-7 and R562-4): the documentation in AC4 also carries the
+  revised contract content in lockstep: both modes, the process-local token boundary, the
+  already-running-Desktop handling with the exact message, the rejected alternatives established by
+  562 alongside those already listed in AC4 (`codex app` protocol activation; the versioned
+  `WindowsApps` executable path; a launcher-owned or restarted shared app-server daemon; attaching
+  to an existing Desktop that cannot receive the environment; an app-server protocol `env`
+  override as insufficient coverage for agent commands), the CLI `--no-daemon` rule and the
+  unchanged `opencode` path, the Desktop local-thread requirement with the durable/remote/cloud
+  exclusion and the `CODEX_APP_SERVER_USE_LOCAL_DAEMON` fail-closed rule, the preserved parameter
+  order and DPAPI path, and the revised verification criteria; exactly one appended append-only
+  `PERF-R25` row records the same. Both validator role texts still read identically after TOML
+  decoding, and no review-architecture, approval-rule, access-right, `PERF-R24`, merge-gate,
+  ruleset, `.github/CODEOWNERS` or GitHub-setting change is made.
+- >-
+  AC12 (go-with-changes amendments R562-5 and R562-6): the proof in AC5(c) is operator-run and
+  recorded: precondition check that `GH_REVIEW_TOKEN` is absent from User/Machine environment,
+  project/Codex configuration, argv and logs; Codex Desktop fully exited including tray/background
+  processes with no package `ChatGPT.exe` remaining; the installed launcher run with
+  `-Mode Desktop`; a local Desktop thread in the review workspace where the agent runs the
+  read-only authenticated GitHub verification as mkobot for App `6375994` without a manually
+  supplied token (no check run, review, settings change or other GitHub write); Desktop closed
+  and the launcher exits; cleanup proof that the variable is absent afterwards; the recorded
+  existing-Desktop negative control (non-zero exit, message, no token) and the
+  session-without-the-launcher fail-closed control; and the asserted effective
+  `shell_environment_policy` (no exclude matching `*TOKEN*`; the real Desktop agent command
+  observes `GH_REVIEW_TOKEN`). The 562 live-Desktop limitation (component proofs only; unowned
+  Desktop not killed; no Desktop UI automation) is recorded honestly. 518 independently verifies
+  the recorded proof.
 acceptance_evidence:
 - 'AC1, AC2, AC3: the complete revised Start-Review.ps1 versioned block and the delivered launcher contract in Recipe 18, the documented CLI and Desktop procedures, the fail-closed cases and the existing-Desktop handling route taken from the 562 verdict.'
 - 'AC4: per-path diffs for playbook Recipe 18, SKILL.md section 9, review-design.md, pr-review-lane.md, both validator role texts with their decoding-normalised parity proof, the development-process Merge gate edit and the appended PERF-R25 register row; the stale-single-runner search command and its result; the user-approved route for the installed copy.'
 - 'AC5: installed-launcher parity proof (extracted block versus installed copy); recorded live CLI-mode and Desktop-mode authenticated read-only GitHub verification as mkobot with no token printed; the absent-token and absent-secret fail-closed outputs; the existing-Desktop control outcome; the secret-hygiene check output (User/Machine environment, config, command lines, logs, reports, git diff) showing no GH_REVIEW_TOKEN value and the variable removed on exit.'
 - 'AC6, AC7: scope proof by git diff --stat and the docs checks output; git status showing no installed launcher or DPAPI secret is staged or committed; no GitHub write, ruleset, CODEOWNERS or review-architecture change.'
+- 'AC8, AC9, AC10, AC11: the revised versioned Start-Review.ps1 block and the lockstep document diffs showing the alias child launch with package ChatGPT.exe discovery and wait, the already-running preflight with typed message and PIDs and no token, the missing-alias and no-new-process fail-closed outputs, the CLI `--no-daemon` invocation and unchanged `-Runner opencode` path, the `CODEX_APP_SERVER_USE_LOCAL_DAEMON` fail-closed output, the Desktop local-thread requirement with the durable/remote/cloud exclusion and the `shell_environment_policy` risk, and the extended rejected-alternatives list.'
+- 'AC12: the recorded operator-run acceptance outputs (precondition environment check, fully exited Desktop proof, installed launcher -Mode Desktop run, local-thread read-only authenticated GitHub verification as mkobot for App 6375994 with no token printed, close and exit, cleanup proof) with the existing-Desktop and session-without-the-launcher negative controls and the effective shell_environment_policy assertion, plus the honest 562 live-Desktop limitation and 518 independent verification.'
 tests_to_run:
 - uv run --no-sync python .ai/tools/roadmap.py check
 - .\Makefile.ps1 roadmap-check
@@ -265,3 +460,65 @@ documentation_impact:
       Append one PERF-R25 row (append-only; no existing row edited) recording the reviewer launcher
       CLI/Desktop modes, process-local token boundary, already-running-Desktop handling, rejected
       alternatives, authority and evidence.
+amendments:
+- actor: tech-lead
+  date: '2026-12-27'
+  field: acceptance_criteria
+  rationale: >-
+    Task 562 research verdict go-with-changes (2026-12-27; report
+    .ai/research/562-codex-desktop-reviewer-launcher.md, 494 lines, observed at HEAD
+    f2352d4abd4f8f89fd53d88798af06a9588a3a27; residual items R562-1..R562-7). Under the research
+    gate protocol the named adjustments are written into this task's requirements as an attributed
+    amendment before dispatch. AC8 (R562-1/R562-2: Desktop child launch through the package App
+    Execution Alias chatgpt-desktop.exe; package ChatGPT.exe discovery and wait with the token
+    bounded to the launched tree; already-running-Desktop fail-closed preflight by package process
+    path before decryption with the exact operator message and never kill or attach; typed
+    rejection of explicitly bound -Runner or non-empty -RunnerArgs in Desktop mode; fail closed
+    when the alias is missing or no new package process appears) selects the detect-and-fail-closed
+    alternative named in AC2 and refuses AC2's launcher-owned-restart example. AC9 (R562-3:
+    -Runner codex CLI runs `& $Runner --no-daemon @RunnerArgs` with the root flag before the
+    subcommand arguments, opencode unchanged, and the shared daemon is never restarted or stopped).
+    AC10 (R562-4: fail closed when CODEX_APP_SERVER_USE_LOCAL_DAEMON is set; a local Desktop
+    thread only, durable/remote/cloud out of scope; the shell_environment_policy risk documented).
+    AC11 (R562-7/R562-4: the lockstep documentation content, the extended rejected-alternatives
+    list and exactly one appended append-only PERF-R25 row). AC12 (R562-5/R562-6: operator-run
+    fresh-Desktop acceptance record with cleanup proof, the existing-Desktop and
+    session-without-the-launcher negative controls, the effective shell_environment_policy
+    assertion, the honest 562 live-Desktop limitation and independent verification by 518). The
+    original acceptance criteria AC1-AC7 stay unchanged and inspectable above; no criterion was
+    rewritten or removed. Independent review of the amended requirements is required before
+    dispatch.
+- actor: tech-lead
+  date: '2026-12-27'
+  field: description
+  rationale: >-
+    Task 562 go-with-changes (2026-12-27; report
+    .ai/research/562-codex-desktop-reviewer-launcher.md): the verdict and the adjustments
+    R562-1..R562-7 are appended to the description as a new block below the original requirement
+    text, which stays inspectable and unchanged (append only; nothing replaced).
+- actor: tech-lead
+  date: '2026-12-27'
+  field: source_findings
+  superseded:
+  - R512-REVIEWER-DESKTOP-01
+  rationale: >-
+    Task 562 go-with-changes (2026-12-27): append the residual findings R562-1..R562-7 to
+    source_findings; each is disposed `reopen 563` (this open task is amended in place) and 562's
+    closure records the same disposition. The previous list stays verbatim in superseded.
+- actor: tech-lead
+  date: '2026-12-27'
+  field: acceptance_evidence
+  rationale: >-
+    Task 562 go-with-changes (2026-12-27): append the evidence lines for AC8-AC12 (the revised
+    launcher block and lockstep document diffs; the recorded operator-run acceptance, negative
+    controls, cleanup proof and effective shell_environment_policy assertion). The original
+    evidence lines stay unchanged above (append only).
+- actor: tech-lead
+  date: '2026-12-27'
+  field: blocked_by
+  rationale: >-
+    Task 562 go-with-changes (2026-12-27): record the outstanding dispatch gate as a blocked_by
+    entry so readiness exposes it: independent review of the amended requirements is required
+    before dispatch (owner Tech Lead), together with 562's closure recording the verdict and the
+    residual dispositions. No depends_on, verifies or files edit; the 562 -> 563 research gate
+    edge stays recorded.

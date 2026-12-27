@@ -520,6 +520,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     b_512["512 · batch · in_progress · DeepSeek"]
+    g_external_563_0["blocked_by · Independent review of the amended 563 requirements under task 562's go-with-changes verdict (report .ai/research/562-codex-desktop-reviewer-launch…"]
     g_stage_OBJ_033["planned · Dispatch assurance batch 512 after independent reference qualification (trigger: 505)"]
     m_PERF_04["PERF-04 · Continuous Architecture & Performance Assurance · planned"]
     o_OBJ_033["OBJ-033 · active"]
@@ -529,15 +530,18 @@ flowchart TD
     b_512 ==> t_518
     b_512 ==> t_562
     b_512 ==> t_563
+    g_external_563_0 -.-> t_563
     g_stage_OBJ_033 -.-> o_OBJ_033
     m_PERF_04 --> o_OBJ_033
     o_OBJ_033 --> b_512
     classDef batch fill:#cffafe,stroke:#0891b2,color:#000000
+    classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-dasharray:4 3,color:#000000
     classDef milestone fill:#e0e7ff,stroke:#6366f1,color:#000000
     classDef objective fill:#fef3c7,stroke:#d97706,color:#000000
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
     class b_512 batch
+    class g_external_563_0 blocker
     class g_stage_OBJ_033 gate
     class m_PERF_04 milestone
     class o_OBJ_033 objective
@@ -548,13 +552,17 @@ flowchart TD
 
 ```mermaid
 flowchart LR
+    g_external_563_0["blocked_by · Independent review of the amended 563 requirements under task 562's go-with-changes verdict (report .ai/research/562-codex-desktop-reviewer-launch…"]
     t_518["518 · pending · verification"]
     t_562["562 · pending · research"]
     t_563["563 · pending · implementation"]
+    g_external_563_0 -.-> t_563
     t_562 --> t_518
     t_562 --> t_563
     t_563 --> t_518
+    classDef blocker fill:#fdecea,stroke:#c0392b,color:#7b241c
     classDef task fill:#cfe8ff,stroke:#2f6f9f,color:#000000
+    class g_external_563_0 blocker
     class t_518,t_562,t_563 task
 ```
 
