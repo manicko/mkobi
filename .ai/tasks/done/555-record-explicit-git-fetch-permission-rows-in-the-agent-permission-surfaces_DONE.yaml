@@ -1,0 +1,317 @@
+id: '555'
+title: Record explicit git fetch permission rows in the agent permission surfaces
+type: implementation
+status: done
+priority: medium
+risk: medium
+roadmap_milestone: MNT-02
+objective: OBJ-034
+executor: DeepSeek
+verification_owner: Codex
+depends_on: []
+source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
+source_section: Design points resolved by this plan - decision D5 (git fetch permission rows)
+source_findings: []
+description: >-
+  Decision D5 of plan 113, approved by the Product Owner on 2026-12-25 on the Tech Lead's recommendation
+  (the approved decision is not reopened here). The agent permission tables carry no `git fetch` row, and
+  the generic allow binds every role, which conflicts with `DRL-11` (an audit is strictly read-only and
+  never fetches). The Product Owner decided that explicit fetch rows are recorded in every permission
+  surface:
+  - allow a direct `git fetch` for: analyst, implementor, planner, researcher, tech-lead, validator;
+  - deny it for: auditor (the `DRL-11` reason is stated: an audit is strictly read-only and never fetches),
+    docs-specialist and test-engineer (test-engineer is deny by default today; the explicit row keeps the
+    surfaces uniform).
+  The rows govern only a `git fetch` command an agent runs directly. They do not gate the `git fetch` that
+  `worktree-finish` and `worktree-close` run as a child process of a Makefile invocation; that remains
+  governed by the permission on the Makefile command. The boundary is stated in the note this task adds to
+  `docs/11-guides/worktree-development.md` and in the note beside the matrix row.
+  Surfaces, each verified before editing and named as observed at the planning revision:
+  1. `.codex/agent-permissions.md`: add one row to the Permission Matrix, `bash: git fetch*`, with the nine
+     per-role values in the existing column order (analyst, auditor, docs-specialist, implementor, planner,
+     researcher, tech-lead, test-engineer, validator) and in the existing row format. A dash in that matrix
+     means no explicit entry, so docs-specialist and test-engineer carry an explicit `deny` cell, not a
+     dash. The `DRL-11` reason for the auditor cell is recorded beside the row.
+  2. `.opencode/agents/<role>.md` for all nine roles: add the shell permission entry
+     (`- action: shell` / `resource: git fetch *` / `effect: allow|deny`), following the existing entry
+     format (`resource: git push *` is the neighbouring example), with the decided effect per role.
+  3. `.kilo/agents/<role>.md` for all nine roles: add the `"git fetch *": allow|deny` entry to the `bash`
+     map, following the existing map format. `docs-specialist` currently declares `bash: allow` as a
+     scalar; it becomes the map form with `"*": allow` and `"git fetch *": deny`, and no other value
+     changes.
+  4. `docs/11-guides/worktree-development.md`: add a short note near the text that states the lifecycle
+     commands fetch the remote (the sentence task 549 writes): the Makefile's `git fetch` is not gated by
+     the git permission rows and remains governed by the permission on the Makefile command. If task 549's
+     sentence is not present yet, place the note in the "OpenCode setup and routine workflow" section at
+     the `worktree-finish` step description with the same wording, so task 549 keeps it when it rewrites
+     the lifecycle.
+  A search for any other surface that mirrors the permission tables is part of the task: the search and its
+  result are recorded in the commit body, a mirror found is named there, and it is changed only when it
+  mirrors the same permission source (the three surfaces above). Nothing wider is added: no other
+  permission value changes, no new tool rule or wildcard is introduced, and neither lifecycle target nor
+  its fetch changes.
+files:
+- path: .codex/agent-permissions.md
+  targets:
+  - type: contract
+    name: 'Permission Matrix - the bash: git fetch* row with the nine per-role values and the DRL-11 reason'
+- path: .opencode/agents/analyst.md
+  targets:
+  - type: contract
+    name: 'Shell permission entry resource `git fetch *` with effect allow'
+- path: .opencode/agents/auditor.md
+  targets:
+  - type: contract
+    name: 'Shell permission entry resource `git fetch *` with effect deny'
+- path: .opencode/agents/docs-specialist.md
+  targets:
+  - type: contract
+    name: 'Shell permission entry resource `git fetch *` with effect deny'
+- path: .opencode/agents/implementor.md
+  targets:
+  - type: contract
+    name: 'Shell permission entry resource `git fetch *` with effect allow'
+- path: .opencode/agents/planner.md
+  targets:
+  - type: contract
+    name: 'Shell permission entry resource `git fetch *` with effect allow'
+- path: .opencode/agents/researcher.md
+  targets:
+  - type: contract
+    name: 'Shell permission entry resource `git fetch *` with effect allow'
+- path: .opencode/agents/tech-lead.md
+  targets:
+  - type: contract
+    name: 'Shell permission entry resource `git fetch *` with effect allow'
+- path: .opencode/agents/test-engineer.md
+  targets:
+  - type: contract
+    name: 'Shell permission entry resource `git fetch *` with effect deny'
+- path: .opencode/agents/validator.md
+  targets:
+  - type: contract
+    name: 'Shell permission entry resource `git fetch *` with effect allow'
+- path: .kilo/agents/analyst.md
+  targets:
+  - type: contract
+    name: 'Bash map entry `"git fetch *": allow`'
+- path: .kilo/agents/auditor.md
+  targets:
+  - type: contract
+    name: 'Bash map entry `"git fetch *": deny`'
+- path: .kilo/agents/docs-specialist.md
+  targets:
+  - type: contract
+    name: 'Bash map entry `"git fetch *": deny` (the bash: allow scalar becomes the map form)'
+- path: .kilo/agents/implementor.md
+  targets:
+  - type: contract
+    name: 'Bash map entry `"git fetch *": allow`'
+- path: .kilo/agents/planner.md
+  targets:
+  - type: contract
+    name: 'Bash map entry `"git fetch *": allow`'
+- path: .kilo/agents/researcher.md
+  targets:
+  - type: contract
+    name: 'Bash map entry `"git fetch *": allow`'
+- path: .kilo/agents/tech-lead.md
+  targets:
+  - type: contract
+    name: 'Bash map entry `"git fetch *": allow`'
+- path: .kilo/agents/test-engineer.md
+  targets:
+  - type: contract
+    name: 'Bash map entry `"git fetch *": deny`'
+- path: .kilo/agents/validator.md
+  targets:
+  - type: contract
+    name: 'Bash map entry `"git fetch *": allow`'
+- path: docs/11-guides/worktree-development.md
+  targets:
+  - type: section
+    name: >-
+      OpenCode setup and routine workflow - the note beside the sentence that states the lifecycle commands
+      fetch the remote
+acceptance_criteria:
+- >-
+  AC1: `.codex/agent-permissions.md` carries one Permission Matrix row `bash: git fetch*` in the existing row
+  format and column order (analyst, auditor, docs-specialist, implementor, planner, researcher, tech-lead,
+  test-engineer, validator) with `allow` for analyst, implementor, planner, researcher, tech-lead and
+  validator and `deny` for auditor, docs-specialist and test-engineer (explicit cells, not dashes); the
+  `DRL-11` reason is stated beside the row (an audit is strictly read-only and never fetches); no other
+  matrix row changes.
+- >-
+  AC2: every `.opencode/agents/<role>.md` carries the shell permission entry (`- action: shell`,
+  `resource: git fetch *`, `effect: allow|deny`) with the decided effect for that role (allow: analyst,
+  implementor, planner, researcher, tech-lead, validator; deny: auditor, docs-specialist, test-engineer),
+  following the existing entry format; no other permission entry changes.
+- >-
+  AC3: every `.kilo/agents/<role>.md` carries the `"git fetch *": allow|deny` entry in its `bash` map with
+  the decided value for that role; `docs-specialist`'s `bash: allow` scalar becomes the map form with
+  `"*": allow` and `"git fetch *": deny`; no other permission value changes.
+- >-
+  AC4: the three surfaces agree role by role: for each of the nine roles the matrix cell, the opencode
+  entry and the kilo entry carry the same effect, and the commit body records the listing that proves it
+  (for example `git grep -n "git fetch" -- .codex/agent-permissions.md .opencode/agents .kilo/agents`,
+  one entry per role per surface).
+- >-
+  AC5: `docs/11-guides/worktree-development.md` carries the short note near the text that states the
+  lifecycle commands fetch the remote (or, if task 549's sentence is not present yet, in the "OpenCode
+  setup and routine workflow" section at the `worktree-finish` step description with the same wording): the
+  git permission rows govern only a direct `git fetch` command an agent runs, and the `git fetch` that
+  `worktree-finish` and `worktree-close` run as a child process of a Makefile invocation is not gated by
+  them and remains governed by the permission on the Makefile command.
+- >-
+  AC6: the search for another surface that mirrors the permission tables is recorded in the commit body
+  with its command and result; a mirror found is named to the Tech Lead and changed only when it mirrors
+  the same permission source; no permission rule other than the explicit `git fetch` row is added or
+  changed, and no new tool rule or wildcard is introduced.
+- >-
+  AC7: the repository checks pass at the delivered revision: `uv run --no-sync python .ai/tools/roadmap.py
+  check` reports no failure; the documentation checks over the changed files
+  (`tests/test_agent_entry_documentation.py` where it can run, `roadmap-check`) report no failure
+  attributable to the change; every changed Markdown file keeps its frontmatter and valid links; `git
+  diff --check` is clean.
+acceptance_evidence:
+- 'AC1-AC4: the changed permission files at the delivered revision and the recorded `git grep -n "git fetch" -- .codex/agent-permissions.md .opencode/agents .kilo/agents` listing in the commit body, nine roles per surface with the decided effect.'
+- 'AC5: the changed section of `docs/11-guides/worktree-development.md` at the delivered revision, checked by the verification owner.'
+- 'AC6: the search command and its result recorded in the commit body.'
+- 'AC7: the `roadmap.py check` verdict and the `tests/test_agent_entry_documentation.py` result at the delivered revision.'
+tests_to_run:
+- uv run --no-sync pytest tests/test_agent_entry_documentation.py -q
+- uv run --no-sync python .ai/tools/roadmap.py check
+- .\Makefile.ps1 roadmap-check
+out_of_scope:
+- >-
+  Any permission rule other than the explicit `git fetch` row: no other value changes, no new tool rule or
+  wildcard is added, and the existing `git push` entries stay as they are.
+- >-
+  Gating or changing the `git fetch` that `worktree-finish` and `worktree-close` run through the Makefile:
+  it remains governed by the permission on the Makefile command, and this task only records the boundary.
+- >-
+  The lifecycle targets, the tests and the documents of tasks 553, 554, 549, 550 and 552; task 555 is
+  independent of them.
+- >-
+  `.codex/agents/*.toml`, `.kilo/commands/**`, `.opencode/commands/**`, `AGENTS.md` or any other agent
+  instruction text that does not mirror the permission tables; the reviewer verdict lane; batch 512's CI
+  gates and `.github/workflows/`; GitHub repository settings and the ruleset; product code under `src/`
+  and `frontend/`.
+documentation_impact:
+  affected:
+  - path: docs/11-guides/worktree-development.md
+    action: >-
+      Add the short note that the git permission rows gate only a direct `git fetch`, not the
+      Makefile-initiated fetch of `worktree-finish` and `worktree-close`.
+  - path: .codex/agent-permissions.md
+    action: >-
+      Add the Permission Matrix row `bash: git fetch*` with the nine per-role values and the DRL-11 reason
+      beside it.
+  - path: .opencode/agents/analyst.md
+    action: Add the `git fetch *` shell entry with effect allow.
+  - path: .opencode/agents/auditor.md
+    action: Add the `git fetch *` shell entry with effect deny.
+  - path: .opencode/agents/docs-specialist.md
+    action: Add the `git fetch *` shell entry with effect deny.
+  - path: .opencode/agents/implementor.md
+    action: Add the `git fetch *` shell entry with effect allow.
+  - path: .opencode/agents/planner.md
+    action: Add the `git fetch *` shell entry with effect allow.
+  - path: .opencode/agents/researcher.md
+    action: Add the `git fetch *` shell entry with effect allow.
+  - path: .opencode/agents/tech-lead.md
+    action: Add the `git fetch *` shell entry with effect allow.
+  - path: .opencode/agents/test-engineer.md
+    action: Add the `git fetch *` shell entry with effect deny.
+  - path: .opencode/agents/validator.md
+    action: Add the `git fetch *` shell entry with effect allow.
+  - path: .kilo/agents/analyst.md
+    action: 'Add `"git fetch *": allow` to the bash map.'
+  - path: .kilo/agents/auditor.md
+    action: 'Add `"git fetch *": deny` to the bash map.'
+  - path: .kilo/agents/docs-specialist.md
+    action: 'Turn `bash: allow` into the map form with `"*": allow` and `"git fetch *": deny`.'
+  - path: .kilo/agents/implementor.md
+    action: 'Add `"git fetch *": allow` to the bash map.'
+  - path: .kilo/agents/planner.md
+    action: 'Add `"git fetch *": allow` to the bash map.'
+  - path: .kilo/agents/researcher.md
+    action: 'Add `"git fetch *": allow` to the bash map.'
+  - path: .kilo/agents/tech-lead.md
+    action: 'Add `"git fetch *": allow` to the bash map.'
+  - path: .kilo/agents/test-engineer.md
+    action: 'Add `"git fetch *": deny` to the bash map.'
+  - path: .kilo/agents/validator.md
+    action: 'Add `"git fetch *": allow` to the bash map.'
+
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-25
+  revision: 3b3365c9ab56dd82d9fc5c536aeb91e740c3e962
+  evidence:
+    - >-
+      Command and output: `uv run --no-sync python .agents/skills/implement-multiple-tasks/scripts/check_task_move.py snapshot .ai/tasks/todo/555-record-explicit-git-fetch-permission-rows-in-the-agent-permission-surfaces.yaml`
+      -> record 869189ae14b8d1362fbc21f0e7d556bb00ddb0fbe37adc25021fd693e96334aa,
+      protected d9362ae48d480dc48ce35607c951fd224d16b0d5125e2329f0d4f4326090015b.
+    - >-
+      Command and output: `uv run --no-sync pytest tests/test_agent_entry_documentation.py -q`
+      -> exit 1 at collection, before any test ran: importing mkobi.main raises
+      SystemExit 1 from check_dependencies because the Windows host lacks the
+      runtime dependencies; the module docstring states it collects in the
+      test container only, never on the Windows host. No repository assertion
+      ran; the failure is environmental and not attributable to the change.
+    - >-
+      Command and output: `uv run --no-sync python .ai/tools/roadmap.py check`
+      -> verdict: 0 fail, 61 warn (exit 0). `.\Makefile.ps1 roadmap-check` ->
+      verdict: 0 fail, 61 warn (exit 0). `uv run --no-sync pytest -q --no-cov
+      tests/test_roadmap_render.py` -> 41 passed. `git diff --check` -> clean
+      (no output, exit 0).
+    - >-
+      Nine-role parity listing: `git grep -n "git fetch" -- .codex/agent-permissions.md .opencode/agents .kilo/agents`
+      -> .codex/agent-permissions.md:118 one matrix row carrying all nine cells
+      (allow, deny, deny, allow, allow, allow, allow, deny, allow);
+      .kilo/agents/analyst.md:110 allow; .kilo/agents/auditor.md:110 deny;
+      .kilo/agents/docs-specialist.md:22 deny; .kilo/agents/implementor.md:105
+      allow; .kilo/agents/planner.md:87 allow; .kilo/agents/researcher.md:108
+      allow; .kilo/agents/tech-lead.md:70 allow;
+      .kilo/agents/test-engineer.md:138 deny; .kilo/agents/validator.md:120
+      allow; .opencode/agents/analyst.md:158 allow;
+      .opencode/agents/auditor.md:155 deny;
+      .opencode/agents/docs-specialist.md:51 deny;
+      .opencode/agents/implementor.md:136 allow;
+      .opencode/agents/planner.md:134 allow;
+      .opencode/agents/researcher.md:146 allow;
+      .opencode/agents/tech-lead.md:127 allow;
+      .opencode/agents/test-engineer.md:124 deny;
+      .opencode/agents/validator.md:158 allow.
+    - >-
+      Before: the Permission Matrix held no `bash: git fetch*` row, no
+      `.opencode/agents/<role>.md` held a `git fetch *` shell entry, no
+      `.kilo/agents/<role>.md` held a `git fetch *` bash map entry, and
+      `.kilo/agents/docs-specialist.md` declared `bash: allow` as a scalar.
+      After: the single matrix row `bash: git fetch*` with explicit
+      allow/deny cells and the DRL-11 note beside the table; nine opencode
+      entries; nine kilo entries (docs-specialist converted to map form `"*"`:
+      allow and `"git fetch *": deny`); no other permission value changed.
+    - >-
+      Nine-role parity: analyst allow, auditor deny, docs-specialist deny,
+      implementor allow, planner allow, researcher allow, tech-lead allow,
+      test-engineer deny, validator allow, identical in the matrix cell, the
+      opencode entry and the kilo entry.
+    - >-
+      Mirror search (command and result): `git grep -n "Permission Matrix\|agent-permissions\|Migrated Role Permissions" -- . ':!.ai/tasks' ':!.ai/plans' ':!.codex/agent-permissions.md'`
+      returned only `.codex/agents/*.toml` pointers to the matrix, `.ai/audit`
+      directory-layout notes, `.ai/research` ledger row and `.ai/objectives.yaml`
+      planning text; `git grep -n "bash:" -- . ':!.ai/tasks' ':!.ai/plans'`
+      outside the three surfaces returned only workflow comments ("not bash:").
+      No other surface mirrors the permission tables; none changed.
+    - >-
+      docs/11-guides/worktree-development.md: the "Fetch permissions" note in
+      the "OpenCode setup and routine workflow" section at the `worktree-finish`
+      step states that the git permission rows govern only a direct `git fetch`
+      an agent runs and not the Makefile-initiated fetch of `worktree-finish`
+      and `worktree-close`; task 549's sentence is not present yet.
+    - >-
+      Commit body records the `git grep` parity listing and the mirror-search
+      command and result per AC4 and AC6.

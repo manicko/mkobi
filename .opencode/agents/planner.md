@@ -131,6 +131,9 @@ permissions:
   resource: git push *
   effect: ask
 - action: shell
+  resource: git fetch *
+  effect: allow
+- action: shell
   resource: chown -R *
   effect: ask
 - action: shell

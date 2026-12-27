@@ -32,6 +32,7 @@ from mkobi.models.enums import (
 )
 from mkobi.models.ingestion_batch import BatchFailure, CleanupClaim, RecoveryObservation
 from mkobi.services.ingestion_batch_service import (
+    _delivery_timeout_seconds,
     admitted_execution_policy,
     install_timeouts,
     observation,
@@ -107,7 +108,7 @@ class IngestionBatchReconciler:
             deadline = effective_deadline(
                 batch.expires_at, now, now_mono, policy.execution_duration_seconds
             )
-            timeout_seconds = int(deadline - now_mono)
+            timeout_seconds = _delivery_timeout_seconds(deadline, now_mono)
             generation, job_id = batch.generation, batch.job_id
         await ensure_batch_delivery(batch_id, generation, job_id, timeout_seconds)
 

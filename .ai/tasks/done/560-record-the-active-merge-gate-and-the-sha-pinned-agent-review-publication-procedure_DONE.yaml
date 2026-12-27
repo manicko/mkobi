@@ -1,0 +1,426 @@
+id: '560'
+title: Record the active merge gate and the SHA-pinned agent-review publication procedure
+type: documentation
+status: done
+priority: high
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: docs-specialist
+batch_parent: '512'
+depends_on:
+- '548'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: REPLAN 2026-12-27 (F-PR6-REVIEW-MERGE-GATE-01 active merge gate and SHA-pinned publication procedure; observed HEAD 96eecb3c)
+source_findings:
+- F-PR6-REVIEW-MERGE-GATE-01
+description: >-
+  Finding F-PR6-REVIEW-MERGE-GATE-01 (PR #6 review 6519764235 by the independent reviewer
+  mkobot, state CHANGES_REQUESTED, submitted 2026-12-27T06:50:23Z, head
+  96eecb3c4453ba5001dba53bd7eec0e40a034492; reviewer item P1) contradicts the merge-gate
+  documentation delivered by closed 548. Closed 548 is cited as lineage and is not reopened
+  or edited: it recorded the gate as observed on 2026-12-24 (eight required status checks
+  pinned to GitHub Actions integration_id 15368 and a pull_request rule with 1 approving
+  review and code-owner review). The live ruleset changed since. Reproduced read-only on
+  2026-12-27 at 96eecb3c with `gh api repos/manicko/mkobi/rules/branches/main` and
+  `gh api repos/manicko/mkobi/rulesets/30135882`: ruleset `in-required-ci` (30135882) is
+  active, target branch, conditions.ref_name.include `~DEFAULT_BRANCH`, bypass_actors [],
+  rules deletion, non_fast_forward, required_status_checks
+  (strict_required_status_checks_policy true, do_not_enforce_on_create false) with NINE
+  required contexts: the eight existing contexts pinned to GitHub Actions integration_id
+  15368 (ci-assurance-static, ci-assurance-performance, ci-static-and-frontend,
+  ci-backend-tests, ci-postgresql18-parity, ci-config, ci-deployable-images,
+  ci-host-contracts) plus agent-review pinned to GitHub App integration_id 6375994; and a
+  pull_request rule with required_approving_review_count 0, require_code_owner_review
+  false, dismiss_stale_reviews_on_push false, require_last_push_approval false,
+  require_extra_approval_for_unattributed_changes true,
+  required_review_thread_resolution false and allowed_merge_methods ["merge"] (ruleset
+  updated_at 2026-12-24T12:47:04.718+03:00). `.github/CODEOWNERS` on main is still
+  `* @mkobot` but the ruleset requires no code-owner approval. PR #6 head 96eecb3c has CI
+  run 51989072626 attempt 2 with all eight CI jobs successful and no agent-review check
+  run, so the pinned head cannot merge under the live gate. The docs at the observed head
+  still describe eight checks and a required code-owner approval:
+  docs/00-overview/development-process.md (Merge gate; Required PR assurance gates),
+  docs/06-backend/testing.md (PR assurance gates (task 516)),
+  docs/00-overview/decision-register.md (row PERF-R23),
+  docs/99-reference/agent-verification-playbook.md (Recipe 18),
+  .agents/skills/validate-implementation/SKILL.md (section 9),
+  .agents/skills/validate-implementation/references/review-design.md (Pull-request review
+  lane) and both validator role texts. The role texts also link
+  `.agents/skills/validate-implementation/references/pr-review-lane.md` (added by commit
+  0d85c9ec, absent from the tree after merge ccbfb7d6; `git cat-file -e
+  HEAD:.agents/skills/validate-implementation/references/pr-review-lane.md` exited 128).
+  The role-text link is not covered by the docs-link or skill-link checks, so the check
+  did not catch it. The reviewer asks: "Record the active merge gate and provide a usable,
+  SHA-pinned publication procedure." The implementor verifies the live ruleset and the PR
+  #6 head read-only and never changes the ruleset, `.github/CODEOWNERS` or any GitHub
+  setting. This is documentation and agent-instructions work only; no production code,
+  workflow, CI handle, Makefile.ps1, threshold, protected reference, manifest, ruleset,
+  CODEOWNERS or GitHub setting changes.
+
+  Required outcome. (1) Record the active live merge gate accurately in the operator and
+  agent documents without claiming any GitHub setting was changed by the task:
+  docs/00-overview/development-process.md merge-gate and required-gates statements;
+  docs/06-backend/testing.md PR assurance gates section (nine required contexts: the eight
+  GitHub Actions integration_id 15368 contexts plus agent-review GitHub App 6375994;
+  strict up-to-date; zero required approving reviews and no required code-owner review;
+  CODEOWNERS remains `* @mkobot` but the ruleset requires the App check, not an approval;
+  merge-only; require_extra_approval_for_unattributed_changes true; the remaining live
+  fields); docs/00-overview/decision-register.md truthfully and append-only - append one
+  new active/superseding row `PERF-R24` recording the active gate and the publication
+  procedure, and mark the previous row's status `superseded by PERF-R24` following the
+  register's own supersession rule (only the status cell; PERF-R23's decision, rejected
+  alternative, consequence and evidence text is never rewritten; do not invent
+  authority). Search all live docs, skills, playbook and validator texts for stale
+  eight-check, required-approval or CODEOWNERS-required statements and correct them.
+  (2) Provide a usable, SHA-pinned publication procedure for the independent reviewer
+  verdict under the live gate: the reviewer verifies all eight other required status
+  checks are `success` on the exact PR head SHA (the contexts pinned to integration_id
+  15368) and that the strict up-to-date condition holds, has no blocking finding (the
+  existing gate-surface diff list and Product Owner decision precondition still apply),
+  re-reads the PR head immediately before publishing, and publishes the required
+  `agent-review` check run (GitHub App integration id 6375994) through the GitHub Checks
+  API `POST /repos/manicko/mkobi/check-runs` with `name: agent-review`, the exact
+  `head_sha`, `status: completed`, `conclusion: success` for an approval or `conclusion:
+  failure` with the blocking findings for request-changes, and a bounded summary naming
+  the verdict, pinned SHA, evidence and findings. It uses the process-local
+  `GH_REVIEW_TOKEN` supplied by the reviewer launcher (mapped to a process-local
+  `GH_TOKEN` only inside the limited shell process and removed in `finally`, `gh` CLI
+  only, no new helper or dependency), never prints, echoes, stores, commits or logs the
+  token, and never claims merge, push, dispatch, rerun, cancel, settings or secret
+  authority. It fails closed when the launcher was not used, `GH_REVIEW_TOKEN` is absent,
+  the head moved, any other required check is not `success` on the exact SHA, or the
+  credential cannot create a check run attributed to App 6375994 (verify the created
+  check run's `app.id` is 6375994 or the response/HTTP failure): publish nothing and
+  report the exact missing input. If the available token or scope cannot publish checks,
+  document the exact prerequisite and this fail-closed behaviour without inventing
+  credentials or granting extra authority: the publication credential must be a GitHub
+  App installation token for integration id 6375994 installed on the repository with
+  `checks: write`, supplied through the same launcher variable. The check run is the
+  independent verdict mechanism, never a GitHub approval review; a commit status with
+  the same context never stands in for the App check; Product Owner still merges and the
+  auto-merge policy is unchanged; do not instruct an approval review that cannot satisfy
+  the live ruleset. Update docs/99-reference/agent-verification-playbook.md Recipe 18
+  (currently APPROVE / REQUEST_CHANGES review submission and eight checks),
+  .agents/skills/validate-implementation/SKILL.md and its references/review-design.md
+  lane text, and BOTH validator role texts .codex/agents/validator.toml and
+  .opencode/agents/validator.md identically (same rules and wording; only the runtime's
+  own file format differs), reconciling the two review-lane blocks each role text
+  currently carries into one consistent procedure. (3) Fix the missing
+  `pr-review-lane.md` target: either create
+  .agents/skills/validate-implementation/references/pr-review-lane.md with the usable
+  procedure and links that resolve, or point both role texts to an existing authoritative
+  section or file; no broken links. (4) Run the documentation checks; no code, product,
+  CI, workflow, settings, ruleset or CODEOWNERS change; do not edit closed 548 or the
+  closed 512-member records; no threshold, reference or manifest change.
+files:
+- path: docs/00-overview/development-process.md
+  targets:
+  - type: section
+    name: Merge gate
+  - type: section
+    name: Required PR assurance gates
+- path: docs/06-backend/testing.md
+  targets:
+  - type: section
+    name: PR assurance gates (task 516)
+- path: docs/00-overview/decision-register.md
+  targets:
+  - type: section
+    name: Performance and single-pass processing
+  - type: contract
+    name: Appended PERF-R24 row (active gate and publication procedure) and superseded status mark on PERF-R23 (append-only)
+- path: docs/99-reference/agent-verification-playbook.md
+  targets:
+  - type: section
+    name: Recipe 18 — Revision-pinned PR review with the process-local GH_REVIEW_TOKEN
+- path: .agents/skills/validate-implementation/SKILL.md
+  targets:
+  - type: section
+    name: 9. Pull-request review lane (independent merge gate)
+- path: .agents/skills/validate-implementation/references/review-design.md
+  targets:
+  - type: section
+    name: Pull-request review lane (independent merge gate)
+- path: .agents/skills/validate-implementation/references/pr-review-lane.md
+  targets:
+  - type: document
+    name: PR review lane publication procedure (create the missing target, or link an existing authoritative section)
+- path: .codex/agents/validator.toml
+  targets:
+  - type: contract
+    name: Validator role text - review-lane blocks (Pull-request review lane; PR review lane)
+- path: .opencode/agents/validator.md
+  targets:
+  - type: contract
+    name: Validator role text - review-lane blocks (Pull-request review lane; PR review lane)
+acceptance_criteria:
+- >-
+  Active live gate recorded accurately without claiming a GitHub setting was changed:
+  docs/00-overview/development-process.md (Merge gate and Required PR assurance gates) and
+  docs/06-backend/testing.md (PR assurance gates (task 516)) state the live ruleset
+  `in-required-ci` (30135882) facts reproduced read-only: active, `~DEFAULT_BRANCH`,
+  bypass_actors [], deletion, non_fast_forward, strict up-to-date required status checks
+  with NINE contexts (the eight contexts pinned to GitHub Actions integration_id 15368:
+  ci-static-and-frontend, ci-backend-tests, ci-postgresql18-parity, ci-config,
+  ci-deployable-images, ci-host-contracts, ci-assurance-static, ci-assurance-performance;
+  plus agent-review pinned to GitHub App integration_id 6375994), pull_request rule with
+  zero required approving reviews, no required code-owner review, no stale-review
+  dismissal, no last-push approval, require_extra_approval_for_unattributed_changes true,
+  no required review-thread resolution and merge-only allowed_merge_methods;
+  `.github/CODEOWNERS` `* @mkobot` remains documented as present but not a required
+  approval. No document claims the task changed the ruleset or any setting.
+- >-
+  Decision register updated truthfully and append-only: exactly one new row `PERF-R24` is
+  appended to the Performance and single-pass processing table recording the active gate
+  (nine contexts, the agent-review App check, zero required approvals, CODEOWNERS not a
+  required approval, merge-only), the SHA-pinned agent-review publication procedure, the
+  rejected alternatives (keeping the eight-check/required-approval narrative; publishing a
+  GitHub approval review as the verdict; a commit status instead of the App check; having
+  repository documentation claim a setting change) and the authority/owner evidence (the
+  active gate as live on 2026-12-24 is a repository setting owned by the Product Owner;
+  this row records it and the procedures, and changes no settings). PERF-R23's status cell
+  is marked `superseded by PERF-R24` following the register's own supersession rule;
+  its decision, rejected alternative, consequence and evidence text is unchanged (no
+  existing row text is rewritten).
+- >-
+  Usable SHA-pinned publication procedure present and consistent in the validator role
+  text of both runtimes, the shared validate-implementation skill and its review-lane
+  reference, and the playbook: pin the review to the pull request head SHA; verify the
+  eight other required status checks are `success` on that exact SHA and the strict
+  up-to-date condition holds; no blocking finding; re-read the head immediately before
+  publishing (a moved head or base restarts the review); publish the required
+  `agent-review` check run (GitHub App integration id 6375994) through the GitHub Checks
+  API `POST /repos/manicko/mkobi/check-runs` with `name: agent-review`, the exact
+  `head_sha`, `status: completed`, `conclusion: success` (approval) or `failure`
+  (blocking findings) and a bounded summary naming verdict, pinned SHA, evidence and
+  findings; use the process-local `GH_REVIEW_TOKEN` from the reviewer launcher mapped to
+  process-local `GH_TOKEN` only inside the limited shell and removed in `finally`, with
+  `gh` CLI only; never print, echo, store, commit or log the token; never push, merge,
+  dispatch, rerun, cancel, change settings or secrets; fail closed (publish nothing and
+  report the exact missing input) when the launcher was not used, the token is absent,
+  the head moved, any other required check is not `success` on the exact SHA, or the
+  credential cannot create a check run attributed to App 6375994 (verify the created
+  check run's `app.id` is 6375994 or the HTTP failure). Where the available token or
+  scope cannot publish checks, the exact prerequisite is documented without inventing
+  credentials or granting authority (a GitHub App installation token for integration id
+  6375994 installed on the repository with `checks: write`, supplied through the same
+  launcher variable). The procedure never instructs a GitHub approval review as the
+  merge-gate verdict; the check run is the independent verdict mechanism, a commit status
+  with the same context is never a substitute, Product Owner still merges and the
+  auto-merge policy is unchanged.
+- >-
+  The missing link target is fixed: either `.agents/skills/validate-implementation/references/pr-review-lane.md`
+  exists in the tree with the usable procedure and resolves every relative link and
+  anchor, or both validator role texts point to an existing authoritative section or
+  file; no broken link remains in any touched document, skill or role text. The review
+  lane in `.agents/skills/validate-implementation/SKILL.md` section 9 and
+  `references/review-design.md`, the playbook Recipe 18, and both validator role texts
+  agree with each other and with the live gate; the two review-lane blocks each role text
+  currently carries are reconciled into one consistent procedure and both role texts read
+  identically after TOML decoding / format normalisation.
+- >-
+  No stale live statement remains: a recorded search of live docs, skills, playbook and
+  validator texts for eight required checks, a required approval review, a required
+  code-owner approval or CODEOWNERS-as-required-approval wording finds only historical
+  closed records, plan history and the append-only decision-register history, with the
+  corrected live documents naming the nine-context gate and zero required approvals; the
+  search command and result are recorded in closure evidence.
+- >-
+  Scope: the diff is limited to the declared documentation and agent-instruction paths
+  (plus the roadmap re-render and the `LIVE_REGION_SHA256` re-pin in the same commit);
+  no source, test logic, workflow, CI handle or pin, Makefile.ps1, ruleset, CODEOWNERS,
+  GitHub setting, threshold, protected reference or exception manifest changes; no token,
+  installed launcher or DPAPI secret appears in any document, report or diff; no new
+  dependency. Closed 548 and the closed 512-member records are not edited.
+- >-
+  Documentation checks pass: `uv run --no-sync python .ai/tools/roadmap.py check` exits 0
+  with 0 fail (the pre-existing warning baseline unchanged), `.\Makefile.ps1
+  roadmap-check` and `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py`
+  pass, and `tests/test_roadmap_render.py` passes after the live region pin is re-pinned
+  in the same commit.
+acceptance_evidence:
+- >-
+  Read-only live evidence recorded at 96eecb3c without any token value: the output of
+  `gh api repos/manicko/mkobi/rules/branches/main` and
+  `gh api repos/manicko/mkobi/rulesets/30135882` (nine contexts, integration ids 15368
+  and 6375994, strict true, pull_request rule zero approving reviews / no code-owner
+  review / merge-only / require_extra_approval_for_unattributed_changes true), PR #6
+  head 96eecb3c with CI run 51989072626 attempt 2 all eight CI jobs successful and no
+  agent-review check run, and the PR #6 review 6519764235 P1 text.
+- >-
+  Per-path diffs for the operator and agent documents: the merge-gate and required-gates
+  sections of docs/00-overview/development-process.md; the PR assurance gates section of
+  docs/06-backend/testing.md; the appended PERF-R24 decision-register row and the
+  superseded status mark on PERF-R23; playbook Recipe 18; SKILL.md section 9 and
+  review-design.md; the created or resolved pr-review-lane reference; and both validator
+  role texts their decoding-normalised parity proof (same rules and wording, parity
+  true).
+- >-
+  Link and stale-statement proof: `.agents/skills/validate-implementation/references/pr-review-lane.md`
+  exists (or both role texts link the chosen existing file/section) and every relative
+  link and anchor resolves; the recorded search over live docs, skills, playbook and
+  validator texts showing no stale eight-check, required-approval or
+  CODEOWNERS-required-approval statement remains in live text; `roadmap.py check` 0 fail
+  (skill-link and docs-link classes included).
+- >-
+  Checks: `uv run --no-sync python .ai/tools/roadmap.py check` (0 fail, pre-existing
+  warnings unchanged), `.\Makefile.ps1 roadmap-check`, `uv run --no-sync pytest -q --no-cov
+  tests/test_planning_docs.py`, and `uv run --no-sync pytest -q --no-cov
+  tests/test_roadmap_render.py` passing after re-pinning LIVE_REGION_SHA256 in the same
+  commit.
+- >-
+  Scope proof: `git diff --stat` limited to the declared documentation and agent paths
+  plus docs/ROADMAP.md and the roadmap pin; `.github/CODEOWNERS`, the ruleset and every
+  GitHub setting unchanged; no token value, installed launcher or DPAPI secret committed
+  or printed.
+tests_to_run:
+- uv run --no-sync python .ai/tools/roadmap.py check
+- .\Makefile.ps1 roadmap-check
+- uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py
+- uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py
+out_of_scope:
+- >-
+  Changing the `in-required-ci` ruleset (30135882), `.github/CODEOWNERS`, GitHub
+  repository or account settings, tokens, secrets, Auto-merge or the GitHub App
+  installation; creating credentials or granting the reviewer merge, push or settings
+  authority; installing or writing any publication helper script.
+- >-
+  Changing `.github/workflows/`, CI job handles or pins, `Makefile.ps1`, production code
+  under `src/` or `frontend/`, thresholds, the protected reference, exception manifests,
+  `.ai/roadmap.yaml`, the objective ledger, task statuses or closures, and closed
+  513-548 or 522 records (including the closed 548 record); editing 518 requirement
+  fields beyond its planning amendments.
+- >-
+  Absorbing the other PR #6 review item (P2, OBJ-034/MNT-02: `Makefile.ps1` worktree-close
+  treats a failed `git ls-remote` as proof the remote branch is absent and exits 0): it
+  belongs to a separate MNT-02 planning request and is not part of batch 512.
+- >-
+  Rewriting plan 112 historical sections or the append-only decision-register history,
+  implementing the merge gate or publishing an `agent-review` check run in this task, or
+  claiming any hosted evidence that was not read.
+documentation_impact:
+  affected:
+  - path: docs/00-overview/development-process.md
+    action: Record the active live merge gate (nine required contexts including agent-review GitHub App 6375994 pinned to that App; strict up-to-date; zero required approving reviews; no required code-owner review; CODEOWNERS present but not a required approval; merge-only; remaining live fields) and the agent-review publication verdict in the Merge gate and Required PR assurance gates sections, without claiming any setting changed.
+  - path: docs/06-backend/testing.md
+    action: Update the PR assurance gates (task 516) section to the live nine-context gate (eight GitHub Actions integration_id 15368 contexts plus agent-review App 6375994), strict up-to-date policy, zero required approvals, no required code-owner review, merge-only and the SHA-pinned publication procedure reference.
+  - path: docs/00-overview/decision-register.md
+    action: Append the active-gate and publication-procedure row PERF-R24 (append-only) and mark PERF-R23 status superseded by PERF-R24 without rewriting its historical text.
+  - path: docs/99-reference/agent-verification-playbook.md
+    action: Update Recipe 18 from APPROVE/REQUEST_CHANGES review submission and eight checks to the live nine-context gate and the SHA-pinned agent-review check-run publication via the GitHub Checks API with the process-local GH_REVIEW_TOKEN, including fail-closed behaviour and the App installation-token prerequisite; keep the versioned launcher contract.
+  - path: .agents/skills/validate-implementation/SKILL.md
+    action: Update section 9 so the independent merge-gate verdict is the agent-review check run (GitHub App 6375994), all eight other required checks are successful on the exact head SHA, the head is re-read before publishing, the procedure fails closed and never merges/pushes/dispatches/changes settings/prints the token; link the lane procedure.
+  - path: .agents/skills/validate-implementation/references/review-design.md
+    action: Update the pull-request review lane steps consistently with the active gate and agent-review check-run publication, and link the pr-review-lane procedure.
+  - path: .agents/skills/validate-implementation/references/pr-review-lane.md
+    action: Create the missing review-lane publication procedure reference (or point both role texts to an existing authoritative section/file) with resolving links; document the active gate, SHA-pinned procedure, fail-closed cases and the App 6375994 installation-token prerequisite without inventing credentials.
+  - path: .codex/agents/validator.toml
+    action: Update the validator role text review-lane blocks to the active gate and agent-review publication procedure, reading identically to the OpenCode validator after TOML decoding.
+  - path: .opencode/agents/validator.md
+    action: Update the validator role text review-lane blocks to the active gate and agent-review publication procedure, reading identically to the Codex validator.
+
+closure:
+  state: done
+  closed_by: docs-specialist
+  closed_at: 2026-12-27
+  revision: 15e1a357503181a98cac5881fd9c2bca649da8e6
+  evidence:
+    - >-
+      Documentation and agent-text changes at revision 15e1a357503181a98cac5881fd9c2bca649da8e6.
+      `docs/00-overview/development-process.md` (Merge gate; Required PR assurance gates)
+      records the active nine-context gate: eight contexts pinned to GitHub Actions (`integration_id`
+      15368) — `ci-static-and-frontend`, `ci-backend-tests`, `ci-postgresql18-parity`, `ci-config`,
+      `ci-deployable-images`, `ci-host-contracts`, `ci-assurance-static` and `ci-assurance-performance`
+      — plus `agent-review` pinned to GitHub App (`integration_id` 6375994); strict up-to-date,
+      `bypass_actors: []`, `deletion`, `non_fast_forward`, `~DEFAULT_BRANCH`; `pull_request` rule with
+      `required_approving_review_count: 0`, `require_code_owner_review: false`,
+      `dismiss_stale_reviews_on_push: false`, `require_last_push_approval: false`,
+      `require_extra_approval_for_unattributed_changes: true`,
+      `required_review_thread_resolution: false` and `allowed_merge_methods: ["merge"]`;
+      `.github/CODEOWNERS` on `main` remains `* @mkobot` but is present and not a required approval;
+      merge-only and the Product Owner merge/auto-merge policy are unchanged; the section states the
+      ruleset and `.github/CODEOWNERS` were not changed. `docs/06-backend/testing.md` (PR assurance
+      gates (task 516)) lists the nine contexts, the pull_request rule, zero approvals, no required
+      code-owner review, merge-only, strict up-to-date and the SHA-pinned publication procedure
+      reference. `docs/00-overview/decision-register.md` appends exactly one row `PERF-R24` (active
+      gate, SHA-pinned `agent-review` check-run publication procedure, rejected alternatives, Product
+      Owner-owned repository setting, live evidence) and marks only the status cell of `PERF-R23`
+      `superseded by PERF-R24`; no existing row text is rewritten (append-only).
+      `docs/99-reference/agent-verification-playbook.md` Recipe 18 is rewritten to the nine-context
+      gate and SHA-pinned `agent-review` check-run publication via the GitHub Checks API
+      `POST /repos/manicko/mkobi/check-runs` (`name: agent-review`, exact `head_sha`,
+      `status: completed`, `conclusion: success` for approval / `failure` with blocking findings,
+      bounded summary) with the process-local `GH_REVIEW_TOKEN` mapped to `GH_TOKEN` only inside the
+      limited shell and removed in `finally`, `gh` CLI only, `app.id == 6375994` verification,
+      fail-closed cases and the GitHub App installation-token prerequisite (`integration_id` 6375994,
+      `checks: write`, same launcher variable); the versioned launcher contract is unchanged.
+      `.agents/skills/validate-implementation/SKILL.md` section 9 and
+      `references/review-design.md` state the same lane; the new
+      `.agents/skills/validate-implementation/references/pr-review-lane.md` carries the usable
+      procedure with resolving links. Both validator role texts `.codex/agents/validator.toml` and
+      `.opencode/agents/validator.md` reconcile their two review-lane blocks into one consistent
+      procedure stating the same rules.
+    - >-
+      Read-only live evidence recorded on 2026-12-27 through the process-local `GH_TOKEN` mapping of
+      `GH_READ_TOKEN` (no token value printed, stored or committed; variable removed in `finally`):
+      `gh api repos/manicko/mkobi/rules/branches/main` and
+      `gh api repos/manicko/mkobi/rulesets/30135882` returned ruleset `in-required-ci` (`30135882`)
+      `enforcement: active`, `target: branch`, `conditions.ref_name.include: ["~DEFAULT_BRANCH"]`,
+      `bypass_actors: []`, rules `deletion` and `non_fast_forward`, `required_status_checks` with
+      `strict_required_status_checks_policy: true`, `do_not_enforce_on_create: false` and nine
+      contexts — `ci-assurance-static`, `ci-assurance-performance`, `ci-static-and-frontend`,
+      `ci-backend-tests`, `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`,
+      `ci-host-contracts` at `integration_id: 15368` plus `agent-review` at `integration_id: 6375994`
+      — and `pull_request` with `required_approving_review_count: 0`,
+      `require_code_owner_review: false`, `required_reviewers: []`,
+      `dismiss_stale_reviews_on_push: false`, `require_last_push_approval: false`,
+      `require_extra_approval_for_unattributed_changes: true`,
+      `required_review_thread_resolution: false`, `allowed_merge_methods: ["merge"]`, `updated_at:
+      2026-12-24T12:47:04.718+03:00`. `.github/CODEOWNERS` on `main` decodes to the header comment and
+      `* @mkobot`. PR #6 head `96eecb3c4453ba5001dba53bd7eec0e40a034492` (`state OPEN`,
+      `mergeable MERGEABLE`) has eight CI check-run successes (workflow `ci`, run `51989072626`:
+      `ci-static-and-frontend`, `ci-backend-tests`, `ci-postgresql18-parity`, `ci-config`,
+      `ci-deployable-images`, `ci-host-contracts`, `ci-assurance-static`,
+      `ci-assurance-performance`) and no `agent-review` check run; review `6519764235` by `mkobot` is
+      `CHANGES_REQUESTED` on that head. The task changed no ruleset, `.github/CODEOWNERS`, GitHub
+      setting, credential or App installation and printed no token.
+    - >-
+      Stale-statement search over live docs, skills, playbook and validator texts:
+      `Get-ChildItem -Recurse -File -Path docs,.agents/skills,.codex/agents,.opencode/agents -Include *.md,*.toml | Select-String -Pattern 'all eight contexts|eight required checks|eight required status|1 approving review|required_approving_review_count: 1|require_code_owner_review: true|code-owner review|code owner review|required code-owner|CODEOWNERS.{0,40}required|required.{0,40}CODEOWNERS|REQUEST_CHANGES|event=APPROVE|pulls/$pr/reviews|Submit APPROVE'`
+      returned only the append-only decision-register history row `PERF-R23` (line 146, status cell
+      now `superseded by PERF-R24`, its historical text untouched) and the corrected live statements
+      naming the nine-context gate, the eight GitHub Actions contexts, zero approving reviews, no
+      required code-owner review and the `agent-review` App `6375994`; no stale live eight-check,
+      required-approval, required-code-owner-approval or CODEOWNERS-required-approval statement
+      remains in live text.
+    - >-
+      Link and parity proof: `.agents/skills/validate-implementation/references/pr-review-lane.md`
+      existed as a missing link before this change (`git cat-file -e HEAD:...` exit 128) and now
+      exists with the usable procedure; every added relative link and heading anchor resolves.
+      Parity: `tomllib` decoded `.codex/agents/validator.toml` `developer_instructions` and compared
+      the review-lane section from `## Pull-request review lane (independent merge gate)` to
+      `## Planning and closure authority` with the same section of `.opencode/agents/validator.md`:
+      13 normalized lines each, match True (only TOML backslash escaping differs), one
+      `## Pull-request review lane` heading and no `## PR review lane` heading in either; TOML parses
+      cleanly. The duplicate second review-lane block is removed from both role texts.
+    - >-
+      Required checks at the committed tree: `uv run --no-sync python .ai/tools/roadmap.py check` ->
+      `verdict: 0 fail, 62 warn (exit 0)` (pre-existing warning baseline unchanged);
+      `.\Makefile.ps1 roadmap-check` -> `verdict: 0 fail, 62 warn (exit 0)`;
+      `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py` -> `33 passed`;
+      `uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py` -> `41 passed` after the
+      closure render re-pinned `LIVE_REGION_SHA256`; `git diff --check` clean.
+    - >-
+      Scope proof: `git diff --stat` is limited to the declared documentation and agent paths
+      (`docs/00-overview/development-process.md`, `docs/06-backend/testing.md`,
+      `docs/00-overview/decision-register.md`, `docs/99-reference/agent-verification-playbook.md`,
+      `.agents/skills/validate-implementation/SKILL.md`,
+      `.agents/skills/validate-implementation/references/review-design.md`, the new
+      `.agents/skills/validate-implementation/references/pr-review-lane.md`,
+      `.codex/agents/validator.toml`, `.opencode/agents/validator.md`), the moved task file,
+      `docs/ROADMAP.md` and the `LIVE_REGION_SHA256` re-pin in `tests/test_roadmap_render.py`. No
+      `.github/`, workflow, `Makefile.ps1`, source, test logic, ruleset, `.github/CODEOWNERS`, GitHub
+      setting, threshold, protected reference or manifest change; no token, installed launcher or
+      DPAPI secret appears in any document, report or diff; no new dependency; closed 548 and closed
+      512-member records are untouched.

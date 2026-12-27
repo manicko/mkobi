@@ -947,6 +947,48 @@ def test_delivery_timeout_conversion_pins_the_admitted_whole_second():
     assert _delivery_timeout_seconds(instant + 0.2, instant) == 1
 
 
+async def test_recovery_delivery_timeout_conversion_pins_the_admitted_whole_second(
+    managed_case, monkeypatch
+):
+    """The recovery path delivers the admitted whole second when the sum rounds down.
+
+    At the pinned instant ``(instant + 900.0) - instant`` rounds down, so a bare
+    ``int(deadline - now_mono)`` truncates an admitted 900 s to 899 s. Recovery
+    delivery must derive its broker timeout through the one shared conversion
+    and deliver the same 900 s as the initial path.
+    """
+    from mkobi.services.ingestion_batch_service import _delivery_timeout_seconds
+
+    instant = 124.003
+    deadline = instant + 900.0
+    # The float round trip really does push the admitted 900 s below its value.
+    assert int(deadline - instant) == 899
+    assert _delivery_timeout_seconds(deadline, instant) == 900
+    maker, service, activated, config = managed_case
+    created = await _admitted_gzip_batch(service, activated, maker, config, 900)
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": 1}
+    )
+    calls = []
+    recorder = _delivery_recorder(calls)
+    clock = SimpleNamespace(monotonic=lambda: instant, time=time.time)
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.ensure_batch_delivery", recorder
+    )
+    monkeypatch.setattr("mkobi.services.ingestion_batch_service.time", clock)
+    async with maker() as db:
+        finalized = await service.finalize(activated.dashboard_id, created.id, db)
+    assert finalized.status == State.QUEUED
+    assert calls[-1][1] == 900
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_reconciliation.ensure_batch_delivery",
+        recorder,
+    )
+    monkeypatch.setattr("mkobi.services.ingestion_batch_reconciliation.time", clock)
+    await IngestionBatchReconciler(config)._deliver(created.id, maker)
+    assert [timeout for _batch, timeout in calls] == [900, 900]
+
+
 async def test_initial_and_recovery_delivery_have_the_same_admitted_timeout(
     managed_case, monkeypatch
 ):

@@ -497,7 +497,7 @@ VHDX path, existence, size and maintenance disposition; any pressure or probe
 failure sets the named refusal and exit code `1`, otherwise exit `0`. No command
 in this report mutates Docker, host disks or the VHDX. This explicit command is
 the only check that evaluates the declared budgets: build, rebuild,
-`worktree-finish` and lifecycle cleanup targets do not invoke it automatically.
+`worktree-finish`, `worktree-close` and lifecycle cleanup targets do not invoke it automatically.
 
 **Measured provenance, not thresholds.** The `disk.observations` block records
 the research baseline from revision `c237c2b0025794e19b4a829c29d50108f65c7ed8`:
@@ -511,7 +511,7 @@ the recorded live readings are not acceptance targets.
 host file that does not shrink when Docker deletes images or volumes. Compaction
 or shrinking is a separate host-level operation with its own explicit trigger,
 preflight, free-space check and operator authorisation, outside
-`worktree-finish`, `fullclean`, `docker-lifecycle audit` and `disk-budget`. The
+`worktree-finish`, `worktree-close`, `fullclean`, `docker-lifecycle audit` and `disk-budget`. The
 host path is configuration (`disk.vhdx.path`), so another host supplies its own
 path; VHDX size reporting stays separate from the free-space threshold budgets
 and is never compared as a minimum-free rule. The explicit

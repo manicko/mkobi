@@ -316,7 +316,9 @@ the 210/234 handoff are documented in `docs/06-backend/configuration.md`.
 | Versions + service lists | `.\Makefile.ps1 doctor` |
 | Remove containers/networks, keep volumes | `.\Makefile.ps1 clean` |
 | Remove owned images and project-owned volumes (prompts) | `.\Makefile.ps1 fullclean` |
-| Finish a linked worktree (integration gate) | `.\Makefile.ps1 worktree-finish feat/react` |
+| Prepare pull-request delivery (fetch -> rebase onto fetched remote default branch -> check -> test -> evidence -> handoff; keeps the worktree, Product Owner pushes and opens the PR) | `.\Makefile.ps1 worktree-finish <default-branch>` |
+| Close after the pull request merged (fetch -> merge-proof -> fullclean -> handoff) | `.\Makefile.ps1 worktree-close` |
+| Finish a linked worktree into a local target (local-target path: rebase -> check -> test -> push -> evidence -> fullclean) | `.\Makefile.ps1 worktree-finish feat/react` |
 | Resume-only cleanup after recorded success | `.\Makefile.ps1 fullclean --yes --worktree-only` |
 | Explicit cancellation cleanup | `.\Makefile.ps1 fullclean --yes --worktree-only --allow-unmerged` |
 | Read-only five-surface working-environment audit | `.\Makefile.ps1 docker-lifecycle audit [--json]` |
@@ -349,7 +351,9 @@ build cache is reported with `Disposition: native-gc-managed-retained`,
 `Scope: environment-owned-surfaces`; cleanup does not remove it.
 `docker-lifecycle disk-budget` is the explicit free-space check; build, finish
 and cleanup targets do not call it automatically. `worktree-finish` stages and
-the resume/cancellation paths never re-run or bypass mandatory stages. The
+the resume/cancellation paths never re-run or bypass mandatory stages; on the
+default-branch path cleanup runs only in `worktree-close` after the merge proof,
+and agents never push, merge or delete a remote branch. The
 lifecycle command rows in this mirror and the `.kilo` SSOT agree; pre-existing
 differences elsewhere in the two files are untouched. See
 `docs/11-guides/worktree-development.md`, `docs/11-guides/docker.md` and

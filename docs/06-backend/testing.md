@@ -946,10 +946,23 @@ them. Theiss task 059 retains its own candidate-specific evidence.
 
 `check` deliberately excludes the full Python suite: `.\Makefile.ps1 test` and
 `test-all` are the covered complete-suite entry points, and the two are separate
-gates. The `worktree-finish` post-integration gate runs both `check` and the full
-Python `test` on the rebased tip before the target fast-forwards (`D-17-1`); that
-gate takes ~30+ minutes and a cut-off run is not a pass. An already-ancestor source
-does not move the target and skips the gate.
+gates. The `worktree-finish` gate runs both `check` and the full Python `test`
+on the rebased tip. On the default-branch path (pull-request preparation) it
+fetches `origin`, rebases onto the fetched remote default branch, runs the gate
+on the rebased tip, records readiness evidence outside the worktree
+(`refs/mkobi/ready/*`, `.ai/tmp/worktree-readiness-evidence/`) and keeps the
+worktree and its stacks; no local branch moves, and the Product Owner pushes
+the branch and opens the pull request (`D-17-2`). After the pull request
+merged, the explicit `worktree-close` step fetches `origin`, proves the source
+tip is contained in the fetched remote default branch (`merge-proof`, exit 17)
+and only then runs the guarded `fullclean` (exit 15, retry once); its `handoff`
+stage queries the remote branch with `git ls-remote` and fails the `handoff`
+stage with exit 18 when that query fails, without claiming it absent. On the
+local-target path the gate still runs before the local target fast-forwards
+(`D-17-1`). The gate takes ~30+ minutes and a cut-off run is not a pass. An
+already-contained source on the default-branch path skips the gate and readiness
+record and names `worktree-close`; an already-ancestor source on the local-target
+path does not move the target and skips the gate.
 
 ### Windows host-contract lane
 
@@ -965,15 +978,15 @@ container they report skips and exit zero. The CI job `ci-host-contracts` runs o
 `windows-latest` with job-level `shell: pwsh` and the locked uv environment. It
 computes the expected count with `--collect-only`, then requires
 `passed == collected > 0` and refuses any skip; the baseline split is
-14 (cleanup) / 16 (dev-env guard) / 24 (shadow) / 12 (finish gate) /
-32 (worktree isolation) / 15 (provisioning), 113 in total.
+21 (cleanup) / 16 (dev-env guard) / 24 (shadow) / 44 (finish gate) /
+46 (worktree isolation) / 15 (provisioning), 166 in total.
 
-The job is required, but marking it required is a repository ruleset or
-branch-protection setting outside the workflow file: a workflow-only change can make
-the job exist and fail honestly, not block merges. The container suite remains the
-backend product gate; this job is the host contract gate. Run the same six modules
-locally with `uv run --no-sync pytest -q --no-cov <six modules>` when a change touches
-`Makefile.ps1`, the worktree helpers or the shadow plan.
+The job is required by the live `in-required-ci` ruleset (`30135882`), a
+repository ruleset setting outside the workflow file: a workflow-only change
+can make the job exist and fail honestly, not block merges. The container suite
+remains the backend product gate; this job is the host contract gate. Run the
+same six modules locally with `uv run --no-sync pytest -q --no-cov <six modules>`
+when a change touches `Makefile.ps1`, the worktree helpers or the shadow plan.
 
 **Frontend concurrency is bounded to fit memory-constrained hosts.**
 `frontend/vite.config.ts` sets `test.maxWorkers` to
@@ -2561,14 +2574,44 @@ six preserved job handles (`ci-static-and-frontend`, `ci-backend-tests`,
   `mkobi-qual-<run_key>` Compose project and run-scoped scratch, cleans up with
   `if: always()`, and uploads sanitized artifacts retained 7 days.
 
-`ci-assurance-static` and `ci-assurance-performance` are **new handles**, not
-configured required checks: `main` has no branch protection or ruleset today,
-so the Product Owner must add the new required handles outside the repository
-file. Before that action no required-status enforcement is claimed. The six
-existing handles, triggers (`pull_request`, `workflow_dispatch`), `contents:
-read` permission, concurrency group, pinned action SHAs and per-job timeouts
-are unchanged; there is no `push` trigger, no workflow `paths:` filter and no
-job-level `if` skip for a required gate.
+The live `in-required-ci` ruleset (`30135882`, observed read-only on 2026-12-27)
+requires nine contexts with the strict up-to-date policy:
+
+- `ci-static-and-frontend`
+- `ci-backend-tests`
+- `ci-postgresql18-parity`
+- `ci-config`
+- `ci-deployable-images`
+- `ci-host-contracts`
+- `ci-assurance-static`
+- `ci-assurance-performance`
+- `agent-review`
+
+The first eight required checks are pinned to their source GitHub Actions
+(`integration_id` 15368); `agent-review` is pinned to GitHub App
+(`integration_id` 6375994) and is the independent reviewer verdict mechanism,
+never a GitHub approval review, and a commit status with the same context never
+substitutes for the App check. The live `pull_request` rule requires zero
+approving reviews and no code-owner review, does not dismiss stale reviews on
+push, does not require approval of the most recent push, requires
+`require_extra_approval_for_unattributed_changes: true`, sets
+`required_review_thread_resolution: false` and allows merge commits only
+(`allowed_merge_methods: ["merge"]`); `.github/CODEOWNERS` on `main` remains
+`* @mkobot` but is not a required approval. The ruleset sets the strict
+up-to-date policy: a pull request whose base moved must be updated and its
+required checks must pass again before it can merge. The reviewer verifies the
+other eight required checks are `success` on the exact head SHA, re-reads the
+head immediately before publishing, and publishes the SHA-pinned `agent-review`
+check run through the GitHub Checks API with the process-local
+`GH_REVIEW_TOKEN`; the procedure is the
+[PR review lane reference](../../.agents/skills/validate-implementation/references/pr-review-lane.md)
+and
+[agent-verification-playbook Recipe 18](../99-reference/agent-verification-playbook.md#recipe-18--revision-pinned-pr-review-with-the-process-local-gh_review_token).
+The ruleset, `.github/CODEOWNERS` and every GitHub setting are unchanged by this
+documentation. The six existing handles, triggers (`pull_request`,
+`workflow_dispatch`), `contents: read` permission, concurrency group, pinned
+action SHAs and per-job timeouts are unchanged; there is no `push` trigger, no
+workflow `paths:` filter and no job-level `if` skip for a required gate.
 
 ### Canonical static-quality entry
 

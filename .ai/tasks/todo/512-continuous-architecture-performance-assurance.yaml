@@ -734,6 +734,130 @@ batch_context:
       and 518's retest. Preserve all original criteria, PERF-R12 through PERF-R22,
       thresholds, noise rules, floors, budgets, protected reference and authority; no
       qualification noise-threshold relaxation, reseed, acceptance or status transition.
+  - revision: 23d467306a594689bdc7bd148333e7bef2ee9044
+    note: >-
+      EXTEND 2026-12-24 (observed HEAD 23d467306a594689bdc7bd148333e7bef2ee9044, the merge of
+      PR #4 adding `.github/CODEOWNERS`; hidden-lagoon fast-forwarded from `111ce8a4`, working
+      tree clean; existing members 540-546 closed done; 518 open and pending; hand-off report
+      `.ai/tmp/batch-512/finding-review-lane-and-recovery-timeout.md`): two findings from
+      outside the batch executor. (1) R512-RECOVERY-TIMEOUT-01 — hosted run 51409629029
+      attempt 1, job `ci-backend-tests` id 158850091974, step 13 failed
+      `tests/dashboard_packages/test_batch_recovery.py::test_initial_and_recovery_delivery_have_the_same_admitted_timeout`
+      with `assert [900, 899] == [900, 900]` at line 972; attempt 2 at
+      `f4cecab5352d5fcc0a50893e872ff2d515b3bcf3` passed. Root cause: the initial delivery path
+      uses the shared `src/mkobi/services/ingestion_batch_service.py::_delivery_timeout_seconds`
+      (introduced for the initial path by closed 436 at `2948d0d8`) while recovery
+      `src/mkobi/services/ingestion_batch_reconciliation.py::IngestionBatchReconciler._deliver`
+      still truncates with bare `int(deadline - now_mono)`, so a recovered delivery can receive
+      a broker timeout one second shorter than initial delivery. Created member 547
+      (`.ai/tasks/todo/547-derive-recovery-delivery-timeouts-through-the-shared-conversion.yaml`,
+      implementation, DeepSeek, priority high, risk medium, `depends_on: []` (closed 436 is
+      cited as lineage in the description; it is outside batch 512, so no scheduler edge),
+      batch_parent '512', objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      [R512-RECOVERY-TIMEOUT-01]): convert the recovery path to the one shared conversion (no
+      threshold/policy/deadline semantics change), add a deterministic test pinning the
+      recovery-path conversion at a float round-down instant next to the initial-path
+      conversion test, and do not widen the existing test tolerance; evidenced
+      `no_impact_reason` (the delivery timing rule is already documented in
+      `docs/06-backend/testing.md`). (2) R512-REVIEW-LANE-01 — repository side of the
+      independent merge gate, closing R6 `VI-512-hosted-03`; approved Product Owner decision
+      2026-12-23/24: the agent reviewer approves and the Product Owner merges (or auto-merges
+      own non-gate pull requests, never forks); the GitHub side (ruleset `in-required-ci`
+      30135882 with the pull_request rule and eight required checks strict up-to-date,
+      `.github/CODEOWNERS` `* @mkobot` merged by PR #4 approval review 6486299461 / merge
+      23d46730, control evidence head `f4cecab5352d5fcc0a50893e872ff2d515b3bcf3`, checks run
+      51409629029 attempt 2, PR stayed REVIEW_REQUIRED/BLOCKED until reviewer approved) is done
+      and needs no repository change. Created member 548
+      (`.ai/tasks/todo/548-document-the-independent-pr-review-lane-merge-gate-and-reviewer-launcher.yaml`,
+      documentation, docs-specialist, priority high, risk medium, `depends_on: ['516']` (closed
+      521 is cited as lineage and the read-only evidence protocol; it is outside batch 512, so
+      no scheduler edge), batch_parent '512', objective OBJ-033, roadmap_milestone PERF-04,
+      source_findings
+      [R512-REVIEW-LANE-01]): PR review lane in `.agents/skills/validate-implementation/SKILL.md`
+      and its references plus identical role text in `.codex/agents/validator.toml` and
+      `.opencode/agents/validator.md`; reviewer launcher and credential contract
+      (`& "$env:USERPROFILE\.mkobot\Start-Review.ps1"`, DPAPI `review-token.dpapi`,
+      process-local `GH_REVIEW_TOKEN`, `-Runner opencode`, fail closed; launcher text versioned
+      in the repo, installed copy not committed; same variable later filled by a GitHub App
+      token); playbook recipe in `docs/99-reference/agent-verification-playbook.md`;
+      development-process merge-gate subsection and replacement of the stale "`main` has no
+      branch protection or ruleset today" sentence; pinned required checks and strict
+      up-to-date policy in `docs/06-backend/testing.md`; one appended decision-register row
+      (expected PERF-R23) with rejected alternatives and the planned `agent-review` GitHub App
+      next step; live read-only verification of the ruleset and CODEOWNERS with the control
+      evidence recorded for 518. Repository work changes no ruleset, CODEOWNERS or GitHub
+      setting. Edges: `516 -> 548` added; 547 has no task prerequisites; 518 amended to add 547
+      and 548 to `depends_on` (`547 -> 518`, `548 -> 518`) and to `verifies`, and
+      R512-RECOVERY-TIMEOUT-01 and R512-REVIEW-LANE-01 to `source_findings`
+      (original lists kept verbatim in superseded; executor, pass criteria, steps, evidence
+      and documentation_impact unchanged). Preserved and not reopened: all batch 512
+      constraints, PERF-R12-PERF-R22, thresholds, noise rules, floors, budgets, the protected
+      reference and manifest, closed records 513-546, existing task requirements and authority;
+      no threshold/reference/manifest/rule/authority change, no status or milestone state
+      change, no acceptance, no implementation code written by this EXTEND; plan 112 records
+      the same EXTEND.
+  - revision: 96eecb3c4453ba5001dba53bd7eec0e40a034492
+    note: >-
+      REPLAN 2026-12-27 (observed HEAD 96eecb3c4453ba5001dba53bd7eec0e40a034492, working tree
+      clean, PR #6 head; PR #6 review 6519764235 by the independent reviewer mkobot, state
+      CHANGES_REQUESTED, submitted 2026-12-27T06:50:23Z; 513-548, 540-547 and 522 closed
+      done; 518 open; 512 in-progress): new finding F-PR6-REVIEW-MERGE-GATE-01 (reviewer P1)
+      contradicts the merge-gate documentation delivered by closed 548. Live ruleset
+      in-required-ci (30135882) reproduced read-only via `gh api
+      repos/manicko/mkobi/rules/branches/main` and `rulesets/30135882`: active,
+      ~DEFAULT_BRANCH, bypass_actors [], deletion, non_fast_forward, required_status_checks
+      strict true with NINE contexts - the eight contexts pinned to GitHub Actions
+      integration_id 15368 (ci-assurance-static, ci-assurance-performance,
+      ci-static-and-frontend, ci-backend-tests, ci-postgresql18-parity, ci-config,
+      ci-deployable-images, ci-host-contracts) plus agent-review pinned to GitHub App
+      integration_id 6375994 - and a pull_request rule with
+      required_approving_review_count 0, require_code_owner_review false,
+      dismiss_stale_reviews_on_push false, require_last_push_approval false,
+      require_extra_approval_for_unattributed_changes true,
+      required_review_thread_resolution false and allowed_merge_methods ["merge"] (ruleset
+      updated_at 2026-12-24T12:47:04+03:00). .github/CODEOWNERS on main is still
+      `* @mkobot` but no approval is required. PR #6 head 96eecb3c has CI run 51989072626
+      attempt 2 with all eight CI jobs successful and no agent-review check run, so the
+      pinned head cannot merge under the live gate. docs/00-overview/development-process.md,
+      docs/06-backend/testing.md, docs/00-overview/decision-register.md (PERF-R23),
+      docs/99-reference/agent-verification-playbook.md (Recipe 18), the shared
+      validate-implementation skill and both validator role texts still describe eight
+      checks and a required code-owner approval, and both role texts link the missing
+      .agents/skills/validate-implementation/references/pr-review-lane.md (added by 0d85c9ec,
+      absent after merge ccbfb7d6; git cat-file -e exited 128). Closed 548 is cited as
+      lineage and not edited. Created member 560
+      (.ai/tasks/todo/560-record-the-active-merge-gate-and-the-sha-pinned-agent-review-publication-procedure.yaml,
+      documentation, docs-specialist, priority high, risk medium, depends_on 548,
+      batch_parent 512, objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      F-PR6-REVIEW-MERGE-GATE-01): record the active live gate accurately in
+      development-process, testing.md, an appended append-only decision-register row
+      PERF-R24 (marking PERF-R23 status superseded by PERF-R24 without rewriting its text)
+      and the corrected playbook Recipe 18, SKILL.md section 9 and review-design.md lane;
+      provide a usable SHA-pinned publication procedure publishing the required agent-review
+      check run (GitHub App 6375994) through the GitHub Checks API POST
+      /repos/manicko/mkobi/check-runs with name agent-review, exact head_sha, status
+      completed, conclusion success (no blocking finding) or failure (blocking findings),
+      using the process-local GH_REVIEW_TOKEN from the reviewer launcher, never printing or
+      storing the token, failing closed when the token/scope/App attribution is absent and
+      documenting the exact GitHub App installation-token prerequisite without inventing
+      credentials or granting authority; make both validator role texts (Codex TOML and
+      OpenCode Markdown) read identically; fix the missing pr-review-lane.md target (create
+      it with the procedure and resolving links, or point both role texts to an existing
+      authoritative section); search all live docs/skills/playbook/validator texts for stale
+      eight-check/required-approval/CODEOWNERS-required statements and correct them; the
+      agent-review check run is the independent verdict mechanism, not a GitHub approval
+      review, Product Owner still merges and the auto-merge policy is unchanged; no
+      code/product/CI/workflow/settings/ruleset/CODEOWNERS/threshold/reference/manifest
+      change; docs/agent-instructions only. Edges: 548 -> 560 added; 518 amended to add 560
+      to depends_on and verifies and F-PR6-REVIEW-MERGE-GATE-01 to source_findings (original
+      lists kept verbatim in superseded; executor, pass criteria, steps, evidence,
+      tests_to_run and documentation_impact unchanged). Preserved and not reopened: all
+      batch 512 constraints, PERF-R12 through PERF-R23, thresholds, noise rules, floors,
+      budgets, the protected reference and manifest, authority, closed records 513-548 and
+      522; no status or milestone state changed, no acceptance, nothing on GitHub changed;
+      the PR #6 review P2 finding (OBJ-034/MNT-02 worktree-close git ls-remote failure) is
+      outside batch 512 and not absorbed - separate MNT-02 planning request; plan 112
+      records the same REPLAN.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

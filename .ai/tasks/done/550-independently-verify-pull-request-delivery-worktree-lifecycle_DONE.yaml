@@ -1,0 +1,284 @@
+id: '550'
+title: Independently verify pull-request delivery of the worktree lifecycle
+type: verification
+status: done
+priority: high
+risk: medium
+roadmap_milestone: MNT-02
+objective: OBJ-034
+executor: Codex
+verification_owner: Codex
+depends_on:
+- '553'
+- '554'
+- '549'
+- '556'
+- '557'
+- '558'
+verifies:
+- '553'
+- '554'
+- '549'
+- '556'
+- '557'
+- '558'
+source_reference: .ai/plans/113-pull-request-delivery-worktree-lifecycle.md
+source_section: Verification and acceptance
+source_findings:
+- APF-01
+- APF-02
+- APF-03
+- APF-04
+- APF-05
+- APF-06
+- APF-07
+- APF-08
+- APF-09
+- APF-10
+- APF-11
+- APF-12
+- APF-13
+- APF-14
+- APF-15
+- APF-16
+- APF-17
+- APF-18
+- APF-19
+- AUD-01
+- AUD-02
+- AUD-03
+- AUD-04
+- AUD-05
+- AUD-06
+- AUD-07
+- AUD-08
+- AUD-09
+- AUD-10
+- AUD-11
+- AUD-12
+- AUD-13
+- AUD-14
+- AUD-15
+- AUD-16
+- AUD-17
+- AUD-18
+- AUD-20
+- AUD-21
+- AUD-22
+- AUD-23
+- AUD-24
+- AUD-25
+- AUD-26
+description: >-
+  Codex independently verifies the delivered pull-request delivery of the worktree lifecycle against the
+  contract in section "The delivered contract" of the source plan, at one pinned revision, before any pull
+  request is opened. The verification exercises the real targets on scratch repositories with a local
+  remote; it never pushes, merges, deletes a remote branch, dispatches or reruns a workflow, and changes no
+  repository setting. It produces one durable report under `.ai/tasks/validation/` that maps every pass
+  criterion to the evidence observed at the pinned revision, and it returns each failing item to the task
+  that owns it.
+verification_steps:
+- 'Pin the revision: record the HEAD of the verified checkout and refuse to report on a dirty tree.'
+- 'Run the host-contract lane: uv run --no-sync pytest tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py tests/test_makefile_cleanup_isolation.py tests/test_docker_resource_lifecycle.py -q'
+- 'Read Makefile.ps1 and .ai/tools/docker_resource_lifecycle.ps1 at the pinned revision: confirm that the default-branch path of worktree-finish and worktree-close invoke no git push, no branch move of the default branch and no fullclean before the merge proof, and that the lifecycle engine and its read-only Git helper invoke no fetch.'
+- 'Exercise both steps on a scratch repository with a local bare remote: a successful preparation (no local branch moved, readiness record written, nothing pushed, no fullclean stage), a successful closing after a simulated merge commit on the remote, and the negative controls fetch failure (exit 16), unmerged source (exit 17), readiness-only evidence refused by fullclean --check and worktree-purge, and an abandoned branch through --allow-unmerged.'
+- 'Confirm the local-target path with a non-default local branch behaves as before - `feat/react` included, since it is a protected branch and the admitted C4 example - and that the default branch and every protected branch other than `feat/react` are refused as local targets; confirm that when `refs/remotes/origin/HEAD` cannot be resolved every `worktree-finish` target is refused at the precondition stage (exit 1) with the message naming `git remote set-head origin --auto`, and that the default-branch path is selected by the symbolic ref only (short name, remote-tracking ref or `origin/<name>`), never by a hard-coded branch name.'
+- 'Compare .opencode/commands/finish.md, docs/11-guides/worktree-development.md (including Ownership and cleanup and the evidence table), docs/00-overview/development-process.md, docs/00-overview/decision-register.md, docs/00-overview/decision-register.ru.md, docs/06-backend/testing.md, docs/10-deployment/dependency-maintenance.md, .kilo/rules/commands.md, .ai/context/commands.md, docs/11-guides/docker.md, docs/11-guides/docker-capacity.md, .agents/skills/audit-worktrees/SKILL.md and the help text of Makefile.ps1 against the implemented stage names, exit codes and target names; confirm that row D-17-2 cites the Product Owner confirmation recorded in plan 113, states which clauses of DRL-9 it supersedes and that the status cells of D-17-1 and DRL-9 are marked partly superseded; confirm the readiness evidence is in every protected-evidence list; confirm the stale ruleset statements at testing.md 2564-2567 and dependency-maintenance.md 346 are corrected, and the reason for leaving ci.yml and the development-process section is recorded; and search for any live description that still presents a local fast-forward onto the default branch.'
+- 'Confirm that product code under src/ and frontend/, the files under .github/workflows/ and docker/resource-lifecycle.json are unchanged by the three tasks, and that each artifact both audits reported carries either a correction or a recorded reason.'
+- 'Read the disposing audit record 552: confirm it carries one residual_items entry per material finding of both reports (APF-01 to APF-25 and AUD-01 to AUD-32, 57 entries), a recorded research_verdict, and an owner and carrier or reason on each entry; confirm each new-task carrier exists among 553, 554 and 549 and its targets cover the finding, each verified_no_change item still holds, and each pending_decision item names its owner, the decision request and what it unblocks.'
+- 'Write .ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md with one row per pass criterion, the observed evidence, the pinned revision, every residual with its owner and re-entry condition, and the verdict.'
+pass_criteria:
+- >-
+  AC1: The host-contract lane exits 0 at the pinned revision and the negative controls fail exactly as the
+  contract states (exit 16 for a failed fetch, exit 17 for an unmerged source, a refusal for readiness-only
+  evidence), while the local-target path and the abandonment path behave as before.
+- >-
+  AC2: Neither step moves a local branch, pushes, merges or deletes a remote branch; the lifecycle engine
+  fetches nothing; and the default-branch path never runs `fullclean` before the merge proof.
+- >-
+  AC3: Every document, command, command reference, register row and the help text name the same stages,
+  exit codes and targets as the code; the registers carry `D-17-2` citing the Product Owner confirmation
+  recorded in plan 113 and stating which clauses of `DRL-9` it supersedes, with the status cells of
+  `D-17-1` and `DRL-9` marked partly superseded; the readiness evidence is in every protected-evidence
+  list; and no live description still presents a local fast-forward onto the default branch.
+- >-
+  AC4: Product code, the workflow files and the lifecycle configuration are unchanged, and every artifact
+  both audits reported as broken or misleading is corrected or carries a recorded reason (the
+  development-process "Required PR assurance gates" section and the `.github/workflows/ci.yml` comment as
+  batch 512 scope).
+- >-
+  AC5: The report is written at the pinned revision and marks anything not run as not reviewed; nothing is
+  reported as passed by omission.
+- >-
+  AC6: The disposing audit record 552 holds one `residual_items` entry per material finding of both
+  reports - APF-01 to APF-25 and AUD-01 to AUD-32 - with a recorded `research_verdict`, and each entry's
+  disposition holds at the pinned revision: every `new task` carrier exists among 553, 554 and 549 and
+  covers the finding, every `verified_no_change` item still holds, and every `pending_decision` item names
+  its owner, the decision request and what it unblocks. The record's narrative copy in plan 113 agrees
+  with it.
+failure_action: >-
+  Return the failing item to the task that owns it (553, 554 or 549) for rework through plan-tasks, keep the
+  objective unaccepted, and record the finding with its severity, the pinned revision and the reproducing
+  command in the report.
+acceptance_evidence:
+- '.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md: AC1-AC5 mapped to evidence observed at the pinned revision.'
+tests_to_run:
+- uv run --no-sync pytest tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py tests/test_makefile_cleanup_isolation.py tests/test_docker_resource_lifecycle.py -q
+- .\Makefile.ps1 roadmap-check
+- .\Makefile.ps1 check
+- .\Makefile.ps1 test-all
+out_of_scope:
+- >-
+  Pushing a branch, opening or merging a pull request, deleting a remote branch, dispatching or rerunning a
+  workflow, and changing any repository setting; the end-to-end demonstration is task 551.
+- >-
+  Repairing a defect: a failing item is returned to its owning task and never fixed in the verification lane.
+documentation_impact:
+  no_impact_reason: >-
+    Verification only; any documentation drift found is returned to task 549 as rework and recorded in the
+    report.
+amendments:
+  - actor: planner
+    date: '2026-12-25'
+    field: depends_on
+    superseded: ['547', '548']
+    rationale: >-
+      Integration id reconciliation after merge ccbfb7d6: the OBJ-034 planning tasks 547 and 548 are
+      renumbered 553 and 554 because batch 512's closed records hold those ids. depends_on and verifies
+      name 553 and 554, and the live references in the record name the same tasks; every requirement is
+      unchanged.
+  - actor: planner
+    date: '2026-12-26'
+    field: depends_on
+    superseded: ['553', '554', '549']
+    rationale: >-
+      REPLAN from the independent verification report 550
+      (`.ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md`, observed at
+      9143ddf8ed6f82bec263ec070faffd27b26dc90f and preserved at
+      dac94b48507f1e8ddfb49a358d867320f3966dcf): finding F-1 is carried by new task 556, which cites closed
+      task 554, and finding F-2 by new task 557. depends_on now also names 556 and 557 so that 550 is
+      re-entered after their rework lands; 553, 554 and 549 stay on the list. Every requirement field of
+      550 is unchanged and 550 stays pending and open.
+  - actor: planner
+    date: '2026-12-26'
+    field: verifies
+    superseded: ['553', '554', '549']
+    rationale: >-
+      REPLAN from the independent verification report 550: 550 re-verifies new tasks 556 (F-1) and 557
+      (F-2) at the new pinned revision after their rework lands, beside 553, 554 and 549, which stay on
+      the list. The pass criteria, verification steps, acceptance evidence, tests and executor of 550 are
+      unchanged.
+  - actor: planner
+    date: '2026-12-26'
+    field: depends_on
+    superseded: ['553', '554', '549', '556', '557']
+    rationale: >-
+      REPLAN from the closure evidence of task 556 (commit 9cdb1ba3406f0ca3dc6216268fb8ee2b2c314e48):
+      finding F-556-DOC-COUNTS-01 records that `docs/06-backend/testing.md` still counts 42 finish-gate
+      cases and 164 in total after 556 added the regression test that makes the module 43 and the total
+      165; new task 558 carries that two-line documentation repair. depends_on now also names 558 so that
+      550 is re-entered after the repair lands; 553, 554, 549, 556 and 557 stay on the list. Every
+      requirement field of 550 is unchanged and 550 stays pending and open.
+  - actor: planner
+    date: '2026-12-26'
+    field: verifies
+    superseded: ['553', '554', '549', '556', '557']
+    rationale: >-
+      REPLAN from the closure evidence of task 556: 550 re-verifies new task 558 (the corrected
+      host-contract counts in `docs/06-backend/testing.md`) at the new pinned revision after the repair
+      lands, beside 553, 554, 549, 556 and 557, which stay on the list. The pass criteria, verification
+      steps, acceptance evidence, tests and executor of 550 are unchanged.
+
+closure:
+  state: done
+  closed_by: validator
+  closed_at: 2026-12-26
+  revision: da46140cf19537ee182a9092d6f0273c56501725
+  evidence:
+    - >-
+      Snapshot before editing the record: `uv run --no-sync python
+      .agents/skills/implement-multiple-tasks/scripts/check_task_move.py snapshot
+      .ai/tasks/todo/550-independently-verify-pull-request-delivery-worktree-lifecycle.yaml`
+      -> record f00363de7f382aeecf4b775a58c667ffdf531bb54dfcb649eafa63929ad9e340, protected
+      9b06e532fd9beb39e0307204542800ca481e44bb90a9b1fab2c3f33e1ed61ce2 (the expected values). Only
+      the lifecycle fields `status` and `closure` are edited here.
+    - >-
+      Re-entry verification at pinned revision da46140cf19537ee182a9092d6f0273c56501725 (HEAD, clean
+      tree; carriers 553, 554, 549, 555, 552, 556, 557 and 558 closed). Report updated at
+      .ai/tasks/validation/550-pull-request-delivery-worktree-lifecycle.md; verdict
+      VERIFICATION_PASSED with AC1-AC6 each mapped to evidence at this revision. The earlier failed
+      report at 9143ddf8ed6f82bec263ec070faffd27b26dc90f remains traceable through commit
+      dac94b48507f1e8ddfb49a358d867320f3966dcf.
+    - >-
+      AC1-AC2 commands and outputs at the pinned revision: host-contract lane `uv run --no-sync
+      pytest tests/test_makefile_worktree_finish_gate.py tests/test_makefile_worktree_isolation.py
+      tests/test_makefile_cleanup_isolation.py tests/test_docker_resource_lifecycle.py -q` -> 135
+      passed in 542.90s (exit 0; 43 finish gate incl. the new case-variant regression, 46 isolation,
+      21 cleanup, 25 lifecycle); independent scratch harness `.ai/tmp/550-scratch/scratch_verify.py`
+      -> 43/43 checks passed (preparation, closing after simulated merge, fetch failure exit 16,
+      unmerged source exit 17, readiness-only evidence refused by fullclean --check and
+      worktree-purge, --allow-unmerged abandonment, feat/react local-target path, protected refusal,
+      unresolvable refs/remotes/origin/HEAD refusal naming git remote set-head origin --auto, target
+      spellings main/origin/main/refs/remotes/origin/main). Code read confirms no push, no branch
+      move of the default branch and no fullclean before the merge proof on the delivered paths, and
+      no fetch in the lifecycle engine or its read-only Git helper.
+    - >-
+      F-1 re-verification (carrier 556, commit 9cdb1ba3): `Invoke-WorktreeFinish` local-target path
+      at Makefile.ps1:5289-5314 refuses the default branch by comparing the Git-resolved canonical
+      local ref of the target with the canonical local ref of refs/heads/<remote default name>,
+      before Test-WorktreeProtectedBranch, independent of ownership.protected_branches and without a
+      hard-coded branch name; path selection D8 unchanged; Show-Help names the default-branch
+      refusal at Makefile.ps1:627-629; regression test
+      tests/test_makefile_worktree_finish_gate.py::test_local_target_path_refuses_case_variant_of_remote_default_branch
+      (line 1271) passed. Independent probe `.ai/tmp/550-scratch/case_variant_probe.py` with fake
+      wrapper and with real git-wt v0.83.0 (remote default trunk, local trunk, target TRUNK) -> exit
+      1, single stage line precondition failed exit=1, refusal message `The local-target path
+      refuses the default branch 'trunk' as its target (target 'TRUNK' resolves to that branch); the
+      default branch is never moved, used as a base or deleted by worktree-finish.`, refs/heads/trunk
+      unchanged, only read-only Git calls (branch --show-current, for-each-ref, show-ref,
+      symbolic-ref), no git-wt/pwsh/docker event, no readiness or integration ref/record, worktree
+      kept.
+    - >-
+      F-2 re-verification (carrier 557, commit ac4f3176): `uv run --no-sync pytest -q --no-cov
+      tests/test_planning_acceptance.py::test_the_live_evidence_tables_carry_the_amended_criteria` ->
+      1 passed in 12.55s; `uv run --no-sync pytest -q --no-cov tests/test_planning_acceptance.py` ->
+      62 passed in 29.37s. The test docstring and expected approved-replacement set name
+      ('OBJ-034', 'C2') beside the existing replacements; the equality assertion and every
+      evidence-table assertion (PWF-01, EB-01, AMD-01) stay; `.ai/objectives.yaml` keeps the approved
+      OBJ-034/C2 replacement (product-owner, 2026-12-25, inside-approved-scope) and differs from
+      dac94b48 only by the planner's appended scope amendment of 2026-12-26.
+    - >-
+      F-3 / F-556-DOC-COUNTS-01 re-verification (carrier 558, commit da46140c): six-module
+      `uv run --no-sync pytest <module> -q --no-cov --collect-only` -> 21 cleanup / 16 dev-env guard
+      / 24 shadow / 43 finish gate / 46 worktree isolation / 15 provisioning = 165, matching
+      docs/06-backend/testing.md:979-980; the 558 commit changed only the two count lines besides the
+      task record, docs/ROADMAP.md and the render pin; no stale copy of 42 (finish gate) or 164 in
+      total remains; `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py` -> 33 passed.
+    - >-
+      Suite and quality checks at the pinned revision: `.\Makefile.ps1 check` -> check passed: lint,
+      typecheck, fe-lint, fe-test, fe-build, migration-check (ruff all checks passed, 422 files
+      formatted; mypy success 169 source files; vitest 100 files / 2256 tests; migration-check no new
+      upgrade operations), exit 0; `.\Makefile.ps1 test-all` -> 6383 passed, 265 skipped, 1
+      deselected in 2394.84s (exit 0), with
+      tests/test_planning_acceptance.py::test_the_live_evidence_tables_carry_the_amended_criteria
+      PASSED; test stack stopped with `.\Makefile.ps1 test-down` (exit 0).
+    - >-
+      Roadmap and scope checks: `.\Makefile.ps1 roadmap-check` -> verdict 0 fail, 61 warn (exit 0);
+      `uv run --no-sync python .ai/tools/roadmap.py check` -> verdict 0 fail, 61 warn (exit 0);
+      `git diff --check` -> exit 0; `git diff --stat 4e256c47..da46140c -- src frontend
+      .github/workflows docker/resource-lifecycle.json` empty; audit record 552 unchanged (57
+      residual_items exactly APF-01..25 and AUD-01..32, research_verdict go, 44 new task carriers
+      553/554/549 cover every finding, 9 verified_no_change re-confirmed, 4 pending_decision owners
+      unchanged (product-owner for APF-20/AUD-28, tech-lead for AUD-19/AUD-27), plan 113 narrative agrees with zero disposition
+      mismatch. Residuals recorded in the report: APF-20/AUD-28 (product-owner), AUD-19/AUD-27
+      (tech-lead), C6 demonstration task 551 (Product Owner remote writes), advisories A-1 and A-2.
+    - >-
+      Post-closure checks recorded by the closure commit: `uv run --no-sync python
+      .ai/tools/roadmap.py render` regenerated docs/ROADMAP.md; LIVE_REGION_SHA256 in
+      tests/test_roadmap_render.py re-pinned to
+      d3bf1bc5095021b21b1c3c47726029588f667decb123f449ecb4a6a43e60e79d; `uv run --no-sync python
+      .ai/tools/roadmap.py check` -> verdict 0 fail, 62 warn (exit 0), the one added warning being
+      the continuity warning for OBJ-034 whose planned stage trigger 550 is now met (next stage
+      task 551, owner tech-lead; expected after closing 550, recorded as a residual in the report);
+      `uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py` -> 41 passed in 10.51s
+      (exit 0).

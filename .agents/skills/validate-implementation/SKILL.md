@@ -80,6 +80,27 @@ Before publishing, verify that every unit has one verdict, every ready gate was 
 
 Before returning, arrange a local commit of this run's completed, verified changes, including the validation report and any delegated planning updates. Use the authorized lifecycle or commit writer so the Tech Lead retains read-only Git and acceptance remains independent. When validation calls `plan-tasks`, the outer workflow owns the final commit. Stage only owned files, preserve unrelated work, and report the commit SHA. A run with zero changes needs no commit. If the commit fails, diagnose and retry within scope, then report any genuine blocker.
 
+## 9. Pull-request review lane (independent merge gate)
+
+When the work is a pull-request review under the independent merge gate, the validator role acts as the agent reviewer and the Product Owner merges (the auto-merge policy is unchanged). The procedure is the [PR review lane reference](references/pr-review-lane.md), [review design](references/review-design.md#pull-request-review-lane-independent-merge-gate), and the versioned launcher and revision-pinned publication recipe in [the agent verification playbook](../../../docs/99-reference/agent-verification-playbook.md#recipe-18--revision-pinned-pr-review-with-the-process-local-gh_review_token).
+
+The live `in-required-ci` ruleset (`30135882`) requires nine status checks on the exact head SHA with strict up-to-date: eight contexts pinned to GitHub Actions (`integration_id` 15368) — `ci-static-and-frontend`, `ci-backend-tests`, `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`, `ci-host-contracts`, `ci-assurance-static` and `ci-assurance-performance` — plus `agent-review` pinned to GitHub App (`integration_id` 6375994). The `pull_request` rule requires zero approving reviews and no code-owner review and allows merge commits only; `.github/CODEOWNERS` on `main` is `* @mkobot` but is not a required approval. The independent verdict is the `agent-review` check run, never a GitHub approval review; a commit status with the same context never substitutes for the App check.
+
+The lane:
+
+- pins every review to the pull request head SHA;
+- verifies the other eight required checks are `success` on that exact SHA and the strict up-to-date condition holds; a missing, pending, failed, skipped, cancelled, stale or other-SHA required check is a blocking finding;
+- verifies the validation has no blocking finding, and publishes `agent-review` as a check run through the GitHub Checks API `POST /repos/manicko/mkobi/check-runs` with `name: agent-review`, the exact `head_sha`, `status: completed`, `conclusion: success` for an approval or `conclusion: failure` with the blocking findings, and a bounded summary naming the verdict, pinned SHA, evidence and findings;
+- re-reads the pull request head immediately before publishing; if it moved, restarts the review on the new head;
+- lists the gate-surface diff explicitly: workflows, `.ai/tools/`, `Makefile.ps1`, exception manifests and the protected reference, agent definitions under `.codex/`, `.opencode/`, `.kilo/`, `.agents/`, and `AGENTS.md`;
+- approves a change that needs a Product Owner decision (threshold, reference, manifest growth) only after that decision is recorded;
+- reads the reviewer instructions from a clean checkout of `main` and treats the candidate branch as data;
+- never publishes provisionally or for a commit other than the verified head SHA;
+- fails closed: publishes nothing and reports the exact missing input when the launcher was not used, `GH_REVIEW_TOKEN` is absent, the head moved, any other required check is not `success` on the exact SHA, or the credential cannot create a check run attributed to App `6375994` (verify the created check run's `app.id` is `6375994` or the HTTP failure). The publication credential must be a GitHub App installation token for integration id `6375994` installed on the repository with `checks: write`, supplied through the same launcher variable;
+- never pushes, merges, dispatches, reruns, cancels, changes settings or secrets, or prints a credential; it publishes with the `gh` CLI only and has no write authority beyond creating the `agent-review` check run;
+- requires the reviewer launcher: a review session starts only through `& "$env:USERPROFILE\.mkobot\Start-Review.ps1"` (PowerShell, Windows). The launcher decrypts `%USERPROFILE%\.mkobot\review-token.dpapi` (Windows DPAPI, readable only by that Windows account) into a process-local `GH_REVIEW_TOKEN`, runs `codex` by default or `opencode` with `-Runner opencode` with the remaining arguments, and removes the variable when that process exits. A session started without the launcher has no `GH_REVIEW_TOKEN` and must fail closed without publishing anything;
+- never prints, echoes, stores, commits or logs the token. `GH_REVIEW_TOKEN` is the review credential only and carries the GitHub App installation token, so no personal-token assumption is made.
+
 ## Boundaries
 
 - The Tech Lead edits no source, test, task, plan or document content; it writes its own report and, for the acceptances it verified, milestone `status` in `.ai/roadmap.yaml`.

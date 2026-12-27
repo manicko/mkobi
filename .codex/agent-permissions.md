@@ -115,6 +115,7 @@ A dash means no explicit source entry; consult the role's default wildcard and s
 | `bash: git commit --amend*` | ask | ask | — | — | ask | ask | ask | — | ask |
 | `bash: git commit*` | — | — | — | — | — | — | — | deny | — |
 | `bash: git diff*` | — | — | — | — | — | — | — | allow | — |
+| `bash: git fetch*` | allow | deny | deny | allow | allow | allow | allow | deny | allow |
 | `bash: git filter-branch*` | deny | deny | — | — | deny | deny | deny | deny | deny |
 | `bash: git filter-repo*` | deny | deny | — | — | deny | deny | deny | deny | deny |
 | `bash: git gc --prune=now*` | ask | ask | — | — | ask | ask | ask | — | ask |
@@ -280,3 +281,5 @@ A dash means no explicit source entry; consult the role's default wildcard and s
 | `todowrite: (default)` | — | — | — | allow | allow | allow | — | allow | — |
 | `webfetch: (default)` | allow | allow | — | allow | — | allow | — | allow | allow |
 | `websearch: (default)` | allow | allow | — | allow | — | allow | — | allow | allow |
+
+**Note on the `bash: git fetch*` row.** The row governs only a direct `git fetch` command an agent runs; it does not gate the `git fetch` that `worktree-finish` and `worktree-close` run as a child process of a Makefile invocation, which remains governed by the permission on the Makefile command. The auditor cell is `deny` under `DRL-11`: an audit is strictly read-only and never fetches. The docs-specialist and test-engineer cells are `deny` to keep the permission surfaces uniform (test-engineer is deny by default today).

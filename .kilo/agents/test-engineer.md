@@ -135,6 +135,7 @@ permission:
     "git add*": deny
     "git commit*": deny
     "git push*": deny
+    "git fetch *": deny
     "git checkout*": deny
     "git restore*": deny
     "git reset*": deny

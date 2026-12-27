@@ -378,6 +378,14 @@ milestones:
       # statements are untouched and each claim still references its criterion.
       - "C1 · OBJ-020/C1 - post-integration hosted CI evidence"
       - "C2 · OBJ-020/C2 - honest verdict, red returns rework"
+      # Recorded 2026-12-25 by the maintainer for the admitted objective OBJ-034
+      # (plan 113, pull-request delivery of the worktree lifecycle).
+      - "C1 · OBJ-034/C1 - prepare the worktree without moving a ref"
+      - "C2 · OBJ-034/C2 - closing waits for a proven merge"
+      - "C3 · OBJ-034/C3 - remote containment accepted as proof"
+      - "C4 · OBJ-034/C4 - side targets keep their behaviour"
+      - "C5 · OBJ-034/C5 - artifacts, ruling and pins aligned"
+      - "C6 · OBJ-034/C6 - live rehearsal with recorded outputs"
 
   - id: MNT-03
     track: mnt

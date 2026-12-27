@@ -107,6 +107,7 @@ permission:
      "git stash *": ask
      "git rebase *": ask
      "git push *": ask
+     "git fetch *": allow
      "git commit --amend*": ask
      "git cherry-pick *": ask
      "git branch -D*": ask

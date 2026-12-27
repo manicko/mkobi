@@ -47,6 +47,9 @@ permissions:
 - action: shell
   resource: '*'
   effect: allow
+- action: shell
+  resource: git fetch *
+  effect: deny
 - action: question
   resource: '*'
   effect: allow

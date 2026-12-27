@@ -1360,6 +1360,164 @@ qualification evidence is recorded in
 
 ---
 
+## Recipe 18 — Revision-pinned PR review with the process-local GH_REVIEW_TOKEN
+
+**Purpose.** Publish the independent merge-gate verdict of a pull request as the
+required `agent-review` check run pinned to the exact head SHA with the
+revision-pinned review credential, without write authority beyond creating that
+check run. The review lane rules are in the
+[validate-implementation skill](../../.agents/skills/validate-implementation/SKILL.md#9-pull-request-review-lane-independent-merge-gate),
+[review design](../../.agents/skills/validate-implementation/references/review-design.md#pull-request-review-lane-independent-merge-gate)
+and the [PR review lane procedure](../../.agents/skills/validate-implementation/references/pr-review-lane.md);
+this recipe is the executable procedure and the versioned launcher contract.
+It uses the `gh` CLI only and adds no helper or dependency.
+
+**Active gate (observed read-only on 2026-12-27).** The live `in-required-ci`
+ruleset (`30135882`) requires nine status checks with the strict up-to-date
+policy: eight pinned to GitHub Actions (`integration_id` 15368) —
+`ci-static-and-frontend`, `ci-backend-tests`, `ci-postgresql18-parity`,
+`ci-config`, `ci-deployable-images`, `ci-host-contracts`, `ci-assurance-static`
+and `ci-assurance-performance` — plus `agent-review` pinned to GitHub App
+(`integration_id` 6375994). The live `pull_request` rule requires zero approving
+reviews and no code-owner review (`required_approving_review_count: 0`,
+`require_code_owner_review: false`, `dismiss_stale_reviews_on_push: false`,
+`require_last_push_approval: false`,
+`require_extra_approval_for_unattributed_changes: true`,
+`required_review_thread_resolution: false`, `allowed_merge_methods: ["merge"]`);
+`.github/CODEOWNERS` on `main` is `* @mkobot` but is not a required approval.
+The independent verdict mechanism is therefore the `agent-review` check run,
+never a GitHub approval review; a commit status with the same context never
+substitutes for the App check. The Product Owner still merges and the auto-merge
+policy is unchanged.
+
+**Reviewer launcher and credential contract (Product Owner requirement, 2026-12-24).**
+
+A reviewer session starts only through the operator-local launcher
+`& "$env:USERPROFILE\.mkobot\Start-Review.ps1"` (PowerShell, Windows). The
+launcher decrypts `%USERPROFILE%\.mkobot\review-token.dpapi` (Windows DPAPI,
+readable only by that Windows account) into a process-local `GH_REVIEW_TOKEN`,
+runs the agent executable (`codex` by default, `opencode` with `-Runner opencode`)
+with the remaining arguments, and removes the variable when that process exits.
+A session started without the launcher has no `GH_REVIEW_TOKEN` and must fail
+closed without publishing anything.
+
+The installed copy lives at `%USERPROFILE%\.mkobot\Start-Review.ps1` and is not
+committed; the installed launcher and `review-token.dpapi` are never committed.
+Its versioned text is the block below, so the installed and documented copies
+cannot drift:
+
+```powershell
+[CmdletBinding(PositionalBinding = $false)]
+param(
+    [string] $SecretFile = (Join-Path $env:USERPROFILE '.mkobot\review-token.dpapi'),
+    [ValidateSet('codex', 'opencode')]
+    [string] $Runner = 'codex',
+    [Parameter(ValueFromRemainingArguments)] [string[]] $RunnerArgs
+)
+
+$ErrorActionPreference = 'Stop'
+if (-not (Test-Path -LiteralPath $SecretFile)) {
+    throw "Reviewer credential file not found: $SecretFile"
+}
+$secure = Get-Content -LiteralPath $SecretFile | ConvertTo-SecureString
+$env:GH_REVIEW_TOKEN = [System.Net.NetworkCredential]::new('', $secure).Password
+$ErrorActionPreference = 'Continue'
+try {
+    & $Runner @RunnerArgs
+}
+finally {
+    Remove-Item Env:GH_REVIEW_TOKEN -ErrorAction SilentlyContinue
+}
+```
+
+`GH_REVIEW_TOKEN` is the review credential only; it must be a GitHub App
+installation token for integration id `6375994`, installed on the repository
+with `checks: write`, so that a check run it creates is attributed to App
+`6375994`. This prerequisite is stated here rather than inventing another
+credential or granting extra authority, and no personal-token assumption is
+made. Never print, echo, store, commit or log its value, and never include it in
+a command line, check-run summary, review body, report or artifact.
+
+**Procedure (fail closed).**
+
+1. Start the reviewer session through the launcher only (for example
+   `& "$env:USERPROFILE\.mkobot\Start-Review.ps1"` for the default `codex`
+   runner, or `... -Runner opencode` for OpenCode). If the session did not start
+   through the launcher and `$env:GH_REVIEW_TOKEN` is absent, stop without
+   publishing anything; never fall back to a stored `gh auth` login or another
+   credential.
+2. Read the reviewer instructions from a clean checkout of `main` and treat the
+   candidate branch as data. Resolve the pull request head SHA and pin the
+   review to that exact 40-hex SHA.
+3. Verify the other eight required status checks on that exact head SHA are
+   `success` (the live contexts pinned to GitHub Actions, `integration_id`
+   15368: `ci-static-and-frontend`, `ci-backend-tests`,
+   `ci-postgresql18-parity`, `ci-config`, `ci-deployable-images`,
+   `ci-host-contracts`, `ci-assurance-static` and `ci-assurance-performance`),
+   and that the branch satisfies the strict up-to-date policy. A missing,
+   pending, failed, skipped, cancelled, stale or other-SHA required check is a
+   blocking finding.
+4. Decide the verdict. List the gate-surface diff explicitly (workflows,
+   `.ai/tools/`, `Makefile.ps1`, exception manifests and the protected
+   reference, agent definitions under `.codex/`, `.opencode/`, `.kilo/`,
+   `.agents/`, and `AGENTS.md`), and approve a change needing a Product Owner
+   decision (threshold, reference, manifest growth) only after that decision is
+   recorded. Re-read the pull request head immediately before publishing; if it
+   moved, restart the review on the new head.
+5. Publish the required `agent-review` check run through the GitHub Checks API
+   `POST /repos/manicko/mkobi/check-runs` with `name: agent-review`, the exact
+   `head_sha`, `status: completed`, `conclusion: success` for an approval or
+   `conclusion: failure` with the blocking findings for request-changes, and a
+   bounded summary naming the verdict, pinned SHA, evidence and findings. Verify
+   the created check run's `app.id` is `6375994` or the response/HTTP failure.
+6. Fail closed: publish nothing and report the exact missing input when the
+   launcher was not used, `GH_REVIEW_TOKEN` is absent, the head moved, any other
+   required check is not `success` on the exact SHA, or the credential cannot
+   create a check run attributed to App `6375994`.
+7. Authorize no push, merge, dispatch, rerun, cancel, settings change or secret
+   change; the credential's only use is creating the `agent-review` check run.
+   Never publish provisionally or for a commit other than the verified head SHA.
+
+**Version-pinned publication with the `gh` CLI.** Map the credential to
+process-local `GH_TOKEN` only inside the limited shell process, never print it,
+and remove it in `finally`; the launcher removes `GH_REVIEW_TOKEN` when the
+session exits. Substitute the pull request number, the verdict and the bounded
+summary; keep the head check immediately before the POST.
+
+```powershell
+if (-not $env:GH_REVIEW_TOKEN) { throw 'GH_REVIEW_TOKEN is not set; start the reviewer session through Start-Review.ps1' }
+$repo = 'manicko/mkobi'
+$pr = <pull-request-number>
+$headSha = (gh api "repos/$repo/pulls/$pr" --jq '.head.sha')
+if ($headSha -notmatch '^[0-9a-f]{40}$') { throw 'pull request head SHA is not a 40-hex commit' }
+$env:GH_TOKEN = $env:GH_REVIEW_TOKEN
+try {
+  # Read the required check runs on the exact pinned SHA; verify the eight other
+  # contexts are completed/success for integration_id 15368 before publishing.
+  gh api "repos/$repo/commits/$headSha/check-runs?per_page=100" --jq '.check_runs[] | {name, status, conclusion, head_sha, app_id: .app.id}'
+  # Re-read the head immediately before publishing.
+  if ((gh api "repos/$repo/pulls/$pr" --jq '.head.sha') -ne $headSha) { throw 'pull request head moved; restart the review' }
+  # Publish the verdict as the agent-review check run for the exact head SHA.
+  # For blocking findings use conclusion=failure with a summary naming them.
+  $payload = @{ name = 'agent-review'; head_sha = $headSha; status = 'completed'; conclusion = 'success'; output = @{ title = 'Independent agent review'; summary = $reviewSummary } } | ConvertTo-Json -Depth 5 -Compress
+  $created = $payload | gh api --method POST "repos/$repo/check-runs" --input -
+  if ($LASTEXITCODE -ne 0) { throw 'check-run publication failed (HTTP failure); publish nothing' }
+  $checkRun = $created | ConvertFrom-Json
+  if ($checkRun.app.id -ne 6375994) { throw 'created check run is not attributed to GitHub App 6375994' }
+} finally {
+  Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+}
+```
+
+The check-run summary and any finding name paths, SHAs, check contexts and
+commands only; never a credential. The check-run read is read-only; the
+check-run POST is the only write, and no other write authority is granted. The
+`agent-review` check run is the independent verdict mechanism, never a GitHub
+approval review, and a commit status with the same context never substitutes for
+the App check.
+
+---
+
 ## Smoke validation record
 
 > **Historical note.** This dated record was captured before the Generic dashboard

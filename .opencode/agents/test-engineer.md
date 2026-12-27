@@ -121,6 +121,9 @@ permissions:
   resource: git push*
   effect: deny
 - action: shell
+  resource: git fetch *
+  effect: deny
+- action: shell
   resource: diskpart*
   effect: deny
 - action: shell
