@@ -1376,7 +1376,9 @@ optional legacy compatibility only. The review lane rules are in the
 and the [PR review lane procedure](../../.agents/skills/validate-implementation/references/pr-review-lane.md);
 this recipe is the executable procedure, the shared command contract, the
 optional legacy launcher contract and the verification criteria. It uses the
-`gh` CLI only and adds no helper or dependency.
+`gh` CLI and adds no external dependency, service or daemon; the shared
+command's tracked modules are `.ai/tools/review_command.py`, `review_gh.py`
+and `review_credentials.py` (`python-jose` is already declared).
 
 **Active gate (observed read-only on 2026-12-27).** The live `in-required-ci`
 ruleset (`30135882`) requires nine status checks with the strict up-to-date

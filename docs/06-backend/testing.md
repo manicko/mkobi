@@ -2602,8 +2602,9 @@ up-to-date policy: a pull request whose base moved must be updated and its
 required checks must pass again before it can merge. The reviewer verifies the
 other eight required checks are `success` on the exact head SHA, re-reads the
 head immediately before publishing, and publishes the SHA-pinned `agent-review`
-check run through the GitHub Checks API with the process-local
-`GH_REVIEW_TOKEN`; the procedure is the
+check run through the GitHub Checks API with the operation-local
+`GH_REVIEW_TOKEN` minted on demand by the shared trusted review command; the
+procedure is the
 [PR review lane reference](../../.agents/skills/validate-implementation/references/pr-review-lane.md)
 and
 [agent-verification-playbook Recipe 18](../99-reference/agent-verification-playbook.md#recipe-18--revision-pinned-pr-review-with-the-process-local-gh_review_token).
