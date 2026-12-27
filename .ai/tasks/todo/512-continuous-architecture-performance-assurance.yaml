@@ -977,6 +977,12 @@ batch_context:
       GitHub setting, token, service, code, test or documentation implementation change; plan 112
       records the same RECONCILE. The Implementor owes the tests/test_roadmap_render.py
       LIVE_REGION_SHA256 re-pin to the re-rendered live region.
+  - revision: 912b94643827406259c624f60c9fee7b6eaaa1f2
+    note: >-
+      REPLAN 2026-12-27, R512-REVIEWER-ON-DEMAND-01: 564 replaces the mandatory launch prerequisite with a shared trusted review
+      operation and on-demand App installation credentials for normal local Codex Desktop and OpenCode sessions.
+      Task 518 independently verifies both normal client paths after 564. Existing outcomes, checks, scope and App
+      6375994 publication and merge boundaries remain as recorded.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:
