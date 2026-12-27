@@ -1,7 +1,7 @@
 id: '563'
 title: Add a Codex Desktop mode to the reviewer launcher contract and verification criteria
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -539,3 +539,115 @@ amendments:
     attributed tech-lead amendments and the 2026-12-27 description block stay inspectable and
     unchanged; no status, criterion, edge, evidence or documentation-obligation change; 563 is
     not dispatched, accepted or closed by this RECONCILE.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: '2026-12-27'
+  revision: 32698fd1e9269267b9a808055006ecfbe4b55ae4
+  evidence:
+  - >-
+    Delivered implementation and documentation commit
+    32698fd1e9269267b9a808055006ecfbe4b55ae4 (`docs(563, PERF-04): add Codex Desktop mode to
+    reviewer launcher contract`), limited to the eight declared documentation and agent paths
+    (`docs/99-reference/agent-verification-playbook.md` Recipe 18 with the revised versioned
+    `Start-Review.ps1` block, `.agents/skills/validate-implementation/SKILL.md` section 9,
+    `.agents/skills/validate-implementation/references/review-design.md`,
+    `.agents/skills/validate-implementation/references/pr-review-lane.md`,
+    `.codex/agents/validator.toml`, `.opencode/agents/validator.md`,
+    `docs/00-overview/development-process.md` Merge gate and one appended append-only
+    `PERF-R25` row in `docs/00-overview/decision-register.md`). The versioned block carries
+    `-Mode CLI|Desktop` (default `CLI`), the preserved parameter order (`-SecretFile` default
+    `%USERPROFILE%\.mkobot\review-token.dpapi`, `-Runner codex|opencode` default `codex`,
+    remaining `-RunnerArgs`, `PositionalBinding = $false`) and unchanged DPAPI decryption into
+    a process-local `GH_REVIEW_TOKEN` removed in `finally`; `CLI` runs `& $Runner --no-daemon
+    @RunnerArgs` for `codex` and `& $Runner @RunnerArgs` for `opencode`; `Desktop` launches
+    the `chatgpt-desktop.exe` alias child, polls for package `ChatGPT.exe`, waits on that tree
+    and fails closed with the typed messages for an explicitly bound `-Runner` or non-empty
+    `-RunnerArgs`, `CODEX_APP_SERVER_USE_LOCAL_DAEMON`, an already-running Desktop, a missing
+    alias or no new package process.
+  - >-
+    Installed launcher `%USERPROFILE%\.mkobot\Start-Review.ps1` updated to the versioned
+    Recipe 18 block: 3802 bytes, extracted block versus installed copy byte_equal=True,
+    SHA-256 `e3bb10d3560002f1ab91b4bddb9f269f0036caf30bdecd23a6942a621ddd77b2`, PowerShell AST
+    parse 0 errors; the DPAPI secret file was not read, decrypted, printed or modified and
+    neither the installed launcher nor the secret is committed (re-verified read-only by the
+    closure). Checks at the delivered revision and re-run at closure:
+    `uv run --no-sync python .ai/tools/roadmap.py check` -> `verdict: 0 fail, 62 warn (exit 0)`
+    (pre-existing warning baseline unchanged);
+    `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py` -> `33 passed`;
+    `uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py` -> `41 passed`;
+    validator role-text parity (TOML-decoded `.codex/agents/validator.toml` versus
+    `.opencode/agents/validator.md`, review-lane section) -> 13 normalized lines each, `True`;
+    stale single-runner launcher search over live docs, skills, playbook and validator texts
+    -> 0 remaining statements.
+  - >-
+    Confirmed operator evidence (as reported 2026-12-27, non-destructive and read-only;
+    environment, configuration, CLI and package preconditions re-verified read-only at
+    closure): `GH_REVIEW_TOKEN` absent from the current process, User and Machine environment;
+    `%USERPROFILE%\.codex\config.toml` carries no `GH_REVIEW_TOKEN`, `shell_environment_policy`
+    or token-related policy setting; Codex CLI `codex-cli 0.180.0`; Codex Desktop package
+    `OpenAI.Codex_26.1218.6710.0` (`OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0`).
+  - >-
+    Confirmed operator evidence (as reported 2026-12-27): a launcher-started CLI session had
+    `GH_REVIEW_TOKEN` present in its process environment; `gh api user --jq .login` returned
+    `mkobot`; `gh api repos/manicko/mkobi` succeeded with `permissions.pull: true`. The
+    verification was read-only: no check run, review, settings change or other GitHub write
+    and no manually supplied token.
+  - >-
+    Confirmed operator evidence (as reported 2026-12-27), existing-Desktop negative control:
+    with package `ChatGPT.exe` processes already running (PIDs including 276, 8472, 13612,
+    15568, 17480, 18248, 21208, 24356, 24724, 25936, 30380, 33120 and an earlier observed set
+    of 11 PIDs), `-Mode Desktop` failed closed before decryption with the typed message `Codex
+    Desktop is already running (ChatGPT.exe PID ...) and cannot receive this session's
+    environment. Fully exit Codex Desktop from the tray (Quit); confirm no ChatGPT.exe from
+    OpenAI.Codex remains; then rerun Start-Review.ps1 -Mode Desktop.`; no token was set, no
+    process was killed and no unowned Desktop was attached.
+  - >-
+    Confirmed operator evidence (as reported 2026-12-27), Desktop after exit: after Codex
+    Desktop was fully exited the package query returned no `ChatGPT.exe` process and
+    `Start-Review.ps1 -Mode Desktop` was invoked; no authenticated/env/close/cleanup proof
+    output was captured for that run, so AC5(c) and AC12 are not claimed passed.
+  - >-
+    Deferred by Product Owner decision of 2026-12-27 (Russian original: "Остальные пруфы
+    сейчас не делаем, запиши, как отложенное по решению PO"): (a) the live Codex Desktop
+    local-thread proof - `GH_REVIEW_TOKEN` present inside the launcher-started Desktop local
+    stdio app-server and the agent-run read-only authenticated GitHub verification as
+    `mkobot` (App `6375994`; no GitHub write), plus the Desktop close, launcher exit and
+    cleanup proof that the variable is absent afterwards. Owner: operator with the Product
+    Owner; re-entry: the operator's next live Desktop acceptance run. This is a bounded
+    deferral: not failed and not passed by omission.
+  - >-
+    Deferred by Product Owner decision of 2026-12-27: (b) the CLI `-Runner opencode` proof and
+    the explicit CLI default-`codex` session record (the reported CLI session recorded neither
+    invocation form). Owner: operator; re-entry: the operator's next CLI launcher acceptance
+    run. Not failed and not passed by omission.
+  - >-
+    Deferred by Product Owner decision of 2026-12-27: (c) provisioning the GitHub App
+    `6375994` installation token (with `checks: write`) into the existing DPAPI file and
+    verifying `gh api installation/repositories`: the current classic token returned HTTP 403
+    on that endpoint while `gh api user` returned `mkobot`; no access-rights, review-
+    architecture or approval-rule change was made. Owner: Product Owner; re-entry: provision
+    the App installation token into the same DPAPI file and launcher variable
+    `GH_REVIEW_TOKEN`, then rerun the read-only endpoint check. Not failed and not passed by
+    omission.
+  - >-
+    Deferred by Product Owner decision of 2026-12-27: (d) the remaining negative and hygiene
+    controls - `CODEX_APP_SERVER_USE_LOCAL_DAEMON` fail-closed, explicit `-Runner`/`-RunnerArgs`
+    rejection in Desktop mode, the absent-secret and session-without-launcher fail-closed
+    controls in both modes, the effective `shell_environment_policy` assertion (no exclude
+    matching `*TOKEN*`; a real Desktop agent command observing `GH_REVIEW_TOKEN`) and the
+    post-Desktop cleanup/hygiene checks. The implementation encodes every case; operator
+    execution is deferred. Owner: operator; re-entry: the operator's next acceptance run. Not
+    failed and not passed by omission.
+  - >-
+    Independent verification by task `518` remains required: this closure does not claim AC5
+    or AC12 fully passed, and `518` and batch `512` must not treat the deferred proofs as
+    passed. Owner: verification owner (Codex) with task `518`.
+  - >-
+    Boundary and hygiene statement: the implementation and documentation are delivered; every
+    remaining proof is bounded-deferred by the Product Owner decision of 2026-12-27 (deferred,
+    not failed and not passed by omission); no token or secret value was printed, echoed,
+    stored, committed or logged; no GitHub write, ruleset, `.github/CODEOWNERS`,
+    review-architecture, approval-rule or access-rights change was performed; this closure
+    commit changes only the task move, `docs/ROADMAP.md` and the `LIVE_REGION_SHA256` re-pin in
+    `tests/test_roadmap_render.py`.
