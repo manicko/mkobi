@@ -3343,3 +3343,133 @@ flowchart LR
     class GHR,G2,G3 gate
 ```
 
+## RECONCILE — 2026-12-27 (R512-REVIEWER-DESKTOP-01: independent review of the amended 563 requirements passed; the satisfied blocked_by review gate removed; observed HEAD e89200cc)
+
+- **Caller, operation and evidence.** Planner attribution: explicit Tech Lead delegation carrying
+  the independent validator verdict `INDEPENDENT_REVIEW_PASSED` (memo
+  `.ai/tasks/validation/562-amended-563-requirements-review.md`, 110 lines, read at revision
+  `e89200ccd648cb991cc6430907565052ec19a37c`; untracked at observation, committed by the 562
+  implementor with 562's closure and not edited by this run). Operation `RECONCILE` under the
+  research gate protocol. Observed at HEAD `e89200ccd648cb991cc6430907565052ec19a37c` (working
+  tree clean except that memo and the untracked report
+  `.ai/research/562-codex-desktop-reviewer-launcher.md`, 494 lines; 562 still pending its
+  implementor closure; 518 open and pending; 512 in-progress; closed `513`-`561`, `522`, `548`
+  and `560` records not edited).
+- **Independent review verdict (recorded here; accepts nothing).** The independent Validator
+  review of 563's amended requirements under 562's `go-with-changes` verdict passed: no blocking
+  finding, no spec deviation, no weakening or removal, no stale disposition, no broken gate, no
+  boundary violation. It confirms `R562-1`..`R562-7` carried faithfully into the description
+  block, AC8-AC12 and the appended evidence; the original requirements and AC1-AC7 unchanged and
+  inspectable; the five attributed tech-lead amendments valid under
+  `check_task_move._valid_amendment`; 518's matching `acceptance_criteria` amendment valid and
+  needed for 562's closure (`GO-WITH-CHANGES-UNAMENDED` avoidance); the `blocked_by` gate
+  effective and 518 blocked transitively. Eight advisory clarity notes (`A1`-`A8`) carry no
+  rework gate; state warnings `W1` (stale live-region pin) and `W2` (562 closure preconditions)
+  are recorded below. The review is advisory to the research gate only: it dispatches nothing,
+  closes nothing and records no acceptance.
+- **Minimal repair on 563 (satisfied external gate removed; attributed).** Task `563`
+  (`.ai/tasks/todo/563-add-a-codex-desktop-mode-to-the-reviewer-launcher-contract.yaml`): the
+  single `blocked_by` entry (independent review of the amended requirements, owner Tech Lead) is
+  removed; its exact text is preserved verbatim in a sixth, planner-attributed (`actor:
+  planner`, `2026-12-27`, `field: blocked_by`, `superseded`) amendment whose rationale records
+  the `INDEPENDENT_REVIEW_PASSED` verdict, the memo path and the revision. The `blocked_by` key
+  is absent from the header (the loader defaults an absent gate to empty; precedent: 517). The
+  research gate `depends_on: ['562']` stays recorded and unsatisfied, so the task remains
+  blocked: the readiness probe reads 562 `ready`; 563 `pending` with `unsatisfied=('562',)` and
+  no `external_blockers`; 518 `pending` with `unsatisfied=('562', '563')`; 512 `in_progress`.
+  Unchanged and inspectable: description (original requirement plus the 2026-12-27 amendments
+  block), acceptance criteria AC1-AC12, acceptance evidence, `tests_to_run`, `out_of_scope`,
+  `documentation_impact`, `source_findings` (including the appended `R562-1`..`R562-7`), the
+  five tech-lead amendments, `priority`/`risk`/`executor`/`verification_owner`/`batch_parent`
+  and `status: pending`. No status, criterion, edge, evidence or documentation-obligation change
+  was made to 563 by this RECONCILE.
+- **Remaining dispatch prerequisite (owner: 562 implementor, `DeepSeek`).** 562 must close as
+  this protocol requires: commit the untracked report
+  `.ai/research/562-codex-desktop-reviewer-launcher.md`; record `research_verdict:
+  go-with-changes`; record one `residual_items` entry for each of `R562-1`..`R562-7` **and** for
+  562's own source finding `R512-REVIEWER-DESKTOP-01` (else `check_task_move.py`
+  `UNDISPOSED-FINDING`), each disposed `reopen 563` with owner and detail; add an attributed
+  closure amendment with `field: acceptance_criteria` only, the field both open dependents (563
+  and 518) carry, because `_unamended_dependents` would refuse any other field as
+  `GO-WITH-CHANGES-UNAMENDED`; and move 562 to `done/`. The review memo
+  `.ai/tasks/validation/562-amended-563-requirements-review.md` is the independent-review
+  evidence and is committed by the implementor in the same closure, not edited by planning. The
+  report's own labels (`adopt-and-implement`, `adopt-and-document`,
+  `defer-to-operator-acceptance`, `verify-in-563`) must not be copied as dispositions; they map
+  to `reopen 563`.
+- **Edges and unchanged records.** No task dependency edge changed: `562 -> 563` (research gate),
+  `562 -> 518` and `563 -> 518` stay as recorded; the removed `blocked_by` entry was an external
+  gate, never a task edge. `512`'s `batch_context.updates` gained one append-only
+  revision-stamped entry for this RECONCILE; no other parent field changed. The 562 record, the
+  518 record and every other task record are untouched; no new task id was created; no status,
+  milestone state, objective ledger entry, closure or acceptance changed; closed `513`-`561`,
+  `522`, `548` and `560` records are not edited.
+- **Documentation obligations.** Unchanged in paths and owners: 563 keeps its eight `affected`
+  entries (Recipe 18, SKILL section 9, review-design, pr-review-lane, both validator role texts,
+  development-process Merge gate, appended `PERF-R25` row); 562 keeps its evidenced
+  `no_impact_reason`. The review's advisory `A6` notes that 563's `action` summaries still
+  describe pre-verdict content and that the implementor may extend each while editing (no
+  amendment required; AC11 and the description block are authoritative). No documentation
+  implementation is written by this RECONCILE.
+- **Preserved decisions and constraints.** Batch 512 constraints, `PERF-R12` through `PERF-R24`,
+  thresholds, noise rules, floors, budgets, the protected reference and manifest, DPAPI storage
+  and decryption, the review architecture (independent agent reviewer, `agent-review` GitHub App
+  `6375994`, Product Owner merges, the nine-context strict `in-required-ci` gate, zero required
+  approvals), approval rules, access rights, the merge gate, rulesets and `.github/CODEOWNERS`
+  stand and are not reopened. 563's amendments AC8-AC12 and the five tech-lead amendments stay
+  in force verbatim. No new service, dependency, helper, credential store, workflow, token,
+  source code, test or documentation implementation was written; no GitHub action, push,
+  dispatch or closure was performed; 562, 563 and 518 stay open and pending.
+- **Pending decisions, blockers and handoff.** Pending decisions unchanged:
+  `R513-HOSTED-ACTIONS` (owner Product Owner) and the Maintainer item `VI-512-hosted-02` remain
+  518's outstanding external gates. **Remaining blocker on 563:** `depends_on` 562 unsatisfied —
+  562 must close with the `go-with-changes` verdict, the residual dispositions and the closure
+  amendment above (owner: 562 implementor). No other blocker exists on 563: its external review
+  gate is removed and no remaining `blocked_by` entry exists. After 562 closes, 563 reads
+  internally ready in batch 512 and may be dispatched by the Tech Lead; 518 stays blocked until
+  563 closes.
+- **Next actions.** (1) DeepSeek implementor closes 562 per the preconditions above, committing
+  the report and the review memo with it. (2) Tech Lead verifies 562's closure record and
+  dispatches 563 (DeepSeek) with the recorded requirement set; the implementor delivers the
+  launcher contract, the lockstep documentation and the operator-run proofs with the honest
+  live-Desktop limitation, addressing advisory notes `A1`-`A8` where they clarify the delivered
+  text. (3) After 563 closes, 518 (Codex) independently verifies the amended requirements and
+  the recorded operator proof. Agents never push, merge or dispatch; no hosted or live evidence
+  is assumed.
+- **Validation and render note.** `uv run --no-sync python .ai/tools/roadmap.py render`
+  regenerated `docs/ROADMAP.md`: the external blocker node `g_external_563_0` and its `blocker`
+  class definition are removed from the PERF-04 hierarchy diagram and from the batch 512
+  internal-order diagram; nothing else in the file changed and the `Now` block is unchanged
+  ("512 in progress; next member 562 - Determine the Codex Desktop reviewer launcher environment
+  mechanism"); a second render reports the generated regions already current.
+  `uv run --no-sync python .ai/tools/roadmap.py check` exits 0 with 0 fail and the pre-existing
+  62 warnings. `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py` passes (33
+  passed). `uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py` passes (41 passed,
+  no failure): the re-rendered live region hashes to
+  `a62ec35367fc27006f3168d326f3c6c021159d7087073e76ef97a6df5a247fd7`, the value already pinned in
+  `tests/test_roadmap_render.py`, so removing the external gate restores the pinned baseline and
+  no re-pin of `LIVE_REGION_SHA256` is owed; the previous RECONCILE's pending re-pin obligation
+  (to `b889837afb0001d8e77b445c3518868843ded289cc992f98b9e383a25a99e3fd`) is discharged by this
+  render.
+
+```mermaid
+flowchart LR
+    B["512 · DeepSeek · in-progress"]
+    T562["562 · DeepSeek · pending"]
+    T563["563 · DeepSeek · pending"]
+    T560["560 · docs-specialist · done"]
+    T518["518 · Codex · pending"]
+    GHR["R513-HOSTED-ACTIONS · PO · open acceptance prerequisite"]
+    G2["VI-512-hosted-02 · Maintainer · open"]
+    T560 --> T518
+    T562 --> T563
+    T562 --> T518
+    T563 --> T518
+    GHR -.-> T518
+    G2 -.-> T518
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class B,T560,T562,T563,T518 task
+    class GHR,G2 gate
+```
+

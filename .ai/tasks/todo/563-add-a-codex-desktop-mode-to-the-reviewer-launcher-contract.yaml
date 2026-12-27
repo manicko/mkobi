@@ -10,13 +10,6 @@ executor: DeepSeek
 verification_owner: Codex
 depends_on:
 - '562'
-blocked_by:
-- >-
-  Independent review of the amended 563 requirements under task 562's go-with-changes verdict
-  (report .ai/research/562-codex-desktop-reviewer-launcher.md; residual items R562-1..R562-7,
-  attributed amendment recorded 2026-12-27 at HEAD f2352d4a). Clears when the Tech Lead has the
-  amended requirements independently reviewed and removes this gate; 562 must also be closed with
-  its verdict and residual dispositions recorded. Owner: Tech Lead.
 batch_parent: '512'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: EXTEND — 2026-12-27 (R512-REVIEWER-DESKTOP-01 Codex Desktop reviewer launcher; observed HEAD 954003d1)
@@ -522,3 +515,27 @@ amendments:
     before dispatch (owner Tech Lead), together with 562's closure recording the verdict and the
     residual dispositions. No depends_on, verifies or files edit; the 562 -> 563 research gate
     edge stays recorded.
+- actor: planner
+  date: '2026-12-27'
+  field: blocked_by
+  superseded:
+  - >-
+    Independent review of the amended 563 requirements under task 562's go-with-changes verdict
+    (report .ai/research/562-codex-desktop-reviewer-launcher.md; residual items R562-1..R562-7,
+    attributed amendment recorded 2026-12-27 at HEAD f2352d4a). Clears when the Tech Lead has the
+    amended requirements independently reviewed and removes this gate; 562 must also be closed with
+    its verdict and residual dispositions recorded. Owner: Tech Lead.
+  rationale: >-
+    RECONCILE 2026-12-27 (observed HEAD e89200ccd648cb991cc6430907565052ec19a37c): the independent
+    Validator review of the amended 563 requirements passed with verdict
+    INDEPENDENT_REVIEW_PASSED (memo .ai/tasks/validation/562-amended-563-requirements-review.md,
+    read at revision e89200cc; untracked at observation and committed by the 562 implementor with
+    562's closure; not edited by this RECONCILE; no blocking finding). The review half of this
+    gate is satisfied, so the satisfied blocked_by gate is removed; its exact text stays in
+    superseded. The research-gate depends_on 562 stays recorded and unsatisfied (562 still
+    pending), so 563 remains blocked until 562 closes with research_verdict go-with-changes, its
+    residual_items R562-1..R562-7 and R512-REVIEWER-DESKTOP-01 disposed reopen 563, and an
+    attributed acceptance_criteria closure amendment. All 563 requirements, AC8-AC12, the five
+    attributed tech-lead amendments and the 2026-12-27 description block stay inspectable and
+    unchanged; no status, criterion, edge, evidence or documentation-obligation change; 563 is
+    not dispatched, accepted or closed by this RECONCILE.

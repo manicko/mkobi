@@ -949,6 +949,34 @@ batch_context:
       rules, access rights, merge gate, ruleset and CODEOWNERS, authority, closed records 513-561
       and 522; no status or milestone state changed, no acceptance, no GitHub setting, token,
       service or implementation-code change; plan 112 records the same RECONCILE.
+  - revision: e89200ccd648cb991cc6430907565052ec19a37c
+    note: >-
+      RECONCILE 2026-12-27 (observed HEAD e89200ccd648cb991cc6430907565052ec19a37c; worktree
+      clean except the untracked review memo .ai/tasks/validation/562-amended-563-requirements-review.md
+      and the untracked research report .ai/research/562-codex-desktop-reviewer-launcher.md, both
+      read and not edited; 562 still pending its implementor closure; 518 open and pending; 512
+      in-progress; closed 513-561 and 522 not edited): the independent Validator review of the
+      amended 563 requirements under 562's go-with-changes verdict passed - verdict
+      INDEPENDENT_REVIEW_PASSED at revision e89200cc (memo
+      .ai/tasks/validation/562-amended-563-requirements-review.md, 110 lines: R562-1..R562-7 carried
+      faithfully into AC8-AC12, original requirements inspectable, attributed amendments valid, no
+      weakening, no creep, no blocking finding; eight advisory clarity notes only, no rework gate).
+      Minimal repair on 563: the satisfied external blocked_by review gate is removed (its exact
+      text kept in the planner attributed blocked_by amendment superseded list); the research gate
+      depends_on 562 stays recorded and unsatisfied, so 563 remains blocked until 562 closes with
+      research_verdict go-with-changes, residual_items R562-1..R562-7 and R512-REVIEWER-DESKTOP-01
+      disposed reopen 563, and an attributed acceptance_criteria closure amendment. 563's
+      requirements, AC8-AC12, the five tech-lead amendments, acceptance evidence, tests_to_run,
+      out_of_scope and documentation_impact are unchanged and inspectable. Edges unchanged: 562 ->
+      563, 562 -> 518 and 563 -> 518 stay as recorded; no new task id; no other task record edited.
+      Preserved and not reopened: batch 512 constraints, PERF-R12 through PERF-R24, thresholds,
+      noise rules, floors, budgets, the protected reference and manifest, DPAPI storage, review
+      architecture (agent-review App 6375994, Product Owner merges), approval rules, access rights,
+      merge gate, ruleset and CODEOWNERS, authority, closed records 513-561 and 522; no status or
+      milestone state changed, no acceptance and no closure of 562, 563 or 518, no dispatch, no
+      GitHub setting, token, service, code, test or documentation implementation change; plan 112
+      records the same RECONCILE. The Implementor owes the tests/test_roadmap_render.py
+      LIVE_REGION_SHA256 re-pin to the re-rendered live region.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:
