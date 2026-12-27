@@ -1,0 +1,210 @@
+id: '562'
+title: Determine the Codex Desktop reviewer launcher environment mechanism
+type: research
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+depends_on: []
+batch_parent: '512'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: EXTEND — 2026-12-27 (R512-REVIEWER-DESKTOP-01 Codex Desktop reviewer launcher; observed HEAD 954003d1)
+source_findings:
+- R512-REVIEWER-DESKTOP-01
+description: |-
+  Research carrier for finding R512-REVIEWER-DESKTOP-01 — the approved Product Owner/user
+  development plan of 2026-12-27 for the independent reviewer launcher. Requirement (Russian
+  original): "Доработать механизм запуска независимого ревьюера mkobot. Сейчас поддерживается
+  только Codex CLI. Необходимо поддержать также Codex Desktop.
+  - Использовать существующий `Start-Review.ps1` с выбором режима `Desktop` или `CLI`.
+  - Сохранить существующий механизм хранения и расшифровки токена через DPAPI.
+  - Обеспечить доступность `GH_REVIEW_TOKEN` внутри локальной сессии Codex Desktop, включая
+    выполняемые агентом команды.
+  - Учесть уже запущенный Desktop, который может не наследовать новое окружение.
+  - Не сохранять токен в глобальных переменных Windows, конфигурации проекта или логах.
+  - Обновить документацию и критерии проверки.
+  Критерий приёмки: агент в Codex Desktop и CLI может выполнить авторизованную проверку GitHub от
+  имени mkobot без ручной передачи токена. При отсутствии токена сохраняется fail-closed.
+  Не менять архитектуру ревью, правила согласования и права доступа. Не создавать дополнительные
+  сервисы."
+  English rendering: "Extend the launch mechanism of the independent reviewer mkobot. Today only
+  Codex CLI is supported. Codex Desktop must also be supported.
+  - Use the existing `Start-Review.ps1` with a choice of mode `Desktop` or `CLI`.
+  - Preserve the existing token storage and decryption mechanism through DPAPI.
+  - Make `GH_REVIEW_TOKEN` available inside the local Codex Desktop session, including commands
+    executed by the agent.
+  - Account for an already-running Desktop that may not inherit the new environment.
+  - Do not store the token in global Windows variables, project configuration or logs.
+  - Update the documentation and the verification criteria.
+  Acceptance criterion: an agent in Codex Desktop and CLI can perform an authorized GitHub check on
+  behalf of mkobot without manual token transfer. When the token is absent, fail-closed remains.
+  Do not change the review architecture, approval rules or access rights. Do not create additional
+  services."
+
+  Current facts observed at HEAD 954003d1d48d102fd02591dabe7cf9ff589a7fd2. The versioned launcher
+  contract is playbook Recipe 18 in `docs/99-reference/agent-verification-playbook.md`; the
+  installed copy lives at `%USERPROFILE%\.mkobot\Start-Review.ps1` (present, not committed) and
+  accepts `-SecretFile` (default `%USERPROFILE%\.mkobot\review-token.dpapi`), `-Runner` with
+  `ValidateSet('codex','opencode')` (default `codex`) and the remaining arguments. It decrypts the
+  DPAPI secret file (`%USERPROFILE%\.mkobot\review-token.dpapi`, present) into a process-local
+  `GH_REVIEW_TOKEN`, runs `& $Runner @RunnerArgs` and removes the variable in `finally`. There is
+  no Desktop mode. The review-lane texts (validate-implementation `SKILL.md` section 9,
+  `review-design.md`, `pr-review-lane.md`, both validator role texts) require the launcher and fail
+  closed without it. Local observation at planning (read-only, no token printed): Codex CLI 0.180.0
+  exposes `codex app` (launch Desktop), `codex app-server daemon start|restart|stop` and `codex
+  app-server generate-json-schema`; the Desktop app is installed (26.1218.6710.0); a background
+  app-server daemon can already be running. The generated app-server schema (`.ai/tmp/codex-schema`)
+  exposes `env` overrides for `command/exec` and LocalShellAction but no reliable
+  thread-wide/per-session env override for all agent commands, so process-tree environment
+  inheritance is the candidate mechanism; an already-running Desktop started before the launcher
+  may not inherit the new environment. `GH_REVIEW_TOKEN` may be a GitHub App installation token for
+  App 6375994 (the active `agent-review` publication, register row PERF-R24). Closed 548 and 560
+  documented the existing single-runner launcher contract; they are cited as lineage and are not
+  edited.
+
+  One question to answer: which launch/restart mechanism makes the launcher's process-local
+  `GH_REVIEW_TOKEN` available inside a local Codex Desktop reviewer session — including the
+  commands the agent runs — while an already-running Desktop that may not inherit the new
+  environment is handled deterministically, and with no write to a global Windows environment
+  variable, project configuration, argv or log? Alternatives to compare with evidence:
+  (1) the launcher starts Desktop (`codex app` or the Desktop executable) as its child so the
+  Desktop process tree inherits the launcher process environment; (2) a launcher-owned
+  `codex app-server daemon start|restart|stop` whose environment carries the variable; (3) any
+  app-server protocol env override for agent-run commands (record its exact coverage limit from
+  the schema); (4) any other documented Desktop/CLI mechanism that keeps the credential
+  process-local; (5) no viable mechanism (`no-go`). For an already-running Desktop compare: detect
+  and fail closed with exact operator instructions to fully exit and relaunch through the launcher;
+  a launcher-owned restart of a process the launcher started; attaching to an instance that cannot
+  receive the variable is refused. Never kill an unowned process without explicit operator action,
+  and never write a global variable or configuration.
+
+  Evidence that settles it: a non-destructive local probe with a dummy environment variable only
+  (for example `MKOBOT_LAUNCHER_PROBE=dummy-<random>`), never the real `GH_REVIEW_TOKEN` and never
+  decrypting or reading the DPAPI secret. Record whether commands the agent executes in the
+  launched Desktop session observe the dummy variable; whether an instance already running before
+  the launcher observes it (expected no); how `codex app` and the app-server daemon behave
+  (return/attach, daemon start/restart/stop, existing daemon state); and that no residue remains
+  after cleanup. Remove the dummy variable and stop any helper process the probe started in a
+  `finally` block; keep scratch under `.ai/tmp`. Do not modify the installed launcher, the DPAPI
+  file, the Codex/Desktop configuration, the project configuration or any GitHub setting.
+research_gate:
+  question: >-
+    Which launch/restart mechanism makes the launcher process-local GH_REVIEW_TOKEN available inside
+    a local Codex Desktop reviewer session, including the commands the agent runs, and how must an
+    already-running Desktop instance be handled deterministically without a global environment
+    variable, project configuration, argv or log?
+  alternatives:
+  - The launcher starts Desktop (codex app or the Desktop executable) as its child so the Desktop
+    process tree inherits the launcher process environment containing GH_REVIEW_TOKEN.
+  - A launcher-owned codex app-server daemon started or restarted with the variable in its
+    environment.
+  - An app-server protocol env override for agent-run commands (coverage limited per the generated
+    schema).
+  - Another documented mechanism that keeps the credential process-local.
+  - No viable mechanism (no-go).
+  verdicts:
+    go: >-
+      The report names the exact launch/restart design and proves with the dummy-variable probe that
+      GH_REVIEW_TOKEN reaches the Codex Desktop session and the commands the agent runs, an
+      already-running Desktop is handled deterministically, the DPAPI storage/decryption path is
+      preserved and no global, config, argv or log residue remains.
+    go-with-changes: >-
+      The report names the exact adjustments; they are recorded as an attributed amendment on 563
+      before its dispatch, independently reviewed, and only then is 563 released.
+    no-go: >-
+      The report names the refused approach; OBJ-033 stays active with the rejected approach
+      recorded, 563 is cancelled by the authorised actor with authority, reason, date and this
+      verdict id, and no dependent is released.
+files:
+- path: docs/99-reference/agent-verification-playbook.md
+  targets:
+  - type: section
+    name: Recipe 18 — Revision-pinned PR review with the process-local GH_REVIEW_TOKEN
+- path: .agents/skills/validate-implementation/SKILL.md
+  targets:
+  - type: section
+    name: 9. Pull-request review lane (independent merge gate)
+- path: .agents/skills/validate-implementation/references/pr-review-lane.md
+  targets:
+  - type: section
+    name: Procedure
+- path: .codex/agents/validator.toml
+  targets:
+  - type: contract
+    name: Validator role text - launcher and credential boundary
+- path: .opencode/agents/validator.md
+  targets:
+  - type: contract
+    name: Validator role text - launcher and credential boundary
+acceptance_criteria:
+- >-
+  Exactly one question is answered at the pinned revision (observed HEAD
+  954003d1d48d102fd02591dabe7cf9ff589a7fd2) with the alternatives compared and the evidence that
+  settles it: the exact launch/restart mechanism that makes the launcher's process-local
+  `GH_REVIEW_TOKEN` available inside a local Codex Desktop reviewer session, including the commands
+  the agent runs, while an already-running Desktop instance that may not inherit the new
+  environment is handled deterministically.
+- >-
+  A `go` proves by a non-destructive local probe with a dummy environment variable only (never the
+  real `GH_REVIEW_TOKEN`, never decrypting or reading the DPAPI secret) that the recommended
+  mechanism makes the variable visible to commands the agent executes in a Codex Desktop session
+  started through the launcher, that the existing DPAPI storage and decryption path is preserved
+  unchanged, that an already-running Desktop/app-server instance that does not inherit the new
+  environment is detected and handled deterministically with the exact operator-facing fail-closed
+  or launcher-owned restart behaviour, and that cleanup in `finally` removes the dummy variable and
+  any helper process the probe started with no residue.
+- >-
+  The design records the secret-hygiene boundary: the token is never written to a User or Machine
+  environment variable, project or Codex configuration, the argv of a process, a transcript, a log,
+  a report or an artifact; it exists only in the launcher-owned process tree and is removed when
+  that process exits. No new service, dependency, credential store or helper script is introduced.
+- >-
+  The boundaries are recorded and unchanged: the review architecture (independent agent reviewer,
+  `agent-review` GitHub App `6375994`, Product Owner merges), the approval rules, the access
+  rights, the `PERF-R24` SHA-pinned publication procedure, the DPAPI file location and format and
+  the existing CLI modes (Codex CLI and `opencode` via `-Runner`) are preserved; no GitHub
+  setting, ruleset or `.github/CODEOWNERS` change is proposed.
+- >-
+  The durable report `.ai/research/562-codex-desktop-reviewer-launcher.md` is the one repository
+  deliverable and states: the question; the compared alternatives (process-tree inheritance,
+  launcher-owned app-server daemon, protocol env override, any other documented mechanism, no
+  viable mechanism); the local probe evidence with commands, observed versions and cleanup; the
+  exact recommended design for `Start-Review.ps1` (mode selection `CLI`/`Desktop`, `-Runner`
+  preserved for CLI, the same DPAPI secret, order of parameters, behaviour with an already-running
+  Desktop, exact fail-closed messages and exit behaviour); trade-offs, compatibility impact, the
+  residual risks (including a Desktop session that cannot receive the variable) and one acceptance
+  check that proves the boundary holds; and a `research_verdict` (`go`, `go-with-changes` or
+  `no-go`) with one `residual_items` entry per material finding, each carrying a disposition,
+  owner and detail. A `go-with-changes` names the exact adjustments 563 needs.
+- >-
+  Scope: research only — the only repository write is the durable report (plus `.ai/tmp` scratch);
+  no source code, documentation, agent-instruction, launcher, configuration or record edit; the
+  installed launcher and `review-token.dpapi` are not modified or committed; no real credential is
+  used, printed or stored; no GitHub action is performed.
+acceptance_evidence:
+- '.ai/research/562-codex-desktop-reviewer-launcher.md: question, alternatives comparison, dummy-variable local probe evidence and cleanup, the exact recommended Start-Review.ps1 design with existing-Desktop handling, risks and the research_verdict with residual_items.'
+- 'Cleanup proof: the dummy variable is absent from the process environment after exit and from User/Machine environment; no helper process or scratch artifact remains; the DPAPI secret, installed launcher and repository are unchanged except the durable report.'
+deliverables:
+- .ai/research/562-codex-desktop-reviewer-launcher.md
+tests_to_run: []
+out_of_scope:
+- >-
+  Implementing the launcher change, editing playbook Recipe 18, the validate-implementation skill or
+  references, both validator role texts, development-process, testing or the decision register;
+  those belong to the dependent implementation carrier 563.
+- >-
+  Editing closed 548, 560, other closed 512-member records or its own parent 512 / 518 requirement
+  fields, rewriting plan 112 history, editing the objective ledger, roadmap registry or any status.
+- >-
+  Changing the review architecture, approval rules, access rights, the `agent-review` publication
+  procedure or the merge gate; changing GitHub settings, the ruleset or `.github/CODEOWNERS`;
+  creating a new service, dependency, credential store, GitHub App or publication helper.
+- >-
+  Writing a token (real or dummy) to a global Windows environment variable, project or Codex
+  configuration, argv, logs, transcripts or reports; reading or decrypting the real DPAPI secret
+  during the probe; killing an unowned process or modifying the installed launcher or the
+  Desktop/Codex installation.
+documentation_impact:
+  no_impact_reason: Research only; the durable report lives in .ai/research and the dependent task 563 owns the playbook, skill, role-text, development-process and register documentation.

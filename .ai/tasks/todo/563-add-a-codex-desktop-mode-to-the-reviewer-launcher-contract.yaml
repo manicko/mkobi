@@ -1,0 +1,267 @@
+id: '563'
+title: Add a Codex Desktop mode to the reviewer launcher contract and verification criteria
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+verification_owner: Codex
+depends_on:
+- '562'
+batch_parent: '512'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: EXTEND — 2026-12-27 (R512-REVIEWER-DESKTOP-01 Codex Desktop reviewer launcher; observed HEAD 954003d1)
+source_findings:
+- R512-REVIEWER-DESKTOP-01
+description: |-
+  Implementation carrier for finding R512-REVIEWER-DESKTOP-01 — the approved Product Owner/user
+  development plan of 2026-12-27 for the independent reviewer launcher. It is released only by the
+  research verdict of 562 recorded at `.ai/research/562-codex-desktop-reviewer-launcher.md`: it
+  cannot be dispatched before 562 closes with `go`, or with `go-with-changes` after the named
+  adjustments are recorded as an attributed amendment on this task and independently reviewed.
+  The launch/restart mechanism and the already-running-Desktop handling implemented here are
+  exactly those recommended by 562; no different mechanism is invented, and a `no-go` cancels this
+  task under the research-gate rules instead of implementing it.
+
+  Requirement (Russian original): "Доработать механизм запуска независимого ревьюера mkobot.
+  Сейчас поддерживается только Codex CLI. Необходимо поддержать также Codex Desktop.
+  - Использовать существующий `Start-Review.ps1` с выбором режима `Desktop` или `CLI`.
+  - Сохранить существующий механизм хранения и расшифровки токена через DPAPI.
+  - Обеспечить доступность `GH_REVIEW_TOKEN` внутри локальной сессии Codex Desktop, включая
+    выполняемые агентом команды.
+  - Учесть уже запущенный Desktop, который может не наследовать новое окружение.
+  - Не сохранять токен в глобальных переменных Windows, конфигурации проекта или логах.
+  - Обновить документацию и критерии проверки.
+  Критерий приёмки: агент в Codex Desktop и CLI может выполнить авторизованную проверку GitHub от
+  имени mkobot без ручной передачи токена. При отсутствии токена сохраняется fail-closed.
+  Не менять архитектуру ревью, правила согласования и права доступа. Не создавать дополнительные
+  сервисы."
+  English rendering: "Extend the launch mechanism of the independent reviewer mkobot. Today only
+  Codex CLI is supported. Codex Desktop must also be supported.
+  - Use the existing `Start-Review.ps1` with a choice of mode `Desktop` or `CLI`.
+  - Preserve the existing token storage and decryption mechanism through DPAPI.
+  - Make `GH_REVIEW_TOKEN` available inside the local Codex Desktop session, including commands
+    executed by the agent.
+  - Account for an already-running Desktop that may not inherit the new environment.
+  - Do not store the token in global Windows variables, project configuration or logs.
+  - Update the documentation and the verification criteria.
+  Acceptance criterion: an agent in Codex Desktop and CLI can perform an authorized GitHub check on
+  behalf of mkobot without manual token transfer. When the token is absent, fail-closed remains.
+  Do not change the review architecture, approval rules or access rights. Do not create additional
+  services."
+
+  Current state at HEAD 954003d1d48d102fd02591dabe7cf9ff589a7fd2: playbook Recipe 18
+  (`docs/99-reference/agent-verification-playbook.md`) carries the launcher contract and the
+  versioned launcher text, installed at `%USERPROFILE%\.mkobot\Start-Review.ps1` (not committed).
+  The script accepts `-SecretFile` (default `%USERPROFILE%\.mkobot\review-token.dpapi`), `-Runner`
+  with `ValidateSet('codex','opencode')` (default `codex`) and the remaining arguments, decrypts the
+  DPAPI secret into a process-local `GH_REVIEW_TOKEN`, runs `& $Runner @RunnerArgs` and removes the
+  variable in `finally`. There is no `-Mode` and no Desktop mode; the lane texts state `codex` by
+  default or `opencode` with `-Runner opencode`. `GH_REVIEW_TOKEN` may be a GitHub App installation
+  token for App `6375994` (active `agent-review` publication, register row `PERF-R24`). Closed 548
+  and 560 documented the existing single-runner launcher contract and are cited as lineage; their
+  records are not edited. The launcher change, the documentation and the verification criteria are
+  delivered together so the installed and documented copies cannot drift.
+
+  The work touches documentation and agent-instruction paths plus the operator-local installed
+  launcher copy (not committed). The install and live session runs require the operator's own
+  Windows account and its DPAPI secret; the implementor executes the documented install/parity and
+  non-destructive proofs and records the exact commands and outcomes. No token value is ever
+  printed, echoed, stored, committed or logged.
+files:
+- path: docs/99-reference/agent-verification-playbook.md
+  targets:
+  - type: section
+    name: Recipe 18 — Revision-pinned PR review with the process-local GH_REVIEW_TOKEN
+  - type: contract
+    name: Versioned Start-Review.ps1 launcher text (CLI and Desktop modes) and the fail-closed credential boundary
+- path: .agents/skills/validate-implementation/SKILL.md
+  targets:
+  - type: section
+    name: 9. Pull-request review lane (independent merge gate)
+- path: .agents/skills/validate-implementation/references/review-design.md
+  targets:
+  - type: section
+    name: Pull-request review lane (independent merge gate)
+- path: .agents/skills/validate-implementation/references/pr-review-lane.md
+  targets:
+  - type: section
+    name: Procedure
+- path: .codex/agents/validator.toml
+  targets:
+  - type: contract
+    name: Validator role text - launcher modes and credential boundary (review-lane block)
+- path: .opencode/agents/validator.md
+  targets:
+  - type: contract
+    name: Validator role text - launcher modes and credential boundary (review-lane block)
+- path: docs/00-overview/development-process.md
+  targets:
+  - type: section
+    name: Merge gate
+- path: docs/00-overview/decision-register.md
+  targets:
+  - type: section
+    name: Performance and single-pass processing
+  - type: contract
+    name: Appended PERF-R25 row (reviewer launcher CLI/Desktop modes and process-local credential boundary; append-only)
+acceptance_criteria:
+- >-
+  AC1: The versioned launcher contract (the complete `Start-Review.ps1` block in playbook Recipe 18)
+  uses the existing script with explicit mode selection `-Mode CLI|Desktop` (validated set, default
+  `CLI` preserving existing invocations), preserves `-SecretFile` (default
+  `%USERPROFILE%\.mkobot\review-token.dpapi`), `-Runner` `ValidateSet('codex','opencode')` (default
+  `codex`) for `CLI` mode and the remaining arguments, preserves the existing DPAPI storage and
+  decryption of `%USERPROFILE%\.mkobot\review-token.dpapi`, and makes `GH_REVIEW_TOKEN` available
+  inside the local Codex Desktop session including the commands the agent runs, using exactly the
+  launch/restart mechanism proven by 562. The variable exists only in the launcher-owned process
+  tree and is removed when that process exits.
+- >-
+  AC2: An already-running Desktop instance that does not inherit the new environment is handled
+  deterministically exactly as 562 recommends (for example detect and fail closed with the exact
+  operator instruction to exit Desktop and relaunch through the launcher, or a launcher-owned
+  restart of the process the launcher started). It never silently proceeds as if the token were
+  available. Fail-closed is preserved and extended to the new modes: the launcher exits non-zero
+  with the typed message and sets no token when the DPAPI secret is absent or unreadable, the
+  mode/runner argument is invalid, or the Desktop launch mechanism cannot start or attach; a
+  session started without the launcher has no `GH_REVIEW_TOKEN` and fails closed without publishing
+  anything, in both CLI and Desktop modes.
+- >-
+  AC3: Secret hygiene holds in the implementation and documentation: the token is never written to a
+  User or Machine environment variable, project or Codex configuration, the argv of a process, a
+  log, transcript, report or artifact, and the verification never prints or echoes it. No new
+  service, dependency, helper script, workflow or credential store is added, and no personal-token
+  assumption is made (`GH_REVIEW_TOKEN` remains the GitHub App installation token variable for App
+  `6375994`).
+- >-
+  AC4: The documentation reads in lockstep and carries the updated verification criteria: playbook
+  Recipe 18 (launcher and credential contract paragraph, the complete versioned launcher block,
+  procedure steps and usage examples for the `CLI` and `Desktop` modes, the fail-closed cases
+  including the existing Desktop, and an explicit verification-criteria list for both modes);
+  `.agents/skills/validate-implementation/SKILL.md` section 9, `references/review-design.md` and
+  `references/pr-review-lane.md` (identical launcher modes, credential boundary, existing-Desktop
+  handling and fail-closed rules); both validator role texts `.codex/agents/validator.toml` and
+  `.opencode/agents/validator.md` reading identically after TOML decoding / format normalisation
+  (only the runtime's own file format differs); `docs/00-overview/development-process.md` Merge gate
+  (a reviewer session starts only through the operator-local launcher in `CLI` or `Desktop` mode
+  with the same process-local credential boundary and fails closed without it); and
+  `docs/00-overview/decision-register.md` with exactly one appended append-only `PERF-R25` row
+  (next free PERF row; no existing row edited or rewritten) recording the launcher modes, the
+  process-local token boundary, the already-running-Desktop handling, the rejected alternatives
+  (global Windows environment variable; project or Codex configuration; token on argv; a new
+  service, daemon or helper; a personal token), the authority (approved Product Owner/user
+  development plan of 2026-12-27 and the 562 research verdict as the mechanism) and the evidence.
+  A recorded search over live docs, skills, playbook and validator texts for stale single-runner
+  launcher statements finds none left.
+- >-
+  AC5: Verification criteria and proof are recorded: (a) operator install and parity — the revised
+  versioned launcher is installed at `%USERPROFILE%\.mkobot\Start-Review.ps1` (not committed, never
+  committed) and the installed copy is byte-equivalent to the versioned Recipe 18 block, proven by
+  extracting the block and diffing; (b) CLI proof — an agent session started through the installed
+  launcher in `CLI` mode (default `codex`, and `-Runner opencode` still works) executes a read-only
+  authenticated GitHub API verification as mkobot without any manually supplied token and succeeds
+  (the credential is verified through the repository installation/installation-repositories
+  endpoint for App `6375994`; no check run, review, settings change or other GitHub write is
+  performed by the verification); (c) Desktop proof — an agent session started through the
+  installed launcher in `Desktop` mode makes `GH_REVIEW_TOKEN` available to the agent so the same
+  authenticated read-only GitHub verification succeeds as mkobot without manual token transfer;
+  (d) absent-token control — a session started without the launcher (and the absent-secret path)
+  fails closed in both modes, publishes nothing and names the missing input; (e) secret hygiene
+  proof — after the runs `GH_REVIEW_TOKEN` is absent from the User and Machine environment, from
+  project and Codex configuration, from process command lines, logs, transcripts, reports and the
+  diff, and the variable is removed when the launcher/agent process exits; (f) existing-Desktop
+  control — with a Desktop instance already running before the launcher, the observed behaviour is
+  the deterministic route from 562 and is recorded, with no silent success and no global write;
+  (g) boundary proof — the review architecture, approval rules, access rights, the `agent-review`
+  publication procedure (`PERF-R24`), the merge gate, the `in-required-ci` ruleset,
+  `.github/CODEOWNERS` and all GitHub settings are unchanged.
+- >-
+  AC6: Scope and record boundaries hold: the diff is limited to the declared documentation and
+  agent-instruction paths (plus the roadmap re-render and the `LIVE_REGION_SHA256` re-pin in the
+  same commit; the installed launcher and the DPAPI secret are never committed); no source code,
+  test logic, workflow handle or pin, `Makefile.ps1`, threshold, protected reference, exception
+  manifest, `.ai/roadmap.yaml`, objective ledger or closed record (`513`-`561`, `522`, `548`, `560`)
+  is changed; no other task, status or milestone state is changed; no push, merge, dispatch,
+  check run, review or settings change is performed; the other planning lines (OBJ-034/MNT-02 plan
+  113, task 551) are not touched.
+- >-
+  AC7: Documentation checks pass at the delivered revision: `uv run --no-sync python
+  .ai/tools/roadmap.py check` exits 0 with 0 fail (pre-existing warning baseline unchanged),
+  `.\Makefile.ps1 roadmap-check` exits 0, `uv run --no-sync pytest -q --no-cov
+  tests/test_planning_docs.py` passes, and `uv run --no-sync pytest -q --no-cov
+  tests/test_roadmap_render.py` passes after the live region pin is re-pinned in the same commit.
+acceptance_evidence:
+- 'AC1, AC2, AC3: the complete revised Start-Review.ps1 versioned block and the delivered launcher contract in Recipe 18, the documented CLI and Desktop procedures, the fail-closed cases and the existing-Desktop handling route taken from the 562 verdict.'
+- 'AC4: per-path diffs for playbook Recipe 18, SKILL.md section 9, review-design.md, pr-review-lane.md, both validator role texts with their decoding-normalised parity proof, the development-process Merge gate edit and the appended PERF-R25 register row; the stale-single-runner search command and its result; the user-approved route for the installed copy.'
+- 'AC5: installed-launcher parity proof (extracted block versus installed copy); recorded live CLI-mode and Desktop-mode authenticated read-only GitHub verification as mkobot with no token printed; the absent-token and absent-secret fail-closed outputs; the existing-Desktop control outcome; the secret-hygiene check output (User/Machine environment, config, command lines, logs, reports, git diff) showing no GH_REVIEW_TOKEN value and the variable removed on exit.'
+- 'AC6, AC7: scope proof by git diff --stat and the docs checks output; git status showing no installed launcher or DPAPI secret is staged or committed; no GitHub write, ruleset, CODEOWNERS or review-architecture change.'
+tests_to_run:
+- uv run --no-sync python .ai/tools/roadmap.py check
+- .\Makefile.ps1 roadmap-check
+- uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py
+- uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py
+out_of_scope:
+- >-
+  Changing the review architecture, reviewer independence, approval rules, access rights, the
+  merge gate, the `in-required-ci` ruleset, `.github/CODEOWNERS`, any GitHub repository or account
+  setting, the auto-merge policy or the `agent-review` publication procedure (`PERF-R24` stays in
+  force; only a new append-only row is added).
+- >-
+  Committing `%USERPROFILE%\.mkobot\Start-Review.ps1` or `review-token.dpapi`; writing a token to a
+  User or Machine environment variable, project or Codex configuration, argv, log, transcript,
+  report or artifact; creating a new GitHub App, token, secret store, service, daemon, workflow,
+  dependency or publication helper.
+- >-
+  Changing `.github/workflows/`, CI job handles or pins, `Makefile.ps1`, production code under
+  `src/` or `frontend/`, thresholds, the protected reference, exception manifests,
+  `.ai/roadmap.yaml`, the objective ledger, task statuses or closures; editing closed `513`-`561`,
+  `522`, `548` or `560` records, or 518 requirement fields beyond its planning amendments.
+- >-
+  Publishing a check run, review or any other GitHub write during verification, running the real
+  reviewer verdict, pushing, merging, dispatching, rerunning or cancelling a workflow, or changing
+  secrets; no hosted or live evidence that was not read is claimed.
+- >-
+  Absorbing adjacent planning lines: OBJ-034/MNT-02 plan 113, task 551 or any other batch's work;
+  rewriting plan 112 historical sections or the append-only decision-register history.
+documentation_impact:
+  affected:
+  - path: docs/99-reference/agent-verification-playbook.md
+    action: >-
+      Update Recipe 18 to the `-Mode CLI|Desktop` launcher contract: the versioned Start-Review.ps1
+      block (existing DPAPI decryption, `-Runner codex|opencode` preserved for CLI, process-local
+      GH_REVIEW_TOKEN available in the Desktop session including agent-run commands, deterministic
+      existing-Desktop handling, cleanup on exit), the procedure steps and usage examples for both
+      modes, the fail-closed cases, secret-hygiene rules and the explicit verification criteria;
+      keep the PERF-R24 gate and publication procedure.
+  - path: .agents/skills/validate-implementation/SKILL.md
+    action: >-
+      Update section 9 to the CLI/Desktop launcher modes with the same process-local credential
+      boundary, existing-Desktop fail-closed handling and updated verification criteria.
+  - path: .agents/skills/validate-implementation/references/review-design.md
+    action: >-
+      Update the Pull-request review lane credential boundary step to the CLI/Desktop launcher modes
+      and the same fail-closed and existing-Desktop rules.
+  - path: .agents/skills/validate-implementation/references/pr-review-lane.md
+    action: >-
+      Update the Procedure launcher step to the CLI/Desktop modes, same credential boundary,
+      existing-Desktop handling and verification criteria.
+  - path: .codex/agents/validator.toml
+    action: >-
+      Update the validator role text review-lane block to the CLI/Desktop launcher modes and
+      credential boundary, reading identically to the OpenCode validator after TOML decoding.
+  - path: .opencode/agents/validator.md
+    action: >-
+      Update the validator role text review-lane block to the CLI/Desktop launcher modes and
+      credential boundary, reading identically to the Codex validator.
+  - path: docs/00-overview/development-process.md
+    action: >-
+      State in the Merge gate section that a reviewer session starts only through the operator-local
+      launcher in CLI or Desktop mode with the same process-local credential boundary and fails
+      closed without the launcher-provided token.
+  - path: docs/00-overview/decision-register.md
+    action: >-
+      Append one PERF-R25 row (append-only; no existing row edited) recording the reviewer launcher
+      CLI/Desktop modes, process-local token boundary, already-running-Desktop handling, rejected
+      alternatives, authority and evidence.

@@ -36,6 +36,8 @@ depends_on:
 - '547'
 - '548'
 - '560'
+- '562'
+- '563'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings:
@@ -44,6 +46,7 @@ source_findings:
 - R512-RECOVERY-TIMEOUT-01
 - R512-REVIEW-LANE-01
 - F-PR6-REVIEW-MERGE-GATE-01
+- R512-REVIEWER-DESKTOP-01
 description: Codex validates the integrated assurance system against OBJ-033/C1-C5 at a pinned revision. Exercise
   actual callable/CI gates, independently inject controlled architecture, duplicated-work, quality, latency/resource
   and cumulative drift negatives, and prove telemetry alert/recovery.
@@ -113,6 +116,8 @@ verifies:
 - '547'
 - '548'
 - '560'
+- '562'
+- '563'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -804,3 +809,112 @@ amendments:
     linked a missing pr-review-lane.md, and a SHA-pinned publication procedure is required;
     verified on 560). The previous list stays verbatim in superseded; pass criteria, steps,
     executor, evidence, tests_to_run and documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-27'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  - '536'
+  - '537'
+  - '538'
+  - '539'
+  - '540'
+  - '541'
+  - '542'
+  - '543'
+  - '544'
+  - '545'
+  - '546'
+  - '547'
+  - '548'
+  - '560'
+  rationale: >-
+    EXTEND 2026-12-27 (finding R512-REVIEWER-DESKTOP-01, the approved Product Owner/user
+    development plan of 2026-12-27 for the independent reviewer launcher; observed HEAD
+    954003d1d48d102fd02591dabe7cf9ff589a7fd2): add '562' (research carrier: determine the Codex
+    Desktop launcher environment mechanism with a dummy-variable local probe and deliver
+    .ai/research/562-codex-desktop-reviewer-launcher.md) and '563' (implementation carrier: add
+    the -Mode CLI|Desktop launcher contract, update playbook Recipe 18, SKILL section 9,
+    review-design, pr-review-lane, both validator role texts identically, development-process,
+    the appended PERF-R25 row, the verification criteria and the operator install/parity and live
+    proof; released only by 562's research verdict) so 518 cannot run before both members are
+    terminal. 562 has no task prerequisite; 563 depends only on 562. The original list stays
+    verbatim in superseded; executor, pass criteria, steps, evidence, tests_to_run and
+    documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-27'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  - '536'
+  - '537'
+  - '538'
+  - '539'
+  - '540'
+  - '541'
+  - '542'
+  - '543'
+  - '544'
+  - '545'
+  - '546'
+  - '547'
+  - '548'
+  - '560'
+  rationale: >-
+    EXTEND 2026-12-27 (finding R512-REVIEWER-DESKTOP-01, the approved Product Owner/user
+    development plan of 2026-12-27 for the independent reviewer launcher; observed HEAD
+    954003d1d48d102fd02591dabe7cf9ff589a7fd2): append '562' (the research carrier and its durable
+    report, verdict and residual dispositions) and '563' (the CLI/Desktop launcher contract,
+    documentation, appended PERF-R25 row and the CLI/Desktop authorized GitHub verification,
+    absent-token fail-closed, secret-hygiene and already-running-Desktop proofs), so the
+    integrated verification covers the launcher modes as well and confirms the review
+    architecture, approval rules, access rights, merge gate and PERF-R24 publication procedure
+    are unchanged. The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-27'
+  field: source_findings
+  superseded:
+  - VI-512-hosted-02
+  - VI-512-hosted-03
+  - R512-RECOVERY-TIMEOUT-01
+  - R512-REVIEW-LANE-01
+  - F-PR6-REVIEW-MERGE-GATE-01
+  rationale: >-
+    EXTEND 2026-12-27 (observed HEAD 954003d1d48d102fd02591dabe7cf9ff589a7fd2): append the
+    finding this verification now also covers, R512-REVIEWER-DESKTOP-01 (the approved Product
+    Owner/user development plan of 2026-12-27 to support Codex Desktop in the independent
+    reviewer launcher with `-Mode CLI|Desktop`, the preserved DPAPI token path, a process-local
+    `GH_REVIEW_TOKEN` available inside the Desktop session and agent-run commands, deterministic
+    handling of an already-running Desktop, no token in global Windows variables, project
+    configuration or logs, and updated documentation and verification criteria; verified on 562
+    and 563). The previous list stays verbatim in superseded; pass criteria, steps, executor,
+    evidence, tests_to_run and documentation_impact are unchanged.

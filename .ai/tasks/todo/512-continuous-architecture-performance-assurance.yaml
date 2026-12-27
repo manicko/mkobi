@@ -858,6 +858,63 @@ batch_context:
       the PR #6 review P2 finding (OBJ-034/MNT-02 worktree-close git ls-remote failure) is
       outside batch 512 and not absorbed - separate MNT-02 planning request; plan 112
       records the same REPLAN.
+  - revision: 954003d1d48d102fd02591dabe7cf9ff589a7fd2
+    note: >-
+      EXTEND 2026-12-27 (observed HEAD 954003d1d48d102fd02591dabe7cf9ff589a7fd2; working tree
+      clean; 561 closed done and local ahead of main; 518 open and pending; 512 in-progress; the
+      PR #6 P2 finding is absorbed by OBJ-034/MNT-02 task 561, not here): new finding
+      R512-REVIEWER-DESKTOP-01 from the approved Product Owner/user development plan of
+      2026-12-27 for the independent reviewer launcher: support Codex Desktop beside Codex CLI
+      with the existing Start-Review.ps1, a mode choice Desktop or CLI, the preserved DPAPI token
+      storage/decryption, GH_REVIEW_TOKEN available inside the local Codex Desktop session
+      including commands the agent runs, deterministic handling of an already-running Desktop
+      that may not inherit the new environment, no token in global Windows variables, project
+      configuration or logs, and updated documentation and verification criteria; acceptance: an
+      agent in Codex Desktop and CLI can perform an authorized GitHub check on behalf of mkobot
+      without manual token transfer and fail-closed remains when the token is absent; no review
+      architecture, approval rule, access right or new service change. Created research member
+      562
+      (.ai/tasks/todo/562-determine-the-codex-desktop-reviewer-launcher-environment-mechanism.yaml,
+      research, DeepSeek, priority high, risk medium, depends_on [], batch_parent 512, objective
+      OBJ-033, roadmap_milestone PERF-04, source_findings R512-REVIEWER-DESKTOP-01): one question
+      (which launch/restart mechanism makes the launcher's process-local GH_REVIEW_TOKEN
+      available inside a Codex Desktop session including agent-run commands and how to handle an
+      already-running Desktop deterministically without global env/config/argv/log), alternatives
+      compared (launcher-started Desktop process-tree inheritance; launcher-owned codex
+      app-server daemon start|restart|stop; app-server protocol env override limited per the
+      schema; another documented process-local mechanism; no viable mechanism), and a
+      non-destructive local probe with a dummy environment variable only (never the real token,
+      never decrypting the DPAPI secret) at HEAD 954003d1; deliverable
+      .ai/research/562-codex-desktop-reviewer-launcher.md with the exact recommended design,
+      existing-Desktop handling, residual risks and a research_verdict plus residual_items
+      dispositions. Created implementation member 563
+      (.ai/tasks/todo/563-add-a-codex-desktop-mode-to-the-reviewer-launcher-contract.yaml,
+      implementation, DeepSeek, verification_owner Codex, priority high, risk medium, depends_on
+      562, batch_parent 512, objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      R512-REVIEWER-DESKTOP-01): versioned Start-Review.ps1 contract with -Mode CLI|Desktop
+      (default CLI; -Runner codex|opencode preserved for CLI), same DPAPI decryption,
+      process-local GH_REVIEW_TOKEN in the Desktop session including agent-run commands,
+      deterministic already-running-Desktop handling, fail-closed when the token/launcher is
+      absent, secret hygiene (never global env/project config/argv/log), no new service or
+      dependency, no review architecture/approval/access-right/merge-gate change; updates
+      playbook Recipe 18 (versioned launcher block, procedure and verification criteria),
+      SKILL.md section 9, review-design.md, pr-review-lane.md, both validator role texts
+      identically, development-process Merge gate and one appended PERF-R25 decision-register
+      row; proves operator install/parity of %USERPROFILE%\.mkobot\Start-Review.ps1 (not
+      committed), CLI and Desktop authorized read-only GitHub verification as mkobot without
+      manual token transfer, absent-token fail-closed, secret hygiene and the existing-Desktop
+      scenario, with docs checks. Edges: 562 -> 563 (research gate) added; 518 amended to add
+      562 and 563 to depends_on and verifies and R512-REVIEWER-DESKTOP-01 to source_findings
+      (original lists kept verbatim in superseded; executor, pass criteria, steps, evidence,
+      tests_to_run and documentation_impact unchanged); 512 batch_context updated only. 563 is
+      not dispatchable until 562 closes with go (or go-with-changes with the attributed amendment
+      applied and independently reviewed); no-go cancels 563 and leaves OBJ-033 active.
+      Preserved and not reopened: batch 512 constraints, PERF-R12 through PERF-R24, thresholds,
+      noise rules, floors, budgets, the protected reference and manifest, review architecture
+      (agent-review App 6375994, Product Owner merges), DPAPI storage, authority, closed records
+      513-561 and 522; no status or milestone state changed, no acceptance, no GitHub setting,
+      token or service change, no implementation code written by this EXTEND; plan 112 records
+      the same EXTEND.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:
