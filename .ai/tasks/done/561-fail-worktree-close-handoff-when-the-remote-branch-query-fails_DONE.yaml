@@ -1,7 +1,7 @@
 id: '561'
 title: Fail worktree-close at the handoff stage when the remote branch query fails
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: MNT-02
@@ -222,3 +222,37 @@ unblocked: >-
   fix), the hosted `ci-host-contracts` check then re-runs on the updated head, and the independent
   reviewer re-reviews that head; the demonstration task 551 stays after green required checks, the merge
   and this fix.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: 2026-12-27
+  revision: 38b3e2b493abd08ab10bc40620a75e99a60924d6
+  evidence:
+    - >-
+      Hosted verification gate (AC8), an external Product Owner action satisfied by hosted workflow
+      `ci.yml` run `52078206506` attempt 1 (event `pull_request`, head
+      `38b3e2b493abd08ab10bc40620a75e99a60924d6`, conclusion `success`, URL
+      `https://github.com/manicko/mkobi/actions/runs/52078206506`) on pull request #6
+      (`https://github.com/manicko/mkobi/pull/6`), read only through the read-only protocol of task 521:
+      all 8 CI jobs `success`; job `ci-host-contracts` id `161028476064` conclusion `success`; log
+      summary `collected 166 items`, `166 passed in 274.78s`, `Executed 166 of 166 collected cases with
+      no skips`, `total collected=166 executed=166 skipped=0`; per-module counts 21/16/24/44/46/15 with
+      44 in the finish-gate module. No push, trigger or rerun was performed by the agent.
+    - >-
+      Pull request #6 merged by the Product Owner at 2026-12-27 08:34:03 UTC as merge commit
+      `83e0dc2999a2da690c773cda04db3e59337dd49f`; PR head
+      `38b3e2b493abd08ab10bc40620a75e99a60924d6` is the task 561 fix commit, stacked on the
+      task 560 commit inside pull request #6.
+    - >-
+      Local checks at the fix commit `38b3e2b4`: `uv run --no-sync pytest
+      tests/test_makefile_worktree_finish_gate.py -q` -> 44 passed (AC7); focused `uv run --no-sync
+      pytest
+      tests/test_makefile_worktree_finish_gate.py::test_worktree_close_failed_remote_query_exits_18_and_makes_no_absence_claim
+      -q` -> 1 passed (AC3, AC7); `uv run --no-sync pytest tests/test_makefile_worktree_isolation.py -q`
+      -> 46 passed (AC7); six-module `--collect-only` -> 166 collected, 44 in the finish-gate module
+      (AC7); `uv run --no-sync python .ai/tools/roadmap.py check` -> 0 fail, 62 warn.
+    - >-
+      PR-review reproduction with the failing `git ls-remote` shim (exit 128): before the fix the
+      handoff stage printed the `already gone` sentence with `worktree-close stage=handoff result=passed
+      exit=0` and exit 0; after the fix it exits 18 with `worktree-close stage=handoff result=failed
+      exit=18`, makes no absence claim and names the remote-branch state as undetermined (AC1, AC2).

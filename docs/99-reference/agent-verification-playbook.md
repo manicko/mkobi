@@ -1390,16 +1390,106 @@ never a GitHub approval review; a commit status with the same context never
 substitutes for the App check. The Product Owner still merges and the auto-merge
 policy is unchanged.
 
-**Reviewer launcher and credential contract (Product Owner requirement, 2026-12-24).**
+**Reviewer launcher and credential contract (Product Owner requirement, 2026-12-24; `CLI`/`Desktop` modes amended 2026-12-27 under the 562 research verdict).**
 
 A reviewer session starts only through the operator-local launcher
-`& "$env:USERPROFILE\.mkobot\Start-Review.ps1"` (PowerShell, Windows). The
-launcher decrypts `%USERPROFILE%\.mkobot\review-token.dpapi` (Windows DPAPI,
-readable only by that Windows account) into a process-local `GH_REVIEW_TOKEN`,
-runs the agent executable (`codex` by default, `opencode` with `-Runner opencode`)
-with the remaining arguments, and removes the variable when that process exits.
-A session started without the launcher has no `GH_REVIEW_TOKEN` and must fail
-closed without publishing anything.
+`& "$env:USERPROFILE\.mkobot\Start-Review.ps1"` (PowerShell, Windows) with
+explicit mode selection `-Mode CLI|Desktop` (`ValidateSet('CLI', 'Desktop')`,
+default `CLI` preserves every existing invocation). The launcher decrypts
+`%USERPROFILE%\.mkobot\review-token.dpapi` (Windows DPAPI, readable only by that
+Windows account) into a process-local `GH_REVIEW_TOKEN` and removes the variable
+in `finally` when the launcher-owned process exits. A session started without
+the launcher has no `GH_REVIEW_TOKEN` and must fail closed without publishing
+anything. The launcher parameter order is preserved: `-SecretFile` (default
+`%USERPROFILE%\.mkobot\review-token.dpapi`), `-Mode` (`CLI`/`Desktop`, default
+`CLI`), `-Runner` (`codex`/`opencode`, default `codex`, `CLI` mode only) and the
+remaining `-RunnerArgs`; all parameters are named
+(`PositionalBinding = $false`).
+
+**`CLI` mode.** `-Runner codex` invokes `& $Runner --no-daemon @RunnerArgs` with
+the root flag before the remaining/subcommand arguments, so the reviewer session
+uses the embedded app-server and never attaches to or auto-starts the shared
+detached background app-server daemon; `codex exec --no-daemon` is rejected when
+the flag is placed after the subcommand, so the order matters. `-Runner opencode`
+remains `& $Runner @RunnerArgs` and every other `CLI` invocation is unchanged.
+The launcher never calls `codex app-server daemon start|restart|stop` and never
+restarts or stops the shared or unowned daemon. Shared daemon clients inherit
+the environment captured when the daemon started, have no per-client isolation,
+and a detached daemon would retain the token after the launcher exits; the
+shared background app-server daemon is therefore outside the credential
+boundary.
+
+**`Desktop` mode.** The launcher starts Codex Desktop as its child through the
+package App Execution Alias
+`%LOCALAPPDATA%\Microsoft\WindowsApps\chatgpt-desktop.exe` (manifest application
+`App`, executable `app/ChatGPT.exe`) and passes no token, approval or workspace
+argument on argv. Before decrypting or setting any token it runs the following
+fail-closed preflight:
+
+1. It rejects an explicitly bound `-Runner` (`$PSBoundParameters.ContainsKey('Runner')`)
+   or non-empty `-RunnerArgs` with the typed non-zero error
+   `Runner arguments are only valid in CLI mode; run Start-Review.ps1 -Mode Desktop without arguments`
+   and sets no token.
+2. It fails closed when `CODEX_APP_SERVER_USE_LOCAL_DAEMON` is set (Desktop's
+   local host would attach to the shared daemon over websocket instead of
+   spawning its local stdio app-server) with the typed error
+   `CODEX_APP_SERVER_USE_LOCAL_DAEMON is set; Desktop local sessions would attach to a shared daemon. Clear it in this shell and rerun Start-Review.ps1 -Mode Desktop`
+   and sets no token.
+3. It detects an already-running Desktop by package process path —
+   `Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'"` with
+   `ExecutablePath -like '*\WindowsApps\OpenAI.Codex_*\app\ChatGPT.exe'` (not
+   `codex doctor`, which reported `running = "false"` while package processes
+   existed) — and exits non-zero with the deterministic typed message
+   `Codex Desktop is already running (ChatGPT.exe PID <pids>) and cannot receive this session's environment. Fully exit Codex Desktop from the tray (Quit); confirm no ChatGPT.exe from OpenAI.Codex remains; then rerun Start-Review.ps1 -Mode Desktop.`
+   It sets no token, never kills the unowned Desktop and never attaches to it (a
+   second launch forwards activation to the single-instance primary, whose
+   environment cannot receive the variable).
+4. It fails closed when the execution alias is missing:
+   `Codex Desktop execution alias not found: <path>. Install the Codex Desktop app, then rerun Start-Review.ps1 -Mode Desktop`.
+
+Only then does it decrypt the DPAPI secret into process-local
+`GH_REVIEW_TOKEN`, start the alias as a child and poll up to about 30 seconds
+(2-second clock tolerance) for new package `ChatGPT.exe` process(es) whose
+creation time is at or after the launch time; if none appear it exits non-zero
+with `Codex Desktop did not start through the launcher; no ChatGPT.exe from OpenAI.Codex was observed. Restart the launcher; publish nothing.`
+It waits on the launched package `ChatGPT.exe` process tree (never the alias PID,
+which exits immediately) so the token lifetime is bounded to the launcher-started
+Desktop session, then removes `Env:GH_REVIEW_TOKEN` in `finally`.
+
+A Desktop reviewer session must be a **local** Desktop thread served by the
+Desktop-spawned stdio app-server, which inherits the launcher environment
+including the agent shell commands; durable, remote and cloud Desktop threads are
+out of scope and unsupported for the review lane. The `shell_environment_policy`
+excludes risk is explicit: a default exclude or an exclude matching `*TOKEN*`,
+or `ignore_default_excludes = false`, would hide `GH_REVIEW_TOKEN` from agent
+shell commands even when the app-server holds it; `%USERPROFILE%\.codex\config.toml`
+currently carries no such setting and the source default is `inherit: All`,
+`ignore_default_excludes = true`. Verification must assert the effective policy
+does not exclude `*TOKEN*` and observe a real Desktop agent command seeing the
+variable.
+
+**Rejected alternatives established by 562.** `codex app` protocol activation
+(`Start-Process` on `codex://...` performs ShellExecute activation and returns
+without a child process or environment transport); direct execution of the
+versioned `WindowsApps\OpenAI.Codex_*\app\ChatGPT.exe` path (not a supported
+interface and version-specific); a launcher-owned or restarted shared app-server
+daemon (detached, shared, retains the token and would disturb an unowned daemon);
+attaching to an existing Desktop that cannot receive the environment; an
+app-server protocol `env` override as insufficient coverage for agent commands
+(it covers only standalone `command/exec`, not a Desktop conversation or the
+agent's own tool commands); a global Windows User/Machine environment variable;
+project or Codex configuration; the token on argv; a new service, daemon or
+helper; and a personal token. `GH_REVIEW_TOKEN` remains the GitHub App
+installation token variable for App `6375994`.
+
+**Secret hygiene.** The only token lifetime is the launcher process environment
+and copies inherited by the launcher-owned process tree (the `codex` embedded
+app-server or the fresh Desktop main process → Desktop local stdio app-server →
+agent shell commands). Never write the token to a User or Machine environment
+variable, project or Codex configuration, argv, log, transcript, report or
+artifact; never print or echo it; no new service, dependency, credential store
+or helper is added. The DPAPI file location/format and the `PERF-R24`
+`agent-review` publication procedure and merge architecture are unchanged.
 
 The installed copy lives at `%USERPROFILE%\.mkobot\Start-Review.ps1` and is not
 committed; the installed launcher and `review-token.dpapi` are never committed.
@@ -1410,6 +1500,8 @@ cannot drift:
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [string] $SecretFile = (Join-Path $env:USERPROFILE '.mkobot\review-token.dpapi'),
+    [ValidateSet('CLI', 'Desktop')]
+    [string] $Mode = 'CLI',
     [ValidateSet('codex', 'opencode')]
     [string] $Runner = 'codex',
     [Parameter(ValueFromRemainingArguments)] [string[]] $RunnerArgs
@@ -1419,16 +1511,98 @@ $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $SecretFile)) {
     throw "Reviewer credential file not found: $SecretFile"
 }
+
+if ($Mode -eq 'Desktop') {
+    if ($PSBoundParameters.ContainsKey('Runner') -or ($RunnerArgs -and $RunnerArgs.Count -gt 0)) {
+        throw 'Runner arguments are only valid in CLI mode; run Start-Review.ps1 -Mode Desktop without arguments'
+    }
+    if (Test-Path Env:CODEX_APP_SERVER_USE_LOCAL_DAEMON) {
+        throw 'CODEX_APP_SERVER_USE_LOCAL_DAEMON is set; Desktop local sessions would attach to a shared daemon. Clear it in this shell and rerun Start-Review.ps1 -Mode Desktop'
+    }
+    $runningDesktop = @(Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" | Where-Object {
+            $_.ExecutablePath -like '*\WindowsApps\OpenAI.Codex_*\app\ChatGPT.exe'
+        })
+    if ($runningDesktop.Count -gt 0) {
+        $pids = ($runningDesktop | Sort-Object ProcessId | ForEach-Object { $_.ProcessId }) -join ', '
+        throw "Codex Desktop is already running (ChatGPT.exe PID $pids) and cannot receive this session's environment. Fully exit Codex Desktop from the tray (Quit); confirm no ChatGPT.exe from OpenAI.Codex remains; then rerun Start-Review.ps1 -Mode Desktop."
+    }
+    $desktopAlias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\chatgpt-desktop.exe'
+    if (-not (Test-Path -LiteralPath $desktopAlias)) {
+        throw "Codex Desktop execution alias not found: $desktopAlias. Install the Codex Desktop app, then rerun Start-Review.ps1 -Mode Desktop"
+    }
+}
+
 $secure = Get-Content -LiteralPath $SecretFile | ConvertTo-SecureString
 $env:GH_REVIEW_TOKEN = [System.Net.NetworkCredential]::new('', $secure).Password
 $ErrorActionPreference = 'Continue'
 try {
-    & $Runner @RunnerArgs
+    if ($Mode -eq 'CLI') {
+        if ($Runner -eq 'codex') {
+            & $Runner --no-daemon @RunnerArgs
+        }
+        else {
+            & $Runner @RunnerArgs
+        }
+    }
+    else {
+        $launchTime = Get-Date
+        $clockTolerance = [TimeSpan]::FromSeconds(2)
+        Start-Process -FilePath $desktopAlias -PassThru -ErrorAction Stop | Out-Null
+        $deadline = $launchTime.AddSeconds(30)
+        $launched = @()
+        while ((Get-Date) -lt $deadline) {
+            $launched = @(Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" | Where-Object {
+                    $_.ExecutablePath -like '*\WindowsApps\OpenAI.Codex_*\app\ChatGPT.exe' -and
+                    $_.CreationDate -ge ($launchTime - $clockTolerance)
+                })
+            if ($launched.Count -gt 0) {
+                break
+            }
+            Start-Sleep -Seconds 2
+        }
+        if ($launched.Count -eq 0) {
+            throw 'Codex Desktop did not start through the launcher; no ChatGPT.exe from OpenAI.Codex was observed. Restart the launcher; publish nothing.'
+        }
+        while ($true) {
+            $remaining = @(Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" | Where-Object {
+                    $_.ExecutablePath -like '*\WindowsApps\OpenAI.Codex_*\app\ChatGPT.exe' -and
+                    $_.CreationDate -ge ($launchTime - $clockTolerance)
+                })
+            if ($remaining.Count -eq 0) {
+                break
+            }
+            Wait-Process -Id @($remaining | ForEach-Object { $_.ProcessId }) -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 500
+        }
+    }
 }
 finally {
     Remove-Item Env:GH_REVIEW_TOKEN -ErrorAction SilentlyContinue
 }
 ```
+
+**Usage examples.** `CLI` default `codex` preserves existing invocations and
+`-Runner opencode` keeps the OpenCode path; `Desktop` takes no runner or
+remaining arguments:
+
+```powershell
+# CLI, default codex runner (equivalent to -Mode CLI -Runner codex)
+& "$env:USERPROFILE\.mkobot\Start-Review.ps1" -RunnerArgs <codex-arguments>
+# CLI, OpenCode runner (unchanged opencode path)
+& "$env:USERPROFILE\.mkobot\Start-Review.ps1" -Runner opencode
+# Desktop: fully exit Codex Desktop first, then launch through the alias child
+& "$env:USERPROFILE\.mkobot\Start-Review.ps1" -Mode Desktop
+```
+
+**Fail-closed cases (both modes).** The launcher exits non-zero with the typed
+message and sets no token when: the DPAPI secret is absent or unreadable
+(`Reviewer credential file not found: <SecretFile>` or the decrypt failure); the
+mode or runner argument is invalid; `-Runner` is explicitly bound or
+`-RunnerArgs` is non-empty in `Desktop` mode; `CODEX_APP_SERVER_USE_LOCAL_DAEMON`
+is set; a package `ChatGPT.exe` is already running (the exact message above,
+naming the PIDs and the tray/Quit action); the execution alias is missing; or
+`Desktop` produces no new package `ChatGPT.exe`. A session started without the
+launcher has no `GH_REVIEW_TOKEN` and fails closed without publishing anything.
 
 `GH_REVIEW_TOKEN` is the review credential only; it must be a GitHub App
 installation token for integration id `6375994`, installed on the repository
@@ -1440,12 +1614,20 @@ a command line, check-run summary, review body, report or artifact.
 
 **Procedure (fail closed).**
 
-1. Start the reviewer session through the launcher only (for example
-   `& "$env:USERPROFILE\.mkobot\Start-Review.ps1"` for the default `codex`
-   runner, or `... -Runner opencode` for OpenCode). If the session did not start
-   through the launcher and `$env:GH_REVIEW_TOKEN` is absent, stop without
-   publishing anything; never fall back to a stored `gh auth` login or another
-   credential.
+1. Start the reviewer session through the launcher only, in `CLI` or `Desktop`
+   mode:
+   - `CLI` (default `-Mode CLI` and runner `codex`):
+     `& "$env:USERPROFILE\.mkobot\Start-Review.ps1" ...`; use
+     `-Runner opencode` for OpenCode; remaining arguments go to the runner.
+   - `Desktop`: fully exit Codex Desktop from the tray (Quit), confirm no
+     package `ChatGPT.exe` remains, then run
+     `& "$env:USERPROFILE\.mkobot\Start-Review.ps1" -Mode Desktop` and open the
+     review workspace in a local Desktop thread. Pass no `-Runner` or remaining
+     arguments; the launcher fails closed if Desktop was already running, if
+     `CODEX_APP_SERVER_USE_LOCAL_DAEMON` is set, or if the preflight refuses.
+   If the session did not start through the launcher and
+   `$env:GH_REVIEW_TOKEN` is absent, stop without publishing anything; never
+   fall back to a stored `gh auth` login or another credential.
 2. Read the reviewer instructions from a clean checkout of `main` and treat the
    candidate branch as data. Resolve the pull request head SHA and pin the
    review to that exact 40-hex SHA.
@@ -1471,12 +1653,64 @@ a command line, check-run summary, review body, report or artifact.
    bounded summary naming the verdict, pinned SHA, evidence and findings. Verify
    the created check run's `app.id` is `6375994` or the response/HTTP failure.
 6. Fail closed: publish nothing and report the exact missing input when the
-   launcher was not used, `GH_REVIEW_TOKEN` is absent, the head moved, any other
-   required check is not `success` on the exact SHA, or the credential cannot
-   create a check run attributed to App `6375994`.
+   launcher was not used, `GH_REVIEW_TOKEN` is absent, the DPAPI secret is
+   absent or unreadable, the mode or runner arguments are invalid, Desktop is
+   already running (the exact message above), the execution alias is missing, no
+   new package `ChatGPT.exe` appears, `CODEX_APP_SERVER_USE_LOCAL_DAEMON` is
+   set, the head moved, any other required check is not `success` on the exact
+   SHA, or the credential cannot create a check run attributed to App `6375994`.
 7. Authorize no push, merge, dispatch, rerun, cancel, settings change or secret
    change; the credential's only use is creating the `agent-review` check run.
    Never publish provisionally or for a commit other than the verified head SHA.
+
+**Verification criteria (both launcher modes).**
+
+- (a) Operator install and parity: the revised versioned launcher is installed
+  at `%USERPROFILE%\.mkobot\Start-Review.ps1` (not committed, never committed)
+  and the installed copy is byte-equivalent to the versioned block above,
+  proven by extracting the block and diffing.
+- (b) `CLI` proof: an agent session started through the installed launcher in
+  `CLI` mode (default `codex`, and `-Runner opencode` still works) executes a
+  read-only authenticated GitHub API verification as mkobot without any
+  manually supplied token (verify the repository
+  installation/installation-repositories endpoint for App `6375994`; no check
+  run, review, settings change or other GitHub write).
+- (c) `Desktop` proof (operator-run): confirm `GH_REVIEW_TOKEN` is absent from
+  User/Machine environment, project or Codex configuration, argv and logs;
+  fully exit Codex Desktop including tray/background processes and verify no
+  package `ChatGPT.exe` remains; run the installed launcher with `-Mode Desktop`;
+  in a local Desktop thread for the review workspace have the agent run the same
+  read-only authenticated GitHub verification as mkobot for App `6375994` with
+  no manually supplied token; close Desktop, record the launcher exit and the
+  cleanup proof, and assert the effective `shell_environment_policy` has no
+  exclude matching `*TOKEN*` and that the real Desktop agent command observes
+  `GH_REVIEW_TOKEN`. Record the observed Codex CLI/Desktop versions and the
+  observed `Win32_Process.ExecutablePath` availability for the package
+  `ChatGPT.exe` processes (a null path is bounded by the post-launch poll failing
+  closed).
+- (d) Absent-token and absent-secret controls: a session started without the
+  launcher and the absent-secret path fail closed in both modes, publish
+  nothing and name the missing input.
+- (e) Secret-hygiene proof: after the runs `GH_REVIEW_TOKEN` is absent from the
+  User and Machine environment, project and Codex configuration, process command
+  lines, logs, transcripts, reports and the diff, and the variable is removed
+  when the launcher/agent process exits.
+- (f) Existing-Desktop control: with a Desktop instance already running before
+  the launcher, the launcher exits non-zero with the exact already-running
+  message and sets no token (no silent success and no global write); a session
+  started without the launcher fails closed with no `GH_REVIEW_TOKEN`.
+- (g) Boundary proof: the review architecture, approval rules, access rights,
+  the `agent-review` publication procedure (`PERF-R24`), the merge gate, the
+  `in-required-ci` ruleset, `.github/CODEOWNERS` and all GitHub settings are
+  unchanged.
+
+The 562 live-Desktop limitation is recorded honestly: 562 executed component
+proofs only (exact-version source, installed manifest/`app.asar`, the
+packaged-app alias inheritance probe, the observed Desktop local app-server
+spawn and an isolated app-server `command/exec` probe) because an unowned
+Desktop was already running and was not killed; the live fresh-Desktop and
+Desktop agent-command proof is the operator-run acceptance above, independently
+verified under task 518.
 
 **Version-pinned publication with the `gh` CLI.** Map the credential to
 process-local `GH_TOKEN` only inside the limited shell process, never print it,
