@@ -1025,6 +1025,62 @@ batch_context:
       implementation lane DeepSeek, verification owner Codex; the live client proof and any live
       check run stay with 518 and the Product Owner. Closed 513-564 records, 522 fields, statuses
       and milestone state are not edited; plan 112 records the same REPLAN.
+  - revision: 81d5b496b32592a86d74aede23127f17fda6024d
+    note: >-
+      REPLAN 2026-12-28 (observed HEAD 81d5b496b32592a86d74aede23127f17fda6024d, tree clean; PR #9
+      OPEN with remote head 53d7365c95baeede6fecef73ead718d87da52350; 565 closed done with
+      implementation 6a131f82 and closure bb026bf5, 566 closed done with implementation f3bdb609 and
+      closure 5fb2927e; 512 in-progress; 518 open and pending): additional PR #9 review finding
+      F-PR9-REVIEW-TLS-KEYLOG-03 (reviewer P2, blocking because the reviewer asked for it before
+      merge: "Оба P1 закрыты, но P2 я бы исправил до мержа"; Russian wording: "Если процесс
+      унаследует SSLKEYLOGFILE, ssl.create_default_context() включит запись ключей TLS-сессии на
+      диск, в том числе для запросов с JWT приложения. Для этого транспорта стоит создавать
+      TLS-контекст без журналирования ключей, сохранив проверку сертификата и имени хоста").
+      Evidence at the observed head: `.ai/tools/review_gh.py`
+      `SubprocessGhTransport._default_https_connection` calls `ssl.create_default_context()`; CPython's
+      `create_default_context()` reads `os.environ['SSLKEYLOGFILE']` and sets
+      `context.keylog_filename` to that path (project Python 3.13: with `SSLKEYLOGFILE` set,
+      `create_default_context().keylog_filename` equals the path; setting `keylog_filename = None`
+      returns `None` with `verify_mode = CERT_REQUIRED` (2) and `check_hostname = True`; a fresh
+      `SSLContext(PROTOCOL_TLS_CLIENT)` has `keylog_filename = None`), so an inherited
+      `SSLKEYLOGFILE` makes the App-JWT transport write TLS session keys to disk for requests that
+      carry the App JWT. Closed 566 is cited as lineage and not edited, reopened or superseded; it is
+      insufficient because it delivered the Bearer HTTPS transport with the default TLS context,
+      which inherits key logging (validator advisory F1 in
+      `.ai/tasks/validation/565-566-pr9-review-rework.md` already recorded the default HTTPS
+      connection factory was not covered offline). Created member 567
+      (`.ai/tasks/todo/567-disable-tls-session-key-logging-in-the-app-jwt-https-transport.yaml`,
+      implementation, DeepSeek, verification_owner Codex, priority high, risk medium, depends_on
+      ['566'], batch_parent 512, objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      [F-PR9-REVIEW-TLS-KEYLOG-03]): the App-JWT HTTPS transport creates its TLS context without
+      TLS key logging (never writes TLS session keys to a keylog file) even when the process
+      inherits SSLKEYLOGFILE, while certificate verification (CERT_REQUIRED), hostname verification
+      (check_hostname = True), system/default CA loading, the fixed host api.github.com and the
+      bounded timeout stay in force; no new dependency, no new production module and no weakening of
+      any other transport or credential check (installation-token gh child transport, allowlist
+      scheme binding, operation-local credential, trusted command provenance, secret hygiene and the
+      565/566 publish checks unchanged); proven by an offline test with SSLKEYLOGFILE forced into the
+      environment through the production default connection factory (positive control: the context
+      the transport builds has key logging disabled with CERT_REQUIRED and check_hostname True and
+      default CAs loaded; negative control: `ssl.create_default_context()` under the same
+      environment would enable key logging); docs/decision register unchanged (no normative
+      surface mentions TLS key logging; PERF-R24/R25/R26 stay as recorded, no register append,
+      rewrite or supersede), evidenced in `documentation_impact.no_impact_reason`. Edges: 566 -> 567
+      and 567 -> 518 added; 518 amended to add 567 to depends_on and verifies, to append
+      F-PR9-REVIEW-TLS-KEYLOG-03 to source_findings (original lists kept verbatim in superseded) and
+      to append one verification step. Decisions and previous findings stand and are not reopened:
+      batch 512 constraints (no new external dependency/service/daemon/workflow; no gate weakening;
+      no threshold/pin/limit/protected-reference/manifest change; production code is king; secret
+      hygiene; no push/merge/dispatch/settings/CODEOWNERS/ruleset change; the legacy
+      Start-Review.ps1 launcher unchanged; the documentation/role surfaces stay in lockstep with the
+      two validator role texts reading identically; the eight documentation/role surfaces are
+      unchanged by this fix), PERF-R24 App 6375994 merge gate and the SHA-pinned publication checks
+      preserved, register rows append-only (PERF-R24, PERF-R25 and PERF-R26 are not rewritten and
+      PERF-R26 remains the recorded ruling; no new register row); implementation lane DeepSeek,
+      verification owner Codex; the live client proof and any live check run stay with 518 and the
+      Product Owner. Closed 513-566 records, 522 fields, statuses and milestone state are not
+      edited; the held/excluded tasks (210, 252, 316, 362, 382, 414, 435, 551) are untouched; plan
+      112 records the same REPLAN.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

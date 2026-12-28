@@ -3680,3 +3680,122 @@ flowchart LR
     class B,T564,T565,T566,T518 task
     class GHR,G2 gate
 ```
+
+## REPLAN — 2026-12-28 (F-PR9-REVIEW-TLS-KEYLOG-03; observed HEAD 81d5b496)
+
+- **State, caller and evidence.** Planner attribution: explicit Tech Lead delegation carrying the
+  additional `P2` finding of the independent PR #9 review at remote head
+  `53d7365c95baeede6fecef73ead718d87da52350` (reported 2026-12-28, blocking because the reviewer
+  asked for it before merge: "Оба P1 закрыты, но P2 я бы исправил до мержа"; PR #9 is OPEN; local
+  HEAD `81d5b496b32592a86d74aede23127f17fda6024d`, tree clean). Prior rework members `565` and `566`
+  are closed `done` (565: implementation `6a131f82`, closure `bb026bf5`; 566: implementation
+  `f3bdb609`, closure `5fb2927e`); `512` is `in-progress`; `518` is open and pending. The validation
+  report [`.ai/tasks/validation/565-566-pr9-review-rework.md`](../tasks/validation/565-566-pr9-review-rework.md)
+  (`ACCEPTED WITH ADVISORIES`) recorded advisory `F1` — the default HTTPS connection factory was not
+  covered offline — which is the substantive form of this TLS-keylog risk.
+- **Finding evidence at the observed HEAD.** `F-PR9-REVIEW-TLS-KEYLOG-03` (reviewer wording,
+  Russian original): «Если процесс унаследует SSLKEYLOGFILE, ssl.create_default_context() включит
+  запись ключей TLS-сессии на диск, в том числе для запросов с JWT приложения. Для этого
+  транспорта стоит создавать TLS-контекст без журналирования ключей, сохранив проверку
+  сертификата и имени хоста.» At `81d5b496` `.ai/tools/review_gh.py`
+  `SubprocessGhTransport._default_https_connection` builds the App-JWT HTTPS connection with
+  `ssl.create_default_context()`. In the project Python 3.13 interpreter (`.venv`): with
+  `SSLKEYLOGFILE` set, `ssl.create_default_context().keylog_filename` equals the path; clearing
+  `keylog_filename = None` returns `None` with `verify_mode == ssl.CERT_REQUIRED` (2) and
+  `check_hostname is True`; a fresh `ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)` has
+  `keylog_filename is None`. Python documentation: `ssl.create_default_context()` sets
+  `keylog_filename` from `SSLKEYLOGFILE` when it is present in the environment.
+- **Finding and disposition.** `F-PR9-REVIEW-TLS-KEYLOG-03` → `new task` **567**
+  ([`.ai/tasks/todo/567-disable-tls-session-key-logging-in-the-app-jwt-https-transport.yaml`](../tasks/todo/567-disable-tls-session-key-logging-in-the-app-jwt-https-transport.yaml),
+  implementation, DeepSeek, verification owner Codex, priority high, risk medium,
+  `depends_on: ['566']`, `batch_parent: '512'`, objective `OBJ-033`, milestone `PERF-04`,
+  `source_findings: [F-PR9-REVIEW-TLS-KEYLOG-03]`). Closed `566` cannot be reopened or edited, so it
+  is cited as lineage and the new member states why its result is insufficient: 566 delivered the
+  Bearer App-JWT HTTPS transport with the default TLS context, which inherits key logging from an
+  inherited `SSLKEYLOGFILE`, and no offline test pinned the TLS context the transport builds.
+- **New member 567.** The App-JWT HTTPS transport creates its TLS context without TLS key logging
+  (`keylog_filename is None`, never writes TLS session keys to a keylog file) even when the process
+  inherits `SSLKEYLOGFILE`; certificate verification (`CERT_REQUIRED`), hostname verification
+  (`check_hostname = True`), system/default CA loading, the fixed host `api.github.com` and the
+  bounded timeout stay in force; no new dependency, no new production module and no weakening of any
+  other transport or credential check (installation-token `gh` child transport, allowlist scheme
+  binding, operation-local credential, trusted command provenance, secret hygiene and the 565/566
+  publish checks unchanged). Proven by an offline test in `tests/test_review_command.py` that
+  exercises the production default connection factory with `SSLKEYLOGFILE` forced into the
+  environment (positive: the context the transport builds has key logging disabled with
+  `CERT_REQUIRED`, `check_hostname` True and default CAs loaded; negative: `ssl.create_default_context()`
+  under the same environment would enable key logging). One bounded change in
+  `.ai/tools/review_gh.py` and the offline controls.
+- **Documentation obligation for OBJ-033.** Evidenced `no_impact_reason`: none of the eight
+  documentation/role surfaces state anything about the TLS context, TLS key logging or
+  `SSLKEYLOGFILE`, so disabling key logging introduces no normative drift and makes no documented
+  claim false; the documented contract stays "fixed host `api.github.com` with default TLS
+  verification" and the Bearer scheme for App-JWT requests. Both validator role texts stay identical
+  (unchanged); `docs/06-backend/testing.md` and the decision register are unchanged (`PERF-R24`,
+  `PERF-R25`, `PERF-R26` stay as recorded; no row appended, rewritten or superseded).
+- **Edges and unchanged records.** Added task edges `566 -> 567` and `567 -> 518`; `518` is amended
+  to add `567` to `depends_on` and `verifies`, to append `F-PR9-REVIEW-TLS-KEYLOG-03` to
+  `source_findings` (original lists kept verbatim in its `amendments` `superseded`) and to append one
+  verification step; its executor, pass criteria, evidence, `tests_to_run` and `documentation_impact`
+  are unchanged. `batch_context.updates` is appended on `512` at `81d5b496`; no other parent field
+  changes. Closed `564`, `565` and `566` records, `522` fields, the objective ledger, statuses and
+  milestone state are untouched; nothing is reopened; no acceptance is recorded; the held/excluded
+  tasks (`210`, `252`, `316`, `362`, `382`, `414`, `435`, `551`) are untouched; no implementation
+  code is written by this REPLAN.
+- **Preserved decisions and constraints.** Batch 512 constraints stand: no new external dependency,
+  service, daemon or workflow; no gate weakening; no threshold, pin, limit, protected-reference,
+  exception-manifest or manifest change; production code is king; secret hygiene (no TLS session
+  keys on disk, no secret/JWT in argv, output, logs or caches); no push, merge, dispatch, settings,
+  CODEOWNERS or ruleset change; the old `Start-Review.ps1` launcher stays optional legacy
+  compatibility; the documentation/role surfaces stay in lockstep; the `PERF-R24` App `6375994`
+  merge gate and the SHA-pinned publication checks are preserved and not weakened. Register rows are
+  append-only: `PERF-R24`, `PERF-R25` and `PERF-R26` are not rewritten, `PERF-R26` remains the
+  recorded ruling, and no register row is appended. The validation-report advisories `F1`, `F2` and
+  `ADV-A` to `ADV-D` are not absorbed except where strictly part of this fix (the offline control
+  pins the TLS context of the production default factory as the finding requires). Implementation
+  lane DeepSeek, verification owner Codex; the live client proof and any live check run stay with
+  `518` and the Product Owner.
+- **Split rationale.** One independently executable unit: a single bounded transport/TLS change with
+  its own oracle (the TLS context of the App-JWT HTTPS connection has key logging disabled and
+  certificate plus hostname verification enabled). No research gate — the finding carries the settled
+  evidence — and no second slice: the code change and its offline oracle are one acceptance.
+- **Blockers and next actions.** No unmade ruling blocks the work; `567` is dispatchable (its only
+  prerequisite, closed `566`, is terminal). Next actions: (1) Tech Lead dispatches `567` (DeepSeek,
+  one Implementor lane); (2) the Implementor re-pins `LIVE_REGION_SHA256` in
+  `tests/test_roadmap_render.py` in the same commit as the render; (3) after `567` is terminal,
+  `518` independently verifies the TLS key-logging fix and keeps its existing external gates
+  (`R513-HOSTED-ACTIONS`, Product Owner; `VI-512-hosted-02`, Maintainer; the Product Owner-authorized
+  hosted controls).
+- **Validation and render note.** `uv run --no-sync python .ai/tools/roadmap.py render` updated
+  `docs/ROADMAP.md`: the PERF-04 rows (open tasks 2 -> 3, the Now block reads "512 in progress;
+  next member 567 - Disable TLS session key logging in the App-JWT HTTPS transport"), the PERF-04
+  hierarchy (member `t_567`), the batch 512 internal-order graph (`t_567 --> t_518`) and the
+  open-task graph (`t_567 --> t_518`). `uv run --no-sync python .ai/tools/roadmap.py check` exits 0
+  with `0 fail, 63 warn`, the pre-existing warning set at the observed head (unchanged, not repaired
+  here). `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py` -> 33 passed. The new
+  `LIVE_REGION_SHA256` is
+  `07803a14e3ba592b0535a9acd5f8e283c39c76b2e7d7aca7cc9a7b3b934a9a88` (previous
+  `d3bf1bc5095021b21b1c3c47726029588f667decb123f449ecb4a6a43e60e79d`): until the pin is updated,
+  `tests/test_roadmap_render.py` reports the expected one failure on
+  `test_live_region_bytes_are_pinned_to_the_baseline` (40 passed, 1 failed). The planner edits no
+  test; the outer Implementor re-pins `tests/test_roadmap_render.py` in the same commit as the
+  render.
+
+```mermaid
+flowchart LR
+    B["512 · DeepSeek · in-progress"]
+    T566["566 · DeepSeek · done"]
+    T567["567 · DeepSeek · pending"]
+    T518["518 · Codex · pending"]
+    GHR["R513-HOSTED-ACTIONS · Product Owner · open acceptance prerequisite"]
+    G2["VI-512-hosted-02 · Maintainer · open"]
+    T566 --> T567
+    T567 --> T518
+    T566 --> T518
+    GHR -.-> T518
+    G2 -.-> T518
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class B,T566,T567,T518 task
+    class GHR,G2 gate
+```

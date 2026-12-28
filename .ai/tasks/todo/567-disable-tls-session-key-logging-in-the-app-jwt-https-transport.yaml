@@ -1,0 +1,210 @@
+id: '567'
+title: Disable TLS session key logging in the App-JWT HTTPS transport
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+verification_owner: Codex
+depends_on:
+- '566'
+batch_parent: '512'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: REPLAN — 2026-12-28 (F-PR9-REVIEW-TLS-KEYLOG-03)
+source_findings:
+- F-PR9-REVIEW-TLS-KEYLOG-03
+description: >-
+  Finding F-PR9-REVIEW-TLS-KEYLOG-03 (PR #9 review at head
+  53d7365c95baeede6fecef73ead718d87da52350, reported 2026-12-28; reviewer P2, blocking because
+  the reviewer asked for it before merge — "Оба P1 закрыты, но P2 я бы исправил до мержа"):
+  `.ai/tools/review_gh.py` `SubprocessGhTransport._default_https_connection` builds the
+  App-JWT HTTPS connection with `ssl.create_default_context()`. CPython's
+  `ssl.create_default_context()` reads `os.environ['SSLKEYLOGFILE']` and sets
+  `context.keylog_filename` to that path, so a process that inherits `SSLKEYLOGFILE` makes
+  this transport write TLS session keys to disk for the requests that carry the GitHub App
+  JWT. For the command that mints the tokens, that is a material secret-hygiene risk. Observed
+  in the project Python 3.13 interpreter (`.venv`): with `SSLKEYLOGFILE` set,
+  `ssl.create_default_context().keylog_filename` equals the path; clearing
+  `keylog_filename = None` leaves `keylog_filename` as `None` with `verify_mode ==
+  ssl.CERT_REQUIRED` (2) and `check_hostname is True`; a fresh
+  `ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)` also has `keylog_filename is None`.
+  Required outcome: the App-JWT HTTPS transport creates its TLS context without TLS key
+  logging (never writes TLS session keys to a keylog file), even when the process inherits
+  `SSLKEYLOGFILE`; certificate verification (`CERT_REQUIRED`) and hostname verification
+  (`check_hostname = True`) stay in force; system/default CA loading stays; no new
+  dependency; no weakening of any other transport or credential check; proven by an offline
+  test (with `SSLKEYLOGFILE` set in the test environment or monkeypatched, the context the
+  transport builds has key logging disabled and verification and hostname checking enabled).
+  The mechanism that removes key logging is an implementation choice (clear
+  `keylog_filename` on the created context, or never set it) as long as the verification
+  guarantees above hold; the fixed host `api.github.com`, the bounded timeout, the fixed
+  allowlist with its per-path authorization scheme (`AuthScheme.BEARER` for exactly the
+  three App-JWT paths), the operation-local credential, the sanitized fail-closed mapping,
+  the trusted command provenance and the installation-token `gh` child transport stay
+  exactly as delivered. No research gate: the finding carries the settled evidence (official
+  Python documentation on `ssl.create_default_context` setting `keylog_filename` from
+  `SSLKEYLOGFILE` and on `SSLContext.keylog_filename`, and the observed Python 3.13
+  behaviour); the live client proof remains task 518's. Rework lineage: this new member of
+  batch 512 cites closed 566 (implementation
+  `f3bdb609df0d4786010d3345cd6980fbb525b1ec`, closure `5fb2927e0b52f5fbcaf653a7b16c61d21e7bd0d3`,
+  record
+  `.ai/tasks/done/566-send-app-jwt-requests-with-the-bearer-authorization-scheme_DONE.yaml`,
+  itself reworking closed 564) and states why its result is insufficient: 566 delivered the
+  Bearer App-JWT HTTPS transport with the default TLS context, which inherits key logging
+  from an inherited `SSLKEYLOGFILE`, and no offline test pinned the TLS context the
+  transport builds (the rework validation advisory F1 in
+  `.ai/tasks/validation/565-566-pr9-review-rework.md` already recorded that the default HTTPS
+  connection factory was not covered offline). Closed 566 and closed 564 are not edited or
+  reopened. This member serializes after 566 because it edits the same
+  `.ai/tools/review_gh.py` `SubprocessGhTransport` and `tests/test_review_command.py`.
+files:
+- path: .ai/tools/review_gh.py
+  targets:
+  - type: class
+    name: SubprocessGhTransport
+  - type: method
+    name: SubprocessGhTransport._default_https_connection
+  - type: method
+    name: SubprocessGhTransport._run_app_jwt
+  - type: contract
+    name: >-
+      The App-JWT HTTPS transport builds its TLS context without TLS key logging even when the
+      process inherits SSLKEYLOGFILE, keeping CERT_REQUIRED, check_hostname = True and default CA
+      loading, with the fixed host and the bounded timeout unchanged
+- path: tests/test_review_command.py
+  targets:
+  - type: class
+    name: TestAppJwtBearerTransport
+  - type: contract
+    name: >-
+      Offline positive and negative controls that the TLS context the App-JWT transport actually
+      builds has key logging disabled with SSLKEYLOGFILE set in the environment while certificate
+      and hostname verification and default CA loading remain enabled
+acceptance_criteria:
+- >-
+  TLS context without key logging: the App-JWT HTTPS transport (`SubprocessGhTransport._run_app_jwt`
+  through its default connection factory `_default_https_connection`) creates its TLS context with
+  TLS session key logging disabled (`SSLContext.keylog_filename is None`), so no TLS session key is
+  ever written to a keylog file for the App-JWT requests, including when the process inherits
+  `SSLKEYLOGFILE` in its environment; no code path of the App-JWT transport sets a keylog filename.
+- >-
+  Verification preserved: the same context keeps certificate verification in force (`verify_mode ==
+  ssl.CERT_REQUIRED`) and hostname verification in force (`check_hostname is True`), and keeps the
+  system/default CA store loaded; the fixed host `api.github.com` and the bounded connection
+  timeout stay exactly as delivered, and the request headers, JSON body rule and sanitized
+  fail-closed mapping are unchanged.
+- >-
+  Nothing else weakened and no new dependency: no new external dependency, service, daemon or
+  workflow (stdlib `ssl`/`http.client` only); the installation-token `gh` child transport
+  (`_run_gh_child`, `GH_TOKEN` of that child only, `GH_REVIEW_TOKEN` absent), the fixed allowlist
+  and its per-path authorization-scheme binding (`validate_request`, `AuthScheme.BEARER` for
+  exactly the three App-JWT paths), the operation-local credential boundary, the trusted command
+  provenance (`TRUSTED_MODULES` in `review_command.py`), secret hygiene (the App JWT and the
+  installation token never in argv, stdout/stderr, the report, logs, transcripts, disk caches or
+  environment outside the operation) and the publish checks of members 565 and 566 are unchanged.
+- >-
+  Tests: offline positive and negative controls in `tests/test_review_command.py` prove, with
+  `SSLKEYLOGFILE` forced into the environment for the test (monkeypatched process environment or
+  the transport's injected `environ`) and no network, that (positive) the TLS context the App-JWT
+  transport actually builds through its production default connection factory has key logging
+  disabled (`keylog_filename is None`), `verify_mode == ssl.CERT_REQUIRED`, `check_hostname is
+  True` and the default CA store loaded, and (negative) that `ssl.create_default_context()` under
+  the same environment would enable key logging — so the control is meaningful, not tautological;
+  the test exercises the production default factory, not only an injected connection factory; no
+  existing test is deleted or weakened (any existing test deliberately updated is enumerated in
+  closure evidence); fake credentials and mocked connections only, no live network call.
+- >-
+  Scope: the diff is limited to `.ai/tools/review_gh.py`, `tests/test_review_command.py`, the task
+  move and the re-rendered roadmap and its `LIVE_REGION_SHA256` re-pin; no new production module
+  (so `TRUSTED_MODULES` in `review_command.py` stays as recorded); every documentation/role
+  surface and the decision register stay unchanged (`PERF-R24`, `PERF-R25` and `PERF-R26` remain
+  as recorded and no row is appended, rewritten or superseded); no threshold, pin, limit, protected
+  reference, exception manifest, workflow, `.github` or `Makefile.ps1` change; no status or
+  milestone state change; no push, merge, dispatch, settings, ruleset, CODEOWNERS or live GitHub
+  traffic.
+acceptance_evidence:
+- >-
+  Finding evidence at the observed revision: HEAD
+  81d5b496b32592a86d74aede23127f17fda6024d (working tree clean; PR #9 is OPEN with remote head
+  53d7365c95baeede6fecef73ead718d87da52350), the PR #9 review finding F-PR9-REVIEW-TLS-KEYLOG-03
+  (reviewer wording recorded in plan 112): `.ai/tools/review_gh.py` `SubprocessGhTransport.
+  _default_https_connection` calls `ssl.create_default_context()`; Python 3.13 observation with
+  `SSLKEYLOGFILE` set shows `create_default_context().keylog_filename` equals the path, clearing
+  `keylog_filename = None` returns `None` with `verify_mode = CERT_REQUIRED` (2) and
+  `check_hostname = True`, and a fresh `SSLContext(PROTOCOL_TLS_CLIENT)` has `keylog_filename =
+  None`; official Python documentation on `ssl.create_default_context` and on
+  `SSLContext.keylog_filename`; validator advisory F1 in
+  `.ai/tasks/validation/565-566-pr9-review-rework.md` (the default HTTPS connection factory was not
+  covered offline).
+- >-
+  Local evidence: `uv run --no-sync pytest -q --no-cov tests/test_review_command.py
+  tests/test_review_credentials.py` passing with the new and updated test names and counts recorded
+  (baseline at 81d5b496: 150 passed); the recorded context probe showing the transport-built
+  context has `keylog_filename is None`, `verify_mode == ssl.CERT_REQUIRED`, `check_hostname is
+  True` and loaded default CAs with `SSLKEYLOGFILE` set, and that `ssl.create_default_context()`
+  in the same environment has `keylog_filename` equal to the path; the negative control proving the
+  keylog file is not written for the App-JWT transport.
+- >-
+  Checks and diff scope: `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py`;
+  `.\Makefile.ps1 roadmap-check`; scoped `uv run --no-sync ruff check` and `ruff format --check` on
+  the changed Python files clean; `git diff` limited to `.ai/tools/review_gh.py`,
+  `tests/test_review_command.py`, the task move and the re-rendered roadmap and re-pin; no
+  decision-register row; no dependency, workflow or transport-service addition; the two validator
+  role texts remain identical (unchanged).
+- >-
+  Live proof boundary: the live issuance path against GitHub with the operator-enrolled App
+  `6375994` issuer is not claimed here; it stays with task 518 (normal Codex Desktop and OpenCode
+  sessions, a verified issuer and a designated open PR for any live check run). No secret read or
+  decrypted, no live network call and no remote write occurred in this work.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_review_command.py tests/test_review_credentials.py
+- uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py
+- uv run --no-sync ruff check .ai/tools/review_gh.py tests/test_review_command.py
+- uv run --no-sync ruff format --check .ai/tools/review_gh.py tests/test_review_command.py
+- .\Makefile.ps1 roadmap-check
+out_of_scope:
+- >-
+  Editing or reopening closed 564 or closed 566 (or any closed member), their records, their
+  closures or their validation reports; re-opening findings F-PR9-REVIEW-HEAD-SHA-01 or
+  F-PR9-REVIEW-APP-JWT-02; the rework validation's minor advisories F1, F2 and ADV-A to ADV-D except
+  where strictly part of this fix (this member pins the TLS context of the default connection
+  factory as its finding requires; it does not absorb host/timeout pinning beyond that context, the
+  factory guard tidy, the child-start assertion, the rename or the response close); the held or
+  excluded tasks (210, 252, 316, 362, 382, 414, 435, 551).
+- >-
+  Weakening the credential boundary or the TLS guarantees: disabling or relaxing certificate or
+  hostname verification, using an unverified context, a fallback to the `mkobot` PAT, ambient
+  GitHub identity, a `/user` probe, manual hourly renewal or a disk token cache; a relaxed
+  allowlist, a new host, endpoint, repository or arbitrary command; a token on argv, in output,
+  logs, transcripts, reports, artifacts or environment outside the operation; changing the
+  installation-token `gh` child transport; a new external dependency, service, daemon or workflow;
+  any change to the legacy `Start-Review.ps1` launcher contract.
+- >-
+  Live GitHub traffic: a live issuance, a live check run, push, merge, dispatch, rerun, cancel,
+  settings, ruleset, CODEOWNERS, threshold, protected-reference or manifest change; the live client
+  proof and any live check run stay with task 518 and the Product Owner (a live check run requires
+  explicit designation and authorization of an open PR); no secret or `.mkobot` file content is
+  read, decrypted or printed.
+- >-
+  Decision-register edits: no row is appended, rewritten or superseded (`PERF-R24`, `PERF-R25` and
+  `PERF-R26` remain as recorded); any documentation surface edit (the eight documentation/role
+  surfaces and `docs/06-backend/testing.md` are unchanged by this fix); any status, milestone or
+  objective state change; the pre-existing `mypy` finding set on `.ai/tools/review_command.py`
+  (observed at 53d7365c) is not a gate of this rework.
+documentation_impact:
+  no_impact_reason: >-
+    Evidence: the eight documentation/role surfaces (`.agents/skills/validate-implementation/
+    references/pr-review-lane.md`, `.agents/skills/validate-implementation/references/
+    review-design.md`, `.agents/skills/validate-implementation/SKILL.md`,
+    `docs/99-reference/agent-verification-playbook.md`, `docs/00-overview/development-process.md`,
+    `.codex/agents/validator.toml`, `.opencode/agents/validator.md`, and the decision register)
+    contain no statement about the TLS context, TLS key logging or `SSLKEYLOGFILE` — a grep for TLS
+    or SSL across them returns no transport-TLS wording — so disabling key logging in the App-JWT
+    HTTPS transport introduces no normative drift and makes no documented claim false: the
+    documented contract stays "fixed host `api.github.com` with default TLS verification" and the
+    Bearer scheme for the App-JWT requests; the two validator role texts remain identical and are
+    unchanged; `docs/06-backend/testing.md` and `docs/00-overview/decision-register.md` are
+    unchanged (`PERF-R24`, `PERF-R25`, `PERF-R26` stay as recorded, no row appended); the change is
+    internal to one transport TLS-context construction and its offline test.
