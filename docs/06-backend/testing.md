@@ -2424,14 +2424,17 @@ comparison only:
   (candidate arm first, base second) on fresh stacks with the same revisions,
   same comparisons, policy and thresholds; attempt 2 uses distinct run keys and
   records its arm order, scenario group and measured cells. A full attempt 2
-  keeps the bounded `read_options` suite; the narrowed attempt 2 measures only
-  the cells, shapes and gated counters that exceeded in attempt 1 through the
-  bounded single-cell runner groups `read_options_baseline_1x` /
-  `read_options_read_3x` (subsets of the approved cells; manifest and mode
-  budgets unchanged). Non-exceeded cells are recorded as not re-measured with
-  their attempt-1 disposition standing (attempt-1 within-boundary results
-  unchanged). The per-arm transient retry allowance resets per attempt; the
-  wall budget does not.
+  keeps the bounded `read_options` suite; the narrowed attempt 2 re-measures
+  only the cells that exceeded in attempt 1, through the bounded single-cell
+  runner groups `read_options_baseline_1x` / `read_options_read_3x` (subsets of
+  the approved cells; manifest and mode budgets unchanged). Within a
+  re-measured cell the scenario still measures every shape and required gated
+  counter of that cell with the unchanged adjudication; only attempt-1
+  exceedances are confirmation targets (see Adjudication below). Non-exceeded
+  cells are not re-measured and are recorded as such, with their attempt-1
+  disposition standing (attempt-1 within-boundary results unchanged). The
+  per-arm transient retry allowance resets per attempt; the wall budget does
+  not.
 - **Adjudication.** For each cell/shape combine the two within-attempt relative
   median deltas `r1`, `r2` as
   `combined_ratio = sqrt((1+r1)*(1+r2))` and compare exactly in `Decimal`
