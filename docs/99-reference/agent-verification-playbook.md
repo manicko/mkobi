@@ -1889,25 +1889,29 @@ passed only to the approved `gh` child. In the optional legacy path map the
 credential to process-local `GH_TOKEN` only inside the limited shell process,
 never print it, and remove it in `finally` (the legacy launcher removes
 `GH_REVIEW_TOKEN` when the session exits). Substitute the pull request number,
-the verdict and the bounded summary; keep the head check immediately before the
-POST.
+the reviewed 40-hex head SHA, the verdict and the bounded summary; compare the
+reviewed SHA with the pull request head, fail closed when they differ, and keep
+the head check immediately before the POST.
 
 ```powershell
 if (-not $env:GH_REVIEW_TOKEN) { throw 'GH_REVIEW_TOKEN is not set; use the shared trusted review command or the optional legacy launcher' }
 $repo = 'manicko/mkobi'
 $pr = <pull-request-number>
-$headSha = (gh api "repos/$repo/pulls/$pr" --jq '.head.sha')
-if ($headSha -notmatch '^[0-9a-f]{40}$') { throw 'pull request head SHA is not a 40-hex commit' }
+$reviewedSha = '<reviewed-40-hex-sha>'
+if ($reviewedSha -notmatch '^[0-9a-f]{40}$') { throw 'reviewed head SHA is not a 40-hex commit' }
 $env:GH_TOKEN = $env:GH_REVIEW_TOKEN
 try {
-  # Read the required check runs on the exact pinned SHA; verify the eight other
+  # Bind the verdict to the reviewed head SHA: fail closed and publish nothing
+  # when the pull request head differs from it.
+  if ((gh api "repos/$repo/pulls/$pr" --jq '.head.sha') -ne $reviewedSha) { throw 'pull request head differs from the reviewed head SHA; restart the review on the current head and publish nothing' }
+  # Read the required check runs on the exact reviewed SHA; verify the eight other
   # contexts are completed/success for integration_id 15368 before publishing.
-  gh api "repos/$repo/commits/$headSha/check-runs?per_page=100" --jq '.check_runs[] | {name, status, conclusion, head_sha, app_id: .app.id}'
+  gh api "repos/$repo/commits/$reviewedSha/check-runs?per_page=100" --jq '.check_runs[] | {name, status, conclusion, head_sha, app_id: .app.id}'
   # Re-read the head immediately before publishing.
-  if ((gh api "repos/$repo/pulls/$pr" --jq '.head.sha') -ne $headSha) { throw 'pull request head moved; restart the review' }
-  # Publish the verdict as the agent-review check run for the exact head SHA.
+  if ((gh api "repos/$repo/pulls/$pr" --jq '.head.sha') -ne $reviewedSha) { throw 'pull request head moved; restart the review' }
+  # Publish the verdict as the agent-review check run for the exact reviewed head SHA.
   # For blocking findings use conclusion=failure with a summary naming them.
-  $payload = @{ name = 'agent-review'; head_sha = $headSha; status = 'completed'; conclusion = 'success'; output = @{ title = 'Independent agent review'; summary = $reviewSummary } } | ConvertTo-Json -Depth 5 -Compress
+  $payload = @{ name = 'agent-review'; head_sha = $reviewedSha; status = 'completed'; conclusion = 'success'; output = @{ title = 'Independent agent review'; summary = $reviewSummary } } | ConvertTo-Json -Depth 5 -Compress
   $created = $payload | gh api --method POST "repos/$repo/check-runs" --input -
   if ($LASTEXITCODE -ne 0) { throw 'check-run publication failed (HTTP failure); publish nothing' }
   $checkRun = $created | ConvertFrom-Json
