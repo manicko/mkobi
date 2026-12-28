@@ -39,6 +39,8 @@ depends_on:
 - '562'
 - '563'
 - '564'
+- '565'
+- '566'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings:
@@ -49,6 +51,8 @@ source_findings:
 - F-PR6-REVIEW-MERGE-GATE-01
 - R512-REVIEWER-DESKTOP-01
 - R512-REVIEWER-ON-DEMAND-01
+- F-PR9-REVIEW-HEAD-SHA-01
+- F-PR9-REVIEW-APP-JWT-02
 description: Codex validates the integrated assurance system against OBJ-033/C1-C5 at a pinned revision. Exercise
   actual callable/CI gates, independently inject controlled architecture, duplicated-work, quality, latency/resource
   and cumulative drift negatives, and prove telemetry alert/recovery.
@@ -79,6 +83,18 @@ verification_steps:
   identity, operation-local GH_REVIEW_TOKEN presence and cleanup, trusted command provenance, and negative controls.
   Keep the 563 launcher evidence and deferrals as historical records. Verify the SHA-pinned App 6375994 gate remains
   in force, and report hosted publication separately only for an explicitly authorized open PR.
+- >-
+  Independently verify the two rework members of 564. Member 565: `publish` requires `--head-sha`,
+  compares it with the pull request head before publication and fails closed, publishing nothing,
+  when the head differs from the reviewed SHA; a verdict never publishes onto a head SHA the reviewer
+  did not review, and the 560 checks and the App 6375994 SHA-pinned gate stay in force (positive and
+  negative controls). Member 566: the App-JWT-authenticated requests (`GET app`,
+  `GET repos/manicko/mkobi/installation`, `POST app/installations/{id}/access_tokens`) carry
+  `Authorization: Bearer <jwt>` while the installation-token operations keep working from the
+  operation-local credential with no secret in argv, output, logs or disk (offline mocked-transport
+  controls with positive and negative cases). Live issuance and client proof stay recorded with their
+  exact missing owner and input and are never inferred from offline tests; the 564, 563 and 562
+  records remain historical records.
 failure_action: Return the specific failed slice for REPLAN; keep parent and objective unaccepted until independently
   resolved.
 acceptance_evidence:
@@ -127,6 +143,8 @@ verifies:
 - '562'
 - '563'
 - '564'
+- '565'
+- '566'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -957,3 +975,138 @@ amendments:
     requested normal Codex Desktop and OpenCode review without a special launcher. Append 564 as a prerequisite and
     independent evidence target. Add proof in both normal client sessions, retaining the original 518 acceptance
     requirements and all existing dependencies. Record exact missing runtime evidence by client. Do not equate historical 563 evidence with the new proof.
+- actor: planner
+  date: '2026-12-28'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  - '536'
+  - '537'
+  - '538'
+  - '539'
+  - '540'
+  - '541'
+  - '542'
+  - '543'
+  - '544'
+  - '545'
+  - '546'
+  - '547'
+  - '548'
+  - '560'
+  - '562'
+  - '563'
+  - '564'
+  rationale: >-
+    REPLAN 2026-12-28 (findings F-PR9-REVIEW-HEAD-SHA-01 and F-PR9-REVIEW-APP-JWT-02 from the
+    PR #9 review at head 53d7365c95baeede6fecef73ead718d87da52350; observed HEAD
+    53d7365c95baeede6fecef73ead718d87da52350, tree clean): append '565' (rework of closed 564: the
+    mandatory publish --head-sha binding the verdict to the reviewed head SHA) and '566' (rework
+    of closed 564: App-JWT-authenticated requests sent with Authorization: Bearer), so the
+    integrated verification covers both remediations as well. The original list stays verbatim in
+    superseded; executor, pass criteria and documentation_impact are unchanged, and one
+    verification step is appended.
+- actor: planner
+  date: '2026-12-28'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  - '536'
+  - '537'
+  - '538'
+  - '539'
+  - '540'
+  - '541'
+  - '542'
+  - '543'
+  - '544'
+  - '545'
+  - '546'
+  - '547'
+  - '548'
+  - '560'
+  - '562'
+  - '563'
+  - '564'
+  rationale: >-
+    REPLAN 2026-12-28 (findings F-PR9-REVIEW-HEAD-SHA-01 and F-PR9-REVIEW-APP-JWT-02 from the
+    PR #9 review at head 53d7365c95baeede6fecef73ead718d87da52350; observed HEAD
+    53d7365c95baeede6fecef73ead718d87da52350): add '565' and '566' so 518 cannot run before both
+    564 reworks are terminal (565 depends only on closed 564; 566 depends on 565 for the shared
+    tests/test_review_command.py and the same documentation/role surfaces). The original list
+    stays verbatim in superseded; executor, pass criteria, evidence and documentation_impact are
+    unchanged.
+- actor: planner
+  date: '2026-12-28'
+  field: source_findings
+  superseded:
+  - VI-512-hosted-02
+  - VI-512-hosted-03
+  - R512-RECOVERY-TIMEOUT-01
+  - R512-REVIEW-LANE-01
+  - F-PR6-REVIEW-MERGE-GATE-01
+  - R512-REVIEWER-DESKTOP-01
+  - R512-REVIEWER-ON-DEMAND-01
+  rationale: >-
+    REPLAN 2026-12-28 (observed HEAD 53d7365c95baeede6fecef73ead718d87da52350): append the
+    findings this verification now also covers, F-PR9-REVIEW-HEAD-SHA-01 (publish takes the
+    current pull request head at publish time and never binds the verdict to the reviewed SHA;
+    verified on 565) and F-PR9-REVIEW-APP-JWT-02 (App-JWT requests through the gh child use
+    Authorization: token where GitHub requires Bearer; verified on 566). The previous list stays
+    verbatim in superseded; pass criteria, executor, evidence, tests_to_run and documentation_impact
+    are unchanged.
+- actor: planner
+  date: '2026-12-28'
+  field: verification_steps
+  superseded:
+  - >-
+    Pin the integrated candidate and reproduce the cited evidence independently; run checks below
+    on the actual owning path, not mocks alone.
+  - >-
+    Report each pass criterion and any residual with observed evidence, owner and re-entry
+    condition.
+  - >-
+    Independently exercise 564 in an already-open normal Codex Desktop chat and the normal
+    installed local OpenCode entry point. Check shared credential provisioning, read-only
+    installation/repo/PR identity, operation-local GH_REVIEW_TOKEN presence and cleanup, trusted
+    command provenance, and negative controls. Keep the 563 launcher evidence and deferrals as
+    historical records. Verify the SHA-pinned App 6375994 gate remains in force, and report hosted
+    publication separately only for an explicitly authorized open PR.
+  rationale: >-
+    REPLAN 2026-12-28 (findings F-PR9-REVIEW-HEAD-SHA-01 and F-PR9-REVIEW-APP-JWT-02; observed
+    HEAD 53d7365c95baeede6fecef73ead718d87da52350): append one verification step covering the two
+    rework members 565 (mandatory --head-sha with a fail-closed head mismatch and the 560 checks
+    preserved) and 566 (Authorization: Bearer for App-JWT requests with the operation-local
+    installation-token path and secret hygiene unchanged), with offline mocked-transport positive
+    and negative controls and the live proof boundary left with 518 and the Product Owner. The
+    original three steps stay verbatim in superseded; pass criteria, executor, acceptance_evidence,
+    tests_to_run and documentation_impact are unchanged.

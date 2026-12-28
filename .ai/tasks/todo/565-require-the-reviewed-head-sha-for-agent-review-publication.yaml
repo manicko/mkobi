@@ -1,0 +1,239 @@
+id: '565'
+title: Require the reviewed head SHA for agent-review publication
+type: implementation
+status: pending
+priority: high
+risk: medium
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+verification_owner: Codex
+depends_on:
+- '564'
+batch_parent: '512'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: REPLAN — 2026-12-28 (F-PR9-REVIEW-HEAD-SHA-01 and F-PR9-REVIEW-APP-JWT-02)
+source_findings:
+- F-PR9-REVIEW-HEAD-SHA-01
+description: >-
+  Finding F-PR9-REVIEW-HEAD-SHA-01 (PR #9 review at head
+  53d7365c95baeede6fecef73ead718d87da52350, reported 2026-12-28; reviewer P1, blocking):
+  `review_command.py publish` takes the current pull request head at publish time (`run_publish`
+  obtains it through `_publication_target(github.pull_request(token, pr), pr)`) and the only head
+  check is the re-read inside the same publish run that raises `HeadMovedError`; `build_parser` has
+  no head SHA argument. If the head is updated between the review and the publish run, a verdict
+  judged for the old SHA is published onto the new commit once its required CI is green, so
+  publication approves a commit the reviewer never reviewed. Required outcome: a mandatory
+  `--head-sha` argument for `publish`; `publish` verifies it equals the pull request head before
+  publication and fails closed (publishes nothing) when the pull request head differs from the
+  reviewed SHA; a verdict never publishes onto a head SHA the reviewer did not review. The 560
+  publication checks (`_publication_target`, `_main_ref_sha`, `_verify_up_to_date`,
+  `_verify_required_checks` on the exact SHA with GitHub Actions `app.id == 15368`, the immediate
+  pre-publication head re-read, the `_verify_created_check_run` proof for App `6375994`, name, SHA
+  and conclusion, the bounded summary and the token containment checks) stay in force. Rework
+  lineage: this new member of batch 512 cites closed 564 (implementation `ea724b0c`, closure
+  `c7f6893d`, validation and PR #9 head `53d7365c`, record
+  `.ai/tasks/done/564-acquire-review-credentials-on-demand_DONE.yaml`) and states why its result is
+  insufficient: 564 preserved the within-publish re-read but never bound the published verdict to
+  the SHA the reviewer judged. Closed 564 is not edited or reopened; `564 -> 565` is the only
+  prerequisite. One bounded change in `.ai/tools/review_command.py` plus its tests and the lockstep
+  documentation/role surfaces; no credential, transport, dependency, workflow or threshold change.
+files:
+- path: .ai/tools/review_command.py
+  targets:
+  - type: function
+    name: build_parser
+  - type: function
+    name: main
+  - type: function
+    name: run_publish
+  - type: function
+    name: _validate_publish_inputs
+  - type: function
+    name: _publication_target
+  - type: function
+    name: _verify_required_checks
+  - type: function
+    name: _verify_created_check_run
+  - type: contract
+    name: Mandatory --head-sha reviewed-SHA binding for publish (the reviewed SHA equals the pull
+      request head before publication or nothing is published) with the PERF-R24/560 publication
+      checks preserved
+- path: tests/test_review_command.py
+  targets:
+  - type: class
+    name: TestPublish
+  - type: class
+    name: TestAllowlistedOperations
+  - type: class
+    name: TestWindowsCliEndToEnd
+  - type: contract
+    name: Mandatory --head-sha positive and negative controls for publish (required, well-formed
+      40-hex, equal to the pull request head; missing, malformed, differing or moved head publishes
+      nothing; existing publish tests deliberately updated)
+- path: .agents/skills/validate-implementation/references/pr-review-lane.md
+  targets:
+  - type: contract
+    name: Procedure steps 5 and 6 with the publish command carrying the reviewed head SHA and the
+      fail-closed head mismatch
+- path: .agents/skills/validate-implementation/references/review-design.md
+  targets:
+  - type: contract
+    name: Pull-request review lane procedure step 5 publish bullet (reviewed head SHA binding)
+- path: .agents/skills/validate-implementation/SKILL.md
+  targets:
+  - type: contract
+    name: Section 9 publish command signature and reviewed head SHA binding
+- path: docs/99-reference/agent-verification-playbook.md
+  targets:
+  - type: contract
+    name: Recipe 18 shared review command publication contract, executable publish command and
+      verification criteria
+- path: docs/00-overview/development-process.md
+  targets:
+  - type: contract
+    name: Merge gate reviewer publication on the reviewed head SHA
+- path: .codex/agents/validator.toml
+  targets:
+  - type: contract
+    name: Pull-request review lane publish bullet (identical text in .opencode/agents/validator.md)
+- path: .opencode/agents/validator.md
+  targets:
+  - type: contract
+    name: Pull-request review lane publish bullet (identical text in .codex/agents/validator.toml)
+acceptance_criteria:
+- >-
+  Mandatory reviewed head SHA: `review_command.py publish` requires `--head-sha` carrying the exact
+  40-hex commit SHA the reviewer reviewed. A missing, empty or malformed value is a usage error
+  (non-zero exit) refused before any credential is acquired, like the existing `--pr`,
+  `--conclusion` and `--summary` validation; no default, ambient or API-derived value substitutes
+  for it. The publish result's `head_sha` is the reviewed SHA that was published.
+- >-
+  Head binding and fail-closed mismatch: before publication `publish` reads the pull request head
+  from the API and compares it with `--head-sha`; when the pull request head differs from the
+  reviewed SHA the command fails closed with a typed refusal naming both SHAs and publishes nothing
+  (no `POST repos/manicko/mkobi/check-runs`, no fallback credential, non-zero exit). Only when the
+  pull request head equals the reviewed SHA does publication proceed, and then every 560 check is
+  bound to that same SHA: the strict up-to-date proof against `main`, required CI proven on that
+  SHA, the check-run `head_sha` equal to the reviewed SHA, the existing immediate re-read before the
+  write, the created check run verification (App `6375994`, name `agent-review`, that head SHA,
+  completed, requested conclusion) and the bounded summary and token checks. A pull request whose
+  head moved after the review (reviewed SHA differs from the current head) is refused exactly like
+  any other mismatch; a verdict never publishes onto a head SHA the reviewer did not review.
+- >-
+  Preserved PERF-R24/560 publication checks: the immediate pre-publication head re-read and
+  `HeadMovedError` on a moved head, required CI (`REQUIRED_CI_CONTEXTS` with `app.id == 15368`,
+  `head_sha` equal to the verified SHA, completed, `success`), the strict up-to-date proof
+  (`_verify_up_to_date` against `main`), unauthorized-target refusal (`open`, unmerged,
+  `manicko/mkobi` base and head, base ref `main`), the bounded summary check (non-empty, at most
+  2000 characters, no forbidden control characters) with the credential-in-summary refusal, the
+  conclusion restricted to `success` and `failure`, the token freshness re-check, `assert_clean`
+  before and after the write, and the created check run verification stay unchanged in force. No
+  check is weakened, skipped or made advisory.
+- >-
+  Tests: `tests/test_review_command.py` proves the binding with positive and negative controls: a
+  matching `--head-sha` publishes exactly as before; a missing, empty or malformed (non-40-hex)
+  `--head-sha` is refused before any credential or transport call; a pull request head that differs
+  from `--head-sha` refuses with a typed error and no check-run POST (no fallback credential, the
+  operation-local credential absent afterwards); a reviewed SHA that equals a previous head while
+  the pull request head has moved is refused; the existing moved-head re-read and the nine
+  required-CI mutations keep refusing; the existing publish tests are deliberately updated to the
+  new mandatory argument and every amended assertion is enumerated in closure evidence. No existing
+  test is deleted or weakened, and no test uses a real credential.
+- >-
+  Documentation and scope: the seven documentation/role surfaces listed in
+  `documentation_impact.affected` state the mandatory reviewed head SHA, its comparison with the
+  pull request head and the fail-closed mismatch, in lockstep (the two validator role texts read
+  identically); the `PERF-R26` register text remains the recorded ruling and no decision-register
+  row is appended, rewritten or superseded; `docs/06-backend/testing.md` is not changed. The diff is
+  limited to `.ai/tools/review_command.py`, `tests/test_review_command.py` and the listed
+  documentation/role files plus the task move and the re-rendered roadmap and its
+  `LIVE_REGION_SHA256` re-pin; no credential, transport (`review_gh.py`, `review_credentials.py`),
+  workflow, settings, ruleset, CODEOWNERS, threshold, protected reference, manifest, dependency or
+  CI-wiring change; no status or milestone state change.
+acceptance_evidence:
+- >-
+  Finding evidence at the observed revision: HEAD
+  53d7365c95baeede6fecef73ead718d87da52350 (PR #9 head, tree clean), the PR #9 review finding
+  F-PR9-REVIEW-HEAD-SHA-01 (reviewer wording recorded in plan 112), `.ai/tools/review_command.py`
+  `run_publish` (the head comes from
+  `_publication_target(github.pull_request(token, pr), pr)` at publish time; the only head check is
+  the within-publish re-read raising `HeadMovedError`) and `build_parser` (the publish subcommand
+  accepts only `--pr`, `--conclusion` and `--summary`), and the validation report
+  `.ai/tasks/validation/564-on-demand-review-credentials-batch.md`.
+- >-
+  Local evidence: `uv run --no-sync pytest -q --no-cov tests/test_review_command.py
+  tests/test_review_credentials.py` passing with the new and updated test names and counts recorded
+  (baseline at 53d7365c: 109 passed); a transcript excerpt of a matching `--head-sha` publish; typed
+  refusals with no `POST repos/manicko/mkobi/check-runs` for a missing or malformed `--head-sha`,
+  for a pull request head that differs from the reviewed SHA and for a moved head; the result's
+  `head_sha` equal to the reviewed SHA; the operation-local credential absent afterwards.
+- >-
+  Checks and diff scope: `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py`;
+  `.\Makefile.ps1 roadmap-check`; scoped `uv run --no-sync ruff check` and `ruff format --check` on
+  the changed Python files clean; `git diff` limited to the listed files plus the task move and the
+  re-rendered roadmap and re-pin; no decision-register row; no credential or transport change.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_review_command.py tests/test_review_credentials.py
+- uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py
+- uv run --no-sync ruff check .ai/tools/review_command.py tests/test_review_command.py
+- uv run --no-sync ruff format --check .ai/tools/review_command.py tests/test_review_command.py
+- .\Makefile.ps1 roadmap-check
+out_of_scope:
+- >-
+  Editing or reopening closed 564 (or any closed member), its record, its closure or its validation
+  report; the finding F-PR9-REVIEW-APP-JWT-02 and the App-JWT `Authorization: Bearer` transport
+  (member 566, serialized after this member because it edits the same test file and the same
+  documentation/role surfaces); the validation-report advisories ADV-1, ADV-2 and ADV-4 to ADV-9
+  except where the mandatory argument makes a sentence strictly false.
+- >-
+  Credential, issuer, transport and allowlist changes: `.ai/tools/review_gh.py`,
+  `.ai/tools/review_credentials.py`, the DPAPI store, the App JWT, the `gh` child and its
+  environment, the allowlist paths, the App `6375994` attribution and scope checks or any fallback
+  credential.
+- >-
+  Weakening, skipping or making advisory any publication check (head re-read, required CI on the
+  exact SHA, strict up-to-date, unauthorized target, bounded summary, token containment,
+  App/name/SHA verification); a live check run, push, merge, dispatch, settings, ruleset or
+  CODEOWNERS change (a live check run requires explicit Product Owner designation and authorization
+  of an open PR).
+- >-
+  Decision-register edits: no row is appended, rewritten or superseded (`PERF-R24`, `PERF-R25` and
+  `PERF-R26` remain as recorded); docs other than the listed surfaces (including
+  `docs/06-backend/testing.md`); a new dependency, workflow, service or daemon; any status, milestone
+  or objective state change; the pre-existing `mypy` finding set on `.ai/tools/review_command.py`
+  (observed at 53d7365c) is not a gate of this rework.
+documentation_impact:
+  affected:
+  - path: .agents/skills/validate-implementation/references/pr-review-lane.md
+    action: >-
+      Update procedure steps 5 and 6: `review_command.py publish --pr <N> --head-sha <reviewed
+      40-hex SHA> --conclusion success|failure --summary '<bounded summary>'`; before publication the
+      command verifies the reviewed SHA equals the pull request head and fails closed, publishing
+      nothing, when the head differs; the immediate pre-publication head re-read and the SHA-pinned
+      checks stay in force.
+  - path: .agents/skills/validate-implementation/references/review-design.md
+    action: >-
+      Update the pull-request review lane procedure step 5 publish command to the mandatory reviewed
+      head SHA and the fail-closed head mismatch.
+  - path: .agents/skills/validate-implementation/SKILL.md
+    action: >-
+      Update section 9: the publish command carries the reviewed head SHA, and a pull request head
+      that differs from it fails closed without publishing.
+  - path: docs/99-reference/agent-verification-playbook.md
+    action: >-
+      Update Recipe 18's shared review command publication contract, its executable publish command
+      block and its verification criteria to the mandatory reviewed head SHA, its comparison with
+      the pull request head and the fail-closed mismatch.
+  - path: docs/00-overview/development-process.md
+    action: >-
+      Update the Merge gate reviewer publication sentence: the reviewer publishes only for the
+      reviewed head SHA and a pull request head that differs from it fails closed.
+  - path: .codex/agents/validator.toml
+    action: >-
+      Update the pull-request review lane publish bullet to the mandatory reviewed head SHA,
+      identically to .opencode/agents/validator.md.
+  - path: .opencode/agents/validator.md
+    action: >-
+      Update the pull-request review lane publish bullet to the mandatory reviewed head SHA,
+      identically to .codex/agents/validator.toml.

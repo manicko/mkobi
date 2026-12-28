@@ -3531,3 +3531,152 @@ flowchart LR
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     class T560,T562,T563,T564,T518 task
 ```
+
+## REPLAN — 2026-12-28 (F-PR9-REVIEW-HEAD-SHA-01 and F-PR9-REVIEW-APP-JWT-02; observed HEAD 53d7365c)
+
+- **State, caller and evidence.** Planner attribution: explicit Tech Lead delegation carrying the two
+  blocking `P1` findings of the independent PR #9 review at head
+  `53d7365c95baeede6fecef73ead718d87da52350` (reported 2026-12-28; PR #9 is OPEN at that head, base
+  `main` at `0176c88fe6fbf16af50904408c4dc48fcc83fe7c`, tree clean, eight CI contexts `success`).
+  Batch 512 member `564` is closed `done` (record
+  [`.ai/tasks/done/564-acquire-review-credentials-on-demand_DONE.yaml`](../tasks/done/564-acquire-review-credentials-on-demand_DONE.yaml),
+  delivery `ea724b0cc4cee6b2caa33c7b8dff74c5d2fec289`, closure/validation and PR #9 head
+  `53d7365c`); `512` is `in-progress`; `518` is open and pending. The validation report
+  [`.ai/tasks/validation/564-on-demand-review-credentials-batch.md`](../tasks/validation/564-on-demand-review-credentials-batch.md)
+  (ACCEPTED WITH ADVISORIES at `c7f6893d`) recorded advisory `ADV-3`, which predicted the second
+  finding; its other advisories are not absorbed here.
+- **Finding evidence at the observed HEAD.** (1) `F-PR9-REVIEW-HEAD-SHA-01` (reviewer wording, Russian
+  original): «publish может одобрить коммит, который ревьюер не проверял. Команда берёт текущий HEAD
+  при запуске и проверяет, что он не менялся до публикации. Если HEAD обновился между ревью и
+  запуском publish, вердикт для старого SHA попадёт на новый коммит при зелёном CI. Сделайте
+  --head-sha обязательным и сверяйте его с HEAD PR перед публикацией. review_command.py:601–625».
+  At `53d7365c` `.ai/tools/review_command.py` `run_publish` obtains the head from
+  `_publication_target(github.pull_request(token, pr), pr)` at publish time and the only head check
+  is the within-publish re-read that raises `HeadMovedError`; `build_parser`'s publish subcommand
+  accepts only `--pr`, `--conclusion` and `--summary` — no head SHA argument exists. (2)
+  `F-PR9-REVIEW-APP-JWT-02` (reviewer wording, Russian original): «preflight и publish не смогут
+  получить installation token через gh. Код передаёт JWT приложения через GH_TOKEN. … CLI
+  отправляет Authorization: token, а GitHub для JWT приложения требует Authorization: Bearer. Уже
+  первый GET /app использует неверную схему. review_gh.py:258–275». At `53d7365c`
+  `.ai/tools/review_gh.py` `SubprocessGhTransport.run` sets
+  `child_environment["GH_TOKEN"] = token`; `ReviewGitHub.get_authenticated_app`,
+  `get_repository_installation` and `mint_installation_token` route the JWT through that path and
+  `AppIssuer.acquire` calls them. GitHub documentation: a GitHub App JWT requires
+  `Authorization: Bearer`; installation access tokens accept Bearer or token; `gh` 2.106.1 with
+  `GH_TOKEN` sends `Authorization: token`.
+- **Finding and dispositions.** `F-PR9-REVIEW-HEAD-SHA-01` → `new task` **565**
+  ([`.ai/tasks/todo/565-require-the-reviewed-head-sha-for-agent-review-publication.yaml`](../tasks/todo/565-require-the-reviewed-head-sha-for-agent-review-publication.yaml),
+  implementation, DeepSeek, verification owner Codex, priority high, risk medium,
+  `depends_on: ['564']`, `batch_parent: '512'`, objective `OBJ-033`, milestone `PERF-04`,
+  `source_findings: [F-PR9-REVIEW-HEAD-SHA-01]`). `F-PR9-REVIEW-APP-JWT-02` → `new task` **566**
+  ([`.ai/tasks/todo/566-send-app-jwt-requests-with-the-bearer-authorization-scheme.yaml`](../tasks/todo/566-send-app-jwt-requests-with-the-bearer-authorization-scheme.yaml),
+  implementation, DeepSeek, verification owner Codex, priority high, risk high,
+  `depends_on: ['565']`, `batch_parent: '512'`, objective `OBJ-033`, milestone `PERF-04`,
+  `source_findings: [F-PR9-REVIEW-APP-JWT-02]`). Closed `564` cannot be reopened or edited, so it is
+  cited as lineage by both members and each states why its result is insufficient: 564 preserved the
+  within-publish head re-read but never bound the published verdict to the SHA the reviewer judged,
+  and it sent every credential-bearing request through the `gh` child, whose `GH_TOKEN` transport
+  uses the `token` scheme GitHub rejects for a GitHub App JWT.
+- **New member 565.** A `--head-sha` argument is mandatory for `publish` (the exact 40-hex SHA the
+  reviewer reviewed; a missing, empty or malformed value is a usage error refused before any
+  credential). Before publication `publish` compares it with the pull request head read from the API
+  and fails closed, publishing nothing, when the head differs from the reviewed SHA; a verdict never
+  publishes onto a head SHA the reviewer did not review. When they match, every 560 check is bound
+  to that same SHA: the strict up-to-date proof, required CI on the exact SHA (GitHub Actions
+  `integration_id` 15368), the immediate pre-publication head re-read, the check-run `head_sha`, the
+  created check run verification for App `6375994`, name and SHA, the bounded summary and the token
+  containment checks stay in force. One bounded change in `.ai/tools/review_command.py`, tests in
+  `tests/test_review_command.py` (positive and negative controls; the existing publish tests are
+  deliberately updated to the mandatory argument and the changes are enumerated), and the seven
+  documentation/role surfaces in lockstep.
+- **New member 566.** The App-JWT-authenticated requests (`GET app`,
+  `GET repos/manicko/mkobi/installation`, `POST app/installations/{id}/access_tokens`) send
+  `Authorization: Bearer <jwt>`; installation-access-token operations keep working behind the same
+  credential boundary and secret hygiene (secrets never in argv, output, logs, disk caches or
+  environment outside the operation). The transport mechanism that delivers the Bearer header is an
+  implementation choice inside the credential boundary, bound by the fixed allowlist, the
+  operation-local credential, the bounded timeout, the sanitized fail-closed mapping and the
+  no-secret-on-argv rule; any production module the command loads joins the trusted command
+  provenance (`TRUSTED_MODULES` in `review_command.py`). Offline tests in
+  `tests/test_review_command.py` and `tests/test_review_credentials.py` prove the Bearer scheme with
+  a mocked transport and positive and negative controls; the six documentation/role surfaces state
+  the delivered transport truthfully. No research gate: the finding carries the settled evidence.
+- **Documentation obligation for OBJ-033.** The two rework members update the normative and
+  role-instruction surfaces in lockstep, without a decision-register append: `pr-review-lane.md`
+  (procedure steps 5-6), `review-design.md` (pull-request review lane step 5), the
+  validate-implementation `SKILL.md` (section 9), the playbook Recipe 18, the development-process
+  Merge gate (565) and both validator role texts reading identically. They state the reviewed head
+  SHA binding of `publish` (565) and the `Authorization: Bearer` scheme for App-JWT-authenticated
+  requests with the unchanged operation-local installation-token path (566). `PERF-R24`, `PERF-R25`
+  and `PERF-R26` are append-only and stay as recorded — `PERF-R26` remains the recorded ruling and
+  no row is appended — `docs/06-backend/testing.md` is not changed, and no milestone or objective
+  state is written.
+- **Edges and unchanged records.** Added task edges `564 -> 565`, `565 -> 566` (serialization: the
+  two members share `tests/test_review_command.py` and the same documentation/role surfaces),
+  `565 -> 518` and `566 -> 518`; `518` is amended to add `565` and `566` to `depends_on` and
+  `verifies`, to append `F-PR9-REVIEW-HEAD-SHA-01` and `F-PR9-REVIEW-APP-JWT-02` to
+  `source_findings` (original lists kept verbatim in its `amendments` `superseded`) and to append
+  one verification step; its executor, pass criteria, evidence, `tests_to_run` and
+  `documentation_impact` are unchanged. `batch_context.updates` is appended on `512` at
+  `53d7365c95baeede6fecef73ead718d87da52350`; no other parent field changes. Closed 513-564
+  records, 522 fields, the objective ledger, statuses and milestone state are untouched; nothing is
+  reopened; no acceptance is recorded; no implementation code is written by this REPLAN.
+- **Preserved decisions and constraints.** Batch 512 constraints stand: no new external dependency,
+  service, daemon or workflow; no gate weakening; no threshold, pin, limit, protected-reference,
+  exception-manifest or manifest change; production code is king; secret hygiene; no push, merge,
+  dispatch, settings, CODEOWNERS or ruleset change; the old `Start-Review.ps1` launcher stays
+  optional legacy compatibility; the documentation/role surfaces stay in lockstep; the `PERF-R24`
+  App `6375994` merge gate and the SHA-pinned publication checks are preserved and not weakened.
+  Register rows are append-only: `PERF-R24`, `PERF-R25` and `PERF-R26` are not rewritten, `PERF-R26`
+  remains the recorded ruling, and no register row is appended. The validation-report advisories
+  `ADV-1`, `ADV-2` and `ADV-4` to `ADV-9` are not absorbed; the other PR #9 review remarks are
+  outside this scope. Implementation lane DeepSeek, verification owner Codex; the live client proof
+  and any live check run stay with `518` and the Product Owner. Split from the two findings: each
+  finding is one independently executable unit with its own oracle (a reviewer can accept or reject
+  the head binding and the Bearer scheme separately) and each has its own risk containment (the CLI
+  check versus the credential transport), so they are not merged; they share files and are therefore
+  serialized, not parallel.
+- **Blockers and next actions.** No unmade ruling blocks the work; 565 is dispatchable (only
+  prerequisite closed 564) and 566 follows 565. Next actions: (1) Tech Lead dispatches 565 (DeepSeek,
+  one Implementor lane); (2) after 565 closes, dispatches 566; (3) the Implementor re-pins
+  `LIVE_REGION_SHA256` in `tests/test_roadmap_render.py` in the same commit as the render; (4) after
+  both members are terminal, 518 independently verifies the head binding and the Bearer scheme and
+  keeps its existing external gates (`R513-HOSTED-ACTIONS`, Product Owner; `VI-512-hosted-02`,
+  Maintainer; the Product Owner-authorized hosted controls). The live proof boundary is unchanged:
+  no secret read, no live GitHub call and no remote write in this planning run.
+- **Validation and render note.** `uv run --no-sync python .ai/tools/roadmap.py render` updated
+  `docs/ROADMAP.md`: the PERF-04 rows (open tasks 2 -> 4, the Now block reads "512 in progress;
+  next member 565 - Require the reviewed head SHA for agent-review publication"), the PERF-04
+  hierarchy, the batch 512 internal-order graph (565, 566 open; edges `565 -> 518`, `565 -> 566`,
+  `566 -> 518`) and the open-task graph. `uv run --no-sync python .ai/tools/roadmap.py check`
+  exits 0 with `0 fail, 63 warn`, the pre-existing warning set at the observed head (unchanged, not
+  repaired here). `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py` -> 33 passed.
+  The new `LIVE_REGION_SHA256` is
+  `ac379c861a21bccaf6c7a4d6de13f471571609e54c8f93f5ef6c92460d85eae0` (previous
+  `d3bf1bc5095021b21b1c3c47726029588f667decb123f449ecb4a6a43e60e79d`): until the pin is updated,
+  `tests/test_roadmap_render.py` reports the expected one failure on
+  `test_live_region_bytes_are_pinned_to_the_baseline` (40 passed, 1 failed). The planner edits no
+  test; the outer Implementor re-pins `tests/test_roadmap_render.py` in the same commit as the
+  render.
+
+```mermaid
+flowchart LR
+    B["512 · DeepSeek · in-progress"]
+    T564["564 · DeepSeek · done"]
+    T565["565 · DeepSeek · pending"]
+    T566["566 · DeepSeek · pending"]
+    T518["518 · Codex · pending"]
+    GHR["R513-HOSTED-ACTIONS · Product Owner · open acceptance prerequisite"]
+    G2["VI-512-hosted-02 · Maintainer · open"]
+    T564 --> T565
+    T565 --> T566
+    T564 --> T518
+    T565 --> T518
+    T566 --> T518
+    GHR -.-> T518
+    G2 -.-> T518
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class B,T564,T565,T566,T518 task
+    class GHR,G2 gate
+```

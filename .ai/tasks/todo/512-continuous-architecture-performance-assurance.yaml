@@ -983,6 +983,48 @@ batch_context:
       operation and on-demand App installation credentials for normal local Codex Desktop and OpenCode sessions.
       Task 518 independently verifies both normal client paths after 564. Existing outcomes, checks, scope and App
       6375994 publication and merge boundaries remain as recorded.
+  - revision: 53d7365c95baeede6fecef73ead718d87da52350
+    note: >-
+      REPLAN 2026-12-28 (observed HEAD 53d7365c95baeede6fecef73ead718d87da52350, PR #9 head, tree
+      clean; 564 closed done with its record in done/, delivery ea724b0c; 512 in-progress; 518
+      open and pending; validation report
+      .ai/tasks/validation/564-on-demand-review-credentials-batch.md ACCEPTED WITH ADVISORIES at
+      c7f6893d, whose advisory ADV-3 predicted the second finding): two blocking P1 findings from the
+      PR #9 review at head 53d7365c. F-PR9-REVIEW-HEAD-SHA-01: publish takes the current pull
+      request head at publish time and the only head check is the within-publish re-read, so a
+      verdict judged for an older SHA is published onto a newer head when its CI is green; the
+      reviewed SHA is never bound. F-PR9-REVIEW-APP-JWT-02: the App-JWT-authenticated requests (GET
+      app, GET repos/manicko/mkobi/installation, POST app/installations/{id}/access_tokens) go
+      through the approved gh child with GH_TOKEN, and gh 2.106.1 sends Authorization: token while
+      GitHub requires Authorization: Bearer for an App JWT, so preflight and publish cannot obtain
+      an installation token. The closed 564 record is not edited or reopened; it is cited as lineage
+      by two new members of batch 512: 565
+      (.ai/tasks/todo/565-require-the-reviewed-head-sha-for-agent-review-publication.yaml,
+      implementation, DeepSeek, priority high, risk medium, depends_on ['564'], batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings [F-PR9-REVIEW-HEAD-SHA-01])
+      makes --head-sha mandatory for publish, compares it with the pull request head before
+      publication and fails closed, publishing nothing, when the head differs, with the
+      PERF-R24/560 publication checks preserved; 566
+      (.ai/tasks/todo/566-send-app-jwt-requests-with-the-bearer-authorization-scheme.yaml,
+      implementation, DeepSeek, priority high, risk high, depends_on ['565'], batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings [F-PR9-REVIEW-APP-JWT-02])
+      sends the three App-JWT requests with Authorization: Bearer <jwt> while the
+      installation-token operations keep the approved transport, the operation-local credential
+      boundary and secret hygiene, with offline mocked-transport positive and negative controls.
+      Edges: 564 -> 565, 565 -> 566, 565 -> 518, 566 -> 518 added; 518 amended to add 565 and 566 to
+      depends_on and verifies (original lists kept verbatim in superseded), to append
+      F-PR9-REVIEW-HEAD-SHA-01 and F-PR9-REVIEW-APP-JWT-02 to source_findings (original list kept
+      verbatim in superseded) and to append one verification step. Decisions and previous findings
+      stand and are not reopened: batch 512 constraints (no new external dependency/service/daemon/
+      workflow; no gate weakening; no threshold/pin/limit/protected-reference/manifest change;
+      production code is king; secret hygiene; no push/merge/dispatch/settings/CODEOWNERS/ruleset
+      change; the old Start-Review.ps1 launcher stays optional legacy compatibility; the eight
+      documentation/role surfaces stay in lockstep; PERF-R24 App 6375994 merge gate and the
+      SHA-pinned publication checks preserved); register rows are append-only (PERF-R24, PERF-R25
+      and PERF-R26 are not rewritten and PERF-R26 remains the recorded ruling; no new register row);
+      implementation lane DeepSeek, verification owner Codex; the live client proof and any live
+      check run stay with 518 and the Product Owner. Closed 513-564 records, 522 fields, statuses
+      and milestone state are not edited; plan 112 records the same REPLAN.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

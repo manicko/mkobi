@@ -1,0 +1,280 @@
+id: '566'
+title: Send App JWT requests with the Bearer authorization scheme
+type: implementation
+status: pending
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+verification_owner: Codex
+depends_on:
+- '565'
+batch_parent: '512'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: REPLAN — 2026-12-28 (F-PR9-REVIEW-HEAD-SHA-01 and F-PR9-REVIEW-APP-JWT-02)
+source_findings:
+- F-PR9-REVIEW-APP-JWT-02
+description: >-
+  Finding F-PR9-REVIEW-APP-JWT-02 (PR #9 review at head
+  53d7365c95baeede6fecef73ead718d87da52350, reported 2026-12-28; reviewer P1, blocking; the
+  validator advisory ADV-3 in `.ai/tasks/validation/564-on-demand-review-credentials-batch.md`
+  predicted the same gap): the App-JWT-authenticated requests (`GET app`,
+  `GET repos/manicko/mkobi/installation`, `POST app/installations/{id}/access_tokens`) cannot work
+  through the approved `gh` child. `SubprocessGhTransport.run` sets `child_environment["GH_TOKEN"] =
+  token`, and `gh` 2.106.1 sends `Authorization: token <value>` for `GH_TOKEN` while GitHub requires
+  `Authorization: Bearer <jwt>` for a GitHub App JWT ("in this case, you must use `Authorization:
+  Bearer`"); the very first `GET /app` therefore fails, so preflight and publish cannot obtain an
+  installation token. `ReviewGitHub.get_authenticated_app`, `get_repository_installation` and
+  `mint_installation_token` route the App JWT through the same `gh` child path, and
+  `AppIssuer.acquire` calls those three methods with the JWT. Required outcome: App-JWT-authenticated
+  requests send `Authorization: Bearer <jwt>`; installation-access-token operations keep working
+  behind the same credential boundary and secret hygiene (secrets never in argv, output, logs, disk
+  caches or environment outside the operation); offline tests prove the Bearer scheme for the App
+  JWT requests with a mocked transport and positive and negative controls. GitHub accepts `Bearer` or
+  `token` for installation access tokens, so the installation-token operations keep the approved
+  transport; only the App-JWT requests need the Bearer scheme. The mechanism that delivers the
+  Bearer header is an implementation choice inside the credential boundary; it is bound by the fixed
+  allowlist, the operation-local credential, the bounded timeout, the sanitized failure mapping and
+  the no-secret-on-argv rule, and any production module the command loads joins the trusted command
+  provenance (`TRUSTED_MODULES` in `review_command.py`). No research gate: the finding carries the
+  settled evidence (official GitHub documentation and the `gh` 2.106.1 observation); the live client
+  proof remains task 518's. Rework lineage: this new member of batch 512 cites closed 564
+  (implementation `ea724b0c`, closure `c7f6893d`, validation and PR #9 head `53d7365c`, record
+  `.ai/tasks/done/564-acquire-review-credentials-on-demand_DONE.yaml`) and states why its result is
+  insufficient: 564 sent every credential-bearing request through the `gh` child, whose `GH_TOKEN`
+  transport uses the `token` scheme GitHub rejects for App JWTs, and the live issuance path was not
+  exercised offline. Closed 564 is not edited or reopened; `565 -> 566` is the serialization edge
+  because both members edit `tests/test_review_command.py` and the same documentation/role surfaces.
+files:
+- path: .ai/tools/review_gh.py
+  targets:
+  - type: class
+    name: SubprocessGhTransport
+  - type: method
+    name: SubprocessGhTransport.run
+  - type: class
+    name: GhTransport
+  - type: method
+    name: ReviewGitHub.get_authenticated_app
+  - type: method
+    name: ReviewGitHub.get_repository_installation
+  - type: method
+    name: ReviewGitHub.mint_installation_token
+  - type: method
+    name: ReviewGitHub._json
+  - type: function
+    name: validate_request
+  - type: function
+    name: base_child_environment
+  - type: contract
+    name: >-
+      App-JWT-authenticated requests carry `Authorization: Bearer <jwt>` while the fixed allowlist,
+      the operation-local credential, secret hygiene and the sanitized fail-closed mapping stay in
+      force
+- path: .ai/tools/review_credentials.py
+  targets:
+  - type: method
+    name: AppIssuer.acquire
+  - type: contract
+    name: The App JWT is handed only to the App-JWT request path and is never placed in argv,
+      output, a report, a log, a disk cache or environment outside the operation
+- path: .ai/tools/review_command.py
+  targets:
+  - type: constant
+    name: TRUSTED_MODULES
+  - type: function
+    name: resolve_trusted_command
+  - type: contract
+    name: Trusted command provenance covers every production module the credentialed path loads
+      (pinned revision verification before any credential)
+- path: tests/test_review_command.py
+  targets:
+  - type: class
+    name: TestSubprocessGhTransport
+  - type: class
+    name: TestAllowlistedOperations
+  - type: class
+    name: TestPreflight
+  - type: class
+    name: TestWindowsCliEndToEnd
+  - type: contract
+    name: Bearer scheme positive and negative controls for the App JWT requests with a mocked
+      transport (no network, fake credentials)
+- path: tests/test_review_credentials.py
+  targets:
+  - type: class
+    name: TestIssuerPositiveControls
+  - type: class
+    name: TestCredentialNegativeControls
+  - type: contract
+    name: Issuer-boundary evidence that the three App JWT reads are authenticated with the Bearer
+      scheme and that installation-token reads are not
+- path: .agents/skills/validate-implementation/references/pr-review-lane.md
+  targets:
+  - type: contract
+    name: Procedure step 6 and credential-boundary sentences (App-JWT requests use Authorization
+      Bearer; installation tokens use the approved transport)
+- path: .agents/skills/validate-implementation/references/review-design.md
+  targets:
+  - type: contract
+    name: Pull-request review lane procedure step 6 credential boundary (Bearer scheme for App JWT
+      requests)
+- path: .agents/skills/validate-implementation/SKILL.md
+  targets:
+  - type: contract
+    name: Section 9 credential transport wording (App-JWT requests use the Bearer scheme; no
+      `gh`-only claim that is no longer true)
+- path: docs/99-reference/agent-verification-playbook.md
+  targets:
+  - type: contract
+    name: Recipe 18 credential transport wording (App-JWT requests authenticated with Authorization
+      Bearer; operation-local credential unchanged)
+- path: .codex/agents/validator.toml
+  targets:
+  - type: contract
+    name: Pull-request review lane credential transport bullet (identical text in
+      .opencode/agents/validator.md)
+- path: .opencode/agents/validator.md
+  targets:
+  - type: contract
+    name: Pull-request review lane credential transport bullet (identical text in
+      .codex/agents/validator.toml)
+acceptance_criteria:
+- >-
+  Bearer scheme for App JWT requests: every App-JWT-authenticated request (`GET app`,
+  `GET repos/manicko/mkobi/installation`, `POST app/installations/{id}/access_tokens`) is sent with
+  the HTTP header `Authorization: Bearer <jwt>`, where the value is the short-lived App `6375994`
+  JWT signed for that operation; the request never carries the `token` scheme
+  (`Authorization: token <jwt>`). Proven offline with a mocked transport (no network, fake JWT and
+  fake credentials) by recording the request headers, with a positive and a negative control.
+- >-
+  Installation-token operations keep working: `GET installation/repositories`, the pull request and
+  `main` ref reads, the compare and check-run list reads and the `POST repos/manicko/mkobi/check-runs`
+  write keep using the installation token through the approved transport (GitHub accepts `Bearer` or
+  `token` for installation access tokens), and the preflight, publish and enroll behaviour, result
+  shapes and messages are unchanged. An installation-token request never carries the App JWT.
+- >-
+  Credential boundary and secret hygiene: the App JWT and the installation token are never in argv,
+  stdout/stderr, the JSON report, logs, transcripts, disk caches or any environment variable outside
+  the operation; `GH_REVIEW_TOKEN` stays operation-local and `GH_TOKEN` only in the approved `gh`
+  child (where that child still carries the installation token); the fixed allowlist
+  (`validate_request`, `_ALLOWED_PATHS`) still refuses anything outside the fixed manicko/mkobi
+  review operations (no arbitrary command, repository, host or endpoint); the bounded timeout and the
+  sanitized fail-closed failure mapping (HTTP 401/403, empty or non-JSON response, child timeout)
+  still refuse without a fallback credential.
+- >-
+  Trusted command provenance: every production module the credentialed path loads is covered by the
+  trusted command verification (`TRUSTED_MODULES` in `review_command.py` and the test fixture copy
+  list), so `resolve_trusted_command` still refuses modified command code against the pinned `main`
+  revision before any credential is read; no untrusted import path and no arbitrary code execution.
+- >-
+  Tests: offline positive and negative controls prove the Bearer scheme for the three App JWT
+  requests (positive: the recorded header is `Authorization: Bearer <jwt>`; negative: no App-JWT
+  request carries the `token` scheme and no installation-token request carries the JWT), that no
+  secret or JWT appears on any argv, in stdout, stderr, the report or a stored file, that a 401 on
+  the first `GET app` still fails closed with `InvalidCredentialError` and no fallback, and that the
+  allowlist still refuses arbitrary paths; existing tests that pin the pre-fix transport are
+  deliberately updated and enumerated in closure evidence; no existing test is deleted or weakened;
+  fake credentials and a mocked transport only, no live network call.
+- >-
+  Documentation and scope: the six documentation/role surfaces listed in
+  `documentation_impact.affected` state the delivered credential transport truthfully (App-JWT
+  requests use the `Authorization: Bearer` scheme; installation-token operations keep the approved
+  transport; the operation-local credential and the fail-closed boundary are unchanged), in lockstep
+  with the two validator role texts reading identically; the `PERF-R26` register text remains the
+  recorded ruling and no decision-register row is appended, rewritten or superseded. The diff is
+  limited to `.ai/tools/review_gh.py` (and `.ai/tools/review_credentials.py` or a new trusted
+  `.ai/tools` module, and the `TRUSTED_MODULES` list in `.ai/tools/review_command.py`, only where
+  the delivered transport needs it), the two test files and the listed documentation/role files plus
+  the task move and the re-rendered roadmap and its `LIVE_REGION_SHA256` re-pin; no new external
+  dependency, service, daemon, workflow, settings, ruleset, CODEOWNERS, threshold, protected
+  reference or manifest change; no status or milestone state change.
+acceptance_evidence:
+- >-
+  Finding evidence at the observed revision: HEAD
+  53d7365c95baeede6fecef73ead718d87da52350 (PR #9 head, tree clean), the PR #9 review finding
+  F-PR9-REVIEW-APP-JWT-02 (reviewer wording recorded in plan 112): `gh` 2.106.1 with `GH_TOKEN`
+  sends `Authorization: token`, GitHub requires `Authorization: Bearer` for a GitHub App JWT, and
+  the first `GET /app` uses the wrong scheme; `.ai/tools/review_gh.py` `SubprocessGhTransport.run`
+  sets `child_environment["GH_TOKEN"] = token`; `ReviewGitHub.get_authenticated_app`,
+  `get_repository_installation` and `mint_installation_token` and `AppIssuer.acquire`; validator
+  advisory ADV-3 in `.ai/tasks/validation/564-on-demand-review-credentials-batch.md`; official GitHub
+  documentation on App JWT authentication and installation access tokens.
+- >-
+  Local evidence: `uv run --no-sync pytest -q --no-cov tests/test_review_command.py
+  tests/test_review_credentials.py` passing with the new and updated test names and counts recorded
+  (baseline at 53d7365c: 109 passed); a recorded-transport excerpt showing `Authorization: Bearer
+  <jwt>` on `GET app`, `GET repos/manicko/mkobi/installation` and
+  `POST app/installations/{id}/access_tokens`, no `token` scheme on those requests, the installation
+  token (never the JWT) on the installation-token reads and the check-run write, and no secret in
+  any argv, stdout, stderr or report; the 401 fail-closed control and the allowlist negative
+  controls.
+- >-
+  Checks and diff scope: `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py`;
+  `.\Makefile.ps1 roadmap-check`; scoped `uv run --no-sync ruff check` and `ruff format --check` on
+  the changed Python files clean; `git diff` limited to the listed files plus the task move and the
+  re-rendered roadmap and re-pin; no decision-register row; no dependency or transport-service
+  addition.
+- >-
+  Live proof boundary: the live issuance path against GitHub with the operator-enrolled App
+  `6375994` issuer is not claimed here; it stays with task 518 (normal Codex Desktop and OpenCode
+  sessions, a verified issuer and a designated open PR for any live check run). No secret read or
+  decrypted, no live network call and no remote write occurred in this work.
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_review_command.py tests/test_review_credentials.py
+- uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py
+- uv run --no-sync ruff check .ai/tools/review_gh.py .ai/tools/review_credentials.py .ai/tools/review_command.py tests/test_review_command.py tests/test_review_credentials.py
+- uv run --no-sync ruff format --check .ai/tools/review_gh.py .ai/tools/review_credentials.py .ai/tools/review_command.py tests/test_review_command.py tests/test_review_credentials.py
+- .\Makefile.ps1 roadmap-check
+out_of_scope:
+- >-
+  Editing or reopening closed 564 (or any closed member), its record, its closure or its validation
+  report; the finding F-PR9-REVIEW-HEAD-SHA-01 and the mandatory publish `--head-sha` (member 565,
+  which precedes this member); the validation-report advisories ADV-1, ADV-2 and ADV-4 to ADV-9
+  except where strictly needed to close this finding.
+- >-
+  Weakening the credential boundary: a fallback to the `mkobot` PAT, ambient GitHub identity, a
+  `/user` probe, manual hourly renewal or a disk token cache; a relaxed allowlist, a new host,
+  endpoint, repository or arbitrary command; a token on argv, in output, logs, transcripts, reports,
+  artifacts or environment outside the operation; a new external dependency, service, daemon or
+  workflow; any change to the legacy `Start-Review.ps1` contract.
+- >-
+  Live GitHub traffic: a live issuance, a live check run, push, merge, dispatch, rerun, cancel,
+  settings, ruleset, CODEOWNERS, threshold, protected-reference or manifest change; the live client
+  proof and any live check run stay with task 518 and the Product Owner (a live check run requires
+  explicit designation and authorization of an open PR); no secret or `.mkobot` file content is
+  read, decrypted or printed.
+- >-
+  Decision-register edits: no row is appended, rewritten or superseded (`PERF-R24`, `PERF-R25` and
+  `PERF-R26` remain as recorded); docs other than the listed surfaces; any status, milestone or
+  objective state change; the pre-existing `mypy` finding set on `.ai/tools/review_command.py`
+  (observed at 53d7365c) is not a gate of this rework.
+documentation_impact:
+  affected:
+  - path: .agents/skills/validate-implementation/references/pr-review-lane.md
+    action: >-
+      Update the credential-boundary wording (procedure step 6 and the neighbouring sentences) to
+      the delivered transport: the App-JWT-authenticated requests use the `Authorization: Bearer`
+      scheme and the installation-token operations keep the approved transport; remove or correct
+      any `gh`-only claim that is no longer true.
+  - path: .agents/skills/validate-implementation/references/review-design.md
+    action: >-
+      Update the pull-request review lane procedure step 6 credential-boundary wording to the
+      Bearer scheme for App JWT requests, in lockstep with pr-review-lane.md.
+  - path: .agents/skills/validate-implementation/SKILL.md
+    action: >-
+      Update section 9 credential-transport wording (App JWT requests use the Bearer scheme; the
+      operation-local credential is unchanged) and the `gh`-only publish sentence.
+  - path: docs/99-reference/agent-verification-playbook.md
+    action: >-
+      Update Recipe 18's shared review command credential-transport wording to state the Bearer
+      scheme for App JWT requests and the unchanged operation-local boundary.
+  - path: .codex/agents/validator.toml
+    action: >-
+      Update the pull-request review lane credential-transport bullet, identically to
+      .opencode/agents/validator.md.
+  - path: .opencode/agents/validator.md
+    action: >-
+      Update the pull-request review lane credential-transport bullet, identically to
+      .codex/agents/validator.toml.
