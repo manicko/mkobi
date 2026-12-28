@@ -6,9 +6,9 @@ acquiring any credential, then mints a fresh repository-scoped GitHub App
 6375994 installation token through the one current-user Windows DPAPI store
 shared by both normal clients.  The credentialed path executes no pull-request
 code, accepts no arbitrary command, repository, host or endpoint and keeps the
-credential operation-local.  Preflight is read-only; publication preserves the
-560 SHA-pinned ``agent-review`` checks and is proven offline with mocked GitHub
-responses.
+credential operation-local.  Preflight is read-only; publication binds the
+verdict to the reviewed head SHA, preserves the 560 SHA-pinned ``agent-review``
+checks and is proven offline with mocked GitHub responses.
 """
 
 from __future__ import annotations
@@ -61,6 +61,10 @@ class UnauthorizedTargetError(review_gh.OperationRefusedError):
 
 class HeadMovedError(review_gh.OperationRefusedError):
     """The pull request head moved between verification and publication."""
+
+
+class HeadShaMismatchError(review_gh.OperationRefusedError):
+    """The reviewed head SHA differs from the pull request head."""
 
 
 class RequiredCheckError(review_gh.OperationRefusedError):
@@ -376,6 +380,15 @@ def _publication_target(
     )
 
 
+def _verify_reviewed_head(pull_head_sha: str, reviewed_head_sha: str) -> None:
+    if pull_head_sha != reviewed_head_sha:
+        raise HeadShaMismatchError(
+            f"the reviewed head SHA {reviewed_head_sha} differs from the pull "
+            f"request head {pull_head_sha}; restart the review on the current "
+            "head and publish nothing"
+        )
+
+
 def _main_ref_sha(data: Mapping[str, object]) -> str:
     ref = data.get("ref")
     if isinstance(ref, str) and ref != "refs/heads/main":
@@ -548,9 +561,15 @@ def run_preflight(
             github.close()
 
 
-def _validate_publish_inputs(pr: int, conclusion: str, summary: str) -> None:
+def _validate_publish_inputs(
+    pr: int, head_sha: str, conclusion: str, summary: str
+) -> None:
     if not _positive_int(pr):
         raise UsageError("--pr must be a positive pull request number")
+    if not isinstance(head_sha, str) or _SHA40.fullmatch(head_sha) is None:
+        raise UsageError(
+            "--head-sha must be the exact 40-hex commit SHA the reviewer reviewed"
+        )
     if conclusion not in {"success", "failure"}:
         raise UsageError("--conclusion must be success or failure")
     if not isinstance(summary, str) or not summary.strip():
@@ -565,6 +584,7 @@ def _validate_publish_inputs(pr: int, conclusion: str, summary: str) -> None:
 
 def run_publish(
     pr: int,
+    head_sha: str,
     conclusion: str,
     summary: str,
     *,
@@ -576,8 +596,8 @@ def run_publish(
     command_path: Path | None = None,
     working_directory: Path | None = None,
 ) -> dict[str, object]:
-    """Verify the 560 checks and publish the bounded agent-review check run."""
-    _validate_publish_inputs(pr, conclusion, summary)
+    """Bind the reviewed head SHA, verify the 560 checks and publish the verdict."""
+    _validate_publish_inputs(pr, head_sha, conclusion, summary)
     resolved = (
         trusted
         if trusted is not None
@@ -599,7 +619,7 @@ def run_publish(
                 github.installation_repositories(token)
             )
             target = _publication_target(github.pull_request(token, pr), pr)
-            head_sha = target.head_sha
+            _verify_reviewed_head(target.head_sha, head_sha)
             main_sha = _main_ref_sha(github.main_branch_ref(token))
             _verify_up_to_date(
                 github.compare_commits(token, main_sha, head_sha), main_sha
@@ -677,6 +697,14 @@ def _pr_argument(value: str) -> int:
     return int(value)
 
 
+def _head_sha_argument(value: str) -> str:
+    if not isinstance(value, str) or _SHA40.fullmatch(value) is None:
+        raise argparse.ArgumentTypeError(
+            "--head-sha must be the exact 40-hex commit SHA the reviewer reviewed"
+        )
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="review_command.py",
@@ -696,6 +724,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Verify required CI and publish the bounded agent-review check run",
     )
     publish.add_argument("--pr", type=_pr_argument, required=True)
+    publish.add_argument("--head-sha", type=_head_sha_argument, required=True)
     publish.add_argument("--conclusion", choices=("success", "failure"), required=True)
     publish.add_argument("--summary", required=True)
     subcommands.add_parser(
@@ -772,6 +801,7 @@ def main(
             )
             result = run_publish(
                 args.pr,
+                args.head_sha,
                 args.conclusion,
                 args.summary,
                 github=resolved_github,

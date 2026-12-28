@@ -57,15 +57,27 @@ and the appended register row `PERF-R24` under
    decision is recorded, and no blocking finding may remain for an approval.
 5. **Re-read the head immediately before publishing.** If the head moved,
    restart the review on the new head; never publish a verdict for a commit
-   other than the verified head SHA.
+   other than the verified head SHA, and pass that reviewed 40-hex SHA as the
+   mandatory `--head-sha`.
 6. **Publish the `agent-review` check run through the shared trusted review
-   command.** Use `review_command.py publish --pr <N> --conclusion
-   success|failure --summary '<bounded summary>'` from the verified `main`
-   checkout; it uses the `gh` CLI only. It publishes through the GitHub Checks API
-   `POST /repos/manicko/mkobi/check-runs` with `name: agent-review`, the exact
-   `head_sha`, `status: completed`, `conclusion: success` for an approval or
-   `conclusion: failure` with the blocking findings, and a bounded summary naming
-   the verdict, pinned SHA, evidence and findings, and verifies the created
+   command.** Use `review_command.py publish --pr <N> --head-sha <reviewed
+   40-hex SHA> --conclusion success|failure --summary '<bounded summary>'` from
+   the verified `main` checkout; it uses the `gh` CLI only. `--head-sha` is
+   mandatory and carries the exact 40-hex commit SHA the reviewer reviewed: a
+   missing, empty or malformed value is a usage error refused before any
+   credential is acquired, and no default, ambient or API-derived value
+   substitutes for it. Before publication the command reads the pull request
+   head from the API and compares it with `--head-sha`; when the pull request
+   head differs from the reviewed SHA it fails closed with a typed refusal
+   naming both SHAs and publishes nothing, so a verdict never publishes onto a
+   head SHA the reviewer did not review. Only on equality does it publish
+   through the GitHub Checks API `POST /repos/manicko/mkobi/check-runs` with
+   `name: agent-review`, the exact `head_sha` equal to the reviewed SHA,
+   `status: completed`, `conclusion: success` for an approval or `conclusion:
+   failure` with the blocking findings, and a bounded summary naming the
+   verdict, pinned SHA, evidence and findings; it re-reads the pull request head
+   immediately before the write, proves the eight required GitHub Actions checks
+   on that SHA and the strict up-to-date condition, and verifies the created
    check run's `app.id` is `6375994`, check name and head SHA or the HTTP
    failure. Never publish provisionally; the write path defaults to mocked GitHub
    responses and a live check run requires explicit Product Owner designation and
@@ -104,8 +116,10 @@ and the appended register row `PERF-R24` under
    shared command refuses (untrusted path or linked worktree, modified command
    code, missing or wrong-App enrollment, unsuccessful issuance, wrong App,
    repository or scope, invalid or expired token, unsafe checkout, failed
-   cleanup, moved head, any required check not `success` on the exact SHA, an
-   unauthorized target or an unverified App/name/SHA result), or in the optional
+   cleanup, a missing or malformed `--head-sha`, a pull request head that
+   differs from the reviewed head SHA, a moved head, any required check not
+   `success` on the exact SHA, an unauthorized target or an unverified
+   App/name/SHA result), or in the optional
    legacy launcher when the launcher was not used, `GH_REVIEW_TOKEN` is absent,
    the DPAPI secret is absent or unreadable, the mode or runner arguments are
    invalid, `Desktop` is already running, the execution alias is missing, no new

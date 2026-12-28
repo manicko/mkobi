@@ -1,12 +1,13 @@
-"""Focused offline controls for the trusted review command (task 564).
+"""Focused offline controls for the trusted review command (tasks 564 and 565).
 
 Covers the trust boundary (verified-main command path and revision before any
 credential), the allowlisted review operations, operation-local credential
-presence and cleanup, read-only preflight, and the preserved 560 publication
-checks with mocked GitHub responses.  Every credential is fake and every
-assertion is sanitized: no real token, App key, ``.mkobot`` secret or network
-call participates.  The end-to-end CLI test runs a mocked ``gh`` child on the
-Windows host and skips elsewhere.
+presence and cleanup, read-only preflight, the mandatory reviewed head SHA
+binding of publication, and the preserved 560 publication checks with mocked
+GitHub responses.  Every credential is fake and every assertion is sanitized:
+no real token, App key, ``.mkobot`` secret or network call participates.  The
+end-to-end CLI test runs a mocked ``gh`` child on the Windows host and skips
+elsewhere.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ NOW = datetime(2026, 12, 27, 12, 0, 0, tzinfo=UTC)
 FAKE_TOKEN = "ghs_fake_installation_token_564_never_real"
 HEAD_SHA = "a" * 40
 MOVED_SHA = "c" * 40
+REVIEWED_SHA = "d" * 40
 MAIN_SHA = "b" * 40
 PR_NUMBER = 12
 INSTALLATION_ID = 4242
@@ -201,12 +203,12 @@ def default_compare() -> dict[str, object]:
     }
 
 
-def default_check_runs() -> dict[str, object]:
+def default_check_runs(head_sha: str = HEAD_SHA) -> dict[str, object]:
     runs = [
         {
             "id": 1000 + index,
             "name": name,
-            "head_sha": HEAD_SHA,
+            "head_sha": head_sha,
             "status": "completed",
             "conclusion": "success",
             "started_at": "2026-12-27T11:00:00Z",
@@ -480,6 +482,8 @@ class TestAllowlistedOperations:
                 "publish",
                 "--pr",
                 "12",
+                "--head-sha",
+                HEAD_SHA,
                 "--conclusion",
                 "success",
                 "--summary",
@@ -494,6 +498,94 @@ class TestAllowlistedOperations:
         ],
     )
     def test_cli_accepts_no_arbitrary_command_repo_or_endpoint_arguments(
+        self, argv: list[str]
+    ) -> None:
+        issuer = FakeIssuer()
+        transport = scenario()
+        code = review_command.main(
+            argv,
+            github=review_gh.ReviewGitHub(transport),
+            issuer=issuer,
+            environ={},
+            clock=lambda: NOW,
+        )
+        assert code == 2
+        assert issuer.acquire_calls == 0
+        assert transport.calls == []
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["publish", "--pr", "12", "--conclusion", "success", "--summary", "x"],
+            [
+                "publish",
+                "--pr",
+                "12",
+                "--head-sha",
+                "",
+                "--conclusion",
+                "success",
+                "--summary",
+                "x",
+            ],
+            [
+                "publish",
+                "--pr",
+                "12",
+                "--head-sha",
+                "abc",
+                "--conclusion",
+                "success",
+                "--summary",
+                "x",
+            ],
+            [
+                "publish",
+                "--pr",
+                "12",
+                "--head-sha",
+                "a" * 39,
+                "--conclusion",
+                "success",
+                "--summary",
+                "x",
+            ],
+            [
+                "publish",
+                "--pr",
+                "12",
+                "--head-sha",
+                "a" * 41,
+                "--conclusion",
+                "success",
+                "--summary",
+                "x",
+            ],
+            [
+                "publish",
+                "--pr",
+                "12",
+                "--head-sha",
+                "g" * 40,
+                "--conclusion",
+                "success",
+                "--summary",
+                "x",
+            ],
+            [
+                "publish",
+                "--pr",
+                "12",
+                "--head-sha",
+                "A" * 40,
+                "--conclusion",
+                "success",
+                "--summary",
+                "x",
+            ],
+        ],
+    )
+    def test_cli_refuses_a_missing_or_malformed_head_sha_before_credentials(
         self, argv: list[str]
     ) -> None:
         issuer = FakeIssuer()
@@ -569,6 +661,7 @@ class TestCredentialBoundary:
         with pytest.raises(review_gh.CleanupError):
             review_command.run_publish(
                 PR_NUMBER,
+                HEAD_SHA,
                 "success",
                 "bounded summary",
                 github=review_gh.ReviewGitHub(transport),
@@ -731,6 +824,7 @@ class TestPublish:
         environ: MutableMapping[str, str] = {"GH_TOKEN": "ghp_ambient"}
         result = review_command.run_publish(
             PR_NUMBER,
+            HEAD_SHA,
             "success",
             "Verdict: approve. Required CI is green on " + HEAD_SHA,
             github=review_gh.ReviewGitHub(transport),
@@ -792,6 +886,7 @@ class TestPublish:
         transport = scenario()
         result = review_command.run_publish(
             PR_NUMBER,
+            HEAD_SHA,
             "failure",
             "Blocking finding: required CI failed.",
             github=review_gh.ReviewGitHub(transport),
@@ -816,6 +911,7 @@ class TestPublish:
         with pytest.raises(review_command.HeadMovedError):
             review_command.run_publish(
                 PR_NUMBER,
+                HEAD_SHA,
                 "success",
                 "bounded summary",
                 github=review_gh.ReviewGitHub(transport),
@@ -851,6 +947,7 @@ class TestPublish:
         with pytest.raises(review_command.RequiredCheckError):
             review_command.run_publish(
                 PR_NUMBER,
+                HEAD_SHA,
                 "success",
                 "bounded summary",
                 github=review_gh.ReviewGitHub(transport),
@@ -884,6 +981,7 @@ class TestPublish:
         )):
             review_command.run_publish(
                 PR_NUMBER,
+                HEAD_SHA,
                 "success",
                 "bounded summary",
                 github=review_gh.ReviewGitHub(transport),
@@ -929,6 +1027,7 @@ class TestPublish:
         with pytest.raises(review_command.UpToDateError):
             review_command.run_publish(
                 PR_NUMBER,
+                HEAD_SHA,
                 "success",
                 "bounded summary",
                 github=review_gh.ReviewGitHub(transport),
@@ -994,6 +1093,7 @@ class TestPublish:
         with pytest.raises(review_command.PublicationVerificationError):
             review_command.run_publish(
                 PR_NUMBER,
+                HEAD_SHA,
                 "success",
                 "bounded summary",
                 github=review_gh.ReviewGitHub(transport),
@@ -1010,6 +1110,7 @@ class TestPublish:
         with pytest.raises(review_gh.InvalidCredentialError):
             review_command.run_publish(
                 PR_NUMBER,
+                HEAD_SHA,
                 "success",
                 "bounded summary",
                 github=review_gh.ReviewGitHub(transport),
@@ -1029,6 +1130,7 @@ class TestPublish:
         with pytest.raises(review_gh.CleanupError):
             review_command.run_publish(
                 PR_NUMBER,
+                HEAD_SHA,
                 "success",
                 "bounded summary",
                 github=review_gh.ReviewGitHub(transport),
@@ -1050,6 +1152,7 @@ class TestPublish:
         with pytest.raises(review_gh.OperationRefusedError) as caught:
             review_command.run_publish(
                 PR_NUMBER,
+                HEAD_SHA,
                 "success",
                 f"summary leaked {FAKE_TOKEN}",
                 github=review_gh.ReviewGitHub(transport),
@@ -1074,6 +1177,7 @@ class TestPublish:
             with pytest.raises(review_command.UsageError):
                 review_command.run_publish(
                     PR_NUMBER,
+                    HEAD_SHA,
                     "success",
                     summary,
                     github=review_gh.ReviewGitHub(transport),
@@ -1084,6 +1188,139 @@ class TestPublish:
                 )
             assert issuer.acquire_calls == 0
             assert transport.calls == []
+
+    def test_publish_binds_the_verdict_to_the_reviewed_head_sha(self) -> None:
+        transport = scenario(
+            pull=default_pull(head_sha=REVIEWED_SHA),
+            check_runs=default_check_runs(head_sha=REVIEWED_SHA),
+            created=lambda payload: {
+                "id": 7002,
+                "name": review_gh.CHECK_NAME,
+                "head_sha": REVIEWED_SHA,
+                "status": "completed",
+                "conclusion": payload.get("conclusion") if payload else "success",
+                "app": {"id": review_gh.APP_ID},
+            },
+        )
+        environ: MutableMapping[str, str] = {"GH_TOKEN": "ghp_ambient"}
+        result = review_command.run_publish(
+            PR_NUMBER,
+            REVIEWED_SHA,
+            "success",
+            "Verdict: approve. Required CI is green on " + REVIEWED_SHA,
+            github=review_gh.ReviewGitHub(transport),
+            issuer=FakeIssuer(),
+            environ=environ,
+            clock=lambda: NOW,
+            trusted=trusted_placeholder(),
+        )
+        assert result["published"] is True
+        assert result["head_sha"] == REVIEWED_SHA
+        assert result["conclusion"] == "success"
+        assert result["writes_performed"] is True
+        paths = [(call.method, call.path) for call in transport.calls]
+        assert paths == [
+            ("GET", "installation/repositories"),
+            ("GET", f"repos/{review_gh.REPO_FULL_NAME}/pulls/{PR_NUMBER}"),
+            ("GET", f"repos/{review_gh.REPO_FULL_NAME}/git/ref/heads/main"),
+            (
+                "GET",
+                f"repos/{review_gh.REPO_FULL_NAME}/compare/{MAIN_SHA}...{REVIEWED_SHA}",
+            ),
+            (
+                "GET",
+                f"repos/{review_gh.REPO_FULL_NAME}/commits/{REVIEWED_SHA}"
+                "/check-runs?per_page=100&page=1",
+            ),
+            ("GET", f"repos/{review_gh.REPO_FULL_NAME}/pulls/{PR_NUMBER}"),
+            ("POST", f"repos/{review_gh.REPO_FULL_NAME}/check-runs"),
+        ]
+        body = transport.calls[-1].payload
+        assert body is not None and body["head_sha"] == REVIEWED_SHA
+        assert "GH_REVIEW_TOKEN" not in environ
+        assert "GH_TOKEN" not in environ
+
+    @pytest.mark.parametrize(
+        "head_sha",
+        ["", "   ", "abc", "a" * 39, "a" * 41, "A" * 40, "g" * 40, "a" * 40 + "\n"],
+    )
+    def test_publish_refuses_a_missing_or_malformed_head_sha_before_credentials(
+        self, head_sha: str
+    ) -> None:
+        issuer = FakeIssuer()
+        transport = scenario()
+        environ: MutableMapping[str, str] = {"GH_TOKEN": "ghp_ambient"}
+        with pytest.raises(review_command.UsageError) as caught:
+            review_command.run_publish(
+                PR_NUMBER,
+                head_sha,
+                "success",
+                "bounded summary",
+                github=review_gh.ReviewGitHub(transport),
+                issuer=issuer,
+                environ=environ,
+                clock=lambda: NOW,
+                trusted=trusted_placeholder(),
+            )
+        assert "head-sha" in str(caught.value)
+        assert issuer.acquire_calls == 0
+        assert transport.calls == []
+        assert "GH_REVIEW_TOKEN" not in environ
+
+    def test_publish_refuses_a_head_sha_that_differs_from_the_pull_request_head(
+        self,
+    ) -> None:
+        transport = scenario()
+        environ: MutableMapping[str, str] = {"GH_TOKEN": "ghp_ambient"}
+        with pytest.raises(review_command.HeadShaMismatchError) as caught:
+            review_command.run_publish(
+                PR_NUMBER,
+                REVIEWED_SHA,
+                "success",
+                "Verdict: approve for " + REVIEWED_SHA,
+                github=review_gh.ReviewGitHub(transport),
+                issuer=FakeIssuer(),
+                environ=environ,
+                clock=lambda: NOW,
+                trusted=trusted_placeholder(),
+            )
+        message = str(caught.value)
+        assert REVIEWED_SHA in message
+        assert HEAD_SHA in message
+        assert [call.path for call in transport.calls] == [
+            "installation/repositories",
+            f"repos/{review_gh.REPO_FULL_NAME}/pulls/{PR_NUMBER}",
+        ]
+        assert not any(
+            call.method == "POST" and call.path.endswith("/check-runs")
+            for call in transport.calls
+        )
+        assert "GH_REVIEW_TOKEN" not in environ
+        assert "GH_TOKEN" not in environ
+
+    def test_publish_refuses_a_reviewed_sha_the_pull_request_head_moved_past(
+        self,
+    ) -> None:
+        transport = scenario(pull=default_pull(head_sha=MOVED_SHA))
+        environ: MutableMapping[str, str] = {}
+        with pytest.raises(review_command.HeadShaMismatchError) as caught:
+            review_command.run_publish(
+                PR_NUMBER,
+                HEAD_SHA,
+                "success",
+                "Verdict: approve. Required CI is green on " + HEAD_SHA,
+                github=review_gh.ReviewGitHub(transport),
+                issuer=FakeIssuer(),
+                environ=environ,
+                clock=lambda: NOW,
+                trusted=trusted_placeholder(),
+            )
+        message = str(caught.value)
+        assert HEAD_SHA in message
+        assert MOVED_SHA in message
+        assert all(call.method == "GET" for call in transport.calls)
+        assert not any(call.path.endswith("/check-runs") for call in transport.calls)
+        assert "GH_REVIEW_TOKEN" not in environ
 
 
 class TestEnrollmentCommand:
@@ -1478,6 +1715,8 @@ class TestWindowsCliEndToEnd:
                 "publish",
                 "--pr",
                 str(PR_NUMBER),
+                "--head-sha",
+                HEAD_SHA,
                 "--conclusion",
                 "success",
                 "--summary",
@@ -1539,6 +1778,70 @@ class TestWindowsCliEndToEnd:
         assert FAKE_TOKEN not in (store_dir / "review-app.json").read_text(
             encoding="utf-8"
         )
+
+    def test_publish_refuses_a_reviewed_head_mismatch_with_mocked_gh_child(
+        self, tmp_path: Path, fake_pem: str
+    ) -> None:
+        repo = make_repo(tmp_path)
+        env, home = _windows_cli_environment(tmp_path)
+        bin_dir = tmp_path / "bin"
+        data = _write_cli_scenario(bin_dir)
+        pull_path = f"repos/manicko/mkobi/pulls/{PR_NUMBER}"
+        for rule in data["responses"]:
+            if rule["method"] == "GET" and rule.get("path") == pull_path:
+                rule["response"] = default_pull(head_sha=MOVED_SHA)
+        (bin_dir / "scenario.json").write_text(json.dumps(data), encoding="utf-8")
+        script = repo / ".ai" / "tools" / "review_command.py"
+        enrolled = subprocess.run(
+            [sys.executable, str(script), "enroll"],
+            cwd=repo,
+            env=env,
+            input=fake_pem,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        assert enrolled.returncode == 0, enrolled.stderr
+        refused = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "publish",
+                "--pr",
+                str(PR_NUMBER),
+                "--head-sha",
+                HEAD_SHA,
+                "--conclusion",
+                "success",
+                "--summary",
+                "Verdict: approve. Required CI is green on " + HEAD_SHA,
+            ],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        assert refused.returncode == 1
+        assert "HeadShaMismatchError" in refused.stderr
+        assert HEAD_SHA in refused.stderr
+        assert MOVED_SHA in refused.stderr
+        assert FAKE_TOKEN not in refused.stderr
+        assert refused.stdout == ""
+        calls = _cli_calls(bin_dir)
+        assert [call["path"] for call in calls] == [
+            "app",
+            "repos/manicko/mkobi/installation",
+            f"app/installations/{INSTALLATION_ID}/access_tokens",
+            "installation/repositories",
+            pull_path,
+        ]
+        assert all(call["method"] == "GET" for call in calls[3:])
+        store_dir = home / ".mkobot"
+        assert sorted(p.name for p in store_dir.iterdir()) == [
+            "review-app-key.dpapi",
+            "review-app.json",
+        ]
 
     def test_missing_enrollment_and_linked_worktree_refuse_without_calling_gh(
         self, tmp_path: Path

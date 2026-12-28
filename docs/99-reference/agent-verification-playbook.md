@@ -1444,18 +1444,28 @@ optional legacy compatibility only (below).
   identity from authenticated `installation/repositories` and selected
   pull-request reads; a user-login probe is not proof. It performs no repository
   write.
-- **Publication.** `publish --pr N --conclusion success|failure --summary
-  '<bounded summary>'` preserves the `PERF-R24`/560 checks: it re-reads the
-  exact PR head immediately before publication, proves the eight required GitHub
-  Actions checks (`integration_id` 15368) on that SHA and the strict up-to-date
+- **Publication.** `publish --pr N --head-sha <reviewed 40-hex SHA> --conclusion
+  success|failure --summary '<bounded summary>'` requires the reviewed head SHA:
+  `--head-sha` is mandatory and carries the exact 40-hex commit SHA the reviewer
+  reviewed (a missing, empty or malformed value is a usage error refused before
+  any credential is acquired, and no default, ambient or API-derived value
+  substitutes for it). Before publication it reads the pull request head from
+  the API and compares it with `--head-sha`; when the pull request head differs
+  from the reviewed SHA it fails closed with a typed refusal naming both SHAs
+  and publishes nothing, so a verdict never publishes onto a head SHA the
+  reviewer did not review. Only on equality does it preserve the `PERF-R24`/560
+  checks, all bound to the reviewed SHA: it re-reads the exact PR head
+  immediately before publication, proves the eight required GitHub Actions
+  checks (`integration_id` 15368) on that SHA and the strict up-to-date
   condition, fails closed for a moved SHA, a failed or missing required check or
   an unauthorized target, publishes only the bounded `agent-review` conclusion
-  (`name: agent-review`, exact `head_sha`, `status: completed`, fixed title and
-  bounded summary) through `POST /repos/manicko/mkobi/check-runs`, and verifies
-  App `6375994`, check name, head SHA, status and conclusion in the created
-  result. The write path defaults to mocked GitHub responses; a live check run
-  requires the explicit designation and authorization of an open pull request by
-  the Product Owner (never a merged PR).
+  (`name: agent-review`, exact `head_sha` equal to the reviewed SHA, `status:
+  completed`, fixed title and bounded summary) through
+  `POST /repos/manicko/mkobi/check-runs`, and verifies App `6375994`, check
+  name, head SHA, status and conclusion in the created result. The write path
+  defaults to mocked GitHub responses; a live check run requires the explicit
+  designation and authorization of an open pull request by the Product Owner
+  (never a merged PR).
 - **Fail closed without fallback.** Missing enrollment or metadata, unsuccessful
   issuance, a wrong App, repository or permission, an invalid or expired token,
   an unsafe checkout, a failed cleanup and every publication refusal stop without
@@ -1674,8 +1684,9 @@ checkout:
 uv run --no-sync python .ai/tools/review_command.py preflight --pr <pull-request-number>
 # One-time owner enrollment when no verified App 6375994 issuer is enrolled
 Get-Content -Raw <private-key-pem-path> | uv run --no-sync python .ai/tools/review_command.py enroll
-# Publish the bounded agent-review verdict (the command re-reads the head and proves CI)
-uv run --no-sync python .ai/tools/review_command.py publish --pr <pull-request-number> --conclusion success --summary '<bounded summary>'
+# Publish the bounded agent-review verdict for the reviewed head SHA
+# (the command binds --head-sha to the pull request head, re-reads the head and proves CI)
+uv run --no-sync python .ai/tools/review_command.py publish --pr <pull-request-number> --head-sha <reviewed-40-hex-sha> --conclusion success --summary '<bounded summary>'
 ```
 
 **Legacy usage examples (optional).** `CLI` default `codex` preserves existing
@@ -1702,10 +1713,12 @@ another App; issuance fails or returns a token with a missing or non-write
 or short-lived expiry; the installation token cannot open only
 `manicko/mkobi`; a GitHub call returns HTTP 401/403; the `gh` child times out or
 a child/cleanup is not proven clean; the summary is empty, unbounded or contains
-the operation credential; the pull request is closed, merged, forked, not
-targeted at `manicko/mkobi` `main` or not up to date with `main`; any required
-GitHub Actions check is missing or not `success` on the exact head SHA; the head
-moved before publication; or the created check run does not prove App `6375994`,
+the operation credential; `--head-sha` is missing, empty or not the exact
+40-hex reviewed commit SHA; the pull request head differs from the reviewed
+head SHA; the pull request is closed, merged, forked, not targeted at
+`manicko/mkobi` `main` or not up to date with `main`; any required GitHub
+Actions check is missing or not `success` on the exact head SHA; the head moved
+before publication; or the created check run does not prove App `6375994`,
 `agent-review` and the exact head SHA. `GH_REVIEW_TOKEN` is removed in the
 command's `finally` on every path.
 
@@ -1766,15 +1779,22 @@ line, check-run summary, review body, report or artifact.
    moved, restart the review on the new head.
 5. Publish with the shared command:
    `uv run --no-sync python .ai/tools/review_command.py publish --pr <N>
-   --conclusion success|failure --summary '<bounded summary>'`. It re-reads the
-   exact PR head immediately before publication, proves the eight required
-   GitHub Actions checks on that SHA and the strict up-to-date condition, fails
-   closed on a moved SHA, failed or missing check or unauthorized target,
-   publishes the bounded `agent-review` check run through `POST
-   /repos/manicko/mkobi/check-runs` and verifies App `6375994`, check name and
-   exact head SHA in the created result. The low-level version-pinned `gh` block
-   below is the reference for the same bounded write; a live check run requires
-   the Product Owner's explicit designation and authorization of an open PR.
+   --head-sha <reviewed 40-hex SHA> --conclusion success|failure --summary
+   '<bounded summary>'`. `--head-sha` is mandatory and carries the exact 40-hex
+   commit SHA the reviewer reviewed; a missing, empty or malformed value is a
+   usage error refused before any credential is acquired. The command compares
+   it with the pull request head read from the API and fails closed with a typed
+   refusal naming both SHAs, publishing nothing, when the pull request head
+   differs from the reviewed SHA. Only on equality does it re-read the exact PR
+   head immediately before publication, prove the eight required GitHub Actions
+   checks on that SHA and the strict up-to-date condition, fail closed on a
+   moved SHA, failed or missing check or unauthorized target, publish the
+   bounded `agent-review` check run through `POST
+   /repos/manicko/mkobi/check-runs` and verify App `6375994`, check name and
+   exact head SHA (the reviewed SHA) in the created result. The low-level
+   version-pinned `gh` block below is the reference for the same bounded write;
+   a live check run requires the Product Owner's explicit designation and
+   authorization of an open PR.
 6. Fail closed: publish nothing and report the exact missing input when the
    shared command refuses (trusted path or revision, missing or wrong-App
    enrollment, unsuccessful issuance, wrong scope or repository, invalid or
@@ -1792,10 +1812,10 @@ line, check-run summary, review body, report or artifact.
 
 **Verification criteria (shared review command; normal Codex Desktop and OpenCode sessions).**
 
-- (1) Focused offline controls: `uv run --no-sync pytest -q --no-cov tests/test_review_command.py tests/test_review_credentials.py` passes in an isolated Windows shell with fake credentials, a mocked issuer and a mocked `gh` child. The positive and negative controls cover process cleanup, effective scope, expiry, untrusted/linked checkout and modified command code, moved head, missing or failed required CI, unauthorized target, publish refusal, operation-local `GH_REVIEW_TOKEN` presence and cleanup, `GH_TOKEN` only in the approved child, the fixed allowlist and no arbitrary command, repository or endpoint forwarding. No real token, App key or operator `.mkobot` secret is read.
+- (1) Focused offline controls: `uv run --no-sync pytest -q --no-cov tests/test_review_command.py tests/test_review_credentials.py` passes in an isolated Windows shell with fake credentials, a mocked issuer and a mocked `gh` child. The positive and negative controls cover process cleanup, effective scope, expiry, untrusted/linked checkout and modified command code, the mandatory reviewed head SHA binding (a matching `--head-sha` publishes as before; a missing, empty or malformed value is refused before any credential; a pull request head that differs from the reviewed SHA and a reviewed SHA the head moved past are refused without a check-run write), moved head, missing or failed required CI, unauthorized target, publish refusal, operation-local `GH_REVIEW_TOKEN` presence and cleanup, `GH_TOKEN` only in the approved child, the fixed allowlist and no arbitrary command, repository or endpoint forwarding. No real token, App key or operator `.mkobot` secret is read.
 - (2) Live read-only proof (owned by task `518`): sanitized independently reproducible read-only proof from an already-open normal Codex Desktop chat and from a session started from the normal installed OpenCode entry point against the same approved repository/PR, recording the actual installed OpenCode mode, the observed App `6375994` scope and repository, the operation-local presence and cleanup booleans and the exact head SHA. If a client session, App enrollment or designated PR is unavailable, record that owner and missing input and keep the live proof unverified; proof in one client does not prove the other. A merged PR or a PAT `/user` result is not a live publication proof.
 - (3) Owner enrollment (only when no verified issuer exists): one-time `review_command.py enroll` stores the App `6375994` signing key in `%USERPROFILE%\.mkobot\review-app-key.dpapi` with `review-app.json` through the current-user DPAPI platform API; the key is never printed, committed or placed in the repository, configuration or shell environment, and a second enrollment is refused.
-- (4) Publication write path: proven with mocked GitHub responses by default; a live check run requires explicit Product Owner designation and authorization of an open PR, re-reads the exact head, proves required CI and is verified for App `6375994`, `agent-review` and the exact SHA.
+- (4) Publication write path: proven with mocked GitHub responses by default; `--head-sha` is mandatory and a missing, empty or malformed value is refused before any credential; a pull request head that differs from the reviewed SHA is refused with a typed error naming both SHAs and no check-run write; a live check run requires explicit Product Owner designation and authorization of an open PR, re-reads the exact head, proves required CI and is verified for App `6375994`, `agent-review` and the exact SHA, which is the reviewed SHA.
 - (5) Boundary proof: review architecture, approval rules, access rights, `PERF-R24`, the merge gate, the `in-required-ci` ruleset, `.github/CODEOWNERS` and GitHub settings are unchanged; no fallback credential is used.
 
 **Verification criteria (optional legacy launcher modes).**

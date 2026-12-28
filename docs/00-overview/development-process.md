@@ -379,7 +379,9 @@ rejected by the live `in-required-ci` ruleset (`30135882`, observed read-only on
   the exact pull request head SHA and the strict up-to-date condition holds,
   re-reads the head immediately before publishing, and publishes the required
   `agent-review` check run pinned to that exact head SHA through the GitHub
-  Checks API; the procedure is the
+  Checks API only for the reviewed head SHA (passed as the mandatory
+  `--head-sha`); a pull request head that differs from the reviewed head SHA
+  fails closed and publishes nothing. The procedure is the
   [PR review lane reference](../../.agents/skills/validate-implementation/references/pr-review-lane.md)
   and
   [agent verification playbook Recipe 18](../99-reference/agent-verification-playbook.md#recipe-18--revision-pinned-pr-review-with-the-process-local-gh_review_token).
@@ -406,17 +408,22 @@ rejected by the live `in-required-ci` ruleset (`30135882`, observed read-only on
   issuer boundary, and restricts writes to the bounded `agent-review` check run.
   `preflight --pr N` is read-only and reports sanitized readiness and identity
   from authenticated `installation/repositories` and selected pull-request
-  reads (a `/user` login probe is not proof); `publish --pr N --conclusion
-  success|failure --summary <text>` preserves the SHA-pinned checks above and
-  verifies App `6375994`, check name and SHA in the created check run.
+  reads (a `/user` login probe is not proof); `publish --pr N --head-sha
+  <reviewed 40-hex SHA> --conclusion success|failure --summary <text>` requires
+  the reviewed head SHA, compares it with the pull request head and fails closed
+  without publishing when the head differs from it, preserves the SHA-pinned
+  checks above and verifies App `6375994`, check name and SHA in the created
+  check run.
   `GH_REVIEW_TOKEN` exists only inside the authorized operation while it runs,
   `GH_TOKEN` is provided only to the approved `gh` child, and both are absent
   afterwards and kept out of argv, output, transcripts, history, logs,
   artifacts, disk token caches and parent, User or Machine environment. The
   lane fails closed without publishing or using a fallback credential for
   missing input, unsuccessful issuance, a wrong App, repository or permission,
-  an invalid or expired token, an unsafe checkout, a failed cleanup, a moved
-  head, a failed or missing required check or an unauthorized target; no
+  an invalid or expired token, an unsafe checkout, a failed cleanup, a missing
+  or malformed `--head-sha`, a pull request head that differs from the reviewed
+  head SHA, a moved head, a failed or missing required check or an unauthorized
+  target; no
   `mkobot` PAT, ambient GitHub identity, manual hourly renewal or new service
   substitutes. The write path defaults to mocked GitHub responses; a live
   check run requires the Product Owner's explicit designation and authorization
