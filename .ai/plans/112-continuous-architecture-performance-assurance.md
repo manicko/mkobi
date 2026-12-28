@@ -3943,3 +3943,198 @@ flowchart LR
     class B,T567,T568,T518 task
     class GHR,G2 gate
 ```
+
+## EXTEND — 2026-12-29 (F-PR9-CI-CONFIRMATION-WALL-BUDGET-01; observed HEAD 3ca4f403)
+
+- **State, caller and evidence.** Planner attribution: explicit Tech Lead delegation carrying the
+  blocking `major` finding `F-PR9-CI-CONFIRMATION-WALL-BUDGET-01` from the hosted PR #9
+  `ci / ci-assurance-performance` run `52360506946` at head
+  `3ca4f403459cacd3917c4c30fdb9bb12f2d385bd` (observed 2026-12-28/29; branch
+  `worktree/mkobi-misty-pixel-73a051f6`, tree clean; PR #9 OPEN with remote branch head
+  `81d5b496`). Batch 512 member `568` is closed `done` (record
+  [`.ai/tasks/done/568-make-the-app-jwt-tls-context-flag-assertion-portable-across-python-versions_DONE.yaml`](../tasks/done/568-make-the-app-jwt-tls-context-flag-assertion-portable-across-python-versions_DONE.yaml)),
+  its lineage task `539` is closed `done` (implementation `bb3f86d0`, closure
+  `1f9951d81dba257718fe2b66ca3e628dd1de0955`, reworked by closed `542` and `543`); `512` is
+  `in-progress`; `518` is open and pending. The required `ci-assurance-performance` gate fails
+  on PR #9, so the branch is not verified and cannot be handed to the Product Owner until the
+  confirmation is executable within `pr_bounded`.
+- **Finding evidence at the observed HEAD.** Run `52360506946` (artifacts downloaded at
+  `.ai/tmp/pr9-perf/attempt-{1,2,3}/{report.json,routing.json,cleanup.json,event.json}`) —
+  job `ci-assurance-performance` on `ubuntu-24.04`, `timeout-minutes: 15`, step `Bounded
+  performance gate` (`pwsh -NoProfile -File ./Makefile.ps1 performance-gate`), job duration
+  attempt 1 = 478 s, attempt 2 = 473 s, attempt 3 = 638 s. Attempts 1 and 2 (artifacts
+  `assurance-performance-52360506946-1` id `18076553578` and
+  `assurance-performance-52360506946-2` id `18081641887`) ended exit `2` with
+  `regression_verdict.reason_code = confirmation_wall_budget_insufficient`,
+  `regression_confirmation.reason = wall_budget_insufficient_for_confirmation`:
+  `budget.attempt_1_elapsed_wall_seconds` `457.294` / `451.715`, `max_wall_seconds 900`,
+  `remaining_after_attempt_1_seconds` `442.706` / `448.285`, `required_seconds` `487.294` /
+  `481.715` (= attempt-1 elapsed + `safety_margin_seconds 30.0`),
+  `sufficient_for_attempt_2 false`. The guard
+  `.ai/tools/performance_regression.py::_confirmation_budget_decision`
+  (`estimate = attempt_elapsed + REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS`;
+  `sufficient = remaining > 0 and remaining >= estimate`) therefore needs attempt-1 elapsed
+  `<= 435 s` to fit a full second attempt (`900 - 435 = 465 >= 435 + 30`). Attempt 3
+  (`assurance-performance-52360506946-3`, id `18082664816`) had attempt-1 elapsed `342.659 s`
+  (`remaining 557.341`, `required 372.659`, sufficient) -> attempt 2 `[candidate, base]` in
+  `271.987 s` -> `confirmed_regression` (exit 1) for `read_3x:full_dashboard`,
+  `read_3x:options_only` and six counters. The candidate diff `0176c88f..3ca4f403` (29 files)
+  contains no `src/`, `docker/`, `frontend/`, `Makefile.ps1`, `.github/`, benchmark or
+  routing-map change; the selector decided `runtime_required` (`reason_code:
+  unmapped_or_cross_cutting`, scenarios `baseline_1x`, `read_3x`). The attempt-3
+  `confirmed_regression` on runtime-identical code is recorded as an observation only and is
+  not absorbed here (see the scope below).
+- **Finding and disposition.** `F-PR9-CI-CONFIRMATION-WALL-BUDGET-01` → `new task` **569**
+  ([`.ai/tasks/todo/569-make-the-ci-assurance-performance-confirmation-rerun-fit-the-pr-bounded-wall-budget.yaml`](../tasks/todo/569-make-the-ci-assurance-performance-confirmation-rerun-fit-the-pr-bounded-wall-budget.yaml),
+  implementation, DeepSeek, verification owner Codex, priority high, risk high,
+  `depends_on: ['539']`, `batch_parent: '512'`, objective `OBJ-033`, milestone `PERF-04`,
+  `source_findings: [F-PR9-CI-CONFIRMATION-WALL-BUDGET-01]`). Closed `539` cannot be reopened
+  or edited, so it is cited as lineage and the new member states why its result is
+  insufficient: the delivered counterbalanced confirmation keeps the full bounded suite for
+  attempt 2, so at the observed attempt-1 elapsed (`~450-460 s`) the `+30 s` estimate
+  (`487.294 s`) exceeds the remaining `442.706 s` and the guard refuses, making the gate return
+  `confirmation_wall_budget_insufficient` (exit 2) on a reproduced matched-boundary exceedance;
+  two full attempts fit only when attempt 1 happened to be short (`342.659 s` in attempt 3).
+  Duplicate test: same primary symbols (`.ai/tools/performance_regression.py` confirmation
+  functions) but a different objective (fit the 900 s budget, narrow attempt 2) and a different
+  change, so `539`/`542`/`543` stay as recorded and the difference is stated in 569.
+- **Tech Lead `PERF-R22` re-entry ruling (made 2026-12-29; the "согласуй с Tech Lead по
+  PERF-R22" decision; may not be reopened).** The re-entry condition recorded in the `PERF-R22`
+  row is met: confirmation could not fit the 900 s budget twice (attempts 1 and 2 at
+  `3ca4f403`). As Tech Lead with design authority under the Product Owner regression-detection
+  requirement, the ruling authorizes, in this order: (1) wall-time reduction that preserves
+  measurement validity and comparability — fresh isolated stacks per arm and per attempt, the
+  same cells/scenarios/shapes, the same sample counts and warmups, the same
+  scenario/fixture/measurement semantics and comparators, no shared-stack measurement — plus
+  the requested time decomposition (build, stack start, data preparation, measurement,
+  cleanup), reducing only overhead that does not change the measurement; (2) if the reproduced
+  attempt-1 elapsed still cannot fit two full attempts within 900 s, attempt 2 on `pr_bounded`
+  may be narrowed to the cells/shapes/gated counters that exceeded in attempt 1
+  (exceeded-scenario-only confirmation) — still `[candidate, base]` on fresh isolated stacks,
+  same comparators/thresholds/sample counts/warmups, the unchanged adjudication
+  (`combined_ratio = sqrt((1+r1)*(1+r2))` against the unchanged strict `> +10 %` boundary;
+  a gated counter confirmed only when the same counter exceeds its unchanged boundary in both
+  attempts; unchanged attempt-2 validity/noise/hard-check rules), non-exceeded scenarios
+  recorded as not re-measured with their attempt-1 disposition standing, an adapted budget
+  guard that keeps the **30 s reserve** and the fail-closed
+  `confirmation_wall_budget_insufficient` (inconclusive, exit 2), attempt 1 unchanged (full
+  bounded suite, `base → candidate`), and both cells measured when attempt 1 exceeds in both;
+  (3) unchanged and not reopenable: the strict `> +10 %` boundary, the 15 % `pr_bounded` noise
+  rule and 5 % reference/qualification rule, the CPU 5.0 pp floor, the memory 32 MiB floor,
+  relative-only counters, the protected reference and its gating state (`PERF-R18`), the
+  publication-stage advisory, routing/envelope/no-pass rules, the workflow job
+  `timeout-minutes: 15`, handles, permissions and retention, the 900 s envelope maximum, the
+  mandatory check, the `542` fixed-reference veto and the `543` per-read absolute targets; no
+  active regression check is disabled or made advisory.
+- **New member 569.** Reproduce the observed runs at `3ca4f403` from the two reports, decompose
+  the elapsed wall time into build (image build), stack start/readiness, data preparation,
+  measurement and cleanup with its source (report field, arm result timing such as
+  `timings.setup.image_build_ms` / `stack_ready_ms` / `migrate_ms`, or job/step duration) and
+  make the decomposition available report-only (bounded, sanitized, gating false) for future
+  runs; reduce only overhead that does not change the measured work; when the reduction is not
+  enough, apply the narrowed attempt 2 and the adapted conservative budget guard with the 30 s
+  reserve and the fail-closed `confirmation_wall_budget_insufficient`; keep the unchanged
+  adjudication, attempt-1 shape and every invariant of the ruling. Owned surfaces:
+  `.ai/tools/performance_regression.py` (confirmation trigger, budget guard, attempt loop,
+  adjudication, report record), `.ai/tools/qualification_runner.py` only if an overhead
+  reduction or an approved cell/scenario selection needs it (`SCENARIO_GROUPS` is the closed
+  approved selection vocabulary), `tests/test_performance_regression.py` (and
+  `tests/test_qualification_runner.py` when the runner changes), `docs/06-backend/testing.md`
+  and the appended `PERF-R27` row. Not changed: `Makefile.ps1`, `.github/workflows/ci.yml`,
+  the scenario/fixture modules, the manifest and the protected reference — the runner executes
+  the scenario from each arm's origin checkout (`cwd=plan.origin`,
+  `MKOBI_QUALIFICATION_ORIGIN`), so a scenario edit would apply asymmetrically to the base arm
+  on a PR lane and would change the measured work. The implementor's tests cover confirmed
+  exceedance, rescinded exceedance and insufficient budget under the narrowed scope; the user's
+  Russian original task text and acceptance criteria are preserved verbatim in 569's
+  `description` and `acceptance_criteria`.
+- **Documentation obligation for OBJ-033.** `docs/06-backend/testing.md` section
+  "Counterbalanced bounded regression confirmation (PERF-R22)" updated for the re-entry ruling
+  (time decomposition evidence, narrowed attempt-2 scope, adapted budget guard with the 30 s
+  reserve, unchanged invariants) keeping the anchor
+  `#counterbalanced-bounded-regression-confirmation-perf-r22` resolvable (it is linked from the
+  `PERF-R22` row), and one **append-only `PERF-R27` row** appended to
+  `docs/00-overview/decision-register.md` in the "Performance and single-pass processing"
+  table after `PERF-R26`, naming `PERF-R22` as the ruling it re-enters, with the rejected
+  alternatives (weakening a gate or lowering a threshold; sharing a stack between arms or
+  attempts; accepting inconclusive confirmation in perpetuity; a larger host job or mandate; a
+  longer timeout), owner `tech-lead`, the authority statement and the evidence (run
+  `52360506946` attempts 1-3 at `3ca4f403`). Register rows are append-only: `PERF-R22` through
+  `PERF-R26` are not rewritten or marked superseded. The two validator role texts, the
+  `.agents/` skills, the development process and the playbook are not affected.
+- **Edges and unchanged records.** Added task edge `539 -> 569` (closed lineage prerequisite,
+  as `567 -> 568` recorded it) and `569 -> 518`; `518` is amended to add `569` to `depends_on`
+  and `verifies`, to append `F-PR9-CI-CONFIRMATION-WALL-BUDGET-01` to `source_findings`
+  (original lists kept verbatim in its `amendments` `superseded`) and to append one verification
+  step; its executor, pass criteria, evidence, `tests_to_run` and `documentation_impact` are
+  unchanged. `batch_context.updates` is appended on `512` at
+  `3ca4f403459cacd3917c4c30fdb9bb12f2d385bd`; no other parent field changes. Closed `513`-`568`
+  records (including `539`, `542`, `543`), `522` fields, the objective ledger, statuses and
+  milestone state are untouched; nothing is reopened; no acceptance is recorded; the
+  held/excluded tasks (`210`, `252`, `316`, `362`, `382`, `414`, `435`, `551`) are untouched.
+- **Scope not absorbed.** Reopening or editing closed `539`, `542`, `543` or any closed record;
+  the attempt-3 `confirmed_regression` on runtime-identical code (a separate observation for a
+  later Tech Lead disposition); the impact-routing map extension for `.ai/tools/review_*.py`,
+  `.agents/`, `.codex/`, `.opencode/`, `tests/` (a separate decision); the validation
+  advisories `F-V1`, `F-V2`, `A-V1`, `A-V2`, `F1`, `F2` and `ADV-*`; any
+  threshold/noise-rule/floor/reference/manifest/workflow/settings/ruleset/CODEOWNERS change;
+  any remote write or live GitHub traffic; any weakening of an active regression check.
+- **Preserved decisions and constraints.** Batch 512 constraints stand: no new external
+  dependency, service, daemon or workflow; no gate weakening; no threshold, noise-rule, floor,
+  pin, limit, protected-reference, exception-manifest or manifest change; production code is
+  king; secret hygiene; no push, merge, dispatch, settings, CODEOWNERS or ruleset change; the
+  live proof stays with `518` and the Product Owner; `PERF-R24`, `PERF-R25` and `PERF-R26` stay
+  as recorded (append-only). Implementation lane DeepSeek, verification owner Codex.
+- **Split rationale.** One independently executable unit (decision cycle held whole): the
+  classification is a single bounded change to the confirmation mechanics in
+  `.ai/tools/performance_regression.py` (plus `qualification_runner` only when needed), its
+  tests and its two documentation surfaces, with its own oracle — at the reproduced exceedance
+  the confirmation starts and completes in `candidate → base` order within 900 s with no
+  weakened gate, and the three test outcomes hold. Splitting "overhead reduction" from
+  "narrowed attempt 2" would split one decision and one consequence (whether description (2)
+  of the ruling applies is decided by measurement (1)) and leave the intermediate task with no
+  acceptance, and both slices would edit the same module; the refusal is recorded. No research
+  gate: the finding carries the settled evidence and the Tech Lead ruling settles the design.
+- **Blockers and next actions.** No unmade ruling blocks the work; `569` is dispatchable (its
+  only prerequisite, closed `539`, is terminal). Next actions: (1) Tech Lead dispatches `569`
+  (DeepSeek, one Implementor lane); (2) the Implementor re-pins `LIVE_REGION_SHA256` in
+  `tests/test_roadmap_render.py` in the same commit as the render; (3) the Tech Lead runs the
+  authorised PR #9 hosted re-run after the fix lands (agents never push, merge or dispatch) and
+  records whether the confirmation starts and completes within 900 s; (4) after `569` is
+  terminal, `518` independently verifies the re-entry ruling and keeps its existing external
+  gates (`R513-HOSTED-ACTIONS`, Product Owner; `VI-512-hosted-02`, Maintainer; the
+  Product Owner-authorized hosted controls).
+- **Validation and render note.** `uv run --no-sync python .ai/tools/roadmap.py render` updated
+  `docs/ROADMAP.md`: the PERF-04 rows (open tasks 2 -> 3, the Now block reads "512 in progress;
+  next member 569 - Make the ci-assurance-performance confirmation rerun fit the pr_bounded
+  wall budget"), the PERF-04 hierarchy (member `t_569`), the batch 512 internal-order graph
+  (`t_569 --> t_518`) and the open-task graph (`t_569 --> t_518`); a second render reports the
+  generated regions already current. `uv run --no-sync python .ai/tools/roadmap.py check` exits
+  0 with `0 fail, 63 warn`, the pre-existing warning set at the observed head (unchanged, not
+  repaired here). `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py` -> 33
+  passed. The new `LIVE_REGION_SHA256` is
+  `eba0ff94b1331ba6eb2802846b871b50481d0ee42fd2aecb38f65032f1710715` (previous
+  `d3bf1bc5095021b21b1c3c47726029588f667decb123f449ecb4a6a43e60e79d`): until the pin is updated,
+  `tests/test_roadmap_render.py` reports the expected one failure on
+  `test_live_region_bytes_are_pinned_to_the_baseline` (40 passed, 1 failed). The planner edits no
+  test; the outer Implementor re-pins `tests/test_roadmap_render.py` in the same commit as the
+  render.
+
+```mermaid
+flowchart LR
+    B["512 · DeepSeek · in-progress"]
+    T539["539 · DeepSeek · done"]
+    T569["569 · DeepSeek · pending"]
+    T518["518 · Codex · pending"]
+    GHR["R513-HOSTED-ACTIONS · Product Owner · open acceptance prerequisite"]
+    G2["VI-512-hosted-02 · Maintainer · open"]
+    T539 --> T569
+    T569 --> T518
+    GHR -.-> T518
+    G2 -.-> T518
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class B,T539,T569,T518 task
+    class GHR,G2 gate
+```
+
