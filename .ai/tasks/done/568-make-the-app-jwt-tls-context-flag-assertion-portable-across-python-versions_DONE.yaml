@@ -1,7 +1,7 @@
 id: '568'
 title: Make the App-JWT TLS context flag assertion portable across the container and host Python
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -229,3 +229,107 @@ documentation_impact:
     and are unchanged; `docs/06-backend/testing.md` and `docs/00-overview/decision-register.md`
     are unchanged (`PERF-R24`, `PERF-R25`, `PERF-R26` stay as recorded, no row appended,
     rewritten or superseded).
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: '2026-12-28'
+  revision: 2d0534849bfb31f82e3d5b8d69526d5890eba174
+  evidence:
+  - >-
+    Gate finding F-567-GATE-VERIFY-FLAGS-01 at the observed head
+    88b1b22dff575a0533b55f7a918831b57b6b2002: the prepared-PR test stage failed
+    in the Python 3.12 test-app container (stage=test result=failed exit=12,
+    summary 1 failed, 6529 passed, 271 skipped, 1 deselected) on
+    TestAppJwtBearerTransport.
+    test_default_https_connection_context_disables_key_logging_with_verification
+    at assert context.verify_flags == default_context.verify_flags because
+    Python 3.13 create_default_context() adds VERIFY_X509_PARTIAL_CHAIN |
+    VERIFY_X509_STRICT (557088) while Python 3.12 has only
+    VERIFY_X509_TRUSTED_FIRST (32768). Delivered in implementation commit
+    2d0534849bfb31f82e3d5b8d69526d5890eba174 (fix(568, PERF-04): make the TLS
+    context flag assertion portable across Python versions), test-only in
+    tests/test_review_command.py: the assertion now compares
+    context.verify_flags against
+    default_context.verify_flags | ssl.VERIFY_X509_PARTIAL_CHAIN |
+    ssl.VERIFY_X509_STRICT (identity on 3.13, adds the two stricter flags on
+    3.12), and a meaningful environment-independent control asserts that a
+    bare ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT) and contexts lacking either
+    stricter flag are rejected by the same comparison. Every 567 claim is
+    kept: keylog_filename None, no keylog file for the transport path with
+    SSLKEYLOGFILE set, the negative control that create_default_context()
+    enables key logging and writes the file, verify_mode CERT_REQUIRED,
+    check_hostname True, default CAs loaded, host api.github.com, timeout 5.0
+    and the Bearer headers. No test removed, skipped, xfailed or marked; no
+    per-interpreter version branch in production; .ai/tools/review_gh.py is
+    unchanged. Rejected alternatives: a per-interpreter version branch or
+    skipping the flag check on 3.12 (weakens the parity proof and encodes the
+    interpreter into the test); dropping the flag comparison (removes the
+    check that the production context carries the two stricter flags). Diff
+    limited to tests/test_review_command.py.
+  - >-
+    Container RED on Python 3.12 (pre-fix, Phase A commit
+    0625e4c129f0f0340cb5ef421ff1a487eec6b8ec):
+    pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 test-select
+    tests/test_review_command.py tests/test_review_credentials.py (test-app
+    container, platform linux Python 3.12.15) -> 1 failed, 146 passed, 5
+    skipped (exit 1), the single failure being
+    TestAppJwtBearerTransport.
+    test_default_https_connection_context_disables_key_logging_with_verification
+    at tests/test_review_command.py:1819 with
+    assert <VerifyFlags.VERIFY_X509_STRICT|VERIFY_X509_TRUSTED_FIRST|
+    VERIFY_X509_PARTIAL_CHAIN: 557088> == <VerifyFlags.VERIFY_X509_TRUSTED_FIRST:
+    32768>, exactly the gate failure. The five skips are the Windows-only CLI
+    and DPAPI tests.
+  - >-
+    Container GREEN on Python 3.12 (post-fix at
+    2d0534849bfb31f82e3d5b8d69526d5890eba174): pwsh -NoProfile
+    -NonInteractive -File ./Makefile.ps1 test-select tests/test_review_command.py
+    tests/test_review_credentials.py -> 147 passed, 5 skipped (exit 0; platform
+    linux Python 3.12.15), the same five Windows-only skips and no failure.
+    Host GREEN on Python 3.13.14: uv run --no-sync pytest -q --no-cov
+    tests/test_review_command.py tests/test_review_credentials.py -> 152 passed
+    (exit 0; baseline at 88b1b22d: 152 passed; the change adds assertions
+    inside the existing 567 test, no new or removed test, tests/
+    test_review_command.py still 120 tests).
+  - >-
+    Interpreter-independent probe evidence: Python 3.12.13 direct probe ->
+    create_default_context().verify_flags 32768, default | PARTIAL_CHAIN |
+    STRICT 557088, production _default_https_connection() context flags 557088
+    (match True), keylog_filename None, transport keylog path not created;
+    Python 3.13.14 probe (from the prior closure and unchanged production code)
+    -> default flags already include both stricter flags, expected equals the
+    production flags and keylog_filename is None. Negative control in the test
+    keeps showing create_default_context() under SSLKEYLOGFILE enables key
+    logging and creates the keylog file (55-byte header on the host probe)
+    while the transport context does not.
+  - >-
+    Checks at implementation commit 2d0534849bfb31f82e3d5b8d69526d5890eba174:
+    uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py -> 33
+    passed (exit 0); uv run --no-sync ruff check tests/test_review_command.py
+    -> All checks passed! (exit 0); uv run --no-sync ruff format --check
+    tests/test_review_command.py -> 1 file already formatted (exit 0);
+    .\Makefile.ps1 roadmap-check -> verdict: 0 fail, 63 warn (exit 0;
+    pre-existing warnings unchanged); git diff limited to
+    tests/test_review_command.py. After the closure move:
+    tests/test_roadmap_render.py -> 41 passed and tests/test_planning_docs.py
+    -> 33 passed after the render and LIVE_REGION_SHA256 re-pin in the same
+    closure commit. The full prepared-PR worktree-finish main gate re-run stays
+    with the Tech Lead / task 518; the container test stage that failed is
+    green at this revision.
+  - >-
+    Documentation no impact (documentation_impact.no_impact_reason): none of
+    the documentation or role surfaces states anything about TLS verify flags,
+    verify_flags, VERIFY_X509_* or SSLKEYLOGFILE, so making the test assertion
+    interpreter-independent introduces no normative drift and makes no
+    documented claim false; the documented contract stays the fixed host
+    api.github.com with default TLS verification and the Authorization: Bearer
+    scheme for the App-JWT requests. The two validator role texts remain
+    identical and unchanged; docs/06-backend/testing.md and
+    docs/00-overview/decision-register.md are unchanged (PERF-R24, PERF-R25
+    and PERF-R26 stay as recorded; no row appended, rewritten or superseded).
+    No production module change (review_gh.py and TRUSTED_MODULES unchanged),
+    no new dependency, workflow, settings, ruleset, CODEOWNERS, threshold,
+    protected-reference or manifest change; parent 512 remains in-progress,
+    sibling 518 remains pending and closed 564, 565, 566 and 567 are
+    unchanged; no live GitHub traffic, push, merge, dispatch or check run; no
+    secret or .mkobot content was read, decrypted or printed.
