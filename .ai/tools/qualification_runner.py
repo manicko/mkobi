@@ -18,8 +18,10 @@ clarification of 2026-12-20
   identity explicitly (``manual_dispatch`` keeps every original manual
   ``workflow_dispatch`` check; ``pull_request`` binds head, base and merge ref;
   ``schedule`` binds the scheduled ref; ``release`` binds an approved release
-  ref) and may select the bounded ``read_options`` scenario group without
-  changing the approved manifest contract;
+  ref) and may select the bounded ``read_options`` scenario group, or the
+  bounded single-cell exceeded-cell confirmation groups
+  ``read_options_baseline_1x`` / ``read_options_read_3x`` (PERF-R27), without
+  changing the approved manifest contract or widening the approved cell set;
 * a bounded synthetic suitability smoke (task 520) and a first-stage mode
   contract for the approved 60-90 minute campaign cells (task 510 owns the
   real harness/fixture implementation);
@@ -150,9 +152,17 @@ RAW_LANE_REF_INPUT_MAX_CHARS = 4096
 # selection recorded rather than executed or counted as blocked.
 SCENARIO_GROUP_ALL = "all"
 SCENARIO_GROUP_READ_OPTIONS = "read_options"
+# Bounded single-cell groups for the PERF-R27 exceeded-cell-only confirmation
+# attempt 2: every group stays a subset of the approved first-stage cells and
+# of the bounded read/options group; the manifest and mode budgets are
+# unchanged.
+SCENARIO_GROUP_READ_OPTIONS_BASELINE_1X = "read_options_baseline_1x"
+SCENARIO_GROUP_READ_OPTIONS_READ_3X = "read_options_read_3x"
 SCENARIO_GROUPS: dict[str, tuple[str, ...]] = {
     SCENARIO_GROUP_ALL: APPROVED_FIRST_STAGE_CELLS,
     SCENARIO_GROUP_READ_OPTIONS: ("baseline_1x", "read_3x"),
+    SCENARIO_GROUP_READ_OPTIONS_BASELINE_1X: ("baseline_1x",),
+    SCENARIO_GROUP_READ_OPTIONS_READ_3X: ("read_3x",),
 }
 
 NOISE_MAX_DRIFT_FRACTION = 0.05
@@ -6609,8 +6619,10 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
         "--scenario-group",
         default=SCENARIO_GROUP_ALL,
         help=(
-            "Approved scenario group: all (default first-stage contract) or "
-            "read_options (bounded read/options cells)"
+            "Approved scenario group: all (default first-stage contract), "
+            "read_options (bounded read/options cells) or a bounded "
+            "single-cell exceeded-cell group (read_options_baseline_1x, "
+            "read_options_read_3x)"
         ),
     )
 

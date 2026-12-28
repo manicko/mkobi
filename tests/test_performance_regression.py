@@ -2528,6 +2528,748 @@ def test_confirmation_budget_insufficient_fails_closed_no_pass(
     assert pr.find_sanitization_problems(report) == []
 
 
+# --- PERF-R27: exceeded-cell-only confirmation and time decomposition -------
+
+
+def _confirmation_group_cells(pr: types.ModuleType, group: str) -> tuple[str, ...]:
+    groups = getattr(pr._runner, "SCENARIO_GROUPS", {})
+    return tuple(groups.get(group, ()))
+
+
+def _confirmation_group_doc(
+    pr: types.ModuleType,
+    reference: Any,
+    *,
+    role: str,
+    cells: dict[str, dict[str, Any]],
+    group: str,
+) -> dict[str, Any]:
+    """Build an arm result document as the runner emits for ``--scenario-group``."""
+    revision = BASE if role == "base" else CANDIDATE
+    selected = set(_confirmation_group_cells(pr, group))
+    document_cells: dict[str, dict[str, Any]] = {}
+    for name in ("baseline_1x", "read_3x"):
+        if name in selected:
+            document_cells[name] = cells[name]
+        else:
+            document_cells[name] = {
+                "cell": name,
+                "kind": "read",
+                "status": "not_selected",
+                "scenario_group": group,
+                "selection_reason": (
+                    "bounded scenario group excludes this approved cell; the "
+                    "approved manifest declaration is unchanged"
+                ),
+            }
+    return _make_run(
+        document_cells,
+        revision_sha=revision,
+        reference_measured=reference.document["measured_reference"],
+        scenario_group=group,
+    )
+
+
+def _narrowing_invoker(
+    pr: types.ModuleType,
+    doc_factory: Any,
+    *,
+    clock_schedule: dict[tuple[int, int], float],
+) -> tuple[Any, list[list[str]], dict[str, float]]:
+    """Deterministic invoker whose wall clock advances per arm invocation.
+
+    ``clock_schedule[(attempt, arm_index)]`` sets the absolute monotonic time
+    after that arm completes, modelling the observed hosted attempts exactly
+    without depending on the number of ``monotonic()`` reads.
+    """
+    calls: list[list[str]] = []
+    clock = {"t": 0.0}
+    counts: dict[int, int] = {1: 0, 2: 0}
+
+    def invoker(argv: Any, cwd: Path, timeout: float) -> tuple[int, str, str]:
+        cli = list(argv)
+        calls.append(cli)
+        run_key = cli[cli.index("--run-key") + 1]
+        attempt = 2 if "-r2-" in run_key else 1
+        revision = cli[cli.index("--revision-sha") + 1]
+        role = "base" if revision == BASE else "candidate"
+        group = cli[cli.index("--scenario-group") + 1]
+        document = doc_factory(role=role, attempt=attempt, group=group)
+        output = Path(cli[cli.index("--output") + 1])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(document), encoding="utf-8")
+        index = counts[attempt]
+        counts[attempt] = index + 1
+        key = (attempt, index)
+        if key in clock_schedule:
+            clock["t"] = clock_schedule[key]
+        return 0, "", ""
+
+    return invoker, calls, clock
+
+
+def _run_narrowing_case(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    *,
+    reference: Any,
+    doc_factory: Any,
+    clock_schedule: dict[tuple[int, int], float],
+    run_key: str,
+) -> tuple[dict[str, Any], list[list[str]]]:
+    invoker, calls, clock = _narrowing_invoker(
+        pr, doc_factory, clock_schedule=clock_schedule
+    )
+    report = pr.execute_comparison(
+        repo_root=_REPO_ROOT,
+        candidate_sha=CANDIDATE,
+        base_sha=BASE,
+        workflow_sha=MERGE,
+        lane_identity=_pull_request_lane(),
+        scratch_root=tmp_path / f"scratch-{run_key}",
+        origin_base=tmp_path / "origin-base",
+        origin_candidate=tmp_path / "origin-candidate",
+        run_key=run_key,
+        invocation_token="a" * 64,
+        invoker=invoker,
+        monotonic=lambda: clock["t"],
+        reference=reference,
+    )
+    return report, calls
+
+
+@pytest.mark.parametrize(
+    (
+        "attempt_1_elapsed",
+        "exceeded_cell",
+        "other_cell",
+        "narrowed_group",
+        "expected_required",
+    ),
+    [
+        (457.294, "baseline_1x", "read_3x", "read_options_baseline_1x", 258.647),
+        (451.715, "read_3x", "baseline_1x", "read_options_read_3x", 255.858),
+    ],
+)
+def test_observed_pr9_timing_narrows_attempt_2_to_exceeded_cell_and_confirms(
+    pr: types.ModuleType,
+    tmp_path: Path,
+    attempt_1_elapsed: float,
+    exceeded_cell: str,
+    other_cell: str,
+    narrowed_group: str,
+    expected_required: float,
+) -> None:
+    """Reproduce PR #9 run 52360506946 attempts 1/2 at 3ca4f403 (PERF-R27).
+
+    At the observed attempt-1 elapsed the full second attempt does not fit the
+    unchanged 900 s envelope; the guard narrows attempt 2 to the exceeded cell
+    in ``[candidate, base]`` order on fresh isolated stacks and it completes
+    within the envelope.
+    """
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
+
+    def doc_factory(*, role: str, attempt: int, group: str) -> dict[str, Any]:
+        cells: dict[str, dict[str, Any]] = {}
+        for name in ("baseline_1x", "read_3x"):
+            p95 = 125.0 if role == "candidate" and name == exceeded_cell else 100.0
+            cells[name] = _make_cell(name, p95_full=p95)
+        return _confirmation_group_doc(
+            pr, reference, role=role, cells=cells, group=group
+        )
+
+    schedule = {
+        (1, 0): round(attempt_1_elapsed / 2.0, 3),
+        (1, 1): attempt_1_elapsed,
+        (2, 0): round(attempt_1_elapsed + 100.0, 3),
+        (2, 1): round(attempt_1_elapsed + 180.0, 3),
+    }
+    report, calls = _run_narrowing_case(
+        pr,
+        tmp_path,
+        reference=reference,
+        doc_factory=doc_factory,
+        clock_schedule=schedule,
+        run_key=f"ci-narrow-confirm-{attempt_1_elapsed}",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert report["exit_code"] == 1
+    assert len(calls) == 4
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        BASE,
+        CANDIDATE,
+        CANDIDATE,
+        BASE,
+    ]
+    assert [call[call.index("--scenario-group") + 1] for call in calls] == [
+        "read_options",
+        "read_options",
+        narrowed_group,
+        narrowed_group,
+    ]
+    confirmation = report["regression_confirmation"]
+    assert confirmation["trigger"] == "matched_boundary_regression"
+    assert confirmation["outcome"] == "confirmed_regression"
+    assert confirmation["attempts"][0]["arm_order"] == ["base", "candidate"]
+    assert confirmation["attempts"][0]["scenario_group"] == "read_options"
+    assert confirmation["attempts"][0]["measured_cells"] == [
+        "baseline_1x",
+        "read_3x",
+    ]
+    assert confirmation["attempts"][1]["arm_order"] == ["candidate", "base"]
+    assert confirmation["attempts"][1]["scenario_group"] == narrowed_group
+    assert confirmation["attempts"][1]["measured_cells"] == [exceeded_cell]
+    assert confirmation["attempts"][1]["elapsed_wall_seconds"] == 180.0
+    assert (
+        confirmation["attempts"][0]["elapsed_wall_seconds"]
+        + confirmation["attempts"][1]["elapsed_wall_seconds"]
+        <= 900.0
+    )
+    budget = confirmation["budget"]
+    assert budget["max_wall_seconds"] == 900
+    assert budget["safety_margin_seconds"] == 30.0
+    assert budget["attempt_1_elapsed_wall_seconds"] == attempt_1_elapsed
+    assert budget["remaining_after_attempt_1_seconds"] == round(
+        900.0 - attempt_1_elapsed, 3
+    )
+    assert budget["required_seconds"] == expected_required
+    assert budget["sufficient_for_attempt_2"] is True
+    assert budget["attempt_2_narrowed"] is True
+    assert budget["attempt_2_cells"] == [exceeded_cell]
+    assert budget["attempt_1_cells"] == ["baseline_1x", "read_3x"]
+    assert budget["scope_fraction"] == 0.5
+    assert budget["full_attempt_2_required_seconds"] == round(
+        attempt_1_elapsed + 30.0, 3
+    )
+    assert budget["full_attempt_2_sufficient"] is False
+    adjudication = confirmation["adjudication"]
+    assert adjudication["attempt_2_narrowed"] is True
+    assert adjudication["attempt_2_cells"] == [exceeded_cell]
+    assert adjudication["not_remeasured_cells"] == [other_cell]
+    assert adjudication["attempt_2_valid"] is True
+    assert adjudication["attempt_1_exceedances_rescinded"] is False
+    assert f"{exceeded_cell}:full_dashboard" in adjudication["confirmed_shapes"]
+    confirmed_shape = next(
+        entry
+        for entry in confirmation["shapes"]
+        if entry["cell"] == exceeded_cell and entry["shape"] == "full_dashboard"
+    )
+    assert confirmed_shape["disposition"] == "confirmed_regression"
+    assert confirmed_shape["combined_ratio"] == 1.25
+    assert confirmed_shape["re_measured"] is True
+    assert confirmed_shape["attempt_1_disposition_standing"] is False
+    non_exceeded_shape = next(
+        entry
+        for entry in confirmation["shapes"]
+        if entry["cell"] == exceeded_cell and entry["shape"] == "options_only"
+    )
+    assert non_exceeded_shape["disposition"] == "within_boundary"
+    assert non_exceeded_shape["attempt_1_disposition_standing"] is True
+    assert non_exceeded_shape["combined_ratio"] is None
+    standing_shapes = [
+        entry for entry in confirmation["shapes"] if entry["cell"] == other_cell
+    ]
+    assert standing_shapes
+    for entry in standing_shapes:
+        assert entry["disposition"] == "within_boundary"
+        assert entry["re_measured"] is False
+        assert entry["attempt_1_disposition_standing"] is True
+        assert len(entry["attempts"]) == 1
+        assert entry["attempts"][0]["attempt"] == 1
+    standing_counters = [
+        entry for entry in confirmation["counters"] if entry["cell"] == other_cell
+    ]
+    assert standing_counters
+    for entry in standing_counters:
+        assert entry["disposition"] == "within_boundary"
+        assert entry["re_measured"] is False
+        assert entry["attempt_1_disposition_standing"] is True
+        assert len(entry["attempts"]) == 1
+    assert pr.find_sanitization_problems(report) == []
+    serialized = json.dumps(report, sort_keys=True, allow_nan=False)
+    assert "raw_ms" not in serialized
+    assert len(serialized) < 200_000
+
+
+@pytest.mark.parametrize("kind", ["shape", "counter"])
+def test_narrowed_attempt_2_rescinds_attempt_1_exceedance_within_budget(
+    pr: types.ModuleType, tmp_path: Path, kind: str
+) -> None:
+    overrides: dict[str, Any] = {"p95_full": 140.0}
+    if kind == "counter":
+        overrides = {"p95_full": 100.0, "sql_scale": 1.5}
+    reference = _permitted_reference(pr, cell_overrides=overrides)
+
+    def doc_factory(*, role: str, attempt: int, group: str) -> dict[str, Any]:
+        cells: dict[str, dict[str, Any]] = {}
+        for name in ("baseline_1x", "read_3x"):
+            kwargs: dict[str, Any] = {}
+            if kind == "shape":
+                if role == "candidate" and name == "baseline_1x":
+                    kwargs["p95_full"] = 125.0 if attempt == 1 else 90.0
+            elif role == "candidate" and name == "baseline_1x" and attempt == 1:
+                kwargs["sql_scale"] = 1.5
+            cells[name] = _make_cell(name, **kwargs)
+        return _confirmation_group_doc(
+            pr, reference, role=role, cells=cells, group=group
+        )
+
+    schedule = {
+        (1, 0): 228.647,
+        (1, 1): 457.294,
+        (2, 0): 557.294,
+        (2, 1): 637.294,
+    }
+    report, calls = _run_narrowing_case(
+        pr,
+        tmp_path,
+        reference=reference,
+        doc_factory=doc_factory,
+        clock_schedule=schedule,
+        run_key=f"ci-narrow-rescind-{kind}",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "pass"
+    assert verdict["reason_code"] == "within_regression_boundary"
+    assert report["exit_code"] == 0
+    assert len(calls) == 4
+    assert [call[call.index("--revision-sha") + 1] for call in calls] == [
+        BASE,
+        CANDIDATE,
+        CANDIDATE,
+        BASE,
+    ]
+    assert [call[call.index("--scenario-group") + 1] for call in calls] == [
+        "read_options",
+        "read_options",
+        "read_options_baseline_1x",
+        "read_options_baseline_1x",
+    ]
+    confirmation = report["regression_confirmation"]
+    assert confirmation["outcome"] == "rescinded_pass"
+    assert confirmation["reason"] == "attempt_1_exceedances_rescinded"
+    adjudication = confirmation["adjudication"]
+    assert adjudication["attempt_2_narrowed"] is True
+    assert adjudication["attempt_2_cells"] == ["baseline_1x"]
+    assert adjudication["not_remeasured_cells"] == ["read_3x"]
+    assert adjudication["attempt_1_exceedances_rescinded"] is True
+    assert adjudication["confirmed_shapes"] == []
+    assert adjudication["confirmed_counters"] == []
+    if kind == "shape":
+        entry = next(
+            item
+            for item in confirmation["shapes"]
+            if item["cell"] == "baseline_1x" and item["shape"] == "full_dashboard"
+        )
+        assert entry["attempts"][0]["boundary_exceeded"] is True
+        assert entry["attempts"][1]["boundary_exceeded"] is False
+        assert entry["combined_ratio"] == round((1.25 * 0.9) ** 0.5, 6)
+        assert entry["combined_boundary_exceeded"] is False
+        assert entry["disposition"] == "rescinded"
+        assert entry["attempt_1_disposition_standing"] is False
+    else:
+        entry = next(
+            item
+            for item in confirmation["counters"]
+            if item["cell"] == "baseline_1x"
+            and item["metric"] == "sql.pg_delta.tup_fetched"
+        )
+        assert entry["attempts"][0]["boundary_exceeded"] is True
+        assert entry["attempts"][1]["boundary_exceeded"] is False
+        assert entry["boundary_exceeded_in_both"] is False
+        assert entry["disposition"] == "rescinded"
+        assert entry["attempt_1_disposition_standing"] is False
+    standing_shapes = [
+        item for item in confirmation["shapes"] if item["cell"] == "read_3x"
+    ]
+    assert standing_shapes
+    for item in standing_shapes:
+        assert item["disposition"] == "within_boundary"
+        assert item["re_measured"] is False
+        assert item["attempt_1_disposition_standing"] is True
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_narrowed_attempt_2_insufficient_budget_fails_closed_no_pass(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
+
+    def doc_factory(*, role: str, attempt: int, group: str) -> dict[str, Any]:
+        cells: dict[str, dict[str, Any]] = {}
+        for name in ("baseline_1x", "read_3x"):
+            p95 = 125.0 if role == "candidate" and name == "baseline_1x" else 100.0
+            cells[name] = _make_cell(name, p95_full=p95)
+        return _confirmation_group_doc(
+            pr, reference, role=role, cells=cells, group=group
+        )
+
+    report, calls = _run_narrowing_case(
+        pr,
+        tmp_path,
+        reference=reference,
+        doc_factory=doc_factory,
+        clock_schedule={(1, 0): 380.0, (1, 1): 760.0},
+        run_key="ci-narrow-budget",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "inconclusive"
+    assert verdict["reason_code"] == "confirmation_wall_budget_insufficient"
+    assert verdict["gate_passed"] is False
+    assert report["exit_code"] == 2
+    # Never a pass, never a third attempt: the narrowed attempt 2 never starts.
+    assert len(calls) == 2
+    confirmation = report["regression_confirmation"]
+    assert confirmation["trigger"] == "matched_boundary_regression"
+    assert confirmation["triggered"] is True
+    assert confirmation["attempted"] is False
+    assert confirmation["outcome"] == "no_pass"
+    assert confirmation["reason"] == "wall_budget_insufficient_for_confirmation"
+    assert confirmation["no_pass_reason"] == "confirmation_wall_budget_insufficient"
+    budget = confirmation["budget"]
+    assert budget["max_wall_seconds"] == 900
+    assert budget["safety_margin_seconds"] == 30.0
+    assert budget["attempt_1_elapsed_wall_seconds"] == 760.0
+    assert budget["remaining_after_attempt_1_seconds"] == 140.0
+    assert budget["required_seconds"] == 410.0
+    assert budget["sufficient_for_attempt_2"] is False
+    assert budget["attempt_2_narrowed"] is True
+    assert budget["attempt_2_cells"] == ["baseline_1x"]
+    assert budget["full_attempt_2_required_seconds"] == 790.0
+    assert budget["full_attempt_2_sufficient"] is False
+    assert len(confirmation["attempts"]) == 1
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_attempt_2_measures_both_cells_when_attempt_1_exceeds_in_both(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
+
+    def doc_factory(*, role: str, attempt: int, group: str) -> dict[str, Any]:
+        p95 = 125.0 if role == "candidate" else 100.0
+        cells = {
+            name: _make_cell(name, p95_full=p95) for name in ("baseline_1x", "read_3x")
+        }
+        return _confirmation_group_doc(
+            pr, reference, role=role, cells=cells, group=group
+        )
+
+    # Observed attempt 3 at 3ca4f403: attempt-1 elapsed 342.659 s, attempt 2
+    # 271.987 s on both cells inside the 900 s envelope.
+    schedule = {
+        (1, 0): 171.33,
+        (1, 1): 342.659,
+        (2, 0): 478.653,
+        (2, 1): 614.646,
+    }
+    report, calls = _run_narrowing_case(
+        pr,
+        tmp_path,
+        reference=reference,
+        doc_factory=doc_factory,
+        clock_schedule=schedule,
+        run_key="ci-narrow-both-fit",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "regression"
+    assert verdict["reason_code"] == "regression_boundary_exceeded"
+    assert report["exit_code"] == 1
+    assert len(calls) == 4
+    assert [call[call.index("--scenario-group") + 1] for call in calls] == [
+        "read_options",
+        "read_options",
+        "read_options",
+        "read_options",
+    ]
+    confirmation = report["regression_confirmation"]
+    assert confirmation["outcome"] == "confirmed_regression"
+    assert confirmation["attempts"][1]["arm_order"] == ["candidate", "base"]
+    assert confirmation["attempts"][1]["measured_cells"] == [
+        "baseline_1x",
+        "read_3x",
+    ]
+    assert confirmation["attempts"][1]["elapsed_wall_seconds"] == 271.987
+    budget = confirmation["budget"]
+    assert budget["attempt_1_elapsed_wall_seconds"] == 342.659
+    assert budget["remaining_after_attempt_1_seconds"] == 557.341
+    assert budget["required_seconds"] == 372.659
+    assert budget["full_attempt_2_required_seconds"] == 372.659
+    assert budget["full_attempt_2_sufficient"] is True
+    assert budget["sufficient_for_attempt_2"] is True
+    assert budget["attempt_2_narrowed"] is False
+    assert budget["attempt_2_cells"] == ["baseline_1x", "read_3x"]
+    assert budget["scope_fraction"] == 1.0
+    adjudication = confirmation["adjudication"]
+    assert adjudication["attempt_2_narrowed"] is False
+    assert adjudication["not_remeasured_cells"] == []
+    assert "baseline_1x:full_dashboard" in adjudication["confirmed_shapes"]
+    assert "read_3x:full_dashboard" in adjudication["confirmed_shapes"]
+    for entry in confirmation["shapes"]:
+        assert entry["re_measured"] is True
+        assert entry["attempt_1_disposition_standing"] is False
+    for entry in confirmation["counters"]:
+        assert entry["re_measured"] is True
+        assert entry["attempt_1_disposition_standing"] is False
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_attempt_2_refuses_without_narrowing_when_both_cells_exceed_and_budget_is_short(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 140.0})
+
+    def doc_factory(*, role: str, attempt: int, group: str) -> dict[str, Any]:
+        p95 = 125.0 if role == "candidate" else 100.0
+        cells = {
+            name: _make_cell(name, p95_full=p95) for name in ("baseline_1x", "read_3x")
+        }
+        return _confirmation_group_doc(
+            pr, reference, role=role, cells=cells, group=group
+        )
+
+    report, calls = _run_narrowing_case(
+        pr,
+        tmp_path,
+        reference=reference,
+        doc_factory=doc_factory,
+        clock_schedule={(1, 0): 380.0, (1, 1): 760.0},
+        run_key="ci-narrow-both-short",
+    )
+    verdict = _verdict(report)
+    assert verdict["status"] == "inconclusive"
+    assert verdict["reason_code"] == "confirmation_wall_budget_insufficient"
+    assert report["exit_code"] == 2
+    assert len(calls) == 2
+    confirmation = report["regression_confirmation"]
+    assert confirmation["outcome"] == "no_pass"
+    assert confirmation["attempted"] is False
+    budget = confirmation["budget"]
+    assert budget["safety_margin_seconds"] == 30.0
+    assert budget["required_seconds"] == 790.0
+    assert budget["full_attempt_2_required_seconds"] == 790.0
+    assert budget["sufficient_for_attempt_2"] is False
+    assert budget["attempt_2_narrowed"] is False
+    assert budget["attempt_2_cells"] == ["baseline_1x", "read_3x"]
+    assert budget["scope_fraction"] == 1.0
+    assert pr.find_sanitization_problems(report) == []
+
+
+@pytest.mark.parametrize(
+    (
+        "attempt_elapsed",
+        "remaining",
+        "attempt_2_cells",
+        "expected_required",
+        "expected_sufficient",
+        "expected_full_sufficient",
+    ),
+    [
+        (457.294, 442.706, 2, 487.294, False, False),
+        (457.294, 442.706, 1, 258.647, True, False),
+        (451.715, 448.285, 1, 255.858, True, False),
+        (580.0, 320.0, 1, 320.0, True, False),
+        (580.001, 319.999, 1, 320.001, False, False),
+        (760.0, 140.0, 1, 410.0, False, False),
+        (760.0, 140.0, 2, 790.0, False, False),
+        (880.0, 20.0, 2, 910.0, False, False),
+        (342.659, 557.341, 2, 372.659, True, True),
+        (342.659, 372.659, 2, 372.659, True, True),
+        (342.659, 372.658, 2, 372.659, False, False),
+    ],
+)
+def test_confirmation_budget_guard_scales_with_narrowed_attempt_2_scope(
+    pr: types.ModuleType,
+    attempt_elapsed: float,
+    remaining: float,
+    attempt_2_cells: int,
+    expected_required: float,
+    expected_sufficient: bool,
+    expected_full_sufficient: bool,
+) -> None:
+    decision = pr._confirmation_budget_decision(
+        envelope=pr.BOUNDED_PR_ENVELOPE,
+        attempt_elapsed_seconds=attempt_elapsed,
+        remaining_after_attempt_1_seconds=remaining,
+        attempt_1_cells=2,
+        attempt_2_cells=attempt_2_cells,
+    )
+    assert pr.REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS == 30.0
+    assert pr.PR_ENVELOPE_MAX_WALL_SECONDS == 900
+    assert decision["required_seconds"] == expected_required
+    assert decision["sufficient"] is expected_sufficient
+    assert decision["full_attempt_2_sufficient"] is expected_full_sufficient
+    assert decision["remaining_seconds"] == round(remaining, 3)
+    assert decision["safety_margin_seconds"] == 30.0
+    assert decision["attempt_1_cells"] == 2
+    assert decision["attempt_2_cells"] == attempt_2_cells
+    assert decision["scope_fraction"] == round(attempt_2_cells / 2, 6)
+
+
+def _with_cell_timings(
+    cells: dict[str, dict[str, Any]],
+    *,
+    setup: dict[str, float],
+    publication: dict[str, float],
+    raw_samples_ms: list[float],
+    duration_ms: float,
+) -> dict[str, dict[str, Any]]:
+    for cell in cells.values():
+        cell["command"]["duration_ms"] = duration_ms
+        cell["timings"]["setup"] = dict(setup)
+        cell["timings"]["publication"] = dict(publication)
+        for shape in cell["timings"]["shapes"].values():
+            shape["raw_ms"] = list(raw_samples_ms)
+    return cells
+
+
+def test_report_carries_bounded_report_only_time_decomposition(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def doc_factory(*, role: str, attempt: int, group: str) -> dict[str, Any]:
+        cells = {
+            name: _make_cell(name, p95_full=100.0)
+            for name in ("baseline_1x", "read_3x")
+        }
+        _with_cell_timings(
+            cells,
+            setup={
+                "image_build_ms": 20_000.0,
+                "stack_ready_ms": 12_000.0,
+                "migrate_ms": 2_000.0,
+            },
+            publication={
+                "create_ms": 40.0,
+                "upload_ms": 80.0,
+                "finalize_ms": 45.0,
+                "queue_wait_ms": 30.0,
+                "publish_ms": 25.0,
+            },
+            raw_samples_ms=[100.0] * 30,
+            duration_ms=50_000.0,
+        )
+        return _confirmation_group_doc(
+            pr, reference, role=role, cells=cells, group=group
+        )
+
+    report, calls = _run_narrowing_case(
+        pr,
+        tmp_path,
+        reference=reference,
+        doc_factory=doc_factory,
+        clock_schedule={(1, 0): 100.0, (1, 1): 200.0},
+        run_key="ci-time-decomposition",
+    )
+    assert _verdict(report)["status"] == "pass"
+    assert len(calls) == 2
+    decomposition = report["regression_confirmation"]["diagnostics"][
+        "time_decomposition"
+    ]
+    assert decomposition["gating"] is False
+    assert decomposition["report_only"] is True
+    assert "timings.setup" in decomposition["source"]
+    assert len(decomposition["attempts"]) == 1
+    attempt = decomposition["attempts"][0]
+    assert attempt["attempt"] == 1
+    assert attempt["arm_order"] == ["base", "candidate"]
+    assert attempt["measured_cells"] == ["baseline_1x", "read_3x"]
+    assert attempt["elapsed_wall_seconds"] == 200.0
+    assert attempt["scenario_wall_seconds"] == 200.0
+    assert attempt["unattributed_attempt_seconds"] == 0.0
+    assert attempt["phases"] == {
+        "build_seconds": 80.0,
+        "stack_start_seconds": 40.0,
+        "data_preparation_seconds": 8.88,
+        "measurement_seconds": 24.0,
+        "cleanup_seconds": 47.12,
+    }
+    assert [arm["arm"] for arm in attempt["arms"]] == ["base", "candidate"]
+    cell = attempt["arms"][0]["cells"][0]
+    assert cell == {
+        "cell": "baseline_1x",
+        "status": "passed",
+        "scenario_wall_seconds": 50.0,
+        "build_seconds": 20.0,
+        "stack_start_seconds": 10.0,
+        "data_preparation_seconds": 2.22,
+        "measurement_seconds": 6.0,
+        "cleanup_seconds": 11.78,
+    }
+    serialized = json.dumps(report, sort_keys=True, allow_nan=False)
+    assert "raw_ms" not in serialized
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_time_decomposition_is_report_only_when_arm_timings_are_absent(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    reference = _permitted_reference(pr, cell_overrides={"p95_full": 100.0})
+
+    def factory(*, role: str, attempt: int) -> dict[str, Any]:
+        revision = BASE if role == "base" else CANDIDATE
+        return _stable_run(pr, revision=revision, p95=100.0, reference=reference)
+
+    report, calls = _execute_cycling_case(
+        pr,
+        tmp_path,
+        factory,
+        reference=reference,
+        run_key="ci-time-missing",
+    )
+    assert _verdict(report)["status"] == "pass"
+    assert len(calls) == 2
+    decomposition = report["regression_confirmation"]["diagnostics"][
+        "time_decomposition"
+    ]
+    assert decomposition["gating"] is False
+    assert decomposition["report_only"] is True
+    attempt = decomposition["attempts"][0]
+    assert attempt["measured_cells"] == ["baseline_1x", "read_3x"]
+    assert attempt["phases"] == {
+        "build_seconds": None,
+        "stack_start_seconds": None,
+        "data_preparation_seconds": 72.66,
+        "measurement_seconds": None,
+        "cleanup_seconds": 0.0,
+    }
+    cell = attempt["arms"][0]["cells"][0]
+    assert cell["build_seconds"] is None
+    assert cell["stack_start_seconds"] is None
+    assert cell["measurement_seconds"] is None
+    assert cell["data_preparation_seconds"] == 18.165
+    assert cell["cleanup_seconds"] == 0.0
+    assert attempt["scenario_wall_seconds"] == 0.004
+    assert attempt["unattributed_attempt_seconds"] >= 0.0
+    assert pr.find_sanitization_problems(report) == []
+
+
+def test_build_runner_argv_bounds_the_scenario_group_to_the_envelope(
+    pr: types.ModuleType, tmp_path: Path
+) -> None:
+    kwargs: dict[str, Any] = {
+        "repo_root": tmp_path / "repo",
+        "revision_sha": CANDIDATE,
+        "output_path": tmp_path / "out.json",
+        "scratch_root": tmp_path / "scratch",
+        "origin": tmp_path / "origin",
+        "run_key": "ci-group",
+        "invocation_token": "a" * 64,
+        "lane_identity": _pull_request_lane(),
+        "envelope": pr.BOUNDED_PR_ENVELOPE,
+        "workflow_sha": MERGE,
+    }
+    argv = pr.build_runner_argv(**kwargs, scenario_group="read_options_baseline_1x")
+    assert argv[argv.index("--scenario-group") + 1] == "read_options_baseline_1x"
+    with pytest.raises(pr.UsageError):
+        pr.build_runner_argv(**kwargs, scenario_group="all")
+    with pytest.raises(pr.UsageError):
+        pr.build_runner_argv(**kwargs, scenario_group="ten_x")
+
+
 def test_non_pr_envelope_keeps_no_regression_confirmation(
     pr: types.ModuleType, tmp_path: Path
 ) -> None:

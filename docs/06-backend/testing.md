@@ -2361,24 +2361,77 @@ level shift. The Tech Lead design ruling (`PERF-R22`, tasks 539) adds **one
 bounded counterbalanced confirmation** on the `pr_bounded` matched-base
 comparison only:
 
+- **PERF-R27 re-entry ruling (2026-12-29).** The re-entry condition recorded in
+  the `PERF-R22` register row is met: on PR #9 run `52360506946` at head
+  `3ca4f403` attempts 1 and 2 could not fit a second full attempt in the
+  unchanged 900 s envelope (`attempt_1_elapsed` 457.294 s / 451.715 s,
+  `remaining` 442.706 s / 448.285 s, `required` 487.294 s / 481.715 s,
+  `confirmation_wall_budget_insufficient`, exit 2). The Tech Lead `PERF-R27`
+  re-entry ruling (append-only row in
+  [`decision-register.md`](../00-overview/decision-register.md)) makes the
+  confirmation executable within `pr_bounded` without weakening a gate: (1)
+  overhead that does not change the measured work is reduced and the run wall
+  time is decomposed report-only; (2) when a full attempt 2 still cannot fit,
+  attempt 2 is narrowed to the cells that exceeded in attempt 1 in
+  `[candidate, base]` order on fresh isolated stacks with the same comparators,
+  thresholds, sample counts and warmups and the unchanged adjudication; (3)
+  thresholds, noise rules, floors, the protected reference, the 30 s reserve,
+  the workflow and the mandatory check stay unchanged.
+- **Time decomposition evidence (run `52360506946` at `3ca4f403`).** Hosted job
+  durations were 478 s / 473 s / 638 s (attempts 1-3). The report retained the
+  comparison attempt wall clock (`attempt_1_elapsed_wall_seconds` 457.294 s /
+  451.715 s / 342.659 s; attempt-3 attempt 2: 271.987 s) and the per-shape
+  medians. Client-side read measurement wall (4 arm-cells x 2 shapes x
+  (30 samples + 3 warmups) x median, source
+  `comparisons.matched_base.cells.<cell>.shapes.<shape>.{base,candidate}.median_ms`)
+  is only 32.998 s / 34.721 s / 21.012 s; the remaining 424.296 s / 416.994 s /
+  321.647 s (attempt-3 attempt 2: 250.975 s) is per-arm-cell overhead across
+  four fresh stacks (about 106 / 104 / 80 / 63 s per stack: image build, stack
+  start/readiness, migration, fixture publication, probes and cleanup), and
+  20.706 s / 21.285 s / 23.354 s is job overhead outside the timed comparison.
+  The `pr_bounded` report at `3ca4f403` did not retain the arm-result
+  `timings.setup.image_build_ms` / `stack_ready_ms` / `migrate_ms` or
+  `command.duration_ms`; every future report carries the bounded, sanitized,
+  report-only decomposition described below (gating false).
+- **Overhead reduction (validity-preserving).** Only overhead that does not
+  change the measured work is reduced: the narrowed attempt 2 re-measures only
+  the cells that exceeded in attempt 1, so a single-cell confirmation needs two
+  fresh isolated stacks instead of four. Fresh isolated stacks per arm and per
+  attempt, the same cells/scenarios/shapes, the same sample counts and
+  warmups, the same scenario/fixture measurement semantics and comparators are
+  preserved; stacks are never shared between arms or attempts, and the
+  scenario/fixture modules, manifest, protected reference, `Makefile.ps1` and
+  `.github/workflows/ci.yml` are not changed.
 - **Trigger and bounds.** Attempt 1 is unchanged (base then candidate). Attempt
   2 is triggered only when attempt 1's overall verdict is `regression` from a
   matched-base boundary exceedance (shape median boundary and/or gated counter
   boundary) with noise stable and every hard check passing (correctness/oracles,
   cleanup, missing evidence, invalid reference/routing, unauthorized
-  skip/envelope, environment comparison), and only when the remaining
-  **900 s** envelope wall budget covers attempt 1's elapsed wall time plus a
-  30 s safety margin. Never more than **two** attempts total; a run uses at
-  most one rerun kind (the existing noise/inconclusive confirmation rerun stays
-  unchanged). A pass makes no second attempt. If the budget cannot cover
-  confirmation the gate fails closed with typed no-pass reason
+  skip/envelope, environment comparison), and only within the remaining
+  **900 s** envelope wall budget. The guard first tries the full reversed
+  attempt 2 (estimate `attempt-1 elapsed + 30 s`); when that cannot fit it
+  narrows attempt 2 to the cells that exceeded in attempt 1 and estimates
+  `attempt-1 elapsed x (narrowed cells / attempt-1 cells)`, rounded up to the
+  millisecond, **plus the unchanged 30 s safety margin**. When attempt 1
+  exceeded in both cells, attempt 2 measures both cells (no narrowing). Never
+  more than **two** attempts total; a run uses at most one rerun kind (the
+  existing noise/inconclusive confirmation rerun stays unchanged). A pass makes
+  no second attempt. If the budget cannot cover confirmation (full or narrowed)
+  the gate fails closed with typed no-pass reason
   `confirmation_wall_budget_insufficient` (`inconclusive`, exit `2`) — never a
   pass, never a third attempt, and the budget is never reset or extended.
-- **Reversed arm order.** Attempt 2 runs `[candidate, base]` (candidate arm
-  first, base second) on fresh stacks with the same revisions, same
-  comparisons, policy and thresholds; attempt 2 uses distinct run keys and
-  records its arm order. The per-arm transient retry allowance resets per
-  attempt; the wall budget does not.
+- **Reversed arm order and narrowed scope.** Attempt 2 runs `[candidate, base]`
+  (candidate arm first, base second) on fresh stacks with the same revisions,
+  same comparisons, policy and thresholds; attempt 2 uses distinct run keys and
+  records its arm order, scenario group and measured cells. A full attempt 2
+  keeps the bounded `read_options` suite; the narrowed attempt 2 measures only
+  the cells, shapes and gated counters that exceeded in attempt 1 through the
+  bounded single-cell runner groups `read_options_baseline_1x` /
+  `read_options_read_3x` (subsets of the approved cells; manifest and mode
+  budgets unchanged). Non-exceeded cells are recorded as not re-measured with
+  their attempt-1 disposition standing (attempt-1 within-boundary results
+  unchanged). The per-arm transient retry allowance resets per attempt; the
+  wall budget does not.
 - **Adjudication.** For each cell/shape combine the two within-attempt relative
   median deltas `r1`, `r2` as
   `combined_ratio = sqrt((1+r1)*(1+r2))` and compare exactly in `Decimal`
@@ -2388,56 +2441,79 @@ comparison only:
   percent with the unchanged 5.0 percentage-point floor, memory MiB with the
   unchanged 32 MiB floor, relative-only counters) a regression is confirmed
   only when the same counter exceeds its unchanged boundary in **both**
-  attempts; a single-attempt counter flag is not confirmed. Any confirmed shape
-  or counter yields `regression` (exit `1`); if every attempt-1 exceedance is
-  rescinded by attempt 2 with no confirmed exceedance and both attempts pass
-  all hard checks, the verdict is `pass` (exit `0`) with the rescission
-  recorded. An invalid, noise-rejected, unavailable, missing-evidence,
-  environment-drift, invalid-routing, budget-insufficient or otherwise
-  hard-check-failing attempt 2 is a typed no-pass (`inconclusive`, exit `2`)
-  and is never rescued; hard failures on attempt 1 never trigger confirmation.
-  `first_stage_approved` keeps its exact prior behaviour (no regression
-  confirmation; pure function of the declared envelope, no toggle).
+  attempts; a single-attempt counter flag is not confirmed. Under the narrowed
+  attempt 2 only attempt-1 exceedances are confirmation targets: a shape or
+  gated counter that was within its unchanged boundary in attempt 1 keeps its
+  attempt-1 disposition standing (`within_boundary`,
+  `attempt_1_disposition_standing: true`) and is not re-adjudicated. Any
+  confirmed shape or counter yields `regression` (exit `1`); if every
+  attempt-1 exceedance is rescinded by attempt 2 with no confirmed exceedance
+  and both attempts pass all hard checks, the verdict is `pass` (exit `0`)
+  with the rescission recorded. An invalid, noise-rejected, unavailable,
+  missing-evidence, environment-drift, invalid-routing, budget-insufficient or
+  otherwise hard-check-failing attempt 2 is a typed no-pass (`inconclusive`,
+  exit `2`) and is never rescued; hard failures on attempt 1 never trigger
+  confirmation. `first_stage_approved` keeps its exact prior behaviour (no
+  regression confirmation; pure function of the declared envelope, no toggle).
 - **Typed bounded confirmation report.** The report carries
   `regression_confirmation` beside the unchanged `confirmation_rerun` field:
   `allowed`, `envelope`, `source`, `trigger`, `triggered`, `attempted`,
   `outcome`, `reason`, `no_pass_reason`, `max_attempts`, `budget` (900 s maximum,
-  30 s margin, attempt-1 elapsed/remaining and sufficiency), `attempts` (at
-  most two: attempt number, `arm_order`, elapsed wall seconds, remaining wall
+  30 s margin, attempt-1 elapsed/remaining and sufficiency, the adopted scope
+  `attempt_1_cells` / `attempt_2_cells` / `attempt_2_narrowed` /
+  `attempt_2_scenario_group`, `scope_fraction`,
+  `full_attempt_2_required_seconds`, `full_attempt_2_sufficient` and
+  `estimate_basis`), `attempts` (at most two: attempt number, `arm_order`,
+  `scenario_group`, `measured_cells`, elapsed wall seconds, remaining wall
   seconds, verdict/reason, noise status and per-cell noise statuses, and
   report-only host probe summary), `shapes` (per cell/shape: each attempt's
   relative delta and boundary flag, combined ratio, combined boundary flag,
-  disposition `confirmed_regression` / `rescinded` / `within_boundary`),
-  `counters` (per gated cell/counter: each attempt's relative/absolute delta
-  and boundary flag, `boundary_exceeded_in_both`, disposition) and
-  `adjudication` summary (confirmed/rescinded lists, attempt-2 validity and
-  invalid reason). No raw per-sample arrays (`raw_ms`), secrets or absolute
-  host paths are emitted; the artifact stays bounded and sanitized
-  (`find_sanitization_problems == []`).
+  disposition `confirmed_regression` / `rescinded` / `within_boundary`,
+  `re_measured` and `attempt_1_disposition_standing`), `counters` (per gated
+  cell/counter: each attempt's relative/absolute delta and boundary flag,
+  `boundary_exceeded_in_both`, disposition, `re_measured`,
+  `attempt_1_disposition_standing`) and `adjudication` summary
+  (confirmed/rescinded lists, attempt-2 validity and invalid reason, and the
+  narrowed scope `attempt_2_narrowed` / `attempt_2_cells` /
+  `attempt_2_scenario_group` / `not_remeasured_cells`). No raw per-sample
+  arrays (`raw_ms`), secrets or absolute host paths are emitted; the artifact
+  stays bounded and sanitized (`find_sanitization_problems == []`).
 - **Report-only diagnostics.** The confirmation record carries a non-gating
-  `diagnostics` block (`gating: false`, `report_only: true`) with arm order and
-  attempt elapsed wall time, plus a small host-side throughput probe measured
-  symmetrically by the qualification runner around each cell scenario
-  (`host_probe.before`/`after`: `available`, `unavailable_reason`, `method`,
-  `iterations`, `elapsed_ms`, `ops_per_second`, `gating: false`,
-  `report_only: true`). The probe is cheap and bounded (50,000-iteration integer
-  loop plus a `/proc/stat` sanity read); a missing/malformed `/proc/stat` or any
-  probe failure becomes a typed unavailable record and never fails the cell,
-  gates a comparison, changes the runner's 5 % reference/qualification rule or
-  changes the scenario/fixture modules. The probe is stored on clean cell
-  results only, preserving failed-cell artifact size bounds.
+  `diagnostics` block (`gating: false`, `report_only: true`) with arm order,
+  scenario group, measured cells and attempt elapsed wall time, a small
+  host-side throughput probe measured symmetrically by the qualification runner
+  around each cell scenario (`host_probe.before`/`after`: `available`,
+  `unavailable_reason`, `method`, `iterations`, `elapsed_ms`,
+  `ops_per_second`, `gating: false`, `report_only: true`) and the
+  `time_decomposition` record (`gating: false`, `report_only: true`): per
+  attempt the observed `build_seconds` (image build), `stack_start_seconds`
+  (stack readiness excluding migration), `data_preparation_seconds` (migration
+  plus fixture publication stage timings), `measurement_seconds` (measured
+  sample totals without raw arrays) and `cleanup_seconds` (bounded residual of
+  the cell scenario wall, source `command.duration_ms`), per arm and cell,
+  plus the unattributed comparison overhead. The probe is cheap and bounded
+  (50,000-iteration integer loop plus a `/proc/stat` sanity read); a
+  missing/malformed `/proc/stat` or any probe failure becomes a typed
+  unavailable record and never fails the cell, gates a comparison, changes the
+  runner's 5 % reference/qualification rule or changes the scenario/fixture
+  modules. The probe is stored on clean cell results only, preserving
+  failed-cell artifact size bounds; the time decomposition is report-only and
+  never gates a verdict.
 - **Unchanged invariants.** The +10 % boundary, 15 % `pr_bounded` noise rule,
   5 % reference/qualification rule and qualification runner semantics, CPU 5.0
   pp floor, memory 32 MiB floor, relative-only counters, publication-stage
   advisory, `PERF-R18` fixed-reference bounded exception and gating state
   (protected reference unchanged), `first_stage_approved` behaviour,
+  `542` fixed-reference veto, `543` per-read absolute target reporting,
   routing/envelope/no-pass rules, workflow handles/triggers/permissions/action
-  pins/retention and the 15-minute `ci-assurance-performance` timeout are
-  unchanged; no dependency or service is added and active regression checks
-  stay enabled. `regression_confirmation` is recorded on every report (default
+  pins/retention, the 15-minute `ci-assurance-performance` timeout and the
+  mandatory check are unchanged by the `PERF-R27` re-entry; no dependency or
+  service is added and active regression checks stay enabled.
+  `regression_confirmation` is recorded on every report (default
   `not_triggered` when the confirmation does not apply); the policy block
-  carries its source (`PERF-R22`) and unchanged threshold/arm-order contract,
-  and the printed policy line names `PERF-R22`.
+  carries its source (`PERF-R22`, re-entered by `PERF-R27`) and unchanged
+  threshold/arm-order contract, and the printed policy line names `PERF-R22`
+  and `PERF-R27`.
 
 ### Reference identity and digest protection
 
