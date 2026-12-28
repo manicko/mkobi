@@ -1433,13 +1433,22 @@ optional legacy compatibility only (below).
   repository scope and expiry at the issuer boundary. There is no fallback to
   the `mkobot` PAT, ambient `gh` identity, a `/user` login probe, manual hourly
   renewal, a new service or a disk token cache.
-- **Operation-local credential.** `GH_REVIEW_TOKEN` is present only inside the
-  authorized operation while it runs; `GH_TOKEN` is provided only to the
-  approved `gh` child; both are absent afterwards and kept out of argv, output,
-  transcripts, history, logs, artifacts, disk token caches and parent, User or
-  Machine environment. A `gh` child timeout is killed and fails closed, and a
-  child still alive or an unproven cleanup refuses the operation before
-  publishing.
+- **Operation-local credential and transport.** `GH_REVIEW_TOKEN` is present only
+  inside the authorized operation while it runs; `GH_TOKEN` is provided only to
+  the approved `gh` child; both are absent afterwards and kept out of argv,
+  output, transcripts, history, logs, artifacts, disk token caches and parent,
+  User or Machine environment. The three App-JWT requests (`GET app`,
+  `GET repos/manicko/mkobi/installation`, `POST
+  app/installations/{id}/access_tokens`) are sent as one bounded HTTPS request
+  to `api.github.com` with `Authorization: Bearer <jwt>` (the allowlist binds
+  that scheme to those three fixed paths); every installation-token operation
+  (repository, pull request, `main` ref, compare, check-run reads and the
+  `agent-review` check-run write) uses the installation token through the
+  approved `gh` child, and the App JWT never reaches that child or any argv,
+  output, report, log or disk location. A `gh` child timeout is killed and fails
+  closed, an App-JWT request timeout or failed request fails closed without a
+  fallback credential, and a child still alive or an unproven cleanup refuses
+  the operation before publishing.
 - **Read-only preflight.** `preflight --pr N` reports sanitized readiness and
   identity from authenticated `installation/repositories` and selected
   pull-request reads; a user-login probe is not proof. It performs no repository
@@ -1471,10 +1480,13 @@ optional legacy compatibility only (below).
   an unsafe checkout, a failed cleanup and every publication refusal stop without
   publishing or using another credential.
 - **Proof boundaries.** Focused offline tests (`tests/test_review_command.py`,
-  `tests/test_review_credentials.py`) use fake credentials, mocked issuance and
-  a mocked `gh` child. Sanitized independently reproducible read-only proof from
-  an already-open normal Codex Desktop chat and the normal installed OpenCode
-  entry point against the same approved repository/PR is owned by task `518`;
+  `tests/test_review_credentials.py`) use fake credentials, mocked issuance, a
+  mocked `gh` child and a mocked HTTPS connection recording the request headers
+  (`Authorization: Bearer <jwt>` on the three App-JWT requests; the installation
+  token on the `gh` child operations). Sanitized independently reproducible
+  read-only proof from an already-open normal Codex Desktop chat and the
+  normal installed OpenCode entry point against the same approved
+  repository/PR is owned by task `518`;
   record the actual installed OpenCode mode. If a client session, App enrollment
   or a designated open PR is unavailable, record the exact owner and missing
   input and keep the live proof unverified. A merged PR or a PAT `/user` result
@@ -1812,7 +1824,7 @@ line, check-run summary, review body, report or artifact.
 
 **Verification criteria (shared review command; normal Codex Desktop and OpenCode sessions).**
 
-- (1) Focused offline controls: `uv run --no-sync pytest -q --no-cov tests/test_review_command.py tests/test_review_credentials.py` passes in an isolated Windows shell with fake credentials, a mocked issuer and a mocked `gh` child. The positive and negative controls cover process cleanup, effective scope, expiry, untrusted/linked checkout and modified command code, the mandatory reviewed head SHA binding (a matching `--head-sha` publishes as before; a missing, empty or malformed value is refused before any credential; a pull request head that differs from the reviewed SHA and a reviewed SHA the head moved past are refused without a check-run write), moved head, missing or failed required CI, unauthorized target, publish refusal, operation-local `GH_REVIEW_TOKEN` presence and cleanup, `GH_TOKEN` only in the approved child, the fixed allowlist and no arbitrary command, repository or endpoint forwarding. No real token, App key or operator `.mkobot` secret is read.
+- (1) Focused offline controls: `uv run --no-sync pytest -q --no-cov tests/test_review_command.py tests/test_review_credentials.py` passes in an isolated Windows shell with fake credentials, a mocked issuer, a mocked `gh` child and a mocked HTTPS connection recording the request headers. The positive and negative controls cover process cleanup, effective scope, expiry, untrusted/linked checkout and modified command code, the `Authorization: Bearer <jwt>` scheme for the three App-JWT requests (no `token` scheme on them, no App JWT on any installation-token request or `gh` child call, a 401 on the first `GET app` fails closed with `InvalidCredentialError` and no fallback), the mandatory reviewed head SHA binding (a matching `--head-sha` publishes as before; a missing, empty or malformed value is refused before any credential; a pull request head that differs from the reviewed SHA and a reviewed SHA the head moved past are refused without a check-run write), moved head, missing or failed required CI, unauthorized target, publish refusal, operation-local `GH_REVIEW_TOKEN` presence and cleanup, `GH_TOKEN` only in the approved child, the fixed allowlist and no arbitrary command, repository or endpoint forwarding. No real token, App key or operator `.mkobot` secret is read.
 - (2) Live read-only proof (owned by task `518`): sanitized independently reproducible read-only proof from an already-open normal Codex Desktop chat and from a session started from the normal installed OpenCode entry point against the same approved repository/PR, recording the actual installed OpenCode mode, the observed App `6375994` scope and repository, the operation-local presence and cleanup booleans and the exact head SHA. If a client session, App enrollment or designated PR is unavailable, record that owner and missing input and keep the live proof unverified; proof in one client does not prove the other. A merged PR or a PAT `/user` result is not a live publication proof.
 - (3) Owner enrollment (only when no verified issuer exists): one-time `review_command.py enroll` stores the App `6375994` signing key in `%USERPROFILE%\.mkobot\review-app-key.dpapi` with `review-app.json` through the current-user DPAPI platform API; the key is never printed, committed or placed in the repository, configuration or shell environment, and a second enrollment is refused.
 - (4) Publication write path: proven with mocked GitHub responses by default; `--head-sha` is mandatory and a missing, empty or malformed value is refused before any credential; a pull request head that differs from the reviewed SHA is refused with a typed error naming both SHAs and no check-run write; a live check run requires explicit Product Owner designation and authorization of an open PR, re-reads the exact head, proves required CI and is verified for App `6375994`, `agent-review` and the exact SHA, which is the reviewed SHA.

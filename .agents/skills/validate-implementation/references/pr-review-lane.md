@@ -62,7 +62,11 @@ and the appended register row `PERF-R24` under
 6. **Publish the `agent-review` check run through the shared trusted review
    command.** Use `review_command.py publish --pr <N> --head-sha <reviewed
    40-hex SHA> --conclusion success|failure --summary '<bounded summary>'` from
-   the verified `main` checkout; it uses the `gh` CLI only. `--head-sha` is
+   the verified `main` checkout; the three App-JWT requests (`GET app`,
+   `GET repos/manicko/mkobi/installation`, `POST
+   app/installations/{id}/access_tokens`) are sent over HTTPS to
+   `api.github.com` with `Authorization: Bearer <jwt>`, and the
+   installation-token operations use the approved `gh` child. `--head-sha` is
    mandatory and carries the exact 40-hex commit SHA the reviewer reviewed: a
    missing, empty or malformed value is a usage error refused before any
    credential is acquired, and no default, ambient or API-derived value
@@ -106,7 +110,14 @@ and the appended register row `PERF-R24` under
    proof). `GH_REVIEW_TOKEN` exists only inside the authorized operation while it
    runs, `GH_TOKEN` only in the approved `gh` child, both absent afterwards and
    kept out of argv, output, transcripts, history, logs, artifacts, disk token
-   caches and parent, User or Machine environment. The old `Start-Review.ps1`
+   caches and parent, User or Machine environment. The short-lived App `6375994`
+   JWT is placed only in the `Authorization: Bearer` header of the three fixed
+   App-JWT requests (`GET app`, `GET repos/manicko/mkobi/installation`, `POST
+   app/installations/{id}/access_tokens`) sent over HTTPS to `api.github.com`;
+   every installation-token operation (repository, pull request, `main` ref,
+   compare, check-run reads and the `agent-review` check-run write) uses the
+   installation token through the approved `gh` child, and the App JWT never
+   reaches that child. The old `Start-Review.ps1`
    launcher (`-Mode CLI|Desktop`, unchanged contract) remains optional legacy
    compatibility only; its rejected alternatives, process-local boundary and
    existing-Desktop handling remain as documented in Recipe 18. Never print,
@@ -134,10 +145,12 @@ The [agent verification playbook Recipe 18](../../../../docs/99-reference/agent-
 carries the executable verification criteria:
 
 - shared review command (normal Codex Desktop and OpenCode sessions): the
-  focused offline tests with fake credentials, a mocked issuer and a mocked `gh`
-  child (`tests/test_review_command.py`, `tests/test_review_credentials.py`) for
-  process cleanup, scope, expiry, untrusted checkout, moved head, required CI and
-  publish refusal; sanitized independently reproducible read-only proof from an
+  focused offline tests with fake credentials, a mocked issuer, a mocked `gh`
+  child and a mocked HTTPS connection (`tests/test_review_command.py`,
+  `tests/test_review_credentials.py`) for process cleanup, scope, expiry,
+  untrusted checkout, moved head, the `Authorization: Bearer` scheme for the
+  App-JWT requests, required CI and publish refusal; sanitized independently
+  reproducible read-only proof from an
   already-open normal Codex Desktop chat and the normal installed OpenCode entry
   point against the same approved repository/PR (owned by task `518`; record the
   actual installed OpenCode mode, observed scope, operation-local presence and

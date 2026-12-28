@@ -1,8 +1,12 @@
-"""Allowlisted GitHub review operations through one approved ``gh`` child (task 564).
+"""Allowlisted GitHub review operations for the trusted review command (tasks 564 and 566).
 
-The trusted review command never talks HTTP itself and never accepts an arbitrary
-command, repository, host or endpoint. Every GitHub call is one fixed operation
-from the allowlist below, executed by the approved ``gh`` CLI child whose only
+The trusted review command never accepts an arbitrary command, repository, host
+or endpoint. Every GitHub call is one fixed operation from the allowlist below.
+The three App-JWT operations (``GET app``,
+``GET repos/manicko/mkobi/installation`` and
+``POST app/installations/{id}/access_tokens``) travel as one bounded HTTPS
+request to ``api.github.com`` carrying ``Authorization: Bearer <jwt>``; every
+installation-token operation runs in the approved ``gh`` CLI child whose only
 credential is the ``GH_TOKEN`` variable of that child process. The operation's
 installation token and the short-lived App JWT are never placed on argv, in
 stdout/stderr, in a report or on disk.
@@ -10,15 +14,18 @@ stdout/stderr, in a report or on disk.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
-from typing import Protocol
+from typing import NoReturn, Protocol
 
 REPO_OWNER = "manicko"
 REPO_NAME = "mkobi"
@@ -38,11 +45,22 @@ REQUIRED_CI_CONTEXTS = (
     "ci-assurance-performance",
 )
 DEFAULT_GH_HOST = "github.com"
+GITHUB_API_HOST = "api.github.com"
+GITHUB_API_VERSION = "2022-11-28"
+REVIEW_USER_AGENT = "mkobi-agent-review"
 CHILD_TIMEOUT_SECONDS = 60.0
 MAX_CHECK_RUN_PAGES = 10
 CHECK_RUN_PAGE_SIZE = 100
 _MAX_PATH_LENGTH = 200
 _SHA40 = re.compile(r"[0-9a-f]{40}")
+
+
+class AuthScheme(StrEnum):
+    """Closed set of HTTP authorization schemes for the fixed review requests."""
+
+    BEARER = "Bearer"
+    TOKEN = "token"
+
 
 _ALLOWED_PATHS: dict[str, tuple[re.Pattern[str], ...]] = {
     "GET": (
@@ -63,6 +81,15 @@ _ALLOWED_PATHS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"app/installations/[1-9][0-9]*/access_tokens"),
         re.compile(rf"repos/{REPO_FULL_NAME}/check-runs"),
     ),
+}
+
+#: The three fixed operations authenticated by the short-lived App 6375994 JWT.
+_APP_JWT_PATHS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "GET": (
+        re.compile(r"app"),
+        re.compile(rf"repos/{REPO_FULL_NAME}/installation"),
+    ),
+    "POST": (re.compile(r"app/installations/[1-9][0-9]*/access_tokens"),),
 }
 
 _ALLOWED_ENVIRONMENT_KEYS = (
@@ -118,26 +145,53 @@ class ChildTimeoutError(ReviewCommandError):
     """The approved gh child exceeded its bounded timeout."""
 
 
+class RequestTimeoutError(ReviewCommandError):
+    """A fixed GitHub API request exceeded its bounded timeout."""
+
+
 @dataclass(frozen=True)
 class GhRequest:
-    """One fixed allowlisted ``gh api`` operation."""
+    """One fixed allowlisted review operation and its authorization scheme."""
 
     method: str
     path: str
     payload: Mapping[str, object] | None = None
+    auth: AuthScheme = AuthScheme.TOKEN
 
 
 @dataclass(frozen=True)
 class ChildResult:
-    """Captured process result of one approved gh child."""
+    """Captured result of one approved review request."""
 
     returncode: int
     stdout: str
     stderr: str
 
 
+class _GithubHttpsResponse(Protocol):
+    status: int
+
+    def read(self) -> bytes: ...
+
+    def close(self) -> None: ...
+
+
+class _GithubHttpsConnection(Protocol):
+    def request(
+        self,
+        method: str,
+        url: str,
+        body: bytes | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> None: ...
+
+    def getresponse(self) -> _GithubHttpsResponse: ...
+
+    def close(self) -> None: ...
+
+
 class GhTransport(Protocol):
-    """The process seam the review operations travel through."""
+    """The transport seam the review operations travel through."""
 
     def run(self, request: GhRequest, token: str) -> ChildResult: ...
 
@@ -170,6 +224,11 @@ def base_child_environment(environ: Mapping[str, str]) -> dict[str, str]:
     return result
 
 
+def _requires_app_jwt(method: str, path: str) -> bool:
+    """Return whether one allowlisted request authenticates with the App JWT."""
+    return any(pattern.fullmatch(path) for pattern in _APP_JWT_PATHS.get(method, ()))
+
+
 def validate_request(request: GhRequest) -> None:
     """Refuse any request outside the fixed review allowlist."""
     method = request.method.upper()
@@ -195,6 +254,14 @@ def validate_request(request: GhRequest) -> None:
         raise ForbiddenOperationError("a read-only review request carries no body")
     if method == "POST" and not isinstance(request.payload, Mapping):
         raise ForbiddenOperationError("a review write requires a bounded JSON body")
+    required = (
+        AuthScheme.BEARER if _requires_app_jwt(method, path) else AuthScheme.TOKEN
+    )
+    if request.auth is not required:
+        raise ForbiddenOperationError(
+            f"the fixed review request {method} {path!r} requires the "
+            f"{required.value} authorization scheme"
+        )
 
 
 def _raise_for_gh_failure(returncode: int, stderr: str) -> None:
@@ -215,8 +282,31 @@ def _raise_for_gh_failure(returncode: int, stderr: str) -> None:
     )
 
 
+def _raise_for_http_status(status: int) -> NoReturn:
+    """Raise one sanitized failure for a non-success GitHub API status."""
+    if status == 401:
+        raise InvalidCredentialError(
+            "the GitHub API rejected the installed credential (HTTP 401); "
+            "no fallback credential is used"
+        )
+    if status == 403:
+        raise ForbiddenOperationError(
+            "the GitHub API refused the operation (HTTP 403); "
+            "no fallback credential is used"
+        )
+    raise OperationRefusedError(
+        f"the GitHub API returned HTTP {status}; no fallback credential is used"
+    )
+
+
 class SubprocessGhTransport:
-    """Run approved ``gh api`` requests in one tracked, bounded child process."""
+    """Deliver approved review requests through the approved credential transport.
+
+    The three App-JWT operations travel as one fixed HTTPS request to
+    ``api.github.com`` carrying ``Authorization: Bearer <jwt>``; every
+    installation-token operation runs in one tracked, bounded ``gh`` child
+    whose only credential is the ``GH_TOKEN`` variable of that child process.
+    """
 
     def __init__(
         self,
@@ -225,6 +315,7 @@ class SubprocessGhTransport:
         timeout_seconds: float = CHILD_TIMEOUT_SECONDS,
         environ: Mapping[str, str] | None = None,
         cwd: Path | None = None,
+        https_connection_factory: Callable[[], _GithubHttpsConnection] | None = None,
     ) -> None:
         if timeout_seconds <= 0:
             raise ValueError("the child timeout must be positive")
@@ -238,6 +329,7 @@ class SubprocessGhTransport:
         self._base_environment = base_child_environment(source_env)
         self._timeout = timeout_seconds
         self._cwd = cwd
+        self._https_connection_factory = https_connection_factory
         self._process: subprocess.Popen[str] | None = None
 
     @staticmethod
@@ -250,9 +342,66 @@ class SubprocessGhTransport:
     def run(self, request: GhRequest, token: str) -> ChildResult:
         validate_request(request)
         if not token:
-            raise InvalidCredentialError("an approved gh child requires a token")
+            raise InvalidCredentialError("an approved review request requires a token")
         if self._process is not None and self._process.poll() is None:
             raise CleanupError("a previous approved gh child is still running")
+        if request.auth is AuthScheme.BEARER:
+            return self._run_app_jwt(request, token)
+        return self._run_gh_child(request, token)
+
+    def _default_https_connection(self) -> http.client.HTTPSConnection:
+        return http.client.HTTPSConnection(
+            GITHUB_API_HOST,
+            timeout=self._timeout,
+            context=ssl.create_default_context(),
+        )
+
+    def _run_app_jwt(self, request: GhRequest, jwt_token: str) -> ChildResult:
+        headers: dict[str, str] = {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": GITHUB_API_VERSION,
+            "User-Agent": REVIEW_USER_AGENT,
+            "Authorization": f"{AuthScheme.BEARER.value} {jwt_token}",
+        }
+        body: bytes | None = None
+        if request.payload is not None:
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(
+                request.payload, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+        factory = (
+            self._https_connection_factory
+            if self._https_connection_factory is not None
+            else self._default_https_connection
+        )
+        connection = factory()
+        try:
+            connection.request(
+                request.method.upper(),
+                f"/{request.path}",
+                body=body,
+                headers=headers,
+            )
+            response = connection.getresponse()
+            status = response.status
+            raw = response.read()
+        except TimeoutError as exc:
+            raise RequestTimeoutError(
+                "the GitHub API request exceeded its bounded timeout; "
+                "nothing was published"
+            ) from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise OperationRefusedError(
+                "the GitHub API request could not be completed; "
+                "no fallback credential is used"
+            ) from exc
+        finally:
+            connection.close()
+        if not 200 <= status < 300:
+            _raise_for_http_status(status)
+        return ChildResult(0, raw.decode("utf-8", errors="replace"), "")
+
+    def _run_gh_child(self, request: GhRequest, token: str) -> ChildResult:
         method = request.method.upper()
         base_path, _, query = request.path.partition("?")
         argv = [*self._launcher, "api", "--method", method, base_path]
@@ -342,8 +491,10 @@ class ReviewGitHub:
         path: str,
         token: str,
         payload: Mapping[str, object] | None = None,
+        *,
+        auth: AuthScheme = AuthScheme.TOKEN,
     ) -> dict[str, object]:
-        request = GhRequest(method, path, payload)
+        request = GhRequest(method, path, payload, auth=auth)
         validate_request(request)
         result = self._transport.run(request, token)
         if result.returncode != 0:
@@ -360,10 +511,15 @@ class ReviewGitHub:
         return data
 
     def get_authenticated_app(self, jwt_token: str) -> dict[str, object]:
-        return self._json("GET", "app", jwt_token)
+        return self._json("GET", "app", jwt_token, auth=AuthScheme.BEARER)
 
     def get_repository_installation(self, jwt_token: str) -> dict[str, object]:
-        return self._json("GET", f"repos/{REPO_FULL_NAME}/installation", jwt_token)
+        return self._json(
+            "GET",
+            f"repos/{REPO_FULL_NAME}/installation",
+            jwt_token,
+            auth=AuthScheme.BEARER,
+        )
 
     def mint_installation_token(
         self, jwt_token: str, installation_id: int
@@ -383,6 +539,7 @@ class ReviewGitHub:
             f"app/installations/{installation_id}/access_tokens",
             jwt_token,
             payload,
+            auth=AuthScheme.BEARER,
         )
 
     def installation_repositories(self, token: str) -> dict[str, object]:

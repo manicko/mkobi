@@ -1,17 +1,20 @@
-"""Focused offline controls for the trusted review command (tasks 564 and 565).
+"""Focused offline controls for the trusted review command (tasks 564, 565 and 566).
 
 Covers the trust boundary (verified-main command path and revision before any
-credential), the allowlisted review operations, operation-local credential
-presence and cleanup, read-only preflight, the mandatory reviewed head SHA
-binding of publication, and the preserved 560 publication checks with mocked
-GitHub responses.  Every credential is fake and every assertion is sanitized:
-no real token, App key, ``.mkobot`` secret or network call participates.  The
-end-to-end CLI test runs a mocked ``gh`` child on the Windows host and skips
-elsewhere.
+credential), the allowlisted review operations, the ``Authorization: Bearer``
+transport for the App-JWT requests and the approved ``gh`` child for the
+installation-token requests, operation-local credential presence and cleanup,
+read-only preflight, the mandatory reviewed head SHA binding of publication,
+and the preserved 560 publication checks with mocked GitHub responses.  Every
+credential is fake and every assertion is sanitized: no real token, App key,
+``.mkobot`` secret or network call participates.  The end-to-end CLI test runs
+a mocked ``gh`` child and a mocked HTTPS connection on the Windows host and
+skips elsewhere.
 """
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import os
@@ -33,6 +36,7 @@ _TOOLS = _REPO_ROOT / ".ai" / "tools"
 
 NOW = datetime(2026, 12, 27, 12, 0, 0, tzinfo=UTC)
 FAKE_TOKEN = "ghs_fake_installation_token_564_never_real"
+FAKE_JWT = "eyJfake566header.eyJfake566payload.fake566signature"
 HEAD_SHA = "a" * 40
 MOVED_SHA = "c" * 40
 REVIEWED_SHA = "d" * 40
@@ -91,6 +95,7 @@ class ApiCall:
     path: str
     payload: Mapping[str, object] | None
     token: str
+    scheme: object = None
 
 
 class FakeTransport:
@@ -106,7 +111,15 @@ class FakeTransport:
         self.close_calls = 0
 
     def run(self, request: Any, token: str) -> Any:
-        self.calls.append(ApiCall(request.method, request.path, request.payload, token))
+        self.calls.append(
+            ApiCall(
+                request.method,
+                request.path,
+                request.payload,
+                token,
+                getattr(request, "auth", None),
+            )
+        )
         self.events.append(("run", request.method, request.path))
         response = self._resolver(request, token)
         if isinstance(response, BaseException):
@@ -277,6 +290,136 @@ def scenario(**overrides: Any) -> FakeTransport:
     return FakeTransport(resolver, clean_error=overrides.get("clean_error"))
 
 
+@dataclass(frozen=True)
+class HttpsCall:
+    method: str
+    url: str
+    headers: Mapping[str, str]
+    body: bytes | None
+
+
+class FakeHttpsResponse:
+    def __init__(self, status: int, body: bytes) -> None:
+        self.status = status
+        self._body = body
+
+    def read(self) -> bytes:
+        return self._body
+
+    def close(self) -> None:
+        return None
+
+
+class FakeHttpsConnection:
+    """Admit no network: record the request headers and replay one script."""
+
+    def __init__(self, endpoint: FakeHttpsEndpoint) -> None:
+        self._endpoint = endpoint
+        self._pending: FakeHttpsResponse | None = None
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        body: bytes | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
+        call = HttpsCall(method, url, dict(headers or {}), body)
+        self._endpoint.calls.append(call)
+        outcome = self._endpoint.resolver(call)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        status, payload = outcome
+        self._pending = FakeHttpsResponse(status, payload)
+
+    def getresponse(self) -> FakeHttpsResponse:
+        assert self._pending is not None
+        return self._pending
+
+    def close(self) -> None:
+        self._endpoint.close_calls += 1
+
+
+class FakeHttpsEndpoint:
+    """Offline stand-in for the fixed stdlib HTTPS connection factory."""
+
+    def __init__(self, resolver: Any) -> None:
+        self.resolver = resolver
+        self.calls: list[HttpsCall] = []
+        self.close_calls = 0
+
+    def connection(self) -> FakeHttpsConnection:
+        return FakeHttpsConnection(self)
+
+
+def app_jwt_responses() -> dict[tuple[str, str], tuple[int, bytes]]:
+    token_response = {
+        "token": FAKE_TOKEN,
+        "expires_at": (NOW + timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
+        "permissions": {
+            "checks": "write",
+            "contents": "read",
+            "pull_requests": "read",
+            "metadata": "read",
+        },
+        "repository_selection": "selected",
+        "repositories": [{"full_name": review_gh.REPO_FULL_NAME, "id": 99}],
+    }
+    return {
+        ("GET", "/app"): (
+            200,
+            json.dumps({"id": review_gh.APP_ID, "slug": "mkobot-review"}).encode(
+                "utf-8"
+            ),
+        ),
+        ("GET", f"/repos/{review_gh.REPO_FULL_NAME}/installation"): (
+            200,
+            json.dumps({
+                "id": INSTALLATION_ID,
+                "app_id": review_gh.APP_ID,
+                "repository_selection": "selected",
+            }).encode("utf-8"),
+        ),
+        ("POST", f"/app/installations/{INSTALLATION_ID}/access_tokens"): (
+            201,
+            json.dumps(token_response).encode("utf-8"),
+        ),
+    }
+
+
+def app_jwt_endpoint(
+    overrides: Mapping[tuple[str, str], object] | None = None,
+) -> FakeHttpsEndpoint:
+    responses: dict[tuple[str, str], object] = dict(app_jwt_responses())
+    if overrides:
+        responses.update(overrides)
+
+    def resolver(call: HttpsCall) -> object:
+        return responses.get(
+            (call.method, call.url),
+            (404, b'{"message": "unexpected mocked https request"}'),
+        )
+
+    return FakeHttpsEndpoint(resolver)
+
+
+def app_jwt_transport(endpoint: FakeHttpsEndpoint) -> Any:
+    """Build the approved transport with the Bearer path wired to the fake."""
+    return review_gh.SubprocessGhTransport(
+        launcher=(sys.executable, "-c", "import sys; sys.exit(97)"),
+        timeout_seconds=5.0,
+        environ={"PATH": ""},
+        https_connection_factory=endpoint.connection,
+    )
+
+
+def _jwt_claims(token: str) -> dict[str, Any]:
+    parts = token.split(".")
+    assert len(parts) == 3
+    payload = parts[1] + "=" * (-len(parts[1]) % 4)
+    return json.loads(base64.urlsafe_b64decode(payload).decode("utf-8"))
+
+
 def _git(repo: Path, *args: str) -> str:
     completed = subprocess.run(
         ["git", *args],
@@ -393,6 +536,30 @@ class TestTrustedCommandResolution:
                 working_directory=repo,
             )
 
+    def test_modified_transport_module_refuses_before_credentials(
+        self, tmp_path: Path
+    ) -> None:
+        repo = make_repo(tmp_path)
+        with (repo / ".ai" / "tools" / "review_gh.py").open(
+            "a", encoding="utf-8"
+        ) as handle:
+            handle.write("# tampered transport module\n")
+        issuer = FakeIssuer()
+        transport = scenario()
+        with pytest.raises(review_command.UnsafeCheckoutError) as caught:
+            review_command.run_preflight(
+                PR_NUMBER,
+                github=review_gh.ReviewGitHub(transport),
+                issuer=issuer,
+                environ={},
+                clock=lambda: NOW,
+                command_path=repo / ".ai" / "tools" / "review_command.py",
+                working_directory=repo,
+            )
+        assert "differs from verified main revision" in str(caught.value)
+        assert issuer.acquire_calls == 0
+        assert transport.calls == []
+
 
 # ---------------------------------------------------------------------------
 # Allowlist and no arbitrary command/repo/endpoint forwarding
@@ -401,45 +568,91 @@ class TestTrustedCommandResolution:
 
 class TestAllowlistedOperations:
     def test_allowlist_accepts_only_fixed_review_operations(self) -> None:
+        bearer = review_gh.AuthScheme.BEARER
+        token = review_gh.AuthScheme.TOKEN
         allowed = [
-            ("GET", "app"),
-            ("GET", f"repos/{review_gh.REPO_FULL_NAME}/installation"),
-            ("POST", f"app/installations/{INSTALLATION_ID}/access_tokens"),
-            ("GET", "installation/repositories"),
-            ("GET", f"repos/{review_gh.REPO_FULL_NAME}/pulls/{PR_NUMBER}"),
-            ("GET", f"repos/{review_gh.REPO_FULL_NAME}/git/ref/heads/main"),
+            ("GET", "app", bearer),
+            ("GET", f"repos/{review_gh.REPO_FULL_NAME}/installation", bearer),
+            ("POST", f"app/installations/{INSTALLATION_ID}/access_tokens", bearer),
+            ("GET", "installation/repositories", token),
+            ("GET", f"repos/{review_gh.REPO_FULL_NAME}/pulls/{PR_NUMBER}", token),
+            ("GET", f"repos/{review_gh.REPO_FULL_NAME}/git/ref/heads/main", token),
             (
                 "GET",
                 f"repos/{review_gh.REPO_FULL_NAME}/compare/{MAIN_SHA}...{HEAD_SHA}",
+                token,
             ),
             (
                 "GET",
                 f"repos/{review_gh.REPO_FULL_NAME}/commits/{HEAD_SHA}"
                 "/check-runs?per_page=100&page=1",
+                token,
             ),
-            ("POST", f"repos/{review_gh.REPO_FULL_NAME}/check-runs"),
+            ("POST", f"repos/{review_gh.REPO_FULL_NAME}/check-runs", token),
         ]
-        for method, path in allowed:
+        for method, path, scheme in allowed:
             payload = {} if method == "POST" else None
-            review_gh.validate_request(review_gh.GhRequest(method, path, payload))
+            review_gh.validate_request(
+                review_gh.GhRequest(method, path, payload, auth=scheme)
+            )
 
     @pytest.mark.parametrize(
-        "method, path, payload",
+        "method, path, payload, scheme",
         [
-            ("GET", "user", None),
-            ("GET", "repos/manicko/other/pulls/12", None),
-            ("GET", "https://evil.example/repos/manicko/mkobi", None),
-            ("GET", "/repos/manicko/mkobi/pulls/12", None),
-            ("GET", "repos/manicko/mkobi/pulls/0", None),
-            ("GET", "../repos/manicko/mkobi/pulls/12", None),
-            ("DELETE", "repos/manicko/mkobi/check-runs/1", None),
-            ("PATCH", "repos/manicko/mkobi/check-runs/1", None),
-            ("PUT", "repos/manicko/mkobi/pulls/12/merge", None),
-            ("POST", "repos/manicko/mkobi/pulls/12/reviews", {}),
-            ("GET", "repos/manicko/mkobi/check-runs", None),
-            ("GET", "app", {"unexpected": "payload"}),
-            ("POST", "repos/manicko/mkobi/check-runs", None),
-            ("GET", "repos/manicko/mkobi/pulls/12?x=1", None),
+            ("GET", "user", None, review_gh.AuthScheme.TOKEN),
+            ("GET", "repos/manicko/other/pulls/12", None, review_gh.AuthScheme.TOKEN),
+            (
+                "GET",
+                "https://evil.example/repos/manicko/mkobi",
+                None,
+                review_gh.AuthScheme.TOKEN,
+            ),
+            ("GET", "/repos/manicko/mkobi/pulls/12", None, review_gh.AuthScheme.TOKEN),
+            ("GET", "repos/manicko/mkobi/pulls/0", None, review_gh.AuthScheme.TOKEN),
+            (
+                "GET",
+                "../repos/manicko/mkobi/pulls/12",
+                None,
+                review_gh.AuthScheme.TOKEN,
+            ),
+            (
+                "DELETE",
+                "repos/manicko/mkobi/check-runs/1",
+                None,
+                review_gh.AuthScheme.TOKEN,
+            ),
+            (
+                "PATCH",
+                "repos/manicko/mkobi/check-runs/1",
+                None,
+                review_gh.AuthScheme.TOKEN,
+            ),
+            (
+                "PUT",
+                "repos/manicko/mkobi/pulls/12/merge",
+                None,
+                review_gh.AuthScheme.TOKEN,
+            ),
+            (
+                "POST",
+                "repos/manicko/mkobi/pulls/12/reviews",
+                {},
+                review_gh.AuthScheme.TOKEN,
+            ),
+            ("GET", "repos/manicko/mkobi/check-runs", None, review_gh.AuthScheme.TOKEN),
+            ("GET", "app", {"unexpected": "payload"}, review_gh.AuthScheme.BEARER),
+            (
+                "POST",
+                "repos/manicko/mkobi/check-runs",
+                None,
+                review_gh.AuthScheme.TOKEN,
+            ),
+            (
+                "GET",
+                "repos/manicko/mkobi/pulls/12?x=1",
+                None,
+                review_gh.AuthScheme.TOKEN,
+            ),
         ],
     )
     def test_allowlist_refuses_any_other_command_repo_or_endpoint(
@@ -447,9 +660,61 @@ class TestAllowlistedOperations:
         method: str,
         path: str,
         payload: Mapping[str, object] | None,
+        scheme: object,
     ) -> None:
         with pytest.raises(review_gh.ForbiddenOperationError):
-            review_gh.validate_request(review_gh.GhRequest(method, path, payload))
+            review_gh.validate_request(
+                review_gh.GhRequest(method, path, payload, auth=scheme)  # type: ignore[arg-type]
+            )
+
+    @pytest.mark.parametrize(
+        "method, path, payload, scheme",
+        [
+            ("GET", "app", None, review_gh.AuthScheme.TOKEN),
+            (
+                "GET",
+                f"repos/{review_gh.REPO_FULL_NAME}/installation",
+                None,
+                review_gh.AuthScheme.TOKEN,
+            ),
+            (
+                "POST",
+                f"app/installations/{INSTALLATION_ID}/access_tokens",
+                {},
+                review_gh.AuthScheme.TOKEN,
+            ),
+            ("GET", "installation/repositories", None, review_gh.AuthScheme.BEARER),
+            (
+                "GET",
+                f"repos/{review_gh.REPO_FULL_NAME}/pulls/{PR_NUMBER}",
+                None,
+                review_gh.AuthScheme.BEARER,
+            ),
+            (
+                "GET",
+                f"repos/{review_gh.REPO_FULL_NAME}/git/ref/heads/main",
+                None,
+                review_gh.AuthScheme.BEARER,
+            ),
+            (
+                "POST",
+                f"repos/{review_gh.REPO_FULL_NAME}/check-runs",
+                {},
+                review_gh.AuthScheme.BEARER,
+            ),
+        ],
+    )
+    def test_review_allowlist_binds_each_path_to_its_authorization_scheme(
+        self,
+        method: str,
+        path: str,
+        payload: Mapping[str, object] | None,
+        scheme: object,
+    ) -> None:
+        with pytest.raises(review_gh.ForbiddenOperationError):
+            review_gh.validate_request(
+                review_gh.GhRequest(method, path, payload, auth=scheme)  # type: ignore[arg-type]
+            )
 
     def test_review_github_uses_only_fixed_allowlisted_paths(self) -> None:
         transport = scenario()
@@ -469,6 +734,28 @@ class TestAllowlistedOperations:
         assert runs["total_count"] == len(review_gh.REQUIRED_CI_CONTEXTS)
         post_paths = [call.path for call in transport.calls if call.method == "POST"]
         assert post_paths == [f"repos/{review_gh.REPO_FULL_NAME}/check-runs"]
+        bearer = review_gh.AuthScheme.BEARER
+        token = review_gh.AuthScheme.TOKEN
+        assert [(call.method, call.path, call.scheme) for call in transport.calls] == [
+            ("GET", "app", bearer),
+            ("GET", "installation/repositories", token),
+            ("GET", f"repos/{review_gh.REPO_FULL_NAME}/pulls/{PR_NUMBER}", token),
+            ("GET", f"repos/{review_gh.REPO_FULL_NAME}/git/ref/heads/main", token),
+            (
+                "GET",
+                f"repos/{review_gh.REPO_FULL_NAME}/compare/{MAIN_SHA}...{HEAD_SHA}",
+                token,
+            ),
+            (
+                "GET",
+                f"repos/{review_gh.REPO_FULL_NAME}/commits/{HEAD_SHA}"
+                "/check-runs?per_page=100&page=1",
+                token,
+            ),
+            ("POST", f"repos/{review_gh.REPO_FULL_NAME}/check-runs", token),
+        ]
+        assert transport.calls[0].token == "jwt"
+        assert all(call.token == "token" for call in transport.calls[1:])
 
     @pytest.mark.parametrize(
         "argv",
@@ -1383,6 +1670,7 @@ print(json.dumps(probe))
         (Path(str(shim) + ".cfg")).write_text(
             json.dumps({"token": FAKE_TOKEN}), encoding="utf-8"
         )
+        endpoint = app_jwt_endpoint()
         transport = review_gh.SubprocessGhTransport(
             launcher=(sys.executable, str(shim)),
             timeout_seconds=20,
@@ -1392,6 +1680,7 @@ print(json.dumps(probe))
                 "GH_REVIEW_TOKEN": "ghp_ambient_review",
                 "GITHUB_TOKEN": "ghp_ambient_github",
             },
+            https_connection_factory=endpoint.connection,
         )
         result = transport.run(
             review_gh.GhRequest(
@@ -1412,6 +1701,7 @@ print(json.dumps(probe))
         assert FAKE_TOKEN not in json.dumps(result.stdout).replace(
             '"token_match": true', ""
         )
+        assert endpoint.calls == []
         transport.assert_clean()
         transport.close()
 
@@ -1432,7 +1722,9 @@ sys.exit(1)
             environ={"PATH": os.environ.get("PATH", ""), "GH_TOKEN": "ghp_ambient"},
         )
         with pytest.raises(review_gh.InvalidCredentialError) as caught:
-            transport.run(review_gh.GhRequest("GET", "app", None), FAKE_TOKEN)
+            transport.run(
+                review_gh.GhRequest("GET", "installation/repositories"), FAKE_TOKEN
+            )
         assert FAKE_TOKEN not in str(caught.value)
         transport.close()
 
@@ -1450,9 +1742,196 @@ time.sleep(15)
             environ={"PATH": os.environ.get("PATH", "")},
         )
         with pytest.raises(review_gh.ChildTimeoutError):
-            transport.run(review_gh.GhRequest("GET", "app", None), FAKE_TOKEN)
+            transport.run(
+                review_gh.GhRequest("GET", "installation/repositories"), FAKE_TOKEN
+            )
         transport.assert_clean()
         transport.close()
+
+
+class TestAppJwtBearerTransport:
+    def test_bearer_transport_sends_bearer_authorization_header_to_the_fixed_host(
+        self,
+    ) -> None:
+        endpoint = app_jwt_endpoint()
+        transport = app_jwt_transport(endpoint)
+        github = review_gh.ReviewGitHub(transport)
+        assert github.get_authenticated_app(FAKE_JWT)["id"] == review_gh.APP_ID
+        installation = github.get_repository_installation(FAKE_JWT)
+        assert installation["id"] == INSTALLATION_ID
+        minted = github.mint_installation_token(FAKE_JWT, INSTALLATION_ID)
+        assert minted["token"] == FAKE_TOKEN
+        assert [(call.method, call.url) for call in endpoint.calls] == [
+            ("GET", "/app"),
+            ("GET", f"/repos/{review_gh.REPO_FULL_NAME}/installation"),
+            ("POST", f"/app/installations/{INSTALLATION_ID}/access_tokens"),
+        ]
+        for call in endpoint.calls:
+            assert call.headers["Authorization"] == f"Bearer {FAKE_JWT}"
+            assert not call.headers["Authorization"].startswith("token ")
+            assert call.headers["Accept"] == "application/vnd.github+json"
+            assert call.headers["X-GitHub-Api-Version"] == "2022-11-28"
+            assert call.headers["User-Agent"] == "mkobi-agent-review"
+        assert "Content-Type" not in endpoint.calls[0].headers
+        assert "Content-Type" not in endpoint.calls[1].headers
+        assert endpoint.calls[0].body is None
+        assert endpoint.calls[1].body is None
+        assert endpoint.calls[2].headers["Content-Type"] == "application/json"
+        assert json.loads((endpoint.calls[2].body or b"").decode("utf-8")) == {
+            "repositories": ["mkobi"],
+            "permissions": {
+                "checks": "write",
+                "contents": "read",
+                "pull_requests": "read",
+            },
+        }
+        assert endpoint.close_calls == 3
+        transport.assert_clean()
+        transport.close()
+
+    def test_issuer_acquire_sends_bearer_app_jwt_on_all_three_requests(
+        self, tmp_path: Path, fake_pem: str
+    ) -> None:
+        endpoint = app_jwt_endpoint()
+        transport = app_jwt_transport(endpoint)
+        github = review_gh.ReviewGitHub(transport)
+        store = review_credentials.SecureCredentialStore(
+            tmp_path / "store", protector=FakeProtector()
+        )
+        store.enroll(fake_pem)
+        issued = review_credentials.AppIssuer(store, clock=lambda: NOW).acquire(github)
+        assert issued.token.reveal() == FAKE_TOKEN
+        assert [(call.method, call.url) for call in endpoint.calls] == [
+            ("GET", "/app"),
+            ("GET", f"/repos/{review_gh.REPO_FULL_NAME}/installation"),
+            ("POST", f"/app/installations/{INSTALLATION_ID}/access_tokens"),
+        ]
+        headers = [call.headers["Authorization"] for call in endpoint.calls]
+        assert all(header.startswith("Bearer ") for header in headers)
+        assert not any(header.startswith("token ") for header in headers)
+        assert all(FAKE_TOKEN not in header for header in headers)
+        tokens = [header.split(" ", 1)[1] for header in headers]
+        assert len(set(tokens)) == 1
+        jwt_token = tokens[0]
+        assert jwt_token.count(".") == 2
+        assert jwt_token != FAKE_TOKEN
+        claims = _jwt_claims(jwt_token)
+        assert claims["iss"] == "6375994"
+        assert 0 < int(claims["exp"]) - int(claims["iat"]) <= 600
+        assert jwt_token not in repr(issued)
+        assert jwt_token not in str(issued)
+        assert json.dumps(issued.permissions, sort_keys=True).count(".") == 0
+        assert endpoint.close_calls == 3
+        transport.close()
+
+    def test_app_jwt_401_on_first_app_read_fails_closed_without_fallback(
+        self, tmp_path: Path, fake_pem: str
+    ) -> None:
+        endpoint = app_jwt_endpoint({
+            ("GET", "/app"): (401, b'{"message": "Bad credentials"}')
+        })
+        transport = app_jwt_transport(endpoint)
+        github = review_gh.ReviewGitHub(transport)
+        store = review_credentials.SecureCredentialStore(
+            tmp_path / "store", protector=FakeProtector()
+        )
+        store.enroll(fake_pem)
+        with pytest.raises(review_gh.InvalidCredentialError) as caught:
+            review_credentials.AppIssuer(store, clock=lambda: NOW).acquire(github)
+        message = str(caught.value)
+        assert "HTTP 401" in message
+        assert "no fallback" in message
+        assert "Bad credentials" not in message
+        assert [(call.method, call.url) for call in endpoint.calls] == [("GET", "/app")]
+        header = endpoint.calls[0].headers["Authorization"]
+        assert header.startswith("Bearer ")
+        assert header.split(" ", 1)[1] != FAKE_TOKEN
+        assert endpoint.close_calls == 1
+        transport.close()
+
+    @pytest.mark.parametrize(
+        "status, error_type",
+        [
+            (403, review_gh.ForbiddenOperationError),
+            (404, review_gh.OperationRefusedError),
+            (500, review_gh.OperationRefusedError),
+        ],
+    )
+    def test_app_jwt_http_failure_is_a_sanitized_typed_refusal(
+        self, status: int, error_type: type[Exception]
+    ) -> None:
+        marker = "body-marker-566-never-echo"
+        endpoint = app_jwt_endpoint({
+            ("GET", "/app"): (status, json.dumps({"message": marker}).encode("utf-8"))
+        })
+        transport = app_jwt_transport(endpoint)
+        with pytest.raises(error_type) as caught:
+            review_gh.ReviewGitHub(transport).get_authenticated_app(FAKE_JWT)
+        message = str(caught.value)
+        assert marker not in message
+        assert FAKE_JWT not in message
+        assert "no fallback" in message
+        assert endpoint.close_calls == 1
+
+    def test_app_jwt_timeout_is_bounded_and_fails_closed(self) -> None:
+        endpoint = app_jwt_endpoint({("GET", "/app"): TimeoutError("timed out")})
+        transport = app_jwt_transport(endpoint)
+        with pytest.raises(review_gh.RequestTimeoutError) as caught:
+            review_gh.ReviewGitHub(transport).get_authenticated_app(FAKE_JWT)
+        message = str(caught.value)
+        assert "bounded timeout" in message
+        assert FAKE_JWT not in message
+        assert endpoint.calls[0].url == "/app"
+        assert endpoint.close_calls == 1
+
+    def test_app_jwt_connection_failure_is_a_sanitized_refusal(self) -> None:
+        endpoint = app_jwt_endpoint({("GET", "/app"): OSError("socket-boom-marker")})
+        transport = app_jwt_transport(endpoint)
+        with pytest.raises(review_gh.OperationRefusedError) as caught:
+            review_gh.ReviewGitHub(transport).get_authenticated_app(FAKE_JWT)
+        message = str(caught.value)
+        assert "socket-boom-marker" not in message
+        assert FAKE_JWT not in message
+        assert endpoint.close_calls == 1
+
+    @pytest.mark.parametrize("body", [b"", b"not-json", b"[]"])
+    def test_app_jwt_empty_or_non_object_response_is_a_protocol_error(
+        self, body: bytes
+    ) -> None:
+        endpoint = app_jwt_endpoint({("GET", "/app"): (200, body)})
+        transport = app_jwt_transport(endpoint)
+        with pytest.raises(review_gh.ProtocolError):
+            review_gh.ReviewGitHub(transport).get_authenticated_app(FAKE_JWT)
+
+    def test_bearer_request_outside_the_allowlist_or_without_token_is_refused(
+        self,
+    ) -> None:
+        endpoint = app_jwt_endpoint()
+        transport = app_jwt_transport(endpoint)
+        with pytest.raises(review_gh.ForbiddenOperationError):
+            transport.run(
+                review_gh.GhRequest("GET", "user", auth=review_gh.AuthScheme.BEARER),
+                FAKE_JWT,
+            )
+        with pytest.raises(review_gh.ForbiddenOperationError):
+            transport.run(review_gh.GhRequest("GET", "app"), FAKE_JWT)
+        with pytest.raises(review_gh.ForbiddenOperationError):
+            transport.run(
+                review_gh.GhRequest(
+                    "POST",
+                    f"repos/{review_gh.REPO_FULL_NAME}/check-runs",
+                    {"name": "agent-review"},
+                    auth=review_gh.AuthScheme.BEARER,
+                ),
+                FAKE_JWT,
+            )
+        with pytest.raises(review_gh.InvalidCredentialError):
+            transport.run(
+                review_gh.GhRequest("GET", "app", auth=review_gh.AuthScheme.BEARER),
+                "",
+            )
+        assert endpoint.calls == []
+        assert endpoint.close_calls == 0
 
 
 # ---------------------------------------------------------------------------
@@ -1588,25 +2067,6 @@ def _write_cli_scenario(bin_dir: Path, **overrides: Any) -> dict[str, Any]:
     responses = [
         {
             "method": "GET",
-            "path": "app",
-            "response": {"id": 6375994, "slug": "mkobot-review"},
-        },
-        {
-            "method": "GET",
-            "path": "repos/manicko/mkobi/installation",
-            "response": {
-                "id": INSTALLATION_ID,
-                "app_id": 6375994,
-                "repository_selection": "selected",
-            },
-        },
-        {
-            "method": "POST",
-            "path": f"app/installations/{INSTALLATION_ID}/access_tokens",
-            "response": token_response,
-        },
-        {
-            "method": "GET",
             "path": "installation/repositories",
             "response": default_repositories(),
         },
@@ -1636,10 +2096,35 @@ def _write_cli_scenario(bin_dir: Path, **overrides: Any) -> dict[str, Any]:
             "response": default_created({"conclusion": "success"}),
         },
     ]
+    https_responses = [
+        {
+            "method": "GET",
+            "url": "/app",
+            "status": 200,
+            "response": {"id": 6375994, "slug": "mkobot-review"},
+        },
+        {
+            "method": "GET",
+            "url": "/repos/manicko/mkobi/installation",
+            "status": 200,
+            "response": {
+                "id": INSTALLATION_ID,
+                "app_id": 6375994,
+                "repository_selection": "selected",
+            },
+        },
+        {
+            "method": "POST",
+            "url": f"/app/installations/{INSTALLATION_ID}/access_tokens",
+            "status": 201,
+            "response": token_response,
+        },
+    ]
     scenario_data: dict[str, Any] = {
         "installation_token": FAKE_TOKEN,
         "ambient_token": "ghp_ambient_cli",
         "responses": responses,
+        "https_responses": https_responses,
         "fail": [],
     }
     scenario_data.update(overrides)
@@ -1658,6 +2143,123 @@ def _cli_calls(bin_dir: Path) -> list[dict[str, Any]]:
     ]
 
 
+def _https_calls(bin_dir: Path) -> list[dict[str, Any]]:
+    path = bin_dir / "https_calls.jsonl"
+    if not path.is_file():
+        return []
+    return [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+WRAPPER_SOURCE = r"""
+import json
+import os
+import sys
+from pathlib import Path
+
+TOOLS = Path(sys.argv[1])
+BASE = Path(sys.argv[2])
+sys.path.insert(0, str(TOOLS))
+import review_command
+import review_gh
+
+SCENARIO = json.loads((BASE / "scenario.json").read_text(encoding="utf-8"))
+
+
+class FakeResponse:
+    def __init__(self, status, body):
+        self.status = status
+        self._body = body
+
+    def read(self):
+        return self._body
+
+    def close(self):
+        return None
+
+
+class FakeConnection:
+    def __init__(self):
+        self._pending = None
+
+    def request(self, method, url, body=None, headers=None):
+        headers = dict(headers or {})
+        authorization = headers.get("Authorization", "")
+        scheme, _, value = authorization.partition(" ")
+        record = {
+            "method": method,
+            "url": url,
+            "scheme": scheme,
+            "authorization_present": bool(authorization),
+            "bearer_prefix": authorization.startswith("Bearer "),
+            "token_prefix": authorization.startswith("token "),
+            "token_is_jwt": bool(value) and value.count(".") == 2,
+            "token_matches_installation": value == SCENARIO.get("installation_token", ""),
+            "token_in_argv": bool(value) and any(value in arg for arg in sys.argv),
+            "content_type": headers.get("Content-Type"),
+        }
+        with (BASE / "https_calls.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
+        for rule in SCENARIO.get("https_responses", []):
+            if rule["method"] == method and rule["url"] == url:
+                self._pending = FakeResponse(
+                    rule["status"], json.dumps(rule["response"]).encode("utf-8")
+                )
+                return
+        self._pending = FakeResponse(
+            404, b'{"message": "unexpected mocked https request"}'
+        )
+
+    def getresponse(self):
+        return self._pending
+
+    def close(self):
+        return None
+
+
+transport = review_gh.ReviewGitHub(
+    review_gh.SubprocessGhTransport(
+        environ=dict(os.environ),
+        https_connection_factory=FakeConnection,
+    )
+)
+raise SystemExit(review_command.main(sys.argv[3:], github=transport))
+"""
+
+
+def _write_cli_wrapper(bin_dir: Path) -> Path:
+    wrapper = bin_dir / "review_cli.py"
+    wrapper.write_text(WRAPPER_SOURCE, encoding="utf-8")
+    return wrapper
+
+
+def _cli_argv(repo: Path, wrapper: Path, bin_dir: Path, *args: str) -> list[str]:
+    return [
+        sys.executable,
+        str(wrapper),
+        str(repo / ".ai" / "tools"),
+        str(bin_dir),
+        *args,
+    ]
+
+
+def _assert_no_jwt_or_token_leak(*texts: str) -> None:
+    for text in texts:
+        assert "eyJ" not in text
+        assert "Bearer " not in text
+        assert FAKE_TOKEN not in text
+
+
+APP_JWT_URLS = (
+    "/app",
+    "/repos/manicko/mkobi/installation",
+    f"/app/installations/{INSTALLATION_ID}/access_tokens",
+)
+
+
 @pytest.mark.skipif(os.name != "nt", reason="the CLI proof uses a Windows gh.cmd child")
 class TestWindowsCliEndToEnd:
     def test_enroll_preflight_and_publish_with_mocked_gh_child(
@@ -1668,6 +2270,7 @@ class TestWindowsCliEndToEnd:
         env, home = _windows_cli_environment(tmp_path)
         bin_dir = tmp_path / "bin"
         _write_cli_scenario(bin_dir)
+        wrapper = _write_cli_wrapper(bin_dir)
         script = repo / ".ai" / "tools" / "review_command.py"
 
         enrolled = subprocess.run(
@@ -1691,7 +2294,7 @@ class TestWindowsCliEndToEnd:
         )
 
         preflight = subprocess.run(
-            [sys.executable, str(script), "preflight", "--pr", str(PR_NUMBER)],
+            _cli_argv(repo, wrapper, bin_dir, "preflight", "--pr", str(PR_NUMBER)),
             cwd=repo,
             env=env,
             capture_output=True,
@@ -1709,9 +2312,10 @@ class TestWindowsCliEndToEnd:
         assert FAKE_TOKEN not in preflight.stdout
 
         published = subprocess.run(
-            [
-                sys.executable,
-                str(script),
+            _cli_argv(
+                repo,
+                wrapper,
+                bin_dir,
                 "publish",
                 "--pr",
                 str(PR_NUMBER),
@@ -1721,7 +2325,7 @@ class TestWindowsCliEndToEnd:
                 "success",
                 "--summary",
                 "Verdict: approve; required CI green on " + HEAD_SHA,
-            ],
+            ),
             cwd=repo,
             env=env,
             capture_output=True,
@@ -1745,22 +2349,14 @@ class TestWindowsCliEndToEnd:
         assert all(not call["token_in_argv"] for call in calls)
         assert all(call["gh_host"] == "github.com" for call in calls)
         assert all(not call["ambient_token_used"] for call in calls)
-        jwt_calls = [
-            c
-            for c in calls
-            if c["path"] in {"app", "repos/manicko/mkobi/installation"}
-            or c["path"].endswith("/access_tokens")
-        ]
-        assert jwt_calls and all(call["token_is_jwt"] for call in jwt_calls)
-        token_calls = [
-            c
-            for c in calls
-            if c["path"].startswith("installation/")
-            or c["path"].startswith("repos/manicko/mkobi/pulls/")
-        ]
-        assert token_calls and all(
-            call["token_matches_installation"] for call in token_calls
-        )
+        app_jwt_paths = {
+            "app",
+            "repos/manicko/mkobi/installation",
+            f"app/installations/{INSTALLATION_ID}/access_tokens",
+        }
+        assert all(call["path"] not in app_jwt_paths for call in calls)
+        assert all(not call["token_is_jwt"] for call in calls)
+        assert all(call["token_matches_installation"] for call in calls)
         posts = [
             c
             for c in calls
@@ -1771,13 +2367,38 @@ class TestWindowsCliEndToEnd:
         assert posts[0]["payload"]["head_sha"] == HEAD_SHA
         assert posts[0]["payload"]["conclusion"] == "success"
         assert FAKE_TOKEN not in json.dumps(calls)
+
+        https_calls = _https_calls(bin_dir)
+        assert [call["url"] for call in https_calls] == list(APP_JWT_URLS) * 2
+        assert all(call["method"] in {"GET", "POST"} for call in https_calls)
+        assert all(call["scheme"] == "Bearer" for call in https_calls)
+        assert all(call["authorization_present"] for call in https_calls)
+        assert all(call["bearer_prefix"] for call in https_calls)
+        assert all(not call["token_prefix"] for call in https_calls)
+        assert all(call["token_is_jwt"] for call in https_calls)
+        assert all(not call["token_matches_installation"] for call in https_calls)
+        assert all(not call["token_in_argv"] for call in https_calls)
+        assert https_calls[0]["content_type"] is None
+        assert https_calls[2]["content_type"] == "application/json"
+
+        _assert_no_jwt_or_token_leak(
+            enrolled.stdout,
+            enrolled.stderr,
+            preflight.stdout,
+            preflight.stderr,
+            published.stdout,
+            published.stderr,
+            (bin_dir / "calls.jsonl").read_text(encoding="utf-8"),
+            (bin_dir / "https_calls.jsonl").read_text(encoding="utf-8"),
+        )
         assert sorted(p.name for p in store_dir.iterdir()) == [
             "review-app-key.dpapi",
             "review-app.json",
         ]
-        assert FAKE_TOKEN not in (store_dir / "review-app.json").read_text(
-            encoding="utf-8"
-        )
+        for stored in store_dir.iterdir():
+            content = stored.read_text(encoding="utf-8")
+            assert FAKE_TOKEN not in content
+            assert "eyJ" not in content
 
     def test_publish_refuses_a_reviewed_head_mismatch_with_mocked_gh_child(
         self, tmp_path: Path, fake_pem: str
@@ -1786,6 +2407,7 @@ class TestWindowsCliEndToEnd:
         env, home = _windows_cli_environment(tmp_path)
         bin_dir = tmp_path / "bin"
         data = _write_cli_scenario(bin_dir)
+        wrapper = _write_cli_wrapper(bin_dir)
         pull_path = f"repos/manicko/mkobi/pulls/{PR_NUMBER}"
         for rule in data["responses"]:
             if rule["method"] == "GET" and rule.get("path") == pull_path:
@@ -1803,9 +2425,10 @@ class TestWindowsCliEndToEnd:
         )
         assert enrolled.returncode == 0, enrolled.stderr
         refused = subprocess.run(
-            [
-                sys.executable,
-                str(script),
+            _cli_argv(
+                repo,
+                wrapper,
+                bin_dir,
                 "publish",
                 "--pr",
                 str(PR_NUMBER),
@@ -1815,7 +2438,7 @@ class TestWindowsCliEndToEnd:
                 "success",
                 "--summary",
                 "Verdict: approve. Required CI is green on " + HEAD_SHA,
-            ],
+            ),
             cwd=repo,
             env=env,
             capture_output=True,
@@ -1828,15 +2451,22 @@ class TestWindowsCliEndToEnd:
         assert MOVED_SHA in refused.stderr
         assert FAKE_TOKEN not in refused.stderr
         assert refused.stdout == ""
+        https_calls = _https_calls(bin_dir)
+        assert [call["url"] for call in https_calls] == list(APP_JWT_URLS)
+        assert all(call["scheme"] == "Bearer" for call in https_calls)
+        assert all(call["token_is_jwt"] for call in https_calls)
         calls = _cli_calls(bin_dir)
         assert [call["path"] for call in calls] == [
-            "app",
-            "repos/manicko/mkobi/installation",
-            f"app/installations/{INSTALLATION_ID}/access_tokens",
             "installation/repositories",
             pull_path,
         ]
-        assert all(call["method"] == "GET" for call in calls[3:])
+        assert all(call["method"] == "GET" for call in calls)
+        assert all(call["token_matches_installation"] for call in calls)
+        assert all(not call["token_is_jwt"] for call in calls)
+        assert not any(
+            call["method"] == "POST" and call["path"].endswith("/check-runs")
+            for call in calls
+        )
         store_dir = home / ".mkobot"
         assert sorted(p.name for p in store_dir.iterdir()) == [
             "review-app-key.dpapi",
@@ -1903,6 +2533,7 @@ class TestWindowsCliEndToEnd:
                 }
             ],
         )
+        wrapper = _write_cli_wrapper(bin_dir)
         enrolled = subprocess.run(
             [sys.executable, str(script), "enroll"],
             cwd=repo,
@@ -1915,7 +2546,7 @@ class TestWindowsCliEndToEnd:
         assert enrolled.returncode == 0, enrolled.stderr
         assert (home / ".mkobot" / "review-app-key.dpapi").is_file()
         failed = subprocess.run(
-            [sys.executable, str(script), "preflight", "--pr", str(PR_NUMBER)],
+            _cli_argv(repo, wrapper, bin_dir, "preflight", "--pr", str(PR_NUMBER)),
             cwd=repo,
             env=env,
             capture_output=True,
@@ -1931,6 +2562,19 @@ class TestWindowsCliEndToEnd:
         assert repo_calls[0]["ambient_token_used"] is False
         assert all(not c["gh_review_token_present"] for c in calls)
         assert all(not c["ambient_token_used"] for c in calls)
+        https_calls = _https_calls(bin_dir)
+        assert [call["url"] for call in https_calls] == list(APP_JWT_URLS)
+        assert all(call["scheme"] == "Bearer" for call in https_calls)
+        assert all(call["token_is_jwt"] for call in https_calls)
+        assert all(not call["token_matches_installation"] for call in https_calls)
+        _assert_no_jwt_or_token_leak(
+            enrolled.stdout,
+            enrolled.stderr,
+            failed.stdout,
+            failed.stderr,
+            (bin_dir / "calls.jsonl").read_text(encoding="utf-8"),
+            (bin_dir / "https_calls.jsonl").read_text(encoding="utf-8"),
+        )
         assert not (home / ".mkobot" / "review-token.dpapi").exists()
 
 

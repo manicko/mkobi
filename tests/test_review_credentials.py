@@ -92,6 +92,7 @@ class ApiCall:
     path: str
     payload: Mapping[str, object] | None
     token: str
+    scheme: object = None
 
 
 class FakeTransport:
@@ -102,7 +103,15 @@ class FakeTransport:
         self.calls: list[ApiCall] = []
 
     def run(self, request: Any, token: str) -> Any:
-        self.calls.append(ApiCall(request.method, request.path, request.payload, token))
+        self.calls.append(
+            ApiCall(
+                request.method,
+                request.path,
+                request.payload,
+                token,
+                getattr(request, "auth", None),
+            )
+        )
         response = self._resolver(request, token)
         if isinstance(response, BaseException):
             raise response
@@ -242,6 +251,48 @@ class TestIssuerPositiveControls:
         assert jwt_token not in repr(issued)
         assert jwt_token not in str(issued)
 
+    def test_app_jwt_requests_use_bearer_and_installation_reads_use_the_token(
+        self, tmp_path: Path, fake_pem: str
+    ) -> None:
+        store = install_store(tmp_path / "store", fake_pem, FakeProtector())
+        responses: dict[tuple[str, str], object] = {
+            ("GET", "app"): app_response(),
+            ("GET", f"repos/{review_gh.REPO_FULL_NAME}/installation"): (
+                installation_response()
+            ),
+            ("POST", f"app/installations/{INSTALLATION_ID}/access_tokens"): (
+                token_response()
+            ),
+            ("GET", "installation/repositories"): {
+                "total_count": 1,
+                "repositories": [{"full_name": review_gh.REPO_FULL_NAME, "id": 99}],
+            },
+        }
+        transport = FakeTransport(
+            lambda request, token: responses.get((request.method, request.path))
+        )
+        github = review_gh.ReviewGitHub(transport)
+        issued = review_credentials.AppIssuer(store, clock=lambda: NOW).acquire(github)
+        repositories = github.installation_repositories(issued.token.reveal())
+        assert review_credentials.verify_installation_repositories(repositories) == (
+            review_gh.REPO_FULL_NAME,
+        )
+        calls = transport.calls
+        bearer = review_gh.AuthScheme.BEARER
+        token = review_gh.AuthScheme.TOKEN
+        assert [(call.method, call.path, call.scheme) for call in calls] == [
+            ("GET", "app", bearer),
+            ("GET", f"repos/{review_gh.REPO_FULL_NAME}/installation", bearer),
+            ("POST", f"app/installations/{INSTALLATION_ID}/access_tokens", bearer),
+            ("GET", "installation/repositories", token),
+        ]
+        jwt_token = calls[0].token
+        assert jwt_token.count(".") == 2
+        assert jwt_token != FAKE_TOKEN
+        assert all(call.token == jwt_token for call in calls[:3])
+        assert calls[3].token == issued.token.reveal() == FAKE_TOKEN
+        assert calls[3].token != jwt_token
+
     def test_secret_token_redacts_repr_and_str(self) -> None:
         token = review_credentials.SecretString(FAKE_TOKEN)
         assert FAKE_TOKEN not in repr(token)
@@ -348,6 +399,24 @@ class TestCredentialNegativeControls:
             review_credentials.AppIssuer(store, clock=lambda: NOW).acquire(
                 review_gh.ReviewGitHub(transport)
             )
+        assert not any(c.method == "POST" for c in transport.calls)
+
+    def test_rejected_app_jwt_issues_no_token_and_no_fallback(
+        self, tmp_path: Path, fake_pem: str
+    ) -> None:
+        store = install_store(tmp_path / "store", fake_pem, FakeProtector())
+        refusal = review_gh.InvalidCredentialError(
+            "the GitHub API rejected the installed credential (HTTP 401); "
+            "no fallback credential is used"
+        )
+        transport = issuer_transport(app=refusal)
+        with pytest.raises(review_gh.InvalidCredentialError):
+            review_credentials.AppIssuer(store, clock=lambda: NOW).acquire(
+                review_gh.ReviewGitHub(transport)
+            )
+        assert [(c.method, c.path, c.scheme) for c in transport.calls] == [
+            ("GET", "app", review_gh.AuthScheme.BEARER),
+        ]
         assert not any(c.method == "POST" for c in transport.calls)
 
     @pytest.mark.parametrize(
