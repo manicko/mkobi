@@ -350,10 +350,18 @@ class SubprocessGhTransport:
         return self._run_gh_child(request, token)
 
     def _default_https_connection(self) -> http.client.HTTPSConnection:
+        # ssl.create_default_context() enables TLS session key logging for an
+        # inherited SSLKEYLOGFILE, so build the same verified client context
+        # directly and never set a keylog filename.
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.check_hostname = True
+        context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN | ssl.VERIFY_X509_STRICT
+        context.load_default_certs(ssl.Purpose.SERVER_AUTH)
         return http.client.HTTPSConnection(
             GITHUB_API_HOST,
             timeout=self._timeout,
-            context=ssl.create_default_context(),
+            context=context,
         )
 
     def _run_app_jwt(self, request: GhRequest, jwt_token: str) -> ChildResult:

@@ -19,6 +19,7 @@ import importlib.util
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import types
@@ -1787,6 +1788,134 @@ class TestAppJwtBearerTransport:
         }
         assert endpoint.close_calls == 3
         transport.assert_clean()
+        transport.close()
+
+    def test_default_https_connection_context_disables_key_logging_with_verification(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        negative_path = tmp_path / "tls-keylog-567-negative.log"
+        transport_path = tmp_path / "tls-keylog-567-transport.log"
+        monkeypatch.setenv("SSLKEYLOGFILE", str(negative_path))
+        # Negative control: under an inherited SSLKEYLOGFILE the stdlib default
+        # context enables TLS session key logging and writes to that file.
+        default_context = ssl.create_default_context()
+        assert default_context.keylog_filename == str(negative_path)
+        assert negative_path.exists()
+        monkeypatch.setenv("SSLKEYLOGFILE", str(transport_path))
+        transport = review_gh.SubprocessGhTransport(
+            launcher=(sys.executable, "-c", "import sys; sys.exit(97)"),
+            timeout_seconds=5.0,
+            environ={"PATH": ""},
+        )
+        connection = transport._default_https_connection()
+        try:
+            context = connection._context
+            assert context.keylog_filename is None
+            assert context.verify_mode == ssl.CERT_REQUIRED
+            assert context.check_hostname is True
+            assert context.get_ca_certs()
+            assert context.verify_mode == default_context.verify_mode
+            assert context.check_hostname == default_context.check_hostname
+            assert context.verify_flags == default_context.verify_flags
+            assert context.options == default_context.options
+            assert context.get_ciphers() == default_context.get_ciphers()
+            assert len(context.get_ca_certs()) == len(default_context.get_ca_certs())
+            assert connection.host == "api.github.com"
+            assert connection.timeout == 5.0
+        finally:
+            connection.close()
+        assert not transport_path.exists()
+        transport.close()
+
+    def test_app_jwt_transport_builds_its_tls_context_without_key_logging(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        negative_path = tmp_path / "tls-keylog-567-negative.log"
+        transport_path = tmp_path / "tls-keylog-567-transport.log"
+        monkeypatch.setenv("SSLKEYLOGFILE", str(negative_path))
+        default_context = ssl.create_default_context()
+        assert default_context.keylog_filename == str(negative_path)
+        assert negative_path.exists()
+        monkeypatch.setenv("SSLKEYLOGFILE", str(transport_path))
+        captured: list[Any] = []
+
+        class CaptureHttpsConnection:
+            def __init__(
+                self,
+                host: str,
+                *,
+                timeout: float | None = None,
+                context: ssl.SSLContext | None = None,
+                **_kwargs: object,
+            ) -> None:
+                self.host = host
+                self.timeout = timeout
+                self.context = context
+                self.requests: list[
+                    tuple[str, str, Mapping[str, str], bytes | None]
+                ] = []
+                self.closed = False
+                self._response: FakeHttpsResponse | None = None
+                captured.append(self)
+
+            def request(
+                self,
+                method: str,
+                url: str,
+                body: bytes | None = None,
+                headers: Mapping[str, str] | None = None,
+            ) -> None:
+                self.requests.append((method, url, dict(headers or {}), body))
+                self._response = FakeHttpsResponse(
+                    200,
+                    json.dumps({
+                        "id": review_gh.APP_ID,
+                        "slug": "mkobot-review",
+                    }).encode("utf-8"),
+                )
+
+            def getresponse(self) -> FakeHttpsResponse:
+                assert self._response is not None
+                return self._response
+
+            def close(self) -> None:
+                self.closed = True
+
+        monkeypatch.setattr(
+            review_gh.http.client, "HTTPSConnection", CaptureHttpsConnection
+        )
+        transport = review_gh.SubprocessGhTransport(
+            launcher=(sys.executable, "-c", "import sys; sys.exit(97)"),
+            timeout_seconds=5.0,
+            environ={"PATH": ""},
+        )
+        github = review_gh.ReviewGitHub(transport)
+        assert github.get_authenticated_app(FAKE_JWT)["id"] == review_gh.APP_ID
+        assert len(captured) == 1
+        connection = captured[0]
+        assert connection.host == "api.github.com"
+        assert connection.timeout == 5.0
+        context = connection.context
+        assert isinstance(context, ssl.SSLContext)
+        assert context.keylog_filename is None
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname is True
+        assert context.get_ca_certs()
+        assert connection.requests == [
+            (
+                "GET",
+                "/app",
+                {
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                    "User-Agent": "mkobi-agent-review",
+                    "Authorization": f"Bearer {FAKE_JWT}",
+                },
+                None,
+            )
+        ]
+        assert connection.closed is True
+        assert not transport_path.exists()
         transport.close()
 
     def test_issuer_acquire_sends_bearer_app_jwt_on_all_three_requests(
