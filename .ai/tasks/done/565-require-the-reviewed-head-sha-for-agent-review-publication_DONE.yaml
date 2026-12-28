@@ -1,7 +1,7 @@
 id: '565'
 title: Require the reviewed head SHA for agent-review publication
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -237,3 +237,130 @@ documentation_impact:
     action: >-
       Update the pull-request review lane publish bullet to the mandatory reviewed head SHA,
       identically to .codex/agents/validator.toml.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: '2026-12-28'
+  revision: 6a131f82da18d8d00b3b8c62717989003d11dfde
+  evidence:
+  - >-
+    Finding F-PR9-REVIEW-HEAD-SHA-01 at the observed head
+    53d7365c95baeede6fecef73ead718d87da52350: review_command.py publish obtained
+    the pull request head at publish time (the only head check was the
+    within-publish re-read), so a verdict judged for an older SHA could be
+    published onto a new commit once its required CI was green. Delivered in
+    implementation commit 6a131f82da18d8d00b3b8c62717989003d11dfde
+    (fix(565, PERF-04): require the reviewed head SHA for agent-review
+    publication): publish requires the mandatory --head-sha 40-hex reviewed
+    commit SHA (missing, empty or malformed is a usage error refused before any
+    credential is acquired; no default, ambient or API-derived substitute);
+    before publication the command reads the pull request head from the API and
+    compares it with --head-sha; a mismatch raises the typed HeadShaMismatchError
+    naming both SHAs and publishes nothing. Only on equality does publication
+    proceed with every 560 check bound to that SHA: strict up-to-date against
+    main, required CI on that SHA with app.id == 15368, the immediate
+    pre-publication head re-read with HeadMovedError, the created check-run
+    verification for App 6375994, name agent-review, that SHA and the requested
+    conclusion, and the bounded summary and token containment checks. The result
+    head_sha is the reviewed SHA that was published. Rejected alternative:
+    publishing to the pull request current head or trusting only the
+    within-publish re-read. Scope: .ai/tools/review_command.py,
+    tests/test_review_command.py and the seven documentation/role surfaces only;
+    no credential or transport change (review_gh.py, review_credentials.py
+    untouched), no workflow, settings, ruleset, CODEOWNERS, threshold,
+    protected-reference, manifest, dependency or decision-register change.
+  - >-
+    Pre-fix red evidence (tests written first and run against the pre-fix
+    review_command.py at Phase A commit
+    20866de3241d7d5577e8b862226be98a7faaf295): uv run --no-sync pytest -q
+    --no-cov tests/test_review_command.py tests/test_review_credentials.py ->
+    47 failed, 81 passed (exit 1). Every run_publish call (the deliberately
+    updated publish tests plus the new binding, mismatch and usage controls)
+    failed with TypeError: run_publish() takes 3 positional arguments but 4
+    positional arguments (and 5 keyword-only arguments) were given; the CLI
+    missing --head-sha case returned exit 1 instead of 2; both Windows CLI
+    end-to-end publish cases failed; only the malformed --head-sha CLI cases
+    already returned 2 because the old parser rejected the unknown option.
+  - >-
+    Focused offline tests at 6a131f82da18d8d00b3b8c62717989003d11dfde:
+    uv run --no-sync pytest -q --no-cov tests/test_review_command.py
+    tests/test_review_credentials.py -> 128 passed (exit 0; baseline at 53d7365c:
+    109 passed; 19 new controls). New tests:
+    TestPublish.test_publish_binds_the_verdict_to_the_reviewed_head_sha
+    (positive control with a distinct reviewed SHA; result, compare, check-runs
+    and POST all bound to the reviewed SHA);
+    TestPublish.test_publish_refuses_a_missing_or_malformed_head_sha_before_credentials
+    (8 values: empty, blank, abc, 39-hex, 41-hex, uppercase, non-hex, trailing
+    newline; UsageError with zero credential acquire and zero transport);
+    TestPublish.test_publish_refuses_a_head_sha_that_differs_from_the_pull_request_head
+    (typed HeadShaMismatchError naming both SHAs, only installation/repositories
+    and the pull request read performed, no POST repos/manicko/mkobi/check-runs,
+    operation-local credential absent afterwards and ambient GH_TOKEN not kept);
+    TestPublish.test_publish_refuses_a_reviewed_sha_the_pull_request_head_moved_past
+    (reviewed SHA equals the previous head while the PR head moved; typed
+    refusal naming both SHAs, GET-only, no check-runs read or write);
+    TestAllowlistedOperations.test_cli_refuses_a_missing_or_malformed_head_sha_before_credentials
+    (7 argv cases; exit 2, zero credential acquire, zero transport);
+    TestWindowsCliEndToEnd.test_publish_refuses_a_reviewed_head_mismatch_with_mocked_gh_child
+    (mocked Windows gh.cmd child; exit 1, HeadShaMismatchError naming both SHAs,
+    stdout empty, no check-run request, store holds only the two enrollment
+    files). Amended existing tests (no existing test deleted or weakened):
+    TestAllowlistedOperations.test_cli_accepts_no_arbitrary_command_repo_or_endpoint_arguments
+    (the publish argv case now carries --head-sha HEAD_SHA so the rejection
+    still proves --host refusal);
+    TestCredentialBoundary.test_environment_cleanup_failure_refuses_before_credentials;
+    TestPublish.test_publish_success_positive_control_preserves_publication_checks;
+    TestPublish.test_publish_failure_conclusion_positive_control;
+    TestPublish.test_publish_refuses_moved_head_without_publishing (still
+    HeadMovedError); TestPublish.test_publish_refuses_failed_or_missing_required_ci
+    (all nine required-CI mutations);
+    TestPublish.test_publish_refuses_unauthorized_target;
+    TestPublish.test_publish_refuses_branch_that_is_not_up_to_date;
+    TestPublish.test_publish_refuses_a_result_without_app_name_and_sha_proof;
+    TestPublish.test_publish_refuses_an_expired_token_before_publishing;
+    TestPublish.test_publish_refuses_failed_cleanup_before_publishing;
+    TestPublish.test_publish_refuses_summary_containing_the_operation_token;
+    TestPublish.test_publish_refuses_unbounded_or_missing_summary_before_credentials;
+    TestWindowsCliEndToEnd.test_enroll_preflight_and_publish_with_mocked_gh_child
+    (each call or argv adds the new mandatory head_sha/--head-sha; assertions
+    otherwise unchanged); plus the test helper default_check_runs(head_sha=HEAD_SHA)
+    (default unchanged) and the REVIEWED_SHA constant. No real credential: the
+    fake token, fake PEM and mocked issuer/transport remain.
+  - >-
+    Checks at implementation commit 6a131f82da18d8d00b3b8c62717989003d11dfde:
+    uv run --no-sync pytest -q --no-cov tests/test_review_command.py
+    tests/test_review_credentials.py -> 128 passed (exit 0);
+    uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py -> 33 passed
+    (exit 0); uv run --no-sync ruff check .ai/tools/review_command.py
+    tests/test_review_command.py -> All checks passed! (exit 0);
+    uv run --no-sync ruff format --check .ai/tools/review_command.py
+    tests/test_review_command.py -> 2 files already formatted (exit 0);
+    .\Makefile.ps1 roadmap-check -> verdict: 0 fail, 63 warn (exit 0;
+    pre-existing warnings unchanged); validator role-text parity via tomllib
+    decoded review-lane section of .codex/agents/validator.toml and
+    .opencode/agents/validator.md -> identical True. After the closure move:
+    uv run --no-sync pytest -q --no-cov tests/test_roadmap_render.py -> 41
+    passed and tests/test_planning_docs.py -> 33 passed after the render and
+    LIVE_REGION_SHA256 re-pin in the same closure commit.
+  - >-
+    Documentation and role surfaces updated in lockstep:
+    .agents/skills/validate-implementation/references/pr-review-lane.md
+    (procedure steps 5-6 carry publish --pr <N> --head-sha <reviewed 40-hex SHA>
+    --conclusion success|failure --summary '<bounded summary>', the head
+    comparison and the fail-closed mismatch; step 8 refusal list),
+    .agents/skills/validate-implementation/references/review-design.md (step 5
+    publish bullet), .agents/skills/validate-implementation/SKILL.md (section 9
+    command signature, reviewed head SHA binding and fail-closed list),
+    docs/99-reference/agent-verification-playbook.md (Recipe 18 publication
+    contract, executable publish command block, fail-closed cases, procedure
+    step 5, verification criteria 1 and 4),
+    docs/00-overview/development-process.md (Merge gate reviewer publication
+    sentence, publish command signature and fail-closed list),
+    .codex/agents/validator.toml and .opencode/agents/validator.md (identical
+    publish bullet). docs/00-overview/decision-register.md is unchanged:
+    PERF-R24, PERF-R25 and PERF-R26 remain as recorded and no row is appended,
+    rewritten or superseded; docs/06-backend/testing.md is unchanged; no
+    credential or transport edit (review_gh.py, review_credentials.py
+    untouched); parent 512 remains in-progress, sibling 518 remains pending and
+    closed 564 is unchanged; no live check run, push, merge, dispatch, settings,
+    ruleset or CODEOWNERS change; no secret was read or printed.
