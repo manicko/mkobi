@@ -1816,7 +1816,26 @@ class TestAppJwtBearerTransport:
             assert context.get_ca_certs()
             assert context.verify_mode == default_context.verify_mode
             assert context.check_hostname == default_context.check_hostname
-            assert context.verify_flags == default_context.verify_flags
+            # The production context carries the same-interpreter stdlib default
+            # verify flags plus the two stricter X.509 flags (Python 3.13 adds
+            # them to create_default_context(), 3.12 does not).
+            expected_flags = (
+                default_context.verify_flags
+                | ssl.VERIFY_X509_PARTIAL_CHAIN
+                | ssl.VERIFY_X509_STRICT
+            )
+            assert context.verify_flags == expected_flags
+            # Meaningful on both interpreters: a context missing either
+            # stricter flag fails the same comparison.
+            bare_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            assert bare_context.verify_flags != expected_flags
+            for stricter_flag in (
+                ssl.VERIFY_X509_PARTIAL_CHAIN,
+                ssl.VERIFY_X509_STRICT,
+            ):
+                lacking = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                lacking.verify_flags = expected_flags & ~stricter_flag
+                assert lacking.verify_flags != expected_flags
             assert context.options == default_context.options
             assert context.get_ciphers() == default_context.get_ciphers()
             assert len(context.get_ca_certs()) == len(default_context.get_ca_certs())
