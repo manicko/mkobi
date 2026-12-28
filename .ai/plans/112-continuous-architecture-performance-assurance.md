@@ -3799,3 +3799,147 @@ flowchart LR
     class B,T566,T567,T518 task
     class GHR,G2 gate
 ```
+
+## REPLAN — 2026-12-28 (F-567-GATE-VERIFY-FLAGS-01; observed HEAD 88b1b22d)
+
+- **State, caller and evidence.** Planner attribution: explicit Tech Lead delegation carrying the
+  blocking `major` finding of the prepared-PR `worktree-finish main` test stage at tip
+  `88b1b22dff575a0533b55f7a918831b57b6b2002` (observed 2026-12-28, tree clean, branch
+  `worktree/mkobi-misty-pixel-73a051f6`, PR #9 OPEN with remote branch head `81d5b496`). Batch 512
+  member `567` is closed `done` (record
+  [`.ai/tasks/done/567-disable-tls-session-key-logging-in-the-app-jwt-https-transport_DONE.yaml`](../tasks/done/567-disable-tls-session-key-logging-in-the-app-jwt-https-transport_DONE.yaml),
+  implementation `7f9a2166a921e32583108e942a0f1bfa2e090b7d`, closure
+  `cb773d106684fec6386b95741a3f33bd56b95087`, validation report
+  [`.ai/tasks/validation/567-pr9-tls-keylog-rework.md`](../tasks/validation/567-pr9-tls-keylog-rework.md)
+  `ACCEPTED WITH ADVISORIES` at `cb773d10`); `512` is `in-progress`; `518` is open and pending.
+  Because the prepared-PR gate fails, the branch is not verified and cannot be handed to the
+  Product Owner until the failure is fixed.
+- **Finding evidence at the observed HEAD.** `F-567-GATE-VERIFY-FLAGS-01`: the full Python test
+  suite fails in the `test-app` container (Python 3.12, `python:3.12-slim-bookworm`,
+  `docker/Dockerfile` python-common stage; `pyproject.toml` `requires-python = ">=3.12"`) —
+  `stage=test result=failed exit=12`, summary `1 failed, 6529 passed, 271 skipped, 1 deselected`;
+  the `check` stage passed (`exit=0`) — on
+  `tests/test_review_command.py::TestAppJwtBearerTransport::test_default_https_connection_context_disables_key_logging_with_verification`
+  at the assertion `assert context.verify_flags == default_context.verify_flags`: the production
+  context has `VERIFY_X509_STRICT | VERIFY_X509_TRUSTED_FIRST | VERIFY_X509_PARTIAL_CHAIN`
+  (557088) while `ssl.create_default_context()` in Python 3.12 has only
+  `VERIFY_X509_TRUSTED_FIRST` (32768). Root cause: Python 3.13's
+  `ssl.create_default_context()` adds `VERIFY_X509_PARTIAL_CHAIN | VERIFY_X509_STRICT` (verified
+  in the host `.venv` 3.13.14 CPython source), Python 3.12 does not; the 567 test compared the
+  production context's flags with the same-interpreter `create_default_context()` flags and
+  therefore passes only on the 3.13 host, not on the 3.12 container. The production code in
+  `.ai/tools/review_gh.py` `SubprocessGhTransport._default_https_connection`
+  (`ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)`, `CERT_REQUIRED`, `check_hostname = True`,
+  `verify_flags |= VERIFY_X509_PARTIAL_CHAIN | VERIFY_X509_STRICT`,
+  `load_default_certs(Purpose.SERVER_AUTH)`) is correct and deterministic; the defect is the
+  environment-sensitive assertion in the test.
+- **Finding and disposition.** `F-567-GATE-VERIFY-FLAGS-01` → `new task` **568**
+  ([`.ai/tasks/todo/568-make-the-app-jwt-tls-context-flag-assertion-portable-across-python-versions.yaml`](../tasks/todo/568-make-the-app-jwt-tls-context-flag-assertion-portable-across-python-versions.yaml),
+  implementation, DeepSeek, verification owner Codex, priority high, risk medium,
+  `depends_on: ['567']`, `batch_parent: '512'`, objective `OBJ-033`, milestone `PERF-04`,
+  `source_findings: [F-567-GATE-VERIFY-FLAGS-01]`). Closed `567` cannot be reopened or edited, so
+  it is cited as lineage and the new member states why its result is insufficient: 567 delivered
+  the correct production TLS context and its offline controls, but the `verify_flags` parity
+  assertion in the control it added compares against the same interpreter's
+  `ssl.create_default_context()`, so it holds only on the 3.13 host and fails on the Python 3.12
+  container the suite runs in; the closure evidence was gathered on the 3.13 host only.
+- **New member 568.** The same-interpreter equality on `verify_flags` in
+  `TestAppJwtBearerTransport.test_default_https_connection_context_disables_key_logging_with_verification`
+  is replaced by an environment-independent assertion that still proves the production context's
+  flags are the same-interpreter stdlib default context's flags plus
+  `ssl.VERIFY_X509_PARTIAL_CHAIN | ssl.VERIFY_X509_STRICT` (for example
+  `context.verify_flags == default_context.verify_flags | ssl.VERIFY_X509_PARTIAL_CHAIN | ssl.VERIFY_X509_STRICT`,
+  which is identity on 3.13 and adds the two stricter flags on 3.12). Every claim the 567
+  controls make is kept: key logging disabled (`keylog_filename is None` and no keylog file
+  written for the transport path even with `SSLKEYLOGFILE` set in the environment, with the
+  negative control that `ssl.create_default_context()` under the same environment enables key
+  logging and writes the file), `verify_mode == ssl.CERT_REQUIRED`, `check_hostname is True`,
+  default CA store loaded, host `api.github.com`, timeout `5.0` and the unchanged request headers
+  with `Authorization: Bearer <jwt>`; the replacement assertion carries a meaningful control
+  (a context missing either stricter flag fails the same comparison, so the assertion is not
+  tautological on either interpreter). No production behaviour change in `.ai/tools/review_gh.py`
+  is required unless a test-only fix cannot express it; the diff evidence stays in
+  `tests/test_review_command.py` only. The test is not removed, skipped, xfailed or marked and
+  the environment is not widened. Full gate evidence (the container Python 3.12 test run plus the
+  prepared-PR `worktree-finish main` run) is required after the fix.
+- **Documentation obligation for OBJ-033.** Evidenced `no_impact_reason`: none of the
+  documentation or role surfaces states anything about the TLS verify flags, TLS context
+  construction, `verify_flags`, `VERIFY_X509_*` or `SSLKEYLOGFILE` (a repository grep across
+  `docs/`, `.agents/`, `.codex/`, `.opencode/` and `AGENTS.md` returns no transport-TLS wording;
+  the only TLS statements in `docs/` are the nginx production-edge TLS and test-only TLS notes),
+  so making the test assertion interpreter-independent introduces no normative drift and makes no
+  documented claim false; the documented contract stays "fixed host `api.github.com` with default
+  TLS verification" and the Bearer scheme for App-JWT requests. Both validator role texts stay
+  identical (unchanged); `docs/06-backend/testing.md` and the decision register are unchanged
+  (`PERF-R24`, `PERF-R25`, `PERF-R26` stay as recorded; no row appended, rewritten or
+  superseded).
+- **Edges and unchanged records.** Added task edges `567 -> 568` and `568 -> 518`; `518` is
+  amended to add `568` to `depends_on` and `verifies`, to append `F-567-GATE-VERIFY-FLAGS-01` to
+  `source_findings` (original lists kept verbatim in its `amendments` `superseded`) and to append
+  one verification step; its executor, pass criteria, evidence, `tests_to_run` and
+  `documentation_impact` are unchanged. `batch_context.updates` is appended on `512` at
+  `88b1b22dff575a0533b55f7a918831b57b6b2002`; no other parent field changes. Closed `564`, `565`,
+  `566` and `567` records and their validation reports, `522` fields, the objective ledger,
+  statuses and milestone state are untouched; nothing is reopened; no acceptance is recorded; the
+  held/excluded tasks (`210`, `252`, `316`, `362`, `382`, `414`, `435`, `551`) are untouched; no
+  implementation code is written by this REPLAN.
+- **Preserved decisions and constraints.** Batch 512 constraints stand: no new external
+  dependency, service, daemon or workflow; no gate weakening (no skip, xfail or mark and no
+  environment widening); no threshold, pin, limit, protected-reference, exception-manifest or
+  manifest change; production code is king and is not changed unless strictly needed; secret
+  hygiene; no push, merge, dispatch, settings, CODEOWNERS or ruleset change; the legacy
+  `Start-Review.ps1` launcher stays unchanged; the documentation/role surfaces stay as recorded
+  (the 567 fix has an evidenced `no_impact_reason`, and this test-only correction does too); the
+  `PERF-R24` App `6375994` merge gate and the SHA-pinned publication checks are preserved and not
+  weakened. Register rows are append-only: `PERF-R24`, `PERF-R25` and `PERF-R26` are not
+  rewritten, `PERF-R26` remains the recorded ruling, and no register row is appended. The
+  rework-validation advisories `F-V1`, `F-V2`, `A-V1`, `A-V2`, `F1`, `F2` and `ADV-A` to `ADV-D`
+  are not absorbed except where strictly needed; the held/excluded tasks stay excluded.
+  Implementation lane DeepSeek, verification owner Codex; the live client proof and any live
+  check run stay with `518` and the Product Owner.
+- **Split rationale.** One independently executable unit: a single bounded test/assertion fix
+  with its own oracle — the 567 control passes on Python 3.12 and 3.13 without weakening its
+  claims, and the full container gate plus the prepared-PR `worktree-finish main` run then pass.
+  The production context and its offline controls are one acceptance, so there is no second
+  slice and no research gate.
+- **Blockers and next actions.** No unmade ruling blocks the work; `568` is dispatchable (its only
+  prerequisite, closed `567`, is terminal). Next actions: (1) Tech Lead dispatches `568` (DeepSeek,
+  one Implementor lane); (2) the Implementor re-pins `LIVE_REGION_SHA256` in
+  `tests/test_roadmap_render.py` in the same commit as the render; (3) the prepared-PR
+  `worktree-finish main` run re-runs after the fix and both its `check` and `test` stages pass;
+  (4) after `568` is terminal, `518` independently verifies the portable assertion and keeps its
+  existing external gates (`R513-HOSTED-ACTIONS`, Product Owner; `VI-512-hosted-02`, Maintainer;
+  the Product Owner-authorized hosted controls).
+- **Validation and render note.** `uv run --no-sync python .ai/tools/roadmap.py render` updated
+  `docs/ROADMAP.md`: the PERF-04 rows (open tasks 2 -> 3, the Now block reads "512 in progress;
+  next member 568 - Make the App-JWT TLS context flag assertion portable across the container and
+  host Python"), the PERF-04 hierarchy (member `t_568`), the batch 512 internal-order graph
+  (`t_568 --> t_518`) and the open-task graph (`t_568 --> t_518`). `uv run --no-sync python
+  .ai/tools/roadmap.py check` exits 0 with `0 fail, 63 warn`, the pre-existing warning set at the
+  observed head (unchanged, not repaired here). `uv run --no-sync pytest -q --no-cov
+  tests/test_planning_docs.py` -> 33 passed. The new `LIVE_REGION_SHA256` is
+  `c8773cd74b81d75f73a65f63e0fecd6a7acbc261e9fe9c45619b832eb2435887` (previous
+  `d3bf1bc5095021b21b1c3c47726029588f667decb123f449ecb4a6a43e60e79d`): until the pin is updated,
+  `tests/test_roadmap_render.py` reports the expected one failure on
+  `test_live_region_bytes_are_pinned_to_the_baseline` (40 passed, 1 failed). The planner edits no
+  test; the outer Implementor re-pins `tests/test_roadmap_render.py` in the same commit as the
+  render.
+
+```mermaid
+flowchart LR
+    B["512 · DeepSeek · in-progress"]
+    T567["567 · DeepSeek · done"]
+    T568["568 · DeepSeek · pending"]
+    T518["518 · Codex · pending"]
+    GHR["R513-HOSTED-ACTIONS · Product Owner · open acceptance prerequisite"]
+    G2["VI-512-hosted-02 · Maintainer · open"]
+    T567 --> T568
+    T568 --> T518
+    T567 --> T518
+    GHR -.-> T518
+    G2 -.-> T518
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class B,T567,T568,T518 task
+    class GHR,G2 gate
+```

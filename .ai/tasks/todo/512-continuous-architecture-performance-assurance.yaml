@@ -1081,6 +1081,58 @@ batch_context:
       Product Owner. Closed 513-566 records, 522 fields, statuses and milestone state are not
       edited; the held/excluded tasks (210, 252, 316, 362, 382, 414, 435, 551) are untouched; plan
       112 records the same REPLAN.
+  - revision: 88b1b22dff575a0533b55f7a918831b57b6b2002
+    note: >-
+      REPLAN 2026-12-28 (observed HEAD 88b1b22dff575a0533b55f7a918831b57b6b2002, tree clean; PR #9
+      OPEN with remote branch head 81d5b496; 567 closed done with implementation 7f9a2166 and closure
+      cb773d10; 512 in-progress; 518 open and pending): new blocking finding
+      F-567-GATE-VERIFY-FLAGS-01 from the prepared-PR `worktree-finish main` test stage at tip
+      88b1b22d (stage=test result=failed exit=12; summary 1 failed, 6529 passed, 271 skipped, 1
+      deselected; the check stage passed exit=0). The full Python suite fails in the `test-app`
+      container (Python 3.12, `python:3.12-slim-bookworm`, `docker/Dockerfile` python-common stage;
+      `pyproject.toml` `requires-python = ">=3.12"`) on
+      `tests/test_review_command.py::TestAppJwtBearerTransport::test_default_https_connection_context_disables_key_logging_with_verification`
+      at `assert context.verify_flags == default_context.verify_flags`: the production context has
+      `VERIFY_X509_STRICT | VERIFY_X509_TRUSTED_FIRST | VERIFY_X509_PARTIAL_CHAIN` (557088) while
+      `ssl.create_default_context()` in Python 3.12 has only `VERIFY_X509_TRUSTED_FIRST` (32768),
+      because Python 3.13's `create_default_context()` adds
+      `VERIFY_X509_PARTIAL_CHAIN | VERIFY_X509_STRICT` and Python 3.12 does not. The production code
+      in `.ai/tools/review_gh.py` `SubprocessGhTransport._default_https_connection` is correct and
+      deterministic; the defect is the environment-sensitive assertion in the test added by 567.
+      Closed 567 is cited as lineage and not edited, reopened or superseded; it is insufficient
+      because its `verify_flags` parity assertion compares against the same interpreter's
+      `create_default_context()` and holds only on the Python 3.13 host (its closure evidence was
+      gathered there). Created member 568
+      (`.ai/tasks/todo/568-make-the-app-jwt-tls-context-flag-assertion-portable-across-python-versions.yaml`,
+      implementation, DeepSeek, verification_owner Codex, priority high, risk medium, depends_on
+      ['567'], batch_parent 512, objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      [F-567-GATE-VERIFY-FLAGS-01]): replace the same-interpreter equality on `verify_flags` with an
+      environment-independent assertion that still proves the production context's flags are the
+      stdlib default plus the two stricter flags (for example
+      `context.verify_flags == default_context.verify_flags | ssl.VERIFY_X509_PARTIAL_CHAIN | ssl.VERIFY_X509_STRICT`,
+      identity on 3.13 and adding the two flags on 3.12) and prove the control is meaningful, while
+      keeping every claim the 567 tests make (key logging disabled with `SSLKEYLOGFILE` inherited,
+      `CERT_REQUIRED`, `check_hostname = True`, default CAs loaded, fixed host api.github.com,
+      bounded timeout, Bearer headers); no production change in `.ai/tools/review_gh.py` unless a
+      test-only fix cannot express it, the diff evidence stays in `tests/test_review_command.py`;
+      full gate evidence (container test run plus the prepared-PR `worktree-finish main` run)
+      required after the fix; docs/decision register unchanged (evidenced `no_impact_reason`; no
+      document states the TLS verify flags; PERF-R24, PERF-R25 and PERF-R26 stay as recorded and no
+      register row is appended, rewritten or superseded). Edges: 567 -> 568 and 568 -> 518 added;
+      518 amended to add 568 to depends_on and verifies, to append F-567-GATE-VERIFY-FLAGS-01 to
+      source_findings (original lists kept verbatim in superseded) and to append one verification
+      step. Decisions and previous findings stand and are not reopened: batch 512 constraints (no
+      new external dependency/service/daemon/workflow; no gate weakening — no skip, xfail or mark
+      and no environment widening; no threshold/pin/limit/protected-reference/manifest change;
+      production code is king; secret hygiene; no push/merge/dispatch/settings/CODEOWNERS/ruleset
+      change; the legacy Start-Review.ps1 launcher unchanged; the documentation/role surfaces
+      unchanged and the two validator role texts reading identically), the PERF-R24 App 6375994
+      merge gate and the SHA-pinned publication checks preserved, register rows append-only;
+      implementation lane DeepSeek, verification owner Codex; the live client proof and any live
+      check run stay with 518 and the Product Owner. Closed 513-567 records (including closed 564,
+      565, 566 and 567 and their validation reports) are not edited; the held/excluded tasks (210,
+      252, 316, 362, 382, 414, 435, 551) are untouched; statuses and milestone state are not
+      changed; plan 112 records the same REPLAN.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

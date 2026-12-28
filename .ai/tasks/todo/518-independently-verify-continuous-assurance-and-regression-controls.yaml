@@ -42,6 +42,7 @@ depends_on:
 - '565'
 - '566'
 - '567'
+- '568'
 source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
 source_section: Integrated acceptance
 source_findings:
@@ -55,6 +56,7 @@ source_findings:
 - F-PR9-REVIEW-HEAD-SHA-01
 - F-PR9-REVIEW-APP-JWT-02
 - F-PR9-REVIEW-TLS-KEYLOG-03
+- F-567-GATE-VERIFY-FLAGS-01
 description: Codex validates the integrated assurance system against OBJ-033/C1-C5 at a pinned revision. Exercise
   actual callable/CI gates, independently inject controlled architecture, duplicated-work, quality, latency/resource
   and cumulative drift negatives, and prove telemetry alert/recovery.
@@ -109,6 +111,21 @@ verification_steps:
   credential, secret hygiene and the 565/566 behaviour remain unchanged. The live issuance proof
   stays with its exact missing owner and input and is never inferred from offline tests; the 564,
   565, 566 and 563 records remain historical records and are not edited.
+- >-
+  Independently verify the rework member of 567, member 568: the App-JWT TLS control
+  (`TestAppJwtBearerTransport.test_default_https_connection_context_disables_key_logging_with_verification`)
+  asserts the production context's `verify_flags` against the same-interpreter
+  `ssl.create_default_context()` flags plus `VERIFY_X509_PARTIAL_CHAIN | VERIFY_X509_STRICT`, so it
+  passes on both the Python 3.12 `test-app` container and the Python 3.13 host without weakening
+  what it proves (key logging disabled with `SSLKEYLOGFILE` inherited, `CERT_REQUIRED`,
+  `check_hostname = True`, default CAs loaded, fixed host `api.github.com`, bounded timeout and
+  Bearer headers), with a negative control showing a context missing the stricter flags fails the
+  same comparison; confirm the full Python suite passes in the Python 3.12 container and the
+  prepared-PR `worktree-finish main` test stage passes, that production TLS semantics in
+  `.ai/tools/review_gh.py` are unchanged, that no gate was weakened and no environment widened, and
+  that the 567, 566, 565 and 564 records remain historical records and are not edited. The live
+  issuance proof stays with its exact missing owner and input and is never inferred from offline
+  tests.
 failure_action: Return the specific failed slice for REPLAN; keep parent and objective unaccepted until independently
   resolved.
 acceptance_evidence:
@@ -160,6 +177,7 @@ verifies:
 - '565'
 - '566'
 - '567'
+- '568'
 amendments:
 - actor: planner
   date: '2026-12-20'
@@ -1275,3 +1293,146 @@ amendments:
     the live proof boundary left with 518 and the Product Owner. The original four steps stay
     verbatim in superseded; pass criteria, executor, acceptance_evidence, tests_to_run and
     documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-28'
+  field: verifies
+  superseded:
+  - '513'
+  - '514'
+  - '515'
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  - '536'
+  - '537'
+  - '538'
+  - '539'
+  - '540'
+  - '541'
+  - '542'
+  - '543'
+  - '544'
+  - '545'
+  - '546'
+  - '547'
+  - '548'
+  - '560'
+  - '562'
+  - '563'
+  - '564'
+  - '565'
+  - '566'
+  - '567'
+  rationale: >-
+    REPLAN 2026-12-28 (finding F-567-GATE-VERIFY-FLAGS-01 from the prepared-PR `worktree-finish main`
+    test stage at tip 88b1b22dff575a0533b55f7a918831b57b6b2002; observed HEAD
+    88b1b22dff575a0533b55f7a918831b57b6b2002, tree clean): append '568', the rework of closed 567 that
+    replaces the interpreter-sensitive `verify_flags` parity assertion in the App-JWT TLS control with
+    an environment-independent assertion and a meaningful negative control, keeping every TLS claim
+    the 567 tests make (key logging disabled, CERT_REQUIRED, check_hostname True, default CAs,
+    fixed host, bounded timeout, Bearer headers), so the integrated verification covers the
+    remediation as well. The original list stays verbatim in superseded.
+- actor: planner
+  date: '2026-12-28'
+  field: depends_on
+  superseded:
+  - '516'
+  - '517'
+  - '522'
+  - '525'
+  - '526'
+  - '527'
+  - '528'
+  - '529'
+  - '530'
+  - '531'
+  - '532'
+  - '533'
+  - '534'
+  - '535'
+  - '536'
+  - '537'
+  - '538'
+  - '539'
+  - '540'
+  - '541'
+  - '542'
+  - '543'
+  - '544'
+  - '545'
+  - '546'
+  - '547'
+  - '548'
+  - '560'
+  - '562'
+  - '563'
+  - '564'
+  - '565'
+  - '566'
+  - '567'
+  rationale: >-
+    REPLAN 2026-12-28 (finding F-567-GATE-VERIFY-FLAGS-01 from the prepared-PR `worktree-finish main`
+    test stage at tip 88b1b22dff575a0533b55f7a918831b57b6b2002; observed HEAD
+    88b1b22dff575a0533b55f7a918831b57b6b2002): add '568' so 518 cannot run before the 567 assertion
+    rework is terminal (568 depends on the closed prerequisite 567, whose `TestAppJwtBearerTransport`
+    tests in `tests/test_review_command.py` it edits). The original list stays verbatim in
+    superseded; executor, pass criteria, evidence, tests_to_run and documentation_impact are
+    unchanged.
+- actor: planner
+  date: '2026-12-28'
+  field: source_findings
+  superseded:
+  - VI-512-hosted-02
+  - VI-512-hosted-03
+  - R512-RECOVERY-TIMEOUT-01
+  - R512-REVIEW-LANE-01
+  - F-PR6-REVIEW-MERGE-GATE-01
+  - R512-REVIEWER-DESKTOP-01
+  - R512-REVIEWER-ON-DEMAND-01
+  - F-PR9-REVIEW-HEAD-SHA-01
+  - F-PR9-REVIEW-APP-JWT-02
+  - F-PR9-REVIEW-TLS-KEYLOG-03
+  rationale: >-
+    REPLAN 2026-12-28 (observed HEAD 88b1b22dff575a0533b55f7a918831b57b6b2002): append the finding
+    this verification now also covers, F-567-GATE-VERIFY-FLAGS-01 (the 567 App-JWT TLS control
+    asserted `context.verify_flags == default_context.verify_flags` against the same interpreter, so
+    it passes on the Python 3.13 host and fails on the Python 3.12 `test-app` container; verified on
+    568). The previous list stays verbatim in superseded; pass criteria, executor, evidence,
+    tests_to_run and documentation_impact are unchanged.
+- actor: planner
+  date: '2026-12-28'
+  field: verification_steps
+  superseded:
+  - >-
+    Pin the integrated candidate and reproduce the cited evidence independently; run checks below on the actual owning path, not mocks alone.
+  - >-
+    Report each pass criterion and any residual with observed evidence, owner and re-entry condition.
+  - >-
+    Independently exercise 564 in an already-open normal Codex Desktop chat and the normal installed local OpenCode entry point. Check shared credential provisioning, read-only installation/repo/PR identity, operation-local GH_REVIEW_TOKEN presence and cleanup, trusted command provenance, and negative controls. Keep the 563 launcher evidence and deferrals as historical records. Verify the SHA-pinned App 6375994 gate remains in force, and report hosted publication separately only for an explicitly authorized open PR.
+  - >-
+    Independently verify the two rework members of 564. Member 565: `publish` requires `--head-sha`, compares it with the pull request head before publication and fails closed, publishing nothing, when the head differs from the reviewed SHA; a verdict never publishes onto a head SHA the reviewer did not review, and the 560 checks and the App 6375994 SHA-pinned gate stay in force (positive and negative controls). Member 566: the App-JWT-authenticated requests (`GET app`, `GET repos/manicko/mkobi/installation`, `POST app/installations/{id}/access_tokens`) carry `Authorization: Bearer <jwt>` while the installation-token operations keep working from the operation-local credential with no secret in argv, output, logs or disk (offline mocked-transport controls with positive and negative cases). Live issuance and client proof stay recorded with their exact missing owner and input and are never inferred from offline tests; the 564, 563 and 562 records remain historical records.
+  - >-
+    Independently verify the third rework member of 564, member 567: the App-JWT HTTPS transport creates its TLS context without TLS session key logging (`keylog_filename is None`), including when the process inherits `SSLKEYLOGFILE`, while certificate verification (`CERT_REQUIRED`), hostname verification (`check_hostname = True`), default CA loading, the fixed host `api.github.com` and the bounded timeout stay in force — proven by an offline control that exercises the production default connection factory with `SSLKEYLOGFILE` set, with a negative control showing `ssl.create_default_context()` would otherwise enable key logging; no new dependency standing, the installation-token `gh` child transport, the allowlist scheme binding, the operation-local credential, secret hygiene and the 565/566 behaviour remain unchanged. The live issuance proof stays with its exact missing owner and input and is never inferred from offline tests; the 564, 565, 566 and 563 records remain historical records and are not edited.
+  rationale: >-
+    REPLAN 2026-12-28 (finding F-567-GATE-VERIFY-FLAGS-01; observed HEAD
+    88b1b22dff575a0533b55f7a918831b57b6b2002): append one verification step covering the rework member
+    568 (the 567 App-JWT TLS control asserts `verify_flags` against the same-interpreter
+    `ssl.create_default_context()` flags plus `VERIFY_X509_PARTIAL_CHAIN | VERIFY_X509_STRICT`, so it
+    passes on both the Python 3.12 `test-app` container and the Python 3.13 host without weakening
+    key-logging-disabled, `CERT_REQUIRED`, `check_hostname`, default CA, fixed-host, timeout or Bearer
+    header claims, with a negative control that rejects a context missing the stricter flags, and the
+    full Python suite plus the prepared-PR `worktree-finish main` test stage pass), with the live
+    proof boundary left with 518 and the Product Owner. The original five steps stay verbatim in
+    superseded; pass criteria, executor, acceptance_evidence, tests_to_run and documentation_impact
+    are unchanged.
