@@ -1,7 +1,7 @@
 id: '567'
 title: Disable TLS session key logging in the App-JWT HTTPS transport
 type: implementation
-status: pending
+status: done
 priority: high
 risk: medium
 roadmap_milestone: PERF-04
@@ -208,3 +208,114 @@ documentation_impact:
     unchanged; `docs/06-backend/testing.md` and `docs/00-overview/decision-register.md` are
     unchanged (`PERF-R24`, `PERF-R25`, `PERF-R26` stay as recorded, no row appended); the change is
     internal to one transport TLS-context construction and its offline test.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: '2026-12-28'
+  revision: 7f9a2166a921e32583108e942a0f1bfa2e090b7d
+  evidence:
+  - >-
+    Finding F-PR9-REVIEW-TLS-KEYLOG-03 at the observed head
+    81d5b496b32592a86d74aede23127f17fda6024d: SubprocessGhTransport.
+    _default_https_connection called ssl.create_default_context(), which reads
+    SSLKEYLOGFILE and enables TLS session key logging, so a process inheriting
+    SSLKEYLOGFILE made the App-JWT transport open and write a keylog file for
+    the requests carrying the App 6375994 JWT. Delivered in implementation
+    commit 7f9a2166a921e32583108e942a0f1bfa2e090b7d (fix(567, PERF-04):
+    disable TLS session key logging in the App-JWT HTTPS transport):
+    _default_https_connection now builds the same verified client context
+    directly with stdlib ssl - ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
+    verify_mode = ssl.CERT_REQUIRED, check_hostname = True,
+    verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN | ssl.VERIFY_X509_STRICT,
+    load_default_certs(ssl.Purpose.SERVER_AUTH) - and never sets a keylog
+    filename, so keylog_filename stays None and no keylog file is created or
+    written even when SSLKEYLOGFILE is inherited. The fixed host
+    api.github.com, the bounded timeout, the request headers, the JSON body
+    rule, the sanitized fail-closed mapping, the gh child installation-token
+    transport, the allowlist with its per-path authorization scheme, the
+    operation-local credential boundary, the trusted command provenance
+    (TRUSTED_MODULES unchanged; no new module) and the secret hygiene are
+    unchanged, and no new dependency was added. Rejected alternative: keeping
+    ssl.create_default_context() and clearing keylog_filename afterwards -
+    create_default_context() itself opens and writes the inherited keylog
+    path (the observed stdlib default wrote a 55-byte header file) before the
+    clear, so the transport would still touch a keylog file. Scope: the
+    implementation diff is limited to .ai/tools/review_gh.py and
+    tests/test_review_command.py; no documentation, role surface or decision
+    register change.
+  - >-
+    Pre-fix red evidence (tests written first and run against the pre-fix
+    review_gh.py at Phase A commit
+    4f4e4b9bea3653d3b6288b46f314177048ac9e07): uv run --no-sync pytest -q
+    --no-cov tests/test_review_command.py tests/test_review_credentials.py ->
+    2 failed, 150 passed (exit 1); both new controls failed with
+    AssertionError on keylog_filename: the context built by the pre-fix
+    default factory had keylog_filename equal to the SSLKEYLOGFILE test path
+    (.../tls-keylog-567.log) instead of None.
+  - >-
+    Post-fix context probe at 7f9a2166a921e32583108e942a0f1bfa2e090b7d with
+    SSLKEYLOGFILE set in the process environment (no network): negative
+    control ssl.create_default_context() -> keylog_filename == path True,
+    keylog file exists True, size 55 bytes; production default connection
+    factory SubprocessGhTransport._default_https_connection() -> context
+    keylog_filename None, verify_mode == ssl.CERT_REQUIRED True,
+    check_hostname True, default CAs loaded (50 certificates), verify_flags /
+    options / cipher list equal to the stdlib default context (True, True,
+    True), connection host api.github.com, timeout 5.0 s, and the transport
+    keylog path does not exist (False).
+  - >-
+    Focused offline tests at 7f9a2166a921e32583108e942a0f1bfa2e090b7d:
+    uv run --no-sync pytest -q --no-cov tests/test_review_command.py
+    tests/test_review_credentials.py -> 152 passed (exit 0; baseline at
+    81d5b496: 150 passed; 2 new controls, test_review_command.py now 120
+    tests, test_review_credentials.py 32 tests unchanged). New tests:
+    TestAppJwtBearerTransport.test_default_https_connection_context_disables_key_logging_with_verification
+    (negative control ssl.create_default_context() under inherited
+    SSLKEYLOGFILE enables key logging and creates the keylog file; the
+    production _default_https_connection() context has keylog_filename None,
+    CERT_REQUIRED, check_hostname True, default CAs loaded, verify_flags,
+    options, cipher list and CA count equal to the stdlib default context,
+    host api.github.com, timeout 5.0, and the transport keylog path is not
+    created) and
+    TestAppJwtBearerTransport.test_app_jwt_transport_builds_its_tls_context_without_key_logging
+    (the production default factory exercised through ReviewGitHub.
+    get_authenticated_app with http.client.HTTPSConnection captured: the
+    App-JWT POST/GET path builds the context with keylog_filename None,
+    CERT_REQUIRED, check_hostname True and default CAs, sends the unchanged
+    Accept, X-GitHub-Api-Version, User-Agent and Authorization: Bearer <jwt>
+    headers to /app on api.github.com with the 5 s timeout, closes the
+    connection and creates no keylog file). No existing test was updated,
+    deleted or weakened; fake credentials and mocked/stubbed connections
+    only; no live network call.
+  - >-
+    Checks at implementation commit 7f9a2166a921e32583108e942a0f1bfa2e090b7d:
+    uv run --no-sync pytest -q --no-cov tests/test_review_command.py
+    tests/test_review_credentials.py -> 152 passed (exit 0);
+    uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py -> 33
+    passed (exit 0); uv run --no-sync ruff check .ai/tools/review_gh.py
+    tests/test_review_command.py -> All checks passed! (exit 0);
+    uv run --no-sync ruff format --check .ai/tools/review_gh.py
+    tests/test_review_command.py -> 2 files already formatted (exit 0);
+    .\Makefile.ps1 roadmap-check -> verdict: 0 fail, 63 warn (exit 0;
+    pre-existing warnings unchanged); git diff limited to
+    .ai/tools/review_gh.py and tests/test_review_command.py. After the closure
+    move: tests/test_roadmap_render.py -> 41 passed and
+    tests/test_planning_docs.py -> 33 passed after the render and
+    LIVE_REGION_SHA256 re-pin in the same closure commit.
+  - >-
+    Documentation no impact (documentation_impact.no_impact_reason): none of
+    the documentation/role surfaces states anything about the TLS context,
+    TLS key logging or SSLKEYLOGFILE, so disabling key logging in the App-JWT
+    HTTPS transport introduces no normative drift and makes no documented
+    claim false; the documented contract stays the fixed host api.github.com
+    with default TLS verification and the Authorization: Bearer scheme for
+    the App-JWT requests. The two validator role texts remain identical and
+    unchanged; docs/06-backend/testing.md and
+    docs/00-overview/decision-register.md are unchanged (PERF-R24, PERF-R25
+    and PERF-R26 stay as recorded; no row appended, rewritten or superseded).
+    No new production module (TRUSTED_MODULES unchanged), no new dependency,
+    workflow, settings, ruleset, CODEOWNERS, threshold, protected-reference or
+    manifest change; parent 512 remains in-progress, sibling 518 remains
+    pending and closed 564, 565 and 566 are unchanged; no live GitHub traffic,
+    push, merge, dispatch or check run; no secret or .mkobot content was read,
+    decrypted or printed. The live issuance proof stays with task 518.
