@@ -379,35 +379,57 @@ rejected by the live `in-required-ci` ruleset (`30135882`, observed read-only on
   the exact pull request head SHA and the strict up-to-date condition holds,
   re-reads the head immediately before publishing, and publishes the required
   `agent-review` check run pinned to that exact head SHA through the GitHub
-  Checks API; the procedure is the
+  Checks API only for the reviewed head SHA (passed as the mandatory
+  `--head-sha`); a pull request head that differs from the reviewed head SHA
+  fails closed and publishes nothing. The procedure is the
   [PR review lane reference](../../.agents/skills/validate-implementation/references/pr-review-lane.md)
   and
   [agent verification playbook Recipe 18](../99-reference/agent-verification-playbook.md#recipe-18--revision-pinned-pr-review-with-the-process-local-gh_review_token).
   The lane fails closed, publishes nothing when an input is missing, and never
   pushes, merges, dispatches, reruns, cancels, changes settings or prints a
   credential.
-- A reviewer session starts only through the operator-local launcher
-  `& "$env:USERPROFILE\.mkobot\Start-Review.ps1"` in `CLI` or `Desktop` mode
-  (`-Mode CLI|Desktop`, default `CLI`). The launcher decrypts
-  `%USERPROFILE%\.mkobot\review-token.dpapi` (Windows DPAPI, readable only by
-  that Windows account) into a process-local `GH_REVIEW_TOKEN`, preserves
-  `-Runner codex|opencode` for `CLI` (running `-Runner codex` as
-  `codex --no-daemon @RunnerArgs` so the reviewer never attaches to or starts
-  the shared app-server daemon, and leaving `-Runner opencode` unchanged), and
-  in `Desktop` mode launches the package `chatgpt-desktop.exe` execution alias as
-  its child after failing closed when `CODEX_APP_SERVER_USE_LOCAL_DAEMON` is set
-  or a package `ChatGPT.exe` is already running (the deterministic message
-  `Codex Desktop is already running (ChatGPT.exe PID <pids>) and cannot receive
-  this session's environment. Fully exit Codex Desktop from the tray (Quit);
-  confirm no ChatGPT.exe from OpenAI.Codex remains; then rerun Start-Review.ps1
-  -Mode Desktop.` sets no token and never kills or attaches to the unowned
-  Desktop), waits on the launched package `ChatGPT.exe` process tree, and
-  removes `Env:GH_REVIEW_TOKEN` in `finally`. A Desktop reviewer session must use
-  a local Desktop thread; durable, remote and cloud Desktop threads are out of
-  scope and unsupported. A session started without the launcher has no
-  `GH_REVIEW_TOKEN` and fails closed without publishing anything. The full
-  launcher contract, rejected alternatives, fail-closed cases and verification
-  criteria for both modes are in
+- A plain `Review PR #N` request reaches one shared review action from an
+  already-open normal local Windows Codex Desktop chat and from a session
+  started from the normal installed OpenCode entry point: the trusted local
+  review command `.ai/tools/review_command.py` in the verified `main` checkout,
+  run from that checkout outside the pull-request checkout. No
+  `Start-Review.ps1` invocation, relaunch, launcher flag, environment edit or
+  per-review secret prompt is required. The command resolves its trusted path
+  and pins or verifies the `main` revision before acquiring credentials,
+  executes no pull-request code and accepts no arbitrary command, repository,
+  host or endpoint. It reuses the existing verified GitHub App `6375994`
+  issuer in the one current-user Windows DPAPI store
+  (`%USERPROFILE%\.mkobot\review-app-key.dpapi` and `review-app.json`) or runs
+  one-time owner enrollment (`review_command.py enroll` from standard input);
+  signing material stays outside the repository, configuration and shell
+  environment. It mints a fresh installation token on demand for
+  `manicko/mkobi` only with `checks: write`, `contents: read` and
+  `pull_requests: read`, verifies App attribution and effective scope at the
+  issuer boundary, and restricts writes to the bounded `agent-review` check run.
+  `preflight --pr N` is read-only and reports sanitized readiness and identity
+  from authenticated `installation/repositories` and selected pull-request
+  reads (a `/user` login probe is not proof); `publish --pr N --head-sha
+  <reviewed 40-hex SHA> --conclusion success|failure --summary <text>` requires
+  the reviewed head SHA, compares it with the pull request head and fails closed
+  without publishing when the head differs from it, preserves the SHA-pinned
+  checks above and verifies App `6375994`, check name and SHA in the created
+  check run.
+  `GH_REVIEW_TOKEN` exists only inside the authorized operation while it runs,
+  `GH_TOKEN` is provided only to the approved `gh` child, and both are absent
+  afterwards and kept out of argv, output, transcripts, history, logs,
+  artifacts, disk token caches and parent, User or Machine environment. The
+  lane fails closed without publishing or using a fallback credential for
+  missing input, unsuccessful issuance, a wrong App, repository or permission,
+  an invalid or expired token, an unsafe checkout, a failed cleanup, a missing
+  or malformed `--head-sha`, a pull request head that differs from the reviewed
+  head SHA, a moved head, a failed or missing required check or an unauthorized
+  target; no
+  `mkobot` PAT, ambient GitHub identity, manual hourly renewal or new service
+  substitutes. The write path defaults to mocked GitHub responses; a live
+  check run requires the Product Owner's explicit designation and authorization
+  of an open pull request. The old `Start-Review.ps1` launcher (`-Mode CLI` or
+  `Desktop`) remains optional legacy compatibility only. The command contract,
+  one-time enrollment, proof boundaries and verification criteria are in
   [agent verification playbook Recipe 18](../99-reference/agent-verification-playbook.md#recipe-18--revision-pinned-pr-review-with-the-process-local-gh_review_token).
 - This section records the gate as observed read-only; the `in-required-ci`
   ruleset and `.github/CODEOWNERS` are repository settings owned by the Product

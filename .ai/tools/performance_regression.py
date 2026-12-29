@@ -96,7 +96,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -155,12 +155,35 @@ PUBLICATION_STAGE_ADVISORY_SOURCE = (
 REGRESSION_CONFIRMATION_TRIGGER_REASON = "matched_boundary_regression"
 REGRESSION_CONFIRMATION_SOURCE = (
     "PERF-R22 / Tech Lead design ruling under the Product Owner "
-    "regression-detection requirement"
+    "regression-detection requirement; re-entered by PERF-R27 under the "
+    "Product Owner regression-detection requirement"
 )
 REGRESSION_CONFIRMATION_MAX_ATTEMPTS = 2
 REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS = 30.0
 CONFIRMATION_NO_PASS_BUDGET_REASON = "confirmation_wall_budget_insufficient"
 CONFIRMATION_NO_PASS_INVALID_REASON = "confirmation_attempt_invalid"
+# PERF-R27 re-entry of PERF-R22 (Tech Lead re-entry ruling under the Product
+# Owner regression-detection requirement, 2026-12-29): when the full second
+# attempt cannot fit the unchanged 900 s envelope, attempt 2 on pr_bounded
+# narrows to the cells/shapes/gated counters that exceeded in attempt 1. The
+# budget guard scales the attempt-1 elapsed by the narrowed/attempt-1 cell
+# ratio (rounded up to the millisecond) and keeps the unchanged 30.0 s reserve.
+CONFIRMATION_BUDGET_ESTIMATE_BASIS = (
+    "attempt-1 elapsed scaled by the attempt-2 / attempt-1 cell ratio "
+    "(rounded up to the millisecond) plus the unchanged 30.0 s safety reserve; "
+    "a full attempt 2 keeps attempt-1 elapsed plus the unchanged reserve"
+)
+TIME_DECOMPOSITION_SOURCE = (
+    "arm result timings (cells[].timings.setup.image_build_ms / "
+    "stack_ready_ms / migrate_ms, cells[].timings.publication, "
+    "cells[].timings.shapes[] measured-sample totals, "
+    "cells[].command.duration_ms) and the comparison attempt wall clock"
+)
+TIME_DECOMPOSITION_CLEANUP_BASIS = (
+    "residual of the cell scenario wall (command.duration_ms) after the timed "
+    "build, stack readiness, data preparation and measurement phases; it "
+    "bounds the scenario teardown/cleanup and other untimed scenario steps"
+)
 MIN_P95_SAMPLES = 15
 P95_METHOD = "nearest_rank_ceil_0.95n"
 
@@ -3996,7 +4019,16 @@ def _empty_regression_confirmation(envelope: Envelope) -> dict[str, Any]:
             ),
             "attempt_1_elapsed_wall_seconds": None,
             "remaining_after_attempt_1_seconds": None,
+            "required_seconds": None,
             "sufficient_for_attempt_2": None,
+            "attempt_1_cells": [],
+            "attempt_2_cells": [],
+            "attempt_2_narrowed": None,
+            "attempt_2_scenario_group": None,
+            "scope_fraction": None,
+            "full_attempt_2_required_seconds": None,
+            "full_attempt_2_sufficient": None,
+            "estimate_basis": CONFIRMATION_BUDGET_ESTIMATE_BASIS,
         },
         "attempts": [],
         "shapes": [],
@@ -4006,6 +4038,7 @@ def _empty_regression_confirmation(envelope: Envelope) -> dict[str, Any]:
             "report_only": True,
             "attempts": [],
             "host_probe": [],
+            "time_decomposition": _confirmation_time_decomposition(()),
         },
     }
 
@@ -4099,6 +4132,8 @@ def _confirmation_attempt_summary(
     remaining_seconds: float,
     base_document: Mapping[str, Any] | None,
     candidate_document: Mapping[str, Any] | None,
+    scenario_group: str | None = None,
+    measured_cells: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Return the bounded per-attempt confirmation summary."""
     verdict = _mapping(report.get("regression_verdict"))
@@ -4114,6 +4149,10 @@ def _confirmation_attempt_summary(
     return {
         "attempt": attempt,
         "arm_order": list(arm_order),
+        "scenario_group": scenario_group,
+        "measured_cells": (
+            list(measured_cells) if measured_cells is not None else sorted(cell_noise)
+        ),
         "elapsed_wall_seconds": round(max(0.0, float(elapsed_seconds)), 3),
         "remaining_wall_seconds": round(float(remaining_seconds), 3),
         "verdict": verdict.get("status"),
@@ -4200,24 +4239,362 @@ def _regression_confirmation_trigger_reason(
     return REGRESSION_CONFIRMATION_TRIGGER_REASON, ""
 
 
+def _confirmation_exceeded_cells(
+    report: Mapping[str, Any],
+    selected: Sequence[str],
+) -> tuple[str, ...]:
+    """Return the attempt-1 cells carrying a gating boundary exceedance.
+
+    A cell is an exceeded-cell confirmation target when at least one shape
+    exceeded the unchanged median boundary or at least one required gated
+    counter exceeded its unchanged boundary in attempt 1. Non-exceeded cells
+    are never re-measured by the narrowed attempt 2.
+    """
+    cells = _confirmation_matched_cells(report)
+    exceeded: set[str] = set()
+    for name, cell in cells.items():
+        for entry in cell.get("shapes", []):
+            if isinstance(entry, Mapping) and _shape_regression(entry):
+                exceeded.add(name)
+        for entry in cell.get("counters", []):
+            if (
+                isinstance(entry, Mapping)
+                and entry.get("required") is True
+                and entry.get("regression_boundary_exceeded") is True
+            ):
+                exceeded.add(name)
+    ordered = [cell for cell in selected if cell in exceeded]
+    for name in cells:
+        if name in exceeded and name not in ordered:
+            ordered.append(name)
+    return tuple(ordered)
+
+
+def _bounded_confirmation_scenario_group(cells: Sequence[str]) -> str | None:
+    """Return the bounded runner group selecting exactly ``cells``, or None.
+
+    Only groups whose cells stay inside the bounded PR read/options envelope
+    are eligible; the approved-cell vocabulary, the manifest and the mode
+    budgets are never widened.
+    """
+    wanted = tuple(cells)
+    if not wanted or len(set(wanted)) != len(wanted):
+        return None
+    if not set(wanted) <= set(BOUNDED_PR_SCENARIOS):
+        return None
+    for name, group_cells in _runner.SCENARIO_GROUPS.items():
+        if tuple(group_cells) == wanted and set(group_cells) <= set(
+            BOUNDED_PR_SCENARIOS
+        ):
+            return str(name)
+    return None
+
+
+def _milliseconds_field(value: Any) -> float | None:
+    """Return a finite non-negative millisecond value, else None."""
+    if not _is_number(value):
+        return None
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        return None
+    return number
+
+
+def _seconds_from_ms(value: float | None) -> float | None:
+    if value is None:
+        return None
+    return round(max(0.0, value) / 1000.0, 3)
+
+
+def _confirmation_publication_ms(timings: Mapping[str, Any]) -> float | None:
+    """Sum finite non-negative publication stage milliseconds (bounded depth)."""
+    publication = timings.get("publication")
+    if not isinstance(publication, Mapping):
+        return None
+    total = 0.0
+    found = False
+    pending: list[Mapping[str, Any]] = [publication]
+    inspected = 0
+    while pending:
+        current = pending.pop()
+        for value in current.values():
+            inspected += 1
+            if inspected > 64:
+                return round(total, 3) if found else None
+            if isinstance(value, Mapping):
+                pending.append(value)
+                continue
+            number = _milliseconds_field(value)
+            if number is not None:
+                total += number
+                found = True
+    return round(total, 3) if found else None
+
+
+def _confirmation_measurement_ms(timings: Mapping[str, Any]) -> float | None:
+    """Sum measured shape sample milliseconds without retaining raw samples."""
+    shapes = timings.get("shapes")
+    if not isinstance(shapes, Mapping):
+        return None
+    total = 0.0
+    found = False
+    inspected = 0
+    for entry in shapes.values():
+        if not isinstance(entry, Mapping):
+            continue
+        raw = entry.get("raw_ms")
+        if not isinstance(raw, (list, tuple)):
+            continue
+        for value in raw:
+            inspected += 1
+            if inspected > 4096:
+                return round(total, 3) if found else None
+            number = _milliseconds_field(value)
+            if number is not None:
+                total += number
+                found = True
+    return round(total, 3) if found else None
+
+
+def _confirmation_cell_time_decomposition(
+    cell_doc: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return one cell's bounded observed wall-time phases."""
+    name = cell_doc.get("cell") if isinstance(cell_doc.get("cell"), str) else None
+    status = cell_doc.get("status") if isinstance(cell_doc.get("status"), str) else None
+    command = _mapping(cell_doc.get("command"))
+    timings = _mapping(cell_doc.get("timings"))
+    setup = _mapping(timings.get("setup"))
+    wall_seconds = _seconds_from_ms(_milliseconds_field(command.get("duration_ms")))
+    build_seconds = _seconds_from_ms(_milliseconds_field(setup.get("image_build_ms")))
+    stack_ready_ms = _milliseconds_field(setup.get("stack_ready_ms"))
+    migrate_ms = _milliseconds_field(setup.get("migrate_ms"))
+    stack_start_seconds = (
+        _seconds_from_ms(max(0.0, stack_ready_ms - (migrate_ms or 0.0)))
+        if stack_ready_ms is not None
+        else None
+    )
+    publication_ms = _confirmation_publication_ms(timings)
+    preparation_parts = [
+        value for value in (migrate_ms, publication_ms) if value is not None
+    ]
+    data_preparation_seconds = (
+        _seconds_from_ms(sum(preparation_parts)) if preparation_parts else None
+    )
+    measurement_seconds = _seconds_from_ms(_confirmation_measurement_ms(timings))
+    known = [
+        value
+        for value in (
+            build_seconds,
+            stack_start_seconds,
+            data_preparation_seconds,
+            measurement_seconds,
+        )
+        if value is not None
+    ]
+    cleanup_seconds = (
+        round(max(0.0, wall_seconds - sum(known)), 3)
+        if wall_seconds is not None and known
+        else None
+    )
+    return {
+        "cell": name,
+        "status": status,
+        "scenario_wall_seconds": wall_seconds,
+        "build_seconds": build_seconds,
+        "stack_start_seconds": stack_start_seconds,
+        "data_preparation_seconds": data_preparation_seconds,
+        "measurement_seconds": measurement_seconds,
+        "cleanup_seconds": cleanup_seconds,
+    }
+
+
+def _confirmation_arm_time_decomposition(
+    arm: str,
+    document: Mapping[str, Any] | None,
+    *,
+    measured_cells: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Return one arm's bounded per-cell time decomposition."""
+    base: dict[str, Any] = {
+        "arm": arm,
+        "available": isinstance(document, Mapping),
+        "cells": [],
+    }
+    if not isinstance(document, Mapping):
+        return base
+    raw_cells = document.get("cells")
+    if not isinstance(raw_cells, list):
+        return base
+    allowed = set(measured_cells) if measured_cells is not None else None
+    entries: list[dict[str, Any]] = []
+    for cell in raw_cells:
+        if not isinstance(cell, Mapping):
+            continue
+        if cell.get("status") == "not_selected":
+            continue
+        name = cell.get("cell")
+        if allowed is not None and (not isinstance(name, str) or name not in allowed):
+            continue
+        entries.append(_confirmation_cell_time_decomposition(cell))
+    base["cells"] = entries
+    return base
+
+
+def _confirmation_time_decomposition_attempt(
+    *,
+    attempt: int,
+    arm_order: Sequence[str],
+    elapsed_wall_seconds: float,
+    measured_cells: Sequence[str],
+    base_document: Mapping[str, Any] | None,
+    candidate_document: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Return one attempt's observed build/stack/data/measure/cleanup phases."""
+    documents: dict[str, Mapping[str, Any] | None] = {
+        "base": base_document,
+        "candidate": candidate_document,
+    }
+    arms = [
+        _confirmation_arm_time_decomposition(
+            arm,
+            documents.get(arm),
+            measured_cells=measured_cells,
+        )
+        for arm in arm_order
+    ]
+    phase_keys = (
+        "build_seconds",
+        "stack_start_seconds",
+        "data_preparation_seconds",
+        "measurement_seconds",
+        "cleanup_seconds",
+    )
+    totals = {key: 0.0 for key in phase_keys}
+    counts = {key: 0 for key in phase_keys}
+    scenario_wall = 0.0
+    wall_found = False
+    for arm in arms:
+        for cell in arm["cells"]:
+            wall = cell.get("scenario_wall_seconds")
+            if wall is not None:
+                scenario_wall += float(wall)
+                wall_found = True
+            for key in phase_keys:
+                value = cell.get(key)
+                if value is not None:
+                    totals[key] += float(value)
+                    counts[key] += 1
+    elapsed = round(max(0.0, float(elapsed_wall_seconds)), 3)
+    return {
+        "attempt": attempt,
+        "arm_order": list(arm_order),
+        "measured_cells": list(measured_cells),
+        "elapsed_wall_seconds": elapsed,
+        "scenario_wall_seconds": round(scenario_wall, 3) if wall_found else None,
+        "phases": {
+            key: (round(totals[key], 3) if counts[key] else None) for key in phase_keys
+        },
+        "unattributed_attempt_seconds": (
+            round(max(0.0, elapsed - scenario_wall), 3) if wall_found else None
+        ),
+        "arms": arms,
+    }
+
+
+def _confirmation_time_decomposition(
+    attempts: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Return the bounded, sanitized, report-only time decomposition record."""
+    return {
+        "gating": False,
+        "report_only": True,
+        "source": TIME_DECOMPOSITION_SOURCE,
+        "cleanup_basis": TIME_DECOMPOSITION_CLEANUP_BASIS,
+        "attempts": [copy.deepcopy(dict(attempt)) for attempt in attempts],
+    }
+
+
+def _confirmation_scoped_estimate(
+    elapsed: Decimal, attempt_1_cells: int, attempt_2_cells: int
+) -> Decimal:
+    """Return the conservative attempt-2 estimate for the measured cell scope."""
+    if attempt_2_cells >= attempt_1_cells:
+        return elapsed.quantize(Decimal("0.001"))
+    return (elapsed * Decimal(attempt_2_cells) / Decimal(attempt_1_cells)).quantize(
+        Decimal("0.001"), rounding=ROUND_CEILING
+    )
+
+
 def _confirmation_budget_decision(
     *,
     envelope: Envelope,
     attempt_elapsed_seconds: float,
     remaining_after_attempt_1_seconds: float,
+    attempt_1_cells: int = 1,
+    attempt_2_cells: int | None = None,
 ) -> dict[str, Any]:
-    """Return the fail-closed budget guard for a second matched attempt."""
-    estimate = (
-        max(0.0, float(attempt_elapsed_seconds))
-        + REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS
-    )
+    """Return the fail-closed budget guard adapted to the attempt-2 scope.
+
+    PERF-R27 re-entry of PERF-R22: the estimate for the narrowed,
+    exceeded-cell-only attempt 2 scales the observed attempt-1 elapsed by the
+    attempt-2 / attempt-1 cell ratio (rounded up to the millisecond) and adds
+    the unchanged 30.0 s safety reserve. A full attempt 2 keeps the unchanged
+    ``attempt_elapsed + reserve`` estimate. The guard refuses whenever the
+    remaining envelope time cannot cover the estimate plus the reserve; the
+    wall budget is never reset, extended or enlarged.
+    """
+    elapsed = max(0.0, float(attempt_elapsed_seconds))
+    cells_1 = max(1, int(attempt_1_cells))
+    cells_2 = cells_1 if attempt_2_cells is None else max(0, int(attempt_2_cells))
+    cells_2 = min(cells_2, cells_1)
+    elapsed_dec = Decimal(str(elapsed))
+    scope_dec = _confirmation_scoped_estimate(elapsed_dec, cells_1, cells_2)
+    full_dec = _confirmation_scoped_estimate(elapsed_dec, cells_1, cells_1)
+    margin_dec = Decimal(str(REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS))
+    required_dec = scope_dec + margin_dec
+    full_required_dec = full_dec + margin_dec
     remaining = float(remaining_after_attempt_1_seconds)
-    sufficient = remaining > 0 and remaining >= estimate
+    remaining_dec = Decimal(str(remaining))
+    sufficient = remaining > 0 and remaining_dec >= required_dec
+    full_sufficient = remaining > 0 and remaining_dec >= full_required_dec
     return {
-        "required_seconds": round(estimate, 3),
+        "required_seconds": float(required_dec.quantize(Decimal("0.001"))),
         "remaining_seconds": round(remaining, 3),
         "sufficient": sufficient,
+        "attempt_1_cells": cells_1,
+        "attempt_2_cells": cells_2,
+        "scope_fraction": round(cells_2 / cells_1, 6),
+        "scope_estimate_seconds": float(scope_dec),
+        "safety_margin_seconds": REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS,
+        "full_attempt_2_required_seconds": float(
+            full_required_dec.quantize(Decimal("0.001"))
+        ),
+        "full_attempt_2_sufficient": full_sufficient,
     }
+
+
+def _apply_confirmation_budget(
+    block: dict[str, Any],
+    decision: Mapping[str, Any],
+    attempt_meta: Mapping[str, Any],
+) -> None:
+    """Copy the adopted budget decision onto the report ``budget`` block."""
+    block.update({
+        "attempt_1_elapsed_wall_seconds": attempt_meta["elapsed_wall_seconds"],
+        "remaining_after_attempt_1_seconds": attempt_meta["remaining_wall_seconds"],
+        "sufficient_for_attempt_2": bool(decision["sufficient"]),
+        "required_seconds": decision["required_seconds"],
+        "attempt_1_cells": list(decision.get("attempt_1_cell_names", [])),
+        "attempt_2_cells": list(decision.get("attempt_2_cell_names", [])),
+        "attempt_2_narrowed": bool(decision.get("attempt_2_narrowed", False)),
+        "attempt_2_scenario_group": decision.get("attempt_2_scenario_group"),
+        "scope_fraction": decision.get("scope_fraction"),
+        "full_attempt_2_required_seconds": decision.get(
+            "full_attempt_2_required_seconds"
+        ),
+        "full_attempt_2_sufficient": decision.get("full_attempt_2_sufficient"),
+    })
 
 
 def _confirmation_number(value: Any) -> float | None:
@@ -4263,17 +4640,28 @@ def _confirmation_matched_cells(
 def _build_shape_confirmation_entries(
     attempt1_report: Mapping[str, Any],
     attempt2_report: Mapping[str, Any],
+    *,
+    remeasured_cells: Sequence[str] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
-    """Combine per-attempt shape median deltas into bounded adjudication rows."""
+    """Combine per-attempt shape median deltas into bounded adjudication rows.
+
+    With ``remeasured_cells`` set (the PERF-R27 narrowed attempt 2), attempt 2
+    measured only those cells: non-re-measured cells and shapes that did not
+    exceed in attempt 1 keep their attempt-1 disposition standing and are not
+    confirmation targets. Without it the unchanged combined-ratio adjudication
+    applies to every shape of both attempts.
+    """
     cells1 = _confirmation_matched_cells(attempt1_report)
     cells2 = _confirmation_matched_cells(attempt2_report)
+    narrowed = remeasured_cells is not None
+    remeasured = set(remeasured_cells) if remeasured_cells is not None else None
     invalid_reason: str | None = None
     entries: list[dict[str, Any]] = []
     names = list(dict.fromkeys([*cells1.keys(), *cells2.keys()]))
     for cell_name in names:
         cell1 = cells1.get(cell_name)
         cell2 = cells2.get(cell_name)
-        if cell1 is None or cell2 is None:
+        if cell1 is None:
             invalid_reason = invalid_reason or "attempt_cell_missing"
             continue
         shapes1 = {
@@ -4281,6 +4669,37 @@ def _build_shape_confirmation_entries(
             for entry in cell1.get("shapes", [])
             if isinstance(entry, Mapping) and isinstance(entry.get("shape"), str)
         }
+        cell_re_measured = remeasured is None or cell_name in remeasured
+        if not cell_re_measured:
+            if cell2 is not None:
+                invalid_reason = invalid_reason or "attempt_cell_unexpected"
+            for shape_name in shapes1:
+                entry1 = shapes1[shape_name]
+                delta1 = _mapping(entry1.get("median_delta"))
+                r1 = _confirmation_number(delta1.get("relative_delta_fraction"))
+                exceeded1 = _shape_regression(entry1)
+                if exceeded1:
+                    invalid_reason = invalid_reason or "attempt_cell_not_remeasured"
+                entries.append({
+                    "cell": cell_name,
+                    "shape": shape_name,
+                    "attempts": [
+                        {
+                            "attempt": 1,
+                            "relative_delta_fraction": r1,
+                            "boundary_exceeded": exceeded1,
+                        },
+                    ],
+                    "combined_ratio": None,
+                    "combined_boundary_exceeded": False,
+                    "disposition": "within_boundary",
+                    "re_measured": False,
+                    "attempt_1_disposition_standing": True,
+                })
+            continue
+        if cell2 is None:
+            invalid_reason = invalid_reason or "attempt_cell_missing"
+            continue
         shapes2 = {
             str(entry.get("shape")): entry
             for entry in cell2.get("shapes", [])
@@ -4299,9 +4718,35 @@ def _build_shape_confirmation_entries(
             delta2 = _mapping(entry2.get("median_delta"))
             r1 = _confirmation_number(delta1.get("relative_delta_fraction"))
             r2 = _confirmation_number(delta2.get("relative_delta_fraction"))
-            combined_ratio, combined_exceeded = _combine_confirmation_ratios(r1, r2)
             exceeded1 = _shape_regression(entry1)
             exceeded2 = _shape_regression(entry2)
+            attempt_records = [
+                {
+                    "attempt": 1,
+                    "relative_delta_fraction": r1,
+                    "boundary_exceeded": exceeded1,
+                },
+                {
+                    "attempt": 2,
+                    "relative_delta_fraction": r2,
+                    "boundary_exceeded": exceeded2,
+                },
+            ]
+            if narrowed and not exceeded1:
+                # Attempt 1 kept this shape within the unchanged boundary: its
+                # disposition stands and attempt 2 does not re-adjudicate it.
+                entries.append({
+                    "cell": cell_name,
+                    "shape": shape_name,
+                    "attempts": attempt_records,
+                    "combined_ratio": None,
+                    "combined_boundary_exceeded": False,
+                    "disposition": "within_boundary",
+                    "re_measured": True,
+                    "attempt_1_disposition_standing": True,
+                })
+                continue
+            combined_ratio, combined_exceeded = _combine_confirmation_ratios(r1, r2)
             if combined_exceeded:
                 disposition = "confirmed_regression"
             elif exceeded1 or exceeded2:
@@ -4311,21 +4756,12 @@ def _build_shape_confirmation_entries(
             entries.append({
                 "cell": cell_name,
                 "shape": shape_name,
-                "attempts": [
-                    {
-                        "attempt": 1,
-                        "relative_delta_fraction": r1,
-                        "boundary_exceeded": exceeded1,
-                    },
-                    {
-                        "attempt": 2,
-                        "relative_delta_fraction": r2,
-                        "boundary_exceeded": exceeded2,
-                    },
-                ],
+                "attempts": attempt_records,
                 "combined_ratio": combined_ratio,
                 "combined_boundary_exceeded": combined_exceeded,
                 "disposition": disposition,
+                "re_measured": True,
+                "attempt_1_disposition_standing": False,
             })
     return entries, invalid_reason
 
@@ -4351,17 +4787,27 @@ def _counter_attempt_record(
 def _build_counter_confirmation_entries(
     attempt1_report: Mapping[str, Any],
     attempt2_report: Mapping[str, Any],
+    *,
+    remeasured_cells: Sequence[str] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
-    """Combine per-attempt gated counter exceedances (both-attempt rule)."""
+    """Combine per-attempt gated counter exceedances (both-attempt rule).
+
+    With ``remeasured_cells`` set (the PERF-R27 narrowed attempt 2), attempt 2
+    measured only those cells: non-re-measured cells and counters that did not
+    exceed in attempt 1 keep their attempt-1 disposition standing. Without it
+    the unchanged both-attempts rule applies to every required counter.
+    """
     cells1 = _confirmation_matched_cells(attempt1_report)
     cells2 = _confirmation_matched_cells(attempt2_report)
+    narrowed = remeasured_cells is not None
+    remeasured = set(remeasured_cells) if remeasured_cells is not None else None
     invalid_reason: str | None = None
     entries: list[dict[str, Any]] = []
     names = list(dict.fromkeys([*cells1.keys(), *cells2.keys()]))
     for cell_name in names:
         cell1 = cells1.get(cell_name)
         cell2 = cells2.get(cell_name)
-        if cell1 is None or cell2 is None:
+        if cell1 is None:
             invalid_reason = invalid_reason or "attempt_cell_missing"
             continue
         counters1 = {
@@ -4371,6 +4817,29 @@ def _build_counter_confirmation_entries(
             and isinstance(entry.get("metric"), str)
             and entry.get("required") is True
         }
+        cell_re_measured = remeasured is None or cell_name in remeasured
+        if not cell_re_measured:
+            if cell2 is not None:
+                invalid_reason = invalid_reason or "attempt_cell_unexpected"
+            for metric in counters1:
+                entry1 = counters1[metric]
+                exceeded1 = bool(entry1.get("regression_boundary_exceeded") is True)
+                if exceeded1:
+                    invalid_reason = invalid_reason or "attempt_cell_not_remeasured"
+                entries.append({
+                    "cell": cell_name,
+                    "metric": metric,
+                    "unit": entry1.get("unit"),
+                    "attempts": [_counter_attempt_record(1, entry1, exceeded1)],
+                    "boundary_exceeded_in_both": False,
+                    "disposition": "within_boundary",
+                    "re_measured": False,
+                    "attempt_1_disposition_standing": True,
+                })
+            continue
+        if cell2 is None:
+            invalid_reason = invalid_reason or "attempt_cell_missing"
+            continue
         counters2 = {
             str(entry.get("metric")): entry
             for entry in cell2.get("counters", [])
@@ -4391,6 +4860,29 @@ def _build_counter_confirmation_entries(
                 entry2 is not None
                 and entry2.get("regression_boundary_exceeded") is True
             )
+            unit = (
+                entry1.get("unit")
+                if entry1 is not None
+                else entry2.get("unit")
+                if entry2 is not None
+                else None
+            )
+            attempt_records = [
+                _counter_attempt_record(1, entry1, exceeded1),
+                _counter_attempt_record(2, entry2, exceeded2),
+            ]
+            if narrowed and not exceeded1:
+                entries.append({
+                    "cell": cell_name,
+                    "metric": metric,
+                    "unit": unit,
+                    "attempts": attempt_records,
+                    "boundary_exceeded_in_both": False,
+                    "disposition": "within_boundary",
+                    "re_measured": True,
+                    "attempt_1_disposition_standing": True,
+                })
+                continue
             confirmed = exceeded1 and exceeded2
             if confirmed:
                 disposition = "confirmed_regression"
@@ -4401,19 +4893,12 @@ def _build_counter_confirmation_entries(
             entries.append({
                 "cell": cell_name,
                 "metric": metric,
-                "unit": (
-                    entry1.get("unit")
-                    if entry1 is not None
-                    else entry2.get("unit")
-                    if entry2 is not None
-                    else None
-                ),
-                "attempts": [
-                    _counter_attempt_record(1, entry1, exceeded1),
-                    _counter_attempt_record(2, entry2, exceeded2),
-                ],
+                "unit": unit,
+                "attempts": attempt_records,
                 "boundary_exceeded_in_both": confirmed,
                 "disposition": disposition,
+                "re_measured": True,
+                "attempt_1_disposition_standing": False,
             })
     return entries, invalid_reason
 
@@ -4466,7 +4951,10 @@ def _confirmation_report_validity(report: Mapping[str, Any]) -> tuple[bool, str 
     return False, "fixed_reference_not_permitted"
 
 
-def _confirmation_diagnostics(attempts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _confirmation_diagnostics(
+    attempts: Sequence[Mapping[str, Any]],
+    time_decomposition_attempts: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
     """Return report-only non-gating arm/elapsed/host-probe diagnostics."""
     return {
         "gating": False,
@@ -4475,6 +4963,8 @@ def _confirmation_diagnostics(attempts: Sequence[Mapping[str, Any]]) -> dict[str
             {
                 "attempt": attempt.get("attempt"),
                 "arm_order": list(attempt.get("arm_order", [])),
+                "scenario_group": attempt.get("scenario_group"),
+                "measured_cells": list(attempt.get("measured_cells", [])),
                 "elapsed_wall_seconds": attempt.get("elapsed_wall_seconds"),
                 "remaining_wall_seconds": attempt.get("remaining_wall_seconds"),
             }
@@ -4488,6 +4978,9 @@ def _confirmation_diagnostics(attempts: Sequence[Mapping[str, Any]]) -> dict[str
             }
             for attempt in attempts
         ],
+        "time_decomposition": _confirmation_time_decomposition(
+            time_decomposition_attempts
+        ),
     }
 
 
@@ -5018,7 +5511,16 @@ def _empty_report(
                     "safety margin; a gating fixed-reference regression on "
                     "attempt 1 is an independent veto and is never retried; "
                     "never more than two attempts total and only one rerun "
-                    "kind per run"
+                    "kind per run; PERF-R27 re-entry: when a full attempt 2 "
+                    "cannot fit the unchanged 900 s envelope, attempt 2 "
+                    "measures only the cells that exceeded in attempt 1 "
+                    "(attempt 1 unchanged; both cells when attempt 1 exceeded "
+                    "in both) in [candidate, base] order on fresh isolated "
+                    "stacks with the same comparators, thresholds, sample "
+                    "counts and warmups, and the budget estimate scales the "
+                    "attempt-1 elapsed by the narrowed/attempt-1 cell ratio "
+                    "(rounded up) plus the unchanged reserve; a narrowed "
+                    "refusal stays fail-closed"
                 ),
                 "arm_order": {
                     "attempt_1": ["base", "candidate"],
@@ -5030,7 +5532,11 @@ def _empty_report(
                     "recorded; gated counters confirmed only when the same "
                     "counter exceeds its unchanged boundary (including the CPU "
                     "5.0 pp and memory 32.0 MiB floors where applicable) in "
-                    "both attempts; any confirmed shape/counter -> regression, "
+                    "both attempts; under the narrowed attempt 2 only "
+                    "attempt-1 exceedances are confirmation targets and "
+                    "non-exceeded scenarios, shapes and counters are recorded "
+                    "not re-measured with their attempt-1 disposition "
+                    "standing; any confirmed shape/counter -> regression, "
                     "all rescinded with both attempts valid and no gating "
                     "fixed-reference regression on attempt 2 -> pass (a "
                     "gating fixed-reference regression on attempt 2 confirms "
@@ -5849,6 +6355,7 @@ def _invoke_arm_with_transient_retry(
     remaining_wall_seconds: Callable[[], float],
     harness_retry: dict[str, Any],
     retry_permitted: bool,
+    scenario_group: str | None = None,
 ) -> tuple[int, str, str, Mapping[str, Any] | None]:
     """Invoke one arm once, plus at most one bounded transient stack retry per attempt (D5).
 
@@ -5860,7 +6367,9 @@ def _invoke_arm_with_transient_retry(
     reset; an insufficient remaining budget records a skip marker and returns
     the original failure. Every retry event is recorded per attempt/arm in the
     bounded ``records`` list while the latest event is mirrored on the typed
-    top-level fields.
+    top-level fields. ``scenario_group`` selects a bounded runner group for
+    this attempt only (PERF-R27 narrowed attempt 2) and never widens the
+    envelope's cells.
     """
     argv = build_runner_argv(
         repo_root=repo_root,
@@ -5876,6 +6385,7 @@ def _invoke_arm_with_transient_retry(
         workflow_sha=workflow_sha,
         runner_policy=runner_policy,
         reference_binding=reference_binding,
+        scenario_group=scenario_group,
     )
     code, stdout, stderr = _call_invoker(invoke, argv, repo_root, max(1.0, timeout))
     document = read_result(output_path)
@@ -5942,6 +6452,7 @@ def _invoke_arm_with_transient_retry(
         workflow_sha=workflow_sha,
         runner_policy=runner_policy,
         reference_binding=reference_binding,
+        scenario_group=scenario_group,
     )
     record["attempted"] = True
     record["attempts"] = 1
@@ -6345,13 +6856,33 @@ def build_runner_argv(
     workflow_sha: str | None = None,
     runner_policy: str = "hosted",
     reference_binding: Mapping[str, Any] | None = None,
+    scenario_group: str | None = None,
 ) -> list[str]:
-    """Build the single-revision runner invocation for one revision (one call)."""
+    """Build the single-revision runner invocation for one revision (one call).
+
+    ``scenario_group`` optionally selects a bounded runner group for one
+    invocation (the PERF-R27 narrowed attempt 2); it must stay inside the
+    approved group vocabulary and inside the envelope's cells, so an
+    invocation can never widen the approved cell set.
+    """
     if not _REVISION_RE.fullmatch(revision_sha):
         raise UsageError("revision_sha must be an exact 40-hex revision SHA")
     policy = _normalize_runner_policy(runner_policy)
     lane = normalize_lane_identity(lane_identity)
     lane_name = str(lane.get("lane") or _runner.LANE_MANUAL_DISPATCH)
+    if scenario_group is None:
+        group = envelope.scenario_group
+    else:
+        group = str(scenario_group).strip().lower()
+    group_cells = _runner.SCENARIO_GROUPS.get(group)
+    if group_cells is None:
+        raise UsageError(
+            "scenario_group must be an approved bounded runner scenario group"
+        )
+    if not set(group_cells) <= set(envelope.cells):
+        raise UsageError(
+            "scenario_group cells must stay within the approved envelope cells"
+        )
     argv = [
         sys.executable,
         ".ai/tools/qualification_runner.py",
@@ -6379,7 +6910,7 @@ def build_runner_argv(
         "--lane",
         lane_name,
         "--scenario-group",
-        envelope.scenario_group,
+        group,
     ]
     if workflow_sha is not None:
         argv.extend(["--workflow-sha", workflow_sha])
@@ -6492,6 +7023,17 @@ def execute_comparison(
     never extended or reset. No other failure is retried and the verdict
     rules are unchanged.
 
+    PERF-R27 re-entry of PERF-R22: attempt 1 is unchanged (full bounded suite,
+    ``base -> candidate``). On a triggered confirmation the full reversed
+    attempt 2 is tried first; when its budget guard refuses, attempt 2 is
+    narrowed to the cells that exceeded in attempt 1, still in
+    ``[candidate, base]`` order on fresh isolated stacks with the same
+    comparators, thresholds, sample counts and warmups, and the guard scales
+    the attempt-1 elapsed by the narrowed/attempt-1 cell ratio plus the
+    unchanged 30 s reserve. Non-exceeded cells are recorded as not re-measured
+    with their attempt-1 disposition standing. Refusal stays the typed
+    fail-closed no-pass ``confirmation_wall_budget_insufficient`` (exit 2).
+
     On the approved first-stage schedule/manual_dispatch/release lanes the base
     arm, candidate arm, workflow revision, manifest and lane are bound to the
     verified protected reference baseline; any missing or mismatched binding
@@ -6571,14 +7113,55 @@ def execute_comparison(
     regression_confirmation["reason"] = "not_triggered"
     attempt_reports: list[dict[str, Any]] = []
     attempt_metas: list[dict[str, Any]] = []
+    time_decomposition_attempts: list[dict[str, Any]] = []
     pending_kind = "initial"
     confirmation_trigger: str | None = None
     confirmation_budget: dict[str, Any] | None = None
+    confirmation_narrowed = False
+    confirmation_cells: tuple[str, ...] = ()
+    confirmation_scenario_group: str | None = None
     regression_confirmation_denial = "not_evaluated"
     budget_insufficient_for_confirmation = False
 
     def remaining_wall_seconds() -> float:
         return float(envelope.max_wall_seconds) - (monotonic() - started)
+
+    def record_time_decomposition(
+        *,
+        attempt_number: int,
+        arm_order: Sequence[str],
+        elapsed_seconds: float,
+        measured_cells: Sequence[str],
+        base_document: Mapping[str, Any] | None,
+        candidate_document: Mapping[str, Any] | None,
+    ) -> None:
+        time_decomposition_attempts.append(
+            _confirmation_time_decomposition_attempt(
+                attempt=attempt_number,
+                arm_order=arm_order,
+                elapsed_wall_seconds=elapsed_seconds,
+                measured_cells=measured_cells,
+                base_document=base_document,
+                candidate_document=candidate_document,
+            )
+        )
+
+    def not_remeasured_cells() -> list[str]:
+        if not confirmation_narrowed or not attempt_reports:
+            return []
+        return [
+            name
+            for name in _confirmation_matched_cells(attempt_reports[0])
+            if name not in confirmation_cells
+        ]
+
+    def adjudication_scope() -> dict[str, Any]:
+        return {
+            "attempt_2_narrowed": confirmation_narrowed,
+            "attempt_2_cells": list(confirmation_cells),
+            "attempt_2_scenario_group": confirmation_scenario_group,
+            "not_remeasured_cells": not_remeasured_cells(),
+        }
 
     def confirmation_failure_report(
         failure_report: Mapping[str, Any],
@@ -6597,17 +7180,12 @@ def execute_comparison(
             *([dict(failure_meta)] if failure_meta is not None else []),
         ]
         if confirmation_budget is not None and attempt_metas:
-            record["budget"].update({
-                "attempt_1_elapsed_wall_seconds": attempt_metas[0][
-                    "elapsed_wall_seconds"
-                ],
-                "remaining_after_attempt_1_seconds": attempt_metas[0][
-                    "remaining_wall_seconds"
-                ],
-                "sufficient_for_attempt_2": bool(confirmation_budget["sufficient"]),
-                "required_seconds": confirmation_budget["required_seconds"],
-            })
-        record["diagnostics"] = _confirmation_diagnostics(record["attempts"])
+            _apply_confirmation_budget(
+                record["budget"], confirmation_budget, attempt_metas[0]
+            )
+        record["diagnostics"] = _confirmation_diagnostics(
+            record["attempts"], time_decomposition_attempts
+        )
         record["trigger"] = confirmation_trigger
         record["triggered"] = True
         record["attempted"] = True
@@ -6628,6 +7206,7 @@ def execute_comparison(
             "attempt_1_exceedances_rescinded": False,
             "attempt_2_valid": False,
             "invalid_reason": no_pass_reason,
+            **adjudication_scope(),
         }
         return _finalize_confirmation_report(
             failure_report,
@@ -6656,11 +7235,16 @@ def execute_comparison(
             break
         attempt_kind = pending_kind
         attempt_started_at = started + elapsed
-        arm_order = (
-            ("candidate", "base")
-            if attempt_kind == "regression_confirmation"
-            else ("base", "candidate")
-        )
+        attempt_measured_cells: tuple[str, ...] = selected
+        attempt_scenario_group: str | None = None
+        if attempt_kind == "regression_confirmation":
+            arm_order: tuple[str, ...] = ("candidate", "base")
+            if confirmation_cells:
+                attempt_measured_cells = confirmation_cells
+            if confirmation_narrowed and confirmation_scenario_group is not None:
+                attempt_scenario_group = confirmation_scenario_group
+        else:
+            arm_order = ("base", "candidate")
         # The per-arm transient retry allowance is scoped to one comparison
         # attempt; the envelope wall budget itself is never reset or extended.
         retried_arms: set[str] = set()
@@ -6704,7 +7288,7 @@ def execute_comparison(
                     base_sha=base_sha,
                     lane_identity=normalized_lane,
                     envelope=envelope,
-                    selected_cells=selected,
+                    selected_cells=attempt_measured_cells,
                     verdict=RegressionVerdict.FAIL,
                     reason_code="wall_budget_exhausted",
                     reason=(
@@ -6722,6 +7306,18 @@ def execute_comparison(
                 )
                 if attempt_kind == "regression_confirmation":
                     now = monotonic()
+                    failure_elapsed = max(0.0, now - attempt_started_at)
+                    failure_remaining = float(envelope.max_wall_seconds) - (
+                        now - started
+                    )
+                    record_time_decomposition(
+                        attempt_number=attempt,
+                        arm_order=arm_order,
+                        elapsed_seconds=failure_elapsed,
+                        measured_cells=attempt_measured_cells,
+                        base_document=base_doc,
+                        candidate_document=candidate_doc,
+                    )
                     return confirmation_failure_report(
                         failure_report,
                         reason_code=CONFIRMATION_NO_PASS_BUDGET_REASON,
@@ -6736,11 +7332,14 @@ def execute_comparison(
                             failure_report,
                             attempt=attempt,
                             arm_order=arm_order,
-                            elapsed_seconds=max(0.0, now - attempt_started_at),
-                            remaining_seconds=float(envelope.max_wall_seconds)
-                            - (now - started),
+                            elapsed_seconds=failure_elapsed,
+                            remaining_seconds=failure_remaining,
                             base_document=base_doc,
                             candidate_document=candidate_doc,
+                            scenario_group=(
+                                attempt_scenario_group or envelope.scenario_group
+                            ),
+                            measured_cells=attempt_measured_cells,
                         ),
                     )
                 return failure_report
@@ -6766,6 +7365,7 @@ def execute_comparison(
                 remaining_wall_seconds=remaining_wall_seconds,
                 harness_retry=harness_retry,
                 retry_permitted=arm not in retried_arms,
+                scenario_group=attempt_scenario_group,
             )
             if (
                 harness_retry.get("attempt") == attempt
@@ -6785,7 +7385,7 @@ def execute_comparison(
                     base_sha=base_sha,
                     lane_identity=normalized_lane,
                     envelope=envelope,
-                    selected_cells=selected,
+                    selected_cells=attempt_measured_cells,
                     verdict=verdict,
                     reason_code=reason_code,
                     reason=f"{arm} arm: {reason}",
@@ -6801,6 +7401,18 @@ def execute_comparison(
                 )
                 if attempt_kind == "regression_confirmation":
                     now = monotonic()
+                    failure_elapsed = max(0.0, now - attempt_started_at)
+                    failure_remaining = float(envelope.max_wall_seconds) - (
+                        now - started
+                    )
+                    record_time_decomposition(
+                        attempt_number=attempt,
+                        arm_order=arm_order,
+                        elapsed_seconds=failure_elapsed,
+                        measured_cells=attempt_measured_cells,
+                        base_document=base_doc,
+                        candidate_document=candidate_doc,
+                    )
                     return confirmation_failure_report(
                         failure_report,
                         reason_code=CONFIRMATION_NO_PASS_INVALID_REASON,
@@ -6815,11 +7427,14 @@ def execute_comparison(
                             failure_report,
                             attempt=attempt,
                             arm_order=arm_order,
-                            elapsed_seconds=max(0.0, now - attempt_started_at),
-                            remaining_seconds=float(envelope.max_wall_seconds)
-                            - (now - started),
+                            elapsed_seconds=failure_elapsed,
+                            remaining_seconds=failure_remaining,
                             base_document=base_doc,
                             candidate_document=candidate_doc,
+                            scenario_group=(
+                                attempt_scenario_group or envelope.scenario_group
+                            ),
+                            measured_cells=attempt_measured_cells,
                         ),
                     )
                 return failure_report
@@ -6866,7 +7481,7 @@ def execute_comparison(
             envelope=envelope,
             lane_identity=normalized_lane,
             routing=routing,
-            selected_cells=selected,
+            selected_cells=attempt_measured_cells,
             confirmation_rerun=confirmation,
             reference_binding=binding,
         )
@@ -6883,7 +7498,17 @@ def execute_comparison(
                 remaining_seconds=remaining_after,
                 base_document=base_doc,
                 candidate_document=candidate_doc,
+                scenario_group=attempt_scenario_group or envelope.scenario_group,
+                measured_cells=attempt_measured_cells,
             )
+        )
+        record_time_decomposition(
+            attempt_number=attempt,
+            arm_order=arm_order,
+            elapsed_seconds=attempt_elapsed,
+            measured_cells=attempt_measured_cells,
+            base_document=base_doc,
+            candidate_document=candidate_doc,
         )
         attempt_reports.append(last_report)
         verdict = last_report["regression_verdict"]
@@ -6902,13 +7527,45 @@ def execute_comparison(
                 )
                 if trigger is not None and allowed_reruns > 0:
                     confirmation_trigger = trigger
-                    confirmation_budget = _confirmation_budget_decision(
+                    attempt_1_cell_count = max(1, len(selected))
+                    full_decision = _confirmation_budget_decision(
                         envelope=envelope,
                         attempt_elapsed_seconds=attempt_elapsed,
                         remaining_after_attempt_1_seconds=remaining_after,
+                        attempt_1_cells=attempt_1_cell_count,
+                        attempt_2_cells=attempt_1_cell_count,
                     )
+                    decision = full_decision
+                    chosen_cells: tuple[str, ...] = tuple(selected)
+                    chosen_group: str | None = None
+                    chosen_narrowed = False
+                    if not full_decision["sufficient"]:
+                        exceeded = _confirmation_exceeded_cells(last_report, selected)
+                        if 0 < len(exceeded) < attempt_1_cell_count:
+                            narrowed_group = _bounded_confirmation_scenario_group(
+                                exceeded
+                            )
+                            if narrowed_group is not None:
+                                decision = _confirmation_budget_decision(
+                                    envelope=envelope,
+                                    attempt_elapsed_seconds=attempt_elapsed,
+                                    remaining_after_attempt_1_seconds=remaining_after,
+                                    attempt_1_cells=attempt_1_cell_count,
+                                    attempt_2_cells=len(exceeded),
+                                )
+                                chosen_cells = exceeded
+                                chosen_group = narrowed_group
+                                chosen_narrowed = True
+                    confirmation_budget = dict(decision)
+                    confirmation_budget["attempt_1_cell_names"] = list(selected)
+                    confirmation_budget["attempt_2_cell_names"] = list(chosen_cells)
+                    confirmation_budget["attempt_2_narrowed"] = chosen_narrowed
+                    confirmation_budget["attempt_2_scenario_group"] = chosen_group
+                    confirmation_narrowed = chosen_narrowed
+                    confirmation_cells = chosen_cells
+                    confirmation_scenario_group = chosen_group
                     regression_confirmation_denial = ""
-                    if confirmation_budget["sufficient"]:
+                    if decision["sufficient"]:
                         pending_kind = "regression_confirmation"
                         continue
                     budget_insufficient_for_confirmation = True
@@ -6954,16 +7611,13 @@ def execute_comparison(
             reference_binding=binding,
         )
     regression_confirmation["attempts"] = [dict(meta) for meta in attempt_metas]
-    regression_confirmation["diagnostics"] = _confirmation_diagnostics(attempt_metas)
+    regression_confirmation["diagnostics"] = _confirmation_diagnostics(
+        attempt_metas, time_decomposition_attempts
+    )
     if confirmation_budget is not None and attempt_metas:
-        regression_confirmation["budget"].update({
-            "attempt_1_elapsed_wall_seconds": attempt_metas[0]["elapsed_wall_seconds"],
-            "remaining_after_attempt_1_seconds": attempt_metas[0][
-                "remaining_wall_seconds"
-            ],
-            "sufficient_for_attempt_2": bool(confirmation_budget["sufficient"]),
-            "required_seconds": confirmation_budget["required_seconds"],
-        })
+        _apply_confirmation_budget(
+            regression_confirmation["budget"], confirmation_budget, attempt_metas[0]
+        )
     if budget_insufficient_for_confirmation:
         regression_confirmation["trigger"] = confirmation_trigger
         regression_confirmation["triggered"] = True
@@ -6971,27 +7625,41 @@ def execute_comparison(
         regression_confirmation["outcome"] = "no_pass"
         regression_confirmation["reason"] = "wall_budget_insufficient_for_confirmation"
         regression_confirmation["no_pass_reason"] = CONFIRMATION_NO_PASS_BUDGET_REASON
+        if confirmation_narrowed:
+            budget_reason = (
+                "counterbalanced confirmation could not fit a narrowed "
+                "(exceeded-cell-only) second attempt in the remaining approved "
+                "900 s wall budget (per-cell share of attempt-1 elapsed plus "
+                "30 s safety margin); no-pass (inconclusive), never a pass"
+            )
+        else:
+            budget_reason = (
+                "counterbalanced confirmation could not fit a second attempt in "
+                "the remaining approved 900 s wall budget (attempt-1 elapsed "
+                "plus safety margin); no-pass (inconclusive), never a pass"
+            )
         return _finalize_confirmation_report(
             last_report,
             record=regression_confirmation,
             verdict=RegressionVerdict.INCONCLUSIVE,
             reason_code=CONFIRMATION_NO_PASS_BUDGET_REASON,
-            reason=(
-                "counterbalanced confirmation could not fit a second attempt in "
-                "the remaining approved 900 s wall budget (attempt-1 elapsed "
-                "plus safety margin); no-pass (inconclusive), never a pass"
-            ),
+            reason=budget_reason,
             noise_status=str(
                 last_report["regression_verdict"].get("noise_status") or "stable"
             ),
         )
     if pending_kind == "regression_confirmation" and len(attempt_reports) == 2:
         attempt1_report, attempt2_report = attempt_reports
+        remeasured_cells = confirmation_cells if confirmation_narrowed else None
         shapes, shape_invalid = _build_shape_confirmation_entries(
-            attempt1_report, attempt2_report
+            attempt1_report,
+            attempt2_report,
+            remeasured_cells=remeasured_cells,
         )
         counters, counter_invalid = _build_counter_confirmation_entries(
-            attempt1_report, attempt2_report
+            attempt1_report,
+            attempt2_report,
+            remeasured_cells=remeasured_cells,
         )
         regression_confirmation["shapes"] = shapes
         regression_confirmation["counters"] = counters
@@ -7001,6 +7669,7 @@ def execute_comparison(
         regression_confirmation["reason"] = "adjudicated"
         attempt2_valid, invalid_code = _confirmation_report_validity(attempt2_report)
         invalid_reason = invalid_code or shape_invalid or counter_invalid
+        scope_record = adjudication_scope()
         if not attempt2_valid or invalid_reason is not None:
             no_pass_reason = str(invalid_reason or "invalid_attempt")
             regression_confirmation["outcome"] = "no_pass"
@@ -7020,6 +7689,7 @@ def execute_comparison(
                 "attempt_1_exceedances_rescinded": False,
                 "attempt_2_valid": False,
                 "invalid_reason": no_pass_reason,
+                **scope_record,
             }
             return _finalize_confirmation_report(
                 attempt2_report,
@@ -7071,6 +7741,7 @@ def execute_comparison(
             "attempt_1_exceedances_rescinded": rescued,
             "attempt_2_valid": True,
             "invalid_reason": None,
+            **scope_record,
         }
         fixed2 = _mapping(
             _mapping(attempt2_report.get("comparisons")).get("fixed_reference")
@@ -7202,7 +7873,7 @@ def _policy_summary_line(document: Mapping[str, Any]) -> str | None:
         parts.append(
             "regression_confirmation="
             f"{confirmation_policy.get('trigger')}:"
-            "attempt_2_arm_order=candidate_first:PERF-R22"
+            "attempt_2_arm_order=candidate_first:PERF-R22+PERF-R27"
         )
     line = " ".join(parts)
     if len(line) > 512:

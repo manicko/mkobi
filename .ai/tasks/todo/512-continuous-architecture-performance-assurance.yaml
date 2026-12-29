@@ -983,6 +983,223 @@ batch_context:
       operation and on-demand App installation credentials for normal local Codex Desktop and OpenCode sessions.
       Task 518 independently verifies both normal client paths after 564. Existing outcomes, checks, scope and App
       6375994 publication and merge boundaries remain as recorded.
+  - revision: 53d7365c95baeede6fecef73ead718d87da52350
+    note: >-
+      REPLAN 2026-12-28 (observed HEAD 53d7365c95baeede6fecef73ead718d87da52350, PR #9 head, tree
+      clean; 564 closed done with its record in done/, delivery ea724b0c; 512 in-progress; 518
+      open and pending; validation report
+      .ai/tasks/validation/564-on-demand-review-credentials-batch.md ACCEPTED WITH ADVISORIES at
+      c7f6893d, whose advisory ADV-3 predicted the second finding): two blocking P1 findings from the
+      PR #9 review at head 53d7365c. F-PR9-REVIEW-HEAD-SHA-01: publish takes the current pull
+      request head at publish time and the only head check is the within-publish re-read, so a
+      verdict judged for an older SHA is published onto a newer head when its CI is green; the
+      reviewed SHA is never bound. F-PR9-REVIEW-APP-JWT-02: the App-JWT-authenticated requests (GET
+      app, GET repos/manicko/mkobi/installation, POST app/installations/{id}/access_tokens) go
+      through the approved gh child with GH_TOKEN, and gh 2.106.1 sends Authorization: token while
+      GitHub requires Authorization: Bearer for an App JWT, so preflight and publish cannot obtain
+      an installation token. The closed 564 record is not edited or reopened; it is cited as lineage
+      by two new members of batch 512: 565
+      (.ai/tasks/todo/565-require-the-reviewed-head-sha-for-agent-review-publication.yaml,
+      implementation, DeepSeek, priority high, risk medium, depends_on ['564'], batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings [F-PR9-REVIEW-HEAD-SHA-01])
+      makes --head-sha mandatory for publish, compares it with the pull request head before
+      publication and fails closed, publishing nothing, when the head differs, with the
+      PERF-R24/560 publication checks preserved; 566
+      (.ai/tasks/todo/566-send-app-jwt-requests-with-the-bearer-authorization-scheme.yaml,
+      implementation, DeepSeek, priority high, risk high, depends_on ['565'], batch_parent 512,
+      objective OBJ-033, roadmap_milestone PERF-04, source_findings [F-PR9-REVIEW-APP-JWT-02])
+      sends the three App-JWT requests with Authorization: Bearer <jwt> while the
+      installation-token operations keep the approved transport, the operation-local credential
+      boundary and secret hygiene, with offline mocked-transport positive and negative controls.
+      Edges: 564 -> 565, 565 -> 566, 565 -> 518, 566 -> 518 added; 518 amended to add 565 and 566 to
+      depends_on and verifies (original lists kept verbatim in superseded), to append
+      F-PR9-REVIEW-HEAD-SHA-01 and F-PR9-REVIEW-APP-JWT-02 to source_findings (original list kept
+      verbatim in superseded) and to append one verification step. Decisions and previous findings
+      stand and are not reopened: batch 512 constraints (no new external dependency/service/daemon/
+      workflow; no gate weakening; no threshold/pin/limit/protected-reference/manifest change;
+      production code is king; secret hygiene; no push/merge/dispatch/settings/CODEOWNERS/ruleset
+      change; the old Start-Review.ps1 launcher stays optional legacy compatibility; the eight
+      documentation/role surfaces stay in lockstep; PERF-R24 App 6375994 merge gate and the
+      SHA-pinned publication checks preserved); register rows are append-only (PERF-R24, PERF-R25
+      and PERF-R26 are not rewritten and PERF-R26 remains the recorded ruling; no new register row);
+      implementation lane DeepSeek, verification owner Codex; the live client proof and any live
+      check run stay with 518 and the Product Owner. Closed 513-564 records, 522 fields, statuses
+      and milestone state are not edited; plan 112 records the same REPLAN.
+  - revision: 81d5b496b32592a86d74aede23127f17fda6024d
+    note: >-
+      REPLAN 2026-12-28 (observed HEAD 81d5b496b32592a86d74aede23127f17fda6024d, tree clean; PR #9
+      OPEN with remote head 53d7365c95baeede6fecef73ead718d87da52350; 565 closed done with
+      implementation 6a131f82 and closure bb026bf5, 566 closed done with implementation f3bdb609 and
+      closure 5fb2927e; 512 in-progress; 518 open and pending): additional PR #9 review finding
+      F-PR9-REVIEW-TLS-KEYLOG-03 (reviewer P2, blocking because the reviewer asked for it before
+      merge: "Оба P1 закрыты, но P2 я бы исправил до мержа"; Russian wording: "Если процесс
+      унаследует SSLKEYLOGFILE, ssl.create_default_context() включит запись ключей TLS-сессии на
+      диск, в том числе для запросов с JWT приложения. Для этого транспорта стоит создавать
+      TLS-контекст без журналирования ключей, сохранив проверку сертификата и имени хоста").
+      Evidence at the observed head: `.ai/tools/review_gh.py`
+      `SubprocessGhTransport._default_https_connection` calls `ssl.create_default_context()`; CPython's
+      `create_default_context()` reads `os.environ['SSLKEYLOGFILE']` and sets
+      `context.keylog_filename` to that path (project Python 3.13: with `SSLKEYLOGFILE` set,
+      `create_default_context().keylog_filename` equals the path; setting `keylog_filename = None`
+      returns `None` with `verify_mode = CERT_REQUIRED` (2) and `check_hostname = True`; a fresh
+      `SSLContext(PROTOCOL_TLS_CLIENT)` has `keylog_filename = None`), so an inherited
+      `SSLKEYLOGFILE` makes the App-JWT transport write TLS session keys to disk for requests that
+      carry the App JWT. Closed 566 is cited as lineage and not edited, reopened or superseded; it is
+      insufficient because it delivered the Bearer HTTPS transport with the default TLS context,
+      which inherits key logging (validator advisory F1 in
+      `.ai/tasks/validation/565-566-pr9-review-rework.md` already recorded the default HTTPS
+      connection factory was not covered offline). Created member 567
+      (`.ai/tasks/todo/567-disable-tls-session-key-logging-in-the-app-jwt-https-transport.yaml`,
+      implementation, DeepSeek, verification_owner Codex, priority high, risk medium, depends_on
+      ['566'], batch_parent 512, objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      [F-PR9-REVIEW-TLS-KEYLOG-03]): the App-JWT HTTPS transport creates its TLS context without
+      TLS key logging (never writes TLS session keys to a keylog file) even when the process
+      inherits SSLKEYLOGFILE, while certificate verification (CERT_REQUIRED), hostname verification
+      (check_hostname = True), system/default CA loading, the fixed host api.github.com and the
+      bounded timeout stay in force; no new dependency, no new production module and no weakening of
+      any other transport or credential check (installation-token gh child transport, allowlist
+      scheme binding, operation-local credential, trusted command provenance, secret hygiene and the
+      565/566 publish checks unchanged); proven by an offline test with SSLKEYLOGFILE forced into the
+      environment through the production default connection factory (positive control: the context
+      the transport builds has key logging disabled with CERT_REQUIRED and check_hostname True and
+      default CAs loaded; negative control: `ssl.create_default_context()` under the same
+      environment would enable key logging); docs/decision register unchanged (no normative
+      surface mentions TLS key logging; PERF-R24/R25/R26 stay as recorded, no register append,
+      rewrite or supersede), evidenced in `documentation_impact.no_impact_reason`. Edges: 566 -> 567
+      and 567 -> 518 added; 518 amended to add 567 to depends_on and verifies, to append
+      F-PR9-REVIEW-TLS-KEYLOG-03 to source_findings (original lists kept verbatim in superseded) and
+      to append one verification step. Decisions and previous findings stand and are not reopened:
+      batch 512 constraints (no new external dependency/service/daemon/workflow; no gate weakening;
+      no threshold/pin/limit/protected-reference/manifest change; production code is king; secret
+      hygiene; no push/merge/dispatch/settings/CODEOWNERS/ruleset change; the legacy
+      Start-Review.ps1 launcher unchanged; the documentation/role surfaces stay in lockstep with the
+      two validator role texts reading identically; the eight documentation/role surfaces are
+      unchanged by this fix), PERF-R24 App 6375994 merge gate and the SHA-pinned publication checks
+      preserved, register rows append-only (PERF-R24, PERF-R25 and PERF-R26 are not rewritten and
+      PERF-R26 remains the recorded ruling; no new register row); implementation lane DeepSeek,
+      verification owner Codex; the live client proof and any live check run stay with 518 and the
+      Product Owner. Closed 513-566 records, 522 fields, statuses and milestone state are not
+      edited; the held/excluded tasks (210, 252, 316, 362, 382, 414, 435, 551) are untouched; plan
+      112 records the same REPLAN.
+  - revision: 88b1b22dff575a0533b55f7a918831b57b6b2002
+    note: >-
+      REPLAN 2026-12-28 (observed HEAD 88b1b22dff575a0533b55f7a918831b57b6b2002, tree clean; PR #9
+      OPEN with remote branch head 81d5b496; 567 closed done with implementation 7f9a2166 and closure
+      cb773d10; 512 in-progress; 518 open and pending): new blocking finding
+      F-567-GATE-VERIFY-FLAGS-01 from the prepared-PR `worktree-finish main` test stage at tip
+      88b1b22d (stage=test result=failed exit=12; summary 1 failed, 6529 passed, 271 skipped, 1
+      deselected; the check stage passed exit=0). The full Python suite fails in the `test-app`
+      container (Python 3.12, `python:3.12-slim-bookworm`, `docker/Dockerfile` python-common stage;
+      `pyproject.toml` `requires-python = ">=3.12"`) on
+      `tests/test_review_command.py::TestAppJwtBearerTransport::test_default_https_connection_context_disables_key_logging_with_verification`
+      at `assert context.verify_flags == default_context.verify_flags`: the production context has
+      `VERIFY_X509_STRICT | VERIFY_X509_TRUSTED_FIRST | VERIFY_X509_PARTIAL_CHAIN` (557088) while
+      `ssl.create_default_context()` in Python 3.12 has only `VERIFY_X509_TRUSTED_FIRST` (32768),
+      because Python 3.13's `create_default_context()` adds
+      `VERIFY_X509_PARTIAL_CHAIN | VERIFY_X509_STRICT` and Python 3.12 does not. The production code
+      in `.ai/tools/review_gh.py` `SubprocessGhTransport._default_https_connection` is correct and
+      deterministic; the defect is the environment-sensitive assertion in the test added by 567.
+      Closed 567 is cited as lineage and not edited, reopened or superseded; it is insufficient
+      because its `verify_flags` parity assertion compares against the same interpreter's
+      `create_default_context()` and holds only on the Python 3.13 host (its closure evidence was
+      gathered there). Created member 568
+      (`.ai/tasks/todo/568-make-the-app-jwt-tls-context-flag-assertion-portable-across-python-versions.yaml`,
+      implementation, DeepSeek, verification_owner Codex, priority high, risk medium, depends_on
+      ['567'], batch_parent 512, objective OBJ-033, roadmap_milestone PERF-04, source_findings
+      [F-567-GATE-VERIFY-FLAGS-01]): replace the same-interpreter equality on `verify_flags` with an
+      environment-independent assertion that still proves the production context's flags are the
+      stdlib default plus the two stricter flags (for example
+      `context.verify_flags == default_context.verify_flags | ssl.VERIFY_X509_PARTIAL_CHAIN | ssl.VERIFY_X509_STRICT`,
+      identity on 3.13 and adding the two flags on 3.12) and prove the control is meaningful, while
+      keeping every claim the 567 tests make (key logging disabled with `SSLKEYLOGFILE` inherited,
+      `CERT_REQUIRED`, `check_hostname = True`, default CAs loaded, fixed host api.github.com,
+      bounded timeout, Bearer headers); no production change in `.ai/tools/review_gh.py` unless a
+      test-only fix cannot express it, the diff evidence stays in `tests/test_review_command.py`;
+      full gate evidence (container test run plus the prepared-PR `worktree-finish main` run)
+      required after the fix; docs/decision register unchanged (evidenced `no_impact_reason`; no
+      document states the TLS verify flags; PERF-R24, PERF-R25 and PERF-R26 stay as recorded and no
+      register row is appended, rewritten or superseded). Edges: 567 -> 568 and 568 -> 518 added;
+      518 amended to add 568 to depends_on and verifies, to append F-567-GATE-VERIFY-FLAGS-01 to
+      source_findings (original lists kept verbatim in superseded) and to append one verification
+      step. Decisions and previous findings stand and are not reopened: batch 512 constraints (no
+      new external dependency/service/daemon/workflow; no gate weakening — no skip, xfail or mark
+      and no environment widening; no threshold/pin/limit/protected-reference/manifest change;
+      production code is king; secret hygiene; no push/merge/dispatch/settings/CODEOWNERS/ruleset
+      change; the legacy Start-Review.ps1 launcher unchanged; the documentation/role surfaces
+      unchanged and the two validator role texts reading identically), the PERF-R24 App 6375994
+      merge gate and the SHA-pinned publication checks preserved, register rows append-only;
+      implementation lane DeepSeek, verification owner Codex; the live client proof and any live
+      check run stay with 518 and the Product Owner. Closed 513-567 records (including closed 564,
+      565, 566 and 567 and their validation reports) are not edited; the held/excluded tasks (210,
+      252, 316, 362, 382, 414, 435, 551) are untouched; statuses and milestone state are not
+      changed; plan 112 records the same REPLAN.
+  - revision: 3ca4f403459cacd3917c4c30fdb9bb12f2d385bd
+    note: >-
+      EXTEND 2026-12-29 (observed HEAD 3ca4f403459cacd3917c4c30fdb9bb12f2d385bd, tree clean;
+      branch worktree/mkobi-misty-pixel-73a051f6; PR #9 OPEN with remote branch head 81d5b496;
+      568 closed done at 3ca4f403; 512 in-progress; 518 open and pending): new blocking finding
+      F-PR9-CI-CONFIRMATION-WALL-BUDGET-01 from the hosted PR #9 `ci / ci-assurance-performance`
+      run 52360506946 at head 3ca4f403 (severity major; the required ci-assurance-performance
+      gate fails on PR #9). Attempts 1 (artifact assurance-performance-52360506946-1, id
+      18076553578) and 2 (assurance-performance-52360506946-2, id 18081641887) both ended exit 2
+      with regression_verdict.reason_code = confirmation_wall_budget_insufficient and
+      regression_confirmation.reason = wall_budget_insufficient_for_confirmation:
+      attempt-1 elapsed 457.294 s / 451.715 s, maximum 900 s, remaining 442.706 s / 448.285 s,
+      required 487.294 s / 481.715 s = attempt-1 elapsed + the 30 s reserve,
+      sufficient_for_attempt_2 false. The guard (_confirmation_budget_decision: estimate =
+      attempt_elapsed + 30; sufficient = remaining >= estimate) therefore needs attempt-1 elapsed
+      <= 435 s to fit a full second attempt. Attempt 3 (assurance-performance-52360506946-3, id
+      18082664816) had attempt-1 elapsed 342.659 s -> sufficient -> attempt 2 [candidate, base]
+      271.987 s -> confirmed_regression exit 1 for read_3x:full_dashboard, read_3x:options_only
+      and six counters; the candidate diff 0176c88f..3ca4f403 (29 files) contains no src/,
+      docker/, frontend/, Makefile.ps1, .github/, benchmark or routing-map change and the
+      selector decided runtime_required (unmapped_or_cross_cutting, scenarios baseline_1x,
+      read_3x). The attempt-3 confirmed_regression on runtime-identical code is recorded as an
+      observation only and is not absorbed. Disposition: closed 539 (implementation bb3f86d0,
+      closure 1f9951d81dba257718fe2b66ca3e628dd1de0955, reworked by closed 542 and 543) cannot
+      be reopened, so it is cited by new member 569
+      (.ai/tasks/todo/569-make-the-ci-assurance-performance-confirmation-rerun-fit-the-pr-bounded-wall-budget.yaml,
+      implementation, DeepSeek, verification_owner Codex, priority high, risk high, depends_on
+      ['539'], batch_parent '512', objective OBJ-033, roadmap_milestone PERF-04,
+      source_findings [F-PR9-CI-CONFIRMATION-WALL-BUDGET-01]). Tech Lead PERF-R22 re-entry
+      ruling made 2026-12-29 (the 'согласуй с Tech Lead по PERF-R22' decision; may not be
+      reopened): (1) wall-time reduction that preserves measurement validity and comparability
+      (fresh isolated stacks per arm and per attempt, same cells/scenarios/shapes, same sample
+      counts and warmups, same scenario/fixture/measurement semantics and comparators) plus the
+      requested time decomposition (build, stack start, data preparation, measurement, cleanup);
+      (2) if the reproduced attempt-1 elapsed still cannot fit two full attempts within 900 s,
+      attempt 2 on pr_bounded may be narrowed to the cells/shapes/gated counters that exceeded
+      in attempt 1 (exceeded-scenario-only confirmation), still [candidate, base] on fresh
+      isolated stacks, same comparators/thresholds/sample counts/warmups, unchanged adjudication
+      (combined_ratio = sqrt((1+r1)*(1+r2)) vs the unchanged strict > +10 % boundary; a gated
+      counter confirmed only when the same counter exceeds its unchanged boundary in both
+      attempts; unchanged attempt-2 validity/noise/hard-check rules), non-exceeded scenarios
+      recorded as not re-measured with their attempt-1 disposition standing, an adapted budget
+      guard that keeps the 30 s reserve and the fail-closed confirmation_wall_budget_insufficient
+      (inconclusive, exit 2), attempt 1 unchanged (full bounded suite, base -> candidate), and
+      both cells measured when attempt 1 exceeds in both; (3) unchanged: strict > +10 % boundary,
+      15 % pr_bounded noise rule, 5 % reference/qualification rule, CPU 5.0 pp floor, memory
+      32 MiB floor, relative-only counters, PERF-R18 protected reference and gating state,
+      publication-stage advisory, routing/envelope/no-pass rules, the workflow job
+      timeout-minutes 15, handles, permissions and retention, the 900 s envelope maximum, the
+      mandatory check, the 542 fixed-reference veto and the 543 per-read absolute targets; no
+      active regression check disabled or made advisory. Documentation obligations: one appended
+      append-only PERF-R27 decision-register row naming PERF-R22 as the ruling it re-enters with
+      rejected alternatives and the evidence, and the docs/06-backend/testing.md
+      'Counterbalanced bounded regression confirmation (PERF-R22)' section update (anchor kept).
+      Edges: 539 -> 569 added (closed lineage prerequisite) and 569 -> 518 added; 518 amended to
+      add 569 to depends_on and verifies, to append F-PR9-CI-CONFIRMATION-WALL-BUDGET-01 to
+      source_findings and to append one verification step (original lists kept verbatim in
+      superseded; executor, pass criteria, steps, evidence, tests_to_run and documentation_impact
+      unchanged). Decisions and previous findings stand and are not reopened: batch 512
+      constraints (no new external dependency/service/daemon/workflow; no gate weakening; no
+      threshold/noise-rule/floor/pin/limit/protected-reference/manifest/workflow change;
+      production code is king; secret hygiene; no push/merge/dispatch/settings/CODEOWNERS/ruleset
+      change; live proof stays with 518 and the Product Owner; PERF-R24/R25/R26 stay as recorded,
+      append-only); implementation lane DeepSeek, verification owner Codex. Closed 513-568
+      records (including 539, 542, 543), 522 fields, statuses and milestone state are not edited;
+      the held/excluded tasks (210, 252, 316, 362, 382, 414, 435, 551) are untouched; plan 112
+      records the same EXTEND.
 unblocked: After independently accepted integrated closure of 505, the coordinated Tech Lead changes this parent
   to pending and dispatches its first member. Do not release on individual member completion.
 amendments:

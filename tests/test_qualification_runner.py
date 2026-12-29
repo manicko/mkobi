@@ -7183,6 +7183,75 @@ def test_unapproved_scenario_group_is_rejected_before_any_process(
     assert host.calls == []
 
 
+@pytest.mark.parametrize(
+    ("group", "selected_cell"),
+    [
+        ("read_options_baseline_1x", "baseline_1x"),
+        ("read_options_read_3x", "read_3x"),
+    ],
+)
+def test_bounded_single_read_cell_scenario_groups_run_only_that_cell(
+    runner: types.ModuleType,
+    layout: Layout,
+    group: str,
+    selected_cell: str,
+) -> None:
+    host = FakeHost(layout)
+    deps, _ = _deps(runner, host)
+    script = (
+        "import json, os\n"
+        "from pathlib import Path\n"
+        "cell = os.environ['MKOBI_QUALIFICATION_CELL']\n"
+        "Path(os.environ['MKOBI_QUALIFICATION_OUTPUT']).write_text(json.dumps({\n"
+        "  'schema_version': 'mkobi.qualification-cell/v1',\n"
+        "  'cell': cell,\n"
+        "  'status': 'passed',\n"
+        "  'metrics': {'cell_seen': cell},\n"
+        "  'oracles': {'correctness': {'passed': True, 'checks': []}},\n"
+        "}), encoding='utf-8')\n"
+    )
+    manifest_name = _scenario_manifest(runner, layout, script)
+    output = layout.root / f"{group}-result.json"
+    code = runner.main(
+        [
+            "run",
+            *_common_args(layout, mode="first-stage"),
+            "--manifest",
+            manifest_name,
+            "--scenario-group",
+            group,
+            "--output",
+            str(output),
+        ],
+        deps=deps,
+    )
+    assert code == 0
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["scenario_group"] == group
+    statuses = {cell["cell"]: cell["status"] for cell in document["cells"]}
+    assert statuses == {
+        name: ("passed" if name == selected_cell else "not_selected")
+        for name in runner.APPROVED_FIRST_STAGE_CELLS
+    }
+    scenario_calls = [call for call in host.calls if call[:1] == [sys.executable]]
+    assert len(scenario_calls) == 1
+    assert document["cleanup"]["passed"] is True
+
+
+def test_scenario_groups_never_widen_the_approved_first_stage_cells(
+    runner: types.ModuleType,
+) -> None:
+    approved = set(runner.APPROVED_FIRST_STAGE_CELLS)
+    for name, cells in runner.SCENARIO_GROUPS.items():
+        assert cells, name
+        assert len(set(cells)) == len(cells), name
+        assert set(cells) <= approved, name
+    assert runner.SCENARIO_GROUPS["all"] == runner.APPROVED_FIRST_STAGE_CELLS
+    assert runner.SCENARIO_GROUPS["read_options"] == ("baseline_1x", "read_3x")
+    assert runner.SCENARIO_GROUPS["read_options_baseline_1x"] == ("baseline_1x",)
+    assert runner.SCENARIO_GROUPS["read_options_read_3x"] == ("read_3x",)
+
+
 # --- Cross-revision production parity (task 526) --------------------------
 
 

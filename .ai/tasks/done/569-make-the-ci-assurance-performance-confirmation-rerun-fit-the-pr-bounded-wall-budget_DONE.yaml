@@ -1,0 +1,600 @@
+id: '569'
+title: Make the ci-assurance-performance confirmation rerun fit the pr_bounded wall budget
+type: implementation
+status: done
+priority: high
+risk: high
+roadmap_milestone: PERF-04
+objective: OBJ-033
+executor: DeepSeek
+verification_owner: Codex
+depends_on:
+- '539'
+batch_parent: '512'
+source_reference: .ai/plans/112-continuous-architecture-performance-assurance.md
+source_section: EXTEND — 2026-12-29 (F-PR9-CI-CONFIRMATION-WALL-BUDGET-01)
+source_findings:
+- F-PR9-CI-CONFIRMATION-WALL-BUDGET-01
+description: >-
+  Finding F-PR9-CI-CONFIRMATION-WALL-BUDGET-01 (source: the hosted PR #9
+  `ci / ci-assurance-performance` run `52360506946` at head
+  `3ca4f403459cacd3917c4c30fdb9bb12f2d385bd`, observed 2026-12-28/29; severity major,
+  blocking — the required `ci-assurance-performance` gate fails on PR #9; issue date
+  2026-12-29).
+
+  User's ready task text (Russian original, verbatim): «Сделай подтверждающий прогон
+  ci-assurance-performance выполнимым в рамках pr_bounded. Возьми два отчёта PR #9 на 3ca4f40
+  как воспроизведение. Разложи время каждого прогона на сборку, запуск стека, подготовку
+  данных, замеры и очистку. Найди, где можно сократить время, сохранив свежие изолированные
+  стеки и сопоставимость измерений. Если этого недостаточно, согласуй с Tech Lead по PERF-R22
+  подтверждение только тех сценариев, где обнаружено превышение.»
+
+  English rendering: make the `ci-assurance-performance` confirmation rerun executable within
+  `pr_bounded`; use the two PR #9 reports at `3ca4f40` as the reproduction; decompose each
+  run's time into build, stack start, data preparation, measurement and cleanup; find where
+  time can be reduced while preserving fresh isolated stacks and measurement comparability; if
+  that is not enough, agree with the Tech Lead under `PERF-R22` on confirming only the
+  scenarios where an exceedance was detected (ruled below).
+
+  User's acceptance criteria (Russian original, verbatim): «На GitHub Actions при
+  воспроизведённом превышении запускается и завершается подтверждение в порядке candidate →
+  base в пределах 900 с. Тесты покрывают подтверждённое превышение, снятое превышение и
+  недостаточный бюджет. При недостатке времени или данных gate по-прежнему возвращает
+  inconclusive, exit 2. Сохрани действующие пороги, резерв 30 с, эталон и обязательность
+  проверки.»
+
+  English rendering: on GitHub Actions at a reproduced exceedance the confirmation starts and
+  completes in `candidate → base` order within 900 s; tests cover confirmed exceedance,
+  rescinded exceedance and insufficient budget; when time or data is insufficient the gate
+  still returns `inconclusive`, exit `2`; keep the current thresholds, the 30 s reserve, the
+  protected reference and the mandatory check.
+
+  Reproduction evidence at `3ca4f403459cacd3917c4c30fdb9bb12f2d385bd` (artifacts downloaded at
+  `.ai/tmp/pr9-perf/attempt-{1,2,3}/{report.json,routing.json,cleanup.json,event.json}`):
+  `ci-assurance-performance` runs on `ubuntu-24.04`, `timeout-minutes: 15`, step `Bounded
+  performance gate` (`pwsh -NoProfile -File ./Makefile.ps1 performance-gate`); job duration
+  attempt 1 = 478 s, attempt 2 = 473 s, attempt 3 = 638 s. Attempt 1 (artifact
+  `assurance-performance-52360506946-1`, id `18076553578`) and attempt 2 (artifact
+  `assurance-performance-52360506946-2`, id `18081641887`) both ended exit `2` with
+  `regression_verdict.reason_code = confirmation_wall_budget_insufficient`,
+  `regression_confirmation.reason = wall_budget_insufficient_for_confirmation`:
+  attempt-1 elapsed `457.294 s` (attempt 2: `451.715 s`), maximum `900 s`, remaining
+  `442.706 s` (attempt 2: `448.285 s`), required `487.294 s` (attempt 2: `481.715 s`) =
+  attempt-1 elapsed + 30 s reserve, `sufficient_for_attempt_2: false`. Attempt 3 (artifact
+  `assurance-performance-52360506946-3`, id `18082664816`): attempt-1 elapsed `342.659 s` ->
+  `remaining 557.341 s`, `required 372.659 s`, budget sufficient -> attempt 2 ran
+  `[candidate, base]` in `271.987 s` -> `confirmed_regression` (exit 1) for
+  `read_3x:full_dashboard`, `read_3x:options_only` and six counters
+  (`read_3x.resource_peaks.app.peak_cpu_percent`, `read_3x.resource_peaks.db.peak_cpu_percent`,
+  `read_3x.resource_peaks.rq-worker.peak_memory_mib`, `read_3x.sql.pg_delta.tup_fetched`,
+  `read_3x.sql.pg_delta.tup_returned`, `read_3x.sql.pg_delta.xact_commit`). The candidate diff
+  `0176c88f..3ca4f403` (29 files) contains no `src/`, `docker/`, `frontend/`, `Makefile.ps1`,
+  `.github/`, benchmark or routing-map change; the selector's decision was `runtime_required`
+  (`reason_code: unmapped_or_cross_cutting`, scenarios `baseline_1x` and `read_3x`). The
+  attempt-3 `confirmed_regression` on runtime-identical code is recorded as an observation
+  only and is not absorbed by this task (see `out_of_scope`).
+
+  Why the delivered implementation is insufficient. Closed 539 (implementation `bb3f86d0`,
+  closure `1f9951d81dba257718fe2b66ca3e628dd1de0955`, record
+  `.ai/tasks/done/539-counterbalance-the-pr-lane-matched-base-performance-confirmation_DONE.yaml`,
+  reworked by closed 542 and 543) delivered the counterbalanced confirmation: attempt 1
+  unchanged, attempt 2 in `[candidate, base]` order on fresh stacks within the 900 s envelope,
+  with the budget guard `_confirmation_budget_decision` computing
+  `estimate = attempt_elapsed + REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS` (30.0 s)
+  and `sufficient = remaining > 0 and remaining >= estimate`. At the observed
+  attempt-1 elapsed (`~450-460 s` for the bounded two-cell suite) a full second attempt
+  (`487.294 s` required) no longer fits the remaining `442.706 s`: the guard therefore refuses
+  confirmation and the gate returns typed no-pass `confirmation_wall_budget_insufficient`
+  (exit 2) on a run that is a reproduced matched-boundary exceedance. Fitting two full attempts
+  requires attempt-1 elapsed `<= 435 s` (`900 - 435 = 465 >= 435 + 30`), which only happened by
+  chance in attempt 3 (`342.659 s`). The delivered confirmation is therefore not executable
+  within `pr_bounded` at the observed timings.
+
+  Approved Tech Lead `PERF-R22` re-entry ruling (made 2026-12-29; this is the "согласуй с Tech
+  Lead по PERF-R22" decision and may not be reopened). The `PERF-R22` re-entry condition is met
+  (confirmation could not fit the 900 s budget twice: attempts 1 and 2 at `3ca4f403`). As Tech
+  Lead with design authority under the Product Owner regression-detection requirement, the
+  following is authorized, in this order:
+
+  (1) Wall-time reduction that preserves measurement validity and comparability — fresh isolated
+  stacks per arm and per attempt; the same cells/scenarios/shapes; the same sample counts and
+  warmups; the same scenario/fixture/measurement semantics and comparators; no shared-stack
+  measurement and no change that alters the measured work or comparability; measure and report
+  the time decomposition (build, stack start, data preparation, measurement, cleanup) the task
+  asks for, and reduce only overhead that does not change the measurement.
+
+  (2) If the reproduced attempt-1 elapsed cannot fit two full attempts within 900 s even after
+  (1) (the budget guard still refuses): attempt 2 on `pr_bounded` may be narrowed to the
+  cells/shapes/gated counters that exceeded in attempt 1 ("exceeded-scenario-only
+  confirmation") — attempt 2 still runs in `[candidate, base]` arm order on fresh isolated
+  stacks, keeps the same comparators, thresholds, sample counts and warmups for what it
+  measures, keeps the unchanged adjudication (`combined_ratio = sqrt((1+r1)*(1+r2))` against
+  the unchanged strict `> +10 %` boundary; gated counters confirmed only when the same counter
+  exceeds its unchanged boundary in both attempts; unchanged attempt-2 validity/noise/hard-check
+  rules), records non-exceeded scenarios as not re-measured with their attempt-1 disposition
+  standing (attempt-1 within-boundary results unchanged), and adapts the budget guard
+  conservatively to the narrowed attempt-2 scope while keeping the **30 s reserve** and the
+  fail-closed `confirmation_wall_budget_insufficient` (inconclusive, exit 2) whenever time or
+  data is insufficient. Attempt 1 remains unchanged (full bounded suite, `base → candidate`,
+  fresh isolated stacks). When attempt 1 exceeds in both cells, attempt 2 measures both cells
+  (no narrowing).
+
+  (3) Unchanged and not reopenable: the strict `> +10 %` boundary, the 15 % `pr_bounded` noise
+  rule and 5 % reference/qualification rule, the CPU 5.0 pp floor, the memory 32 MiB floor,
+  relative-only counters (database bytes, SQL, queue), the protected reference and its gating
+  state (`PERF-R18`), the publication-stage advisory, routing/envelope/no-pass rules, the
+  workflow job `timeout-minutes: 15`, handles, permissions and retention, the 900 s envelope
+  maximum, and the mandatory check — no active regression check may be disabled or made
+  advisory. The `542` fixed-reference veto (`_regression_confirmation_trigger_reason` returning
+  `fixed_reference_regression`, never retrying a fixed failure to clear it) and the `543`
+  per-read absolute target reporting stay in force unchanged.
+
+  Rework lineage: this new member of batch 512 cites closed 539 (and its reworks 542/543) as
+  lineage and states why the result is insufficient (above). Closed 539, 542, 543 and every
+  other closed record are not edited or reopened.
+
+  Ownership and surfaces. The implementor owns `.ai/tools/performance_regression.py` (confirmation
+  trigger, budget guard, attempt loop, adjudication and report record),
+  `.ai/tools/qualification_runner.py` only if an overhead reduction or an approved cell/scenario
+  selection needs it (`SCENARIO_GROUPS` is the closed approved selection vocabulary; a bounded
+  group or a validated cell selection is the implementor's choice provided the approved-cell
+  vocabulary, the manifest and the mode budgets are unchanged), `tests/test_performance_regression.py`
+  (and `tests/test_qualification_runner.py` when the runner changes), `docs/06-backend/testing.md`
+  and one appended `PERF-R27` row in `docs/00-overview/decision-register.md`. `Makefile.ps1` and
+  `.github/workflows/ci.yml` are not changed (the workflow job, its timeout and its handles stay
+  as recorded). The scenario/fixture modules
+  (`tests/dashboard_packages/qualification_first_stage_scenario.py`,
+  `qualification_first_stage_fixture.py`), the manifest and the protected reference are not
+  changed: the runner executes the scenario from each arm's origin checkout (`cwd=plan.origin`,
+  `MKOBI_QUALIFICATION_ORIGIN`), so a scenario edit would apply asymmetrically to the base arm
+  on a PR lane and would change the measured work. Implementation lane DeepSeek; verification
+  owner Codex (task 518 is amended to add 569 to `depends_on` and `verifies`).
+files:
+- path: .ai/tools/performance_regression.py
+  targets:
+  - type: function
+    name: _confirmation_budget_decision
+  - type: function
+    name: _regression_confirmation_trigger_reason
+  - type: function
+    name: _build_shape_confirmation_entries
+  - type: function
+    name: _build_counter_confirmation_entries
+  - type: function
+    name: _confirmation_report_validity
+  - type: function
+    name: _finalize_confirmation_report
+  - type: function
+    name: _empty_regression_confirmation
+  - type: function
+    name: execute_comparison
+  - type: function
+    name: build_runner_argv
+  - type: contract
+    name: >-
+      Constants PR_ENVELOPE_MAX_WALL_SECONDS, REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS,
+      CONFIRMATION_NO_PASS_BUDGET_REASON, REGRESSION_CONFIRMATION_SOURCE and the typed
+      regression_confirmation record (budget, attempts, shapes, counters, adjudication,
+      diagnostics)
+  - type: contract
+    name: >-
+      Counterbalanced confirmation attempt 2 selects only the cells/shapes/gated counters that
+      exceeded in attempt 1 when narrowing applies, runs in [candidate, base] order on fresh
+      isolated stacks, keeps the unchanged comparators/thresholds/sample counts/warmups and the
+      unchanged adjudication, and records non-exceeded scenarios as not re-measured with their
+      attempt-1 disposition standing
+  semantic_anchors:
+    insert_after:
+      type: function
+      value: _regression_confirmation_trigger_reason
+- path: .ai/tools/qualification_runner.py
+  targets:
+  - type: mapping
+    name: SCENARIO_GROUPS
+  - type: dataclass
+    name: ModeSettings
+  - type: mapping
+    name: MODE_SETTINGS
+  - type: function
+    name: _run_first_stage
+  - type: function
+    name: _run_cell_scenario
+  - type: contract
+    name: >-
+      Approved-cell vocabulary and manifest cells unchanged; any cell/scenario selection added
+      for the narrowed attempt 2 is validated against APPROVED_FIRST_STAGE_CELLS and the
+      unchanged manifest and never widens the approved set
+- path: tests/test_performance_regression.py
+  targets:
+  - type: function
+    name: test_confirmation_budget_insufficient_fails_closed_no_pass
+  - type: function
+    name: test_counterbalanced_counter_confirmation_requires_both_attempts
+  - type: function
+    name: test_matched_only_regression_is_rescinded_by_reversed_counterbalanced_confirmation
+  - type: function
+    name: test_true_regression_persists_in_both_orders_through_confirmation
+  - type: contract
+    name: >-
+      Narrowed attempt-2 controls: confirmed exceedance, rescinded exceedance and insufficient
+      budget under the narrowed attempt-2 scope, plus the unchanged full-suite attempt 1 and the
+      unchanged-per-scenario dispositions
+- path: tests/test_qualification_runner.py
+  targets:
+  - type: contract
+    name: >-
+      Scenario/cell selection contract (only when the runner gains a bounded selection for the
+      narrowed attempt 2); approved cells, manifest and mode budgets unchanged
+- path: docs/06-backend/testing.md
+  target_section: Counterbalanced bounded regression confirmation (PERF-R22)
+  targets:
+  - type: section
+    name: Counterbalanced bounded regression confirmation (PERF-R22)
+  - type: contract
+    name: >-
+      The section keeps the anchor #counterbalanced-bounded-regression-confirmation-perf-r22
+      (linked from the PERF-R22 register row) and records the re-entry ruling, the time
+      decomposition evidence, the narrowed attempt-2 scope, the adapted budget guard with the
+      30 s reserve and the unchanged invariants
+- path: docs/00-overview/decision-register.md
+  targets:
+  - type: section
+    name: Performance and single-pass processing
+  - type: contract
+    name: >-
+      One appended append-only row PERF-R27 after PERF-R26 naming PERF-R22 as the ruling it
+      re-enters, with the rejected alternatives, owner tech-lead, authority (Tech Lead design
+      authority under the Product Owner regression-detection requirement) and the evidence
+      (run 52360506946 attempts 1-3 at 3ca4f403); no existing row rewritten or superseded
+acceptance_criteria:
+- >-
+  Reproduction and time decomposition: using the two PR #9 reports at `3ca4f403459cacd3917c4c30fdb9bb12f2d385bd`
+  (run `52360506946`, attempts 1 and 2, artifacts under `.ai/tmp/pr9-perf/attempt-{1,2}`) as
+  the reproduction, the elapsed wall time of a run is decomposed into build (image build),
+  stack start/readiness, data preparation, measurement and cleanup, each with the observed
+  seconds and its source (report field, arm result timing such as
+  `timings.setup.image_build_ms` / `stack_ready_ms` / `migrate_ms`, or job/step duration), and
+  the decomposition is recorded in the closure evidence at the observed revision. The
+  decomposition is also available from future runs in the bounded, sanitized, report-only
+  form (gating false) so the next re-entry decision does not depend on log archaeology.
+- >-
+  Overhead reduction that preserves measurement validity: only overhead that does not change
+  the measured work is reduced. Fresh isolated stacks per arm and per attempt, the same
+  cells/scenarios/shapes, the same sample counts and warmups, the same scenario/fixture
+  measurement semantics and comparators are preserved; no shared-stack measurement, no reuse
+  of a measured stack between arms or attempts, and no change to the measured work or to
+  comparability. Any change to the scenario/fixture modules, the manifest, the protected
+  reference or the workflow job is out of scope and does not happen.
+- >-
+  Narrowed attempt 2 when the reduction is not enough: if the reproduced attempt-1 elapsed
+  still cannot fit two full attempts within the unchanged 900 s envelope (the guard still
+  refuses), attempt 2 on `pr_bounded` measures only the cells (and, inside a cell, the shapes
+  and gated counters) that exceeded in attempt 1, in `[candidate, base]` arm order on fresh
+  isolated stacks, with the same comparators, thresholds, sample counts and warmups for what it
+  measures. The adjudication is unchanged: shape confirmation only when
+  `combined_ratio = sqrt((1+r1)*(1+r2))` exceeds the unchanged strict `> +10 %` boundary
+  (exact `Decimal`); a gated counter is confirmed only when the same counter exceeds its
+  unchanged boundary in both attempts; the unchanged attempt-2 validity, noise and hard-check
+  rules apply. Non-exceeded scenarios are recorded as not re-measured with their attempt-1
+  disposition standing (attempt-1 within-boundary results unchanged). Attempt 1 is unchanged
+  (full bounded suite, `base → candidate`, fresh isolated stacks). When attempt 1 exceeds in
+  both cells, attempt 2 measures both cells (no narrowing).
+- >-
+  Budget guard: the guard (`_confirmation_budget_decision` and the `budget` block of the
+  `regression_confirmation` record) is adapted conservatively to the narrowed attempt-2 scope
+  while keeping the **30 s reserve**; it refuses whenever the remaining envelope time cannot
+  cover the estimate plus the 30 s reserve; a refusal stays the fail-closed typed no-pass
+  `confirmation_wall_budget_insufficient` (`inconclusive`, exit `2`), never a pass and never a
+  third attempt, and the wall budget is never reset or extended. When time or data is
+  insufficient (budget refused, attempt 2 invalid, missing or noise-rejected evidence) the gate
+  still returns `inconclusive`, exit `2`.
+- >-
+  User acceptance (verbatim): «На GitHub Actions при воспроизведённом превышении запускается и
+  завершается подтверждение в порядке candidate → base в пределах 900 с. Тесты покрывают
+  подтверждённое превышение, снятое превышение и недостаточный бюджет. При недостатке времени
+  или данных gate по-прежнему возвращает inconclusive, exit 2. Сохрани действующие пороги,
+  резерв 30 с, эталон и обязательность проверки.» On GitHub Actions at a reproduced exceedance
+  at the observed attempt-1 timing the confirmation starts and completes in `candidate → base`
+  order within 900 s (the hosted run or the deterministic reproduction that models the observed
+  attempts proves it, with the exact numbers recorded); tests cover confirmed exceedance,
+  rescinded exceedance and insufficient budget; when time or data is insufficient the gate
+  returns `inconclusive`, exit `2`; the current thresholds, the 30 s reserve, the protected
+  reference and the mandatory check are kept.
+- >-
+  Unchanged invariants: the strict `> +10 %` boundary, the 15 % `pr_bounded` noise rule, the
+  5 % reference/qualification rule and runner semantics, the CPU 5.0 pp floor, the memory
+  32 MiB floor, relative-only counters, the `PERF-R18` protected reference and its gating
+  state, the publication-stage advisory, `first_stage_approved` behaviour, the `542`
+  fixed-reference veto, the `543` per-read absolute targets, the routing/envelope/no-pass
+  rules, the workflow job `ci-assurance-performance` (`timeout-minutes: 15`, handles,
+  permissions, action pins, retention), the 900 s envelope maximum and the mandatory check are
+  unchanged; no active regression check is disabled or made advisory; no threshold, noise
+  rule, floor, pin, limit, protected-reference, exception-manifest or manifest change.
+- >-
+  Tests: `tests/test_performance_regression.py` covers the narrowed attempt-2 confirmed
+  exceedance, the rescinded exceedance and the insufficient budget under the narrowed scope
+  with positive and negative controls (and the unchanged full-suite attempt 1, the unchanged
+  adjudication and the unchanged no-pass rules), and `tests/test_qualification_runner.py` is
+  updated only if the runner's selection changes; existing tests deliberately updated under
+  this ruling are enumerated in the closure evidence with their previous expectation; no test
+  is removed, skipped, xfailed or marked and the environment is not widened. The listed
+  `tests_to_run` pass.
+- >-
+  Documentation: `docs/06-backend/testing.md` section "Counterbalanced bounded regression
+  confirmation (PERF-R22)" is updated for the re-entry ruling (time decomposition evidence,
+  narrowed attempt-2 scope, adapted budget guard with the 30 s reserve, unchanged invariants)
+  keeping the anchor `#counterbalanced-bounded-regression-confirmation-perf-r22` resolvable,
+  and one append-only `PERF-R27` row is appended to
+  `docs/00-overview/decision-register.md` in the "Performance and single-pass processing"
+  table after `PERF-R26`, naming `PERF-R22` as the ruling it re-enters, with the rejected
+  alternatives, owner `tech-lead`, the authority statement and the evidence (run
+  `52360506946` attempts 1-3 at `3ca4f403`); no existing register row is rewritten or marked
+  superseded and no other document or role surface changes.
+- >-
+  Scope and gates: the diff is limited to `.ai/tools/performance_regression.py`,
+  `.ai/tools/qualification_runner.py` (only when needed), `tests/test_performance_regression.py`,
+  `tests/test_qualification_runner.py` (only when needed), `docs/06-backend/testing.md`,
+  `docs/00-overview/decision-register.md`, the task record move and the re-rendered roadmap with
+  its `LIVE_REGION_SHA256` re-pin. No new external dependency, service, daemon or workflow; no
+  push, merge, dispatch, settings, ruleset or CODEOWNERS change; no live GitHub traffic, secret
+  read or credential use; no status, milestone or objective state change; closed 539, 542, 543
+  and every other closed record are not edited or reopened.
+acceptance_evidence:
+- >-
+  Reproduction evidence at `3ca4f403459cacd3917c4c30fdb9bb12f2d385bd` (run `52360506946`):
+  attempt 1 (artifact `assurance-performance-52360506946-1`, id `18076553578`) and attempt 2
+  (artifact `assurance-performance-52360506946-2`, id `18081641887`) exit `2`,
+  `regression_verdict.reason_code = confirmation_wall_budget_insufficient`,
+  `regression_confirmation.reason = wall_budget_insufficient_for_confirmation`,
+  `budget.attempt_1_elapsed_wall_seconds` `457.294` / `451.715`, `max_wall_seconds 900`,
+  `remaining_after_attempt_1_seconds` `442.706` / `448.285`, `required_seconds` `487.294` /
+  `481.715`, `safety_margin_seconds 30.0`, `sufficient_for_attempt_2 false`; attempt 3
+  (artifact `assurance-performance-52360506946-3`, id `18082664816`) `attempt_1_elapsed 342.659`,
+  `remaining 557.341`, `required 372.659`, `sufficient_for_attempt_2 true`, attempt 2
+  `[candidate, base]` `271.987 s`, `outcome: confirmed_regression` (exit 1) with six
+  `confirmed_regression` counter dispositions and two confirmed shapes; routing
+  `decision: runtime_required`, `reason_code: unmapped_or_cross_cutting`, scenarios
+  `["baseline_1x", "read_3x"]`; local artifacts `.ai/tmp/pr9-perf/attempt-{1,2,3}/`.
+- >-
+  Code evidence at the observed revision: `.ai/tools/performance_regression.py`
+  `PR_ENVELOPE_MAX_WALL_SECONDS = 15 * 60` (900),
+  `REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS = 30.0`,
+  `CONFIRMATION_NO_PASS_BUDGET_REASON = "confirmation_wall_budget_insufficient"`,
+  `_confirmation_budget_decision` (`estimate = attempt_elapsed + 30`, `sufficient = remaining > 0
+  and remaining >= estimate`), `_regression_confirmation_trigger_reason`,
+  `_build_shape_confirmation_entries`, `_build_counter_confirmation_entries`,
+  `_confirmation_report_validity`, `_finalize_confirmation_report`, `execute_comparison`
+  (attempt loop, `[candidate, base]` order on `regression_confirmation`); `build_runner_argv`
+  passes `--scenario-group envelope.scenario_group`; `.ai/tools/qualification_runner.py`
+  `SCENARIO_GROUPS` (`all`, `read_options = ("baseline_1x", "read_3x")`), `MODE_SETTINGS`,
+  `_run_first_stage`, `_run_cell_scenario` (scenario command run with `cwd=plan.origin`,
+  `MKOBI_QUALIFICATION_ORIGIN`); `Makefile.ps1` `Invoke-PerformanceGate`;
+  `.github/workflows/ci.yml` job `ci-assurance-performance` (`timeout-minutes: 15`,
+  `pwsh -NoProfile -File ./Makefile.ps1 performance-gate`).
+- >-
+  Documentation and tests to anchor the change: `docs/06-backend/testing.md` section
+  "Counterbalanced bounded regression confirmation (PERF-R22)" (lines around the 900 s budget,
+  30 s margin and `confirmation_wall_budget_insufficient`); the appended `PERF-R22` row in
+  `docs/00-overview/decision-register.md` (its re-entry sentence: "Failure to fit two
+  arms/attempts in the hosted 15-minute job or evidence that confirmation frequently cannot
+  start triggers a Tech Lead re-entry decision (possible exceeded-cell-only confirmation or
+  cell interleaving) rather than weakening a gate");
+  `tests/test_performance_regression.py::test_confirmation_budget_insufficient_fails_closed_no_pass`
+  and the counterbalanced confirmation tests.
+- >-
+  Closure evidence to record at the implementation revision: the time decomposition table
+  (build, stack start, data preparation, measurement, cleanup) for the reproduced attempts at
+  `3ca4f403`; whether the overhead reduction alone suffices or the narrowed attempt 2 was
+  applied; the adapted budget formula with the 30 s reserve and the resulting estimate for the
+  observed attempt-1 elapsed; the deterministic reproduction of attempts 1 and 2 at the observed
+  timings showing the confirmation now starts and completes in `candidate → base` order within
+  900 s; the exact commands and outputs of `tests_to_run`; the enumeration of existing tests
+  deliberately updated under the ruling; the hosted re-run evidence when the Tech Lead runs the
+  authorised PR #9 re-run (agents never push, merge or dispatch).
+tests_to_run:
+- uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py
+- uv run --no-sync pytest -q --no-cov tests/test_qualification_runner.py
+- uv run --no-sync pytest -q --no-cov tests/test_ci_assurance_workflow.py
+- uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py
+- .\Makefile.ps1 roadmap-check
+- uv run --no-sync ruff check .ai/tools/performance_regression.py tests/test_performance_regression.py
+- uv run --no-sync ruff format --check .ai/tools/performance_regression.py tests/test_performance_regression.py
+out_of_scope:
+- >-
+  Editing or reopening closed 539, 542, 543 (or any other closed member), their records,
+  closures or validation reports; re-opening F-PR9-CI-CONFIRMATION-WALL-BUDGET-01 or any earlier
+  finding; the attempt-3 `confirmed_regression` on runtime-identical code (an observation for a
+  separate later Tech Lead disposition, not absorbed here); the impact-routing map extension for
+  `.ai/tools/review_*.py`, `.agents/`, `.codex/`, `.opencode/`, `tests/` (a separate decision).
+- >-
+  Gate weakening: disabling, skipping or making advisory any active regression check; changing
+  the strict `> +10 %` boundary, the 15 % `pr_bounded` noise rule, the 5 % reference/qualification
+  rule, the CPU 5.0 pp floor, the memory 32 MiB floor, the relative-only counters, the
+  publication-stage advisory, the `PERF-R18` protected reference or its gating state, the `542`
+  fixed-reference veto or the `543` per-read absolute targets; any threshold, pin, limit,
+  protected-reference, exception-manifest or manifest change.
+- >-
+  Measurement changes: sharing a stack between arms or attempts, reusing a measured stack,
+  changing the cells/scenarios/shapes, sample counts or warmups, changing the
+  scenario/fixture measurement semantics
+  (`tests/dashboard_packages/qualification_first_stage_scenario.py`,
+  `qualification_first_stage_fixture.py`), the manifest or the protected reference, or any
+  change that alters the measured work or comparability; a scenario edit cannot reach the base
+  arm on a PR lane because each arm executes its own origin checkout.
+- >-
+  Environment and workflow change: `.github/workflows/ci.yml` (job, handles, triggers,
+  permissions, action pins, `timeout-minutes: 15`, retention), `Makefile.ps1`, any new external
+  dependency, service, daemon or workflow, or widening an envelope/mode budget.
+- >-
+  Live GitHub traffic and repository state: push, merge, dispatch, rerun, cancel, settings,
+  ruleset, CODEOWNERS change; no secret read, no `.mkobot` file content, no credential use; no
+  status, milestone or objective state change; the held or excluded tasks (210, 252, 316, 362,
+  382, 414, 435, 551); the validation advisories F-V1, F-V2, A-V1, A-V2, F1, F2 and ADV-* are not
+  absorbed.
+documentation_impact:
+  affected:
+  - path: docs/06-backend/testing.md
+    action: >-
+      Update the "Counterbalanced bounded regression confirmation (PERF-R22)" section for the
+      2026-12-29 re-entry ruling: the time decomposition evidence (run 52360506946 attempts 1-3
+      at 3ca4f403), the overhead reductions made, the narrowed attempt-2 scope (exceeded
+      cells/shapes/gated counters, [candidate, base] on fresh isolated stacks, unchanged
+      adjudication and thresholds, non-exceeded scenarios not re-measured with attempt-1
+      dispositions standing), the adapted budget guard with the 30 s reserve and the
+      fail-closed confirmation_wall_budget_insufficient, and the unchanged invariants; keep the
+      anchor #counterbalanced-bounded-regression-confirmation-perf-r22 resolvable.
+  - path: docs/00-overview/decision-register.md
+    action: >-
+      Append one append-only row PERF-R27 in the "Performance and single-pass processing" table
+      after PERF-R26 that re-enters PERF-R22: the rejected alternatives (weakening a gate or
+      lowering a threshold; sharing a stack between arms/attempts; accepting inconclusive
+      confirmation in perpetuity; a larger host job or longer timeout), the decision (the
+      ordered overhead reduction, then exceeded-scenario-only confirmation with the unchanged
+      adjudication and the 30 s reserve, fail-closed when time or data is insufficient), owner
+      tech-lead, authority (Tech Lead design authority under the Product Owner
+      regression-detection requirement), the evidence (run 52360506946 attempts 1-3 at
+      3ca4f403) and the review/re-entry note; no existing row is rewritten or superseded.
+closure:
+  state: done
+  closed_by: implementor
+  closed_at: '2026-12-29'
+  revision: bafa0dceb9d4a5fded1750b80ec6def03fc37247
+  evidence:
+  - >-
+    Finding F-PR9-CI-CONFIRMATION-WALL-BUDGET-01 repaired at
+    bafa0dceb9d4a5fded1750b80ec6def03fc37247 under the Tech Lead PERF-R22
+    re-entry ruling (PERF-R27, 2026-12-29). `.ai/tools/performance_regression.py`
+    keeps attempt 1 unchanged (full bounded suite, base -> candidate, fresh
+    isolated stacks) and, when the full reversed attempt 2 cannot fit the
+    unchanged 900 s envelope, narrows attempt 2 on pr_bounded to the cells that
+    exceeded in attempt 1 (`_confirmation_exceeded_cells`,
+    `_bounded_confirmation_scenario_group`, `_confirmation_budget_decision`
+    with `attempt_1_cells` / `attempt_2_cells`). Attempt 2 still runs
+    `[candidate, base]` on fresh isolated stacks with the same comparators,
+    thresholds, sample counts and warmups; the adjudication
+    (`combined_ratio = sqrt((1+r1)*(1+r2))` against the unchanged strict
+    > +10 % boundary in exact Decimal, gated counters confirmed only when the
+    same counter exceeds its unchanged boundary in both attempts, unchanged
+    attempt-2 validity/noise/hard-check rules) is unchanged. Non-exceeded
+    cells/shapes/counters keep their attempt-1 disposition standing
+    (`re_measured: false`, `attempt_1_disposition_standing: true`,
+    `not_remeasured_cells`); both cells are measured when attempt 1 exceeded in
+    both. `.ai/tools/qualification_runner.py` adds only the bounded single-cell
+    groups `read_options_baseline_1x` and `read_options_read_3x` to the closed
+    `SCENARIO_GROUPS` vocabulary (subsets of the approved cells; manifest and
+    mode budgets unchanged); `build_runner_argv` validates that a supplied
+    group stays inside the envelope cells. Every report carries the bounded,
+    sanitized, report-only time decomposition
+    (`regression_confirmation.diagnostics.time_decomposition`, gating false,
+    report_only true) built from arm-result `timings.setup.image_build_ms` /
+    `stack_ready_ms` / `migrate_ms`, `timings.publication`, `timings.shapes[]`
+    measured-sample totals and `command.duration_ms`. No threshold, noise rule,
+    floor, pin, limit, reference, manifest, Makefile.ps1 or workflow change;
+    rejected alternatives: weakening a gate or lowering a threshold; sharing a
+    stack between arms or attempts; accepting inconclusive confirmation in
+    perpetuity; a larger host job or longer timeout; a scenario/fixture edit.
+  - >-
+    Time decomposition at the observed revision 3ca4f403 (PR #9
+    `ci-assurance-performance` run 52360506946, artifacts under
+    `.ai/tmp/pr9-perf/attempt-{1,2,3}`). Job durations 478 s / 473 s / 638 s
+    (job metadata recorded in the plan finding). Report attempt-1 elapsed
+    457.294 / 451.715 / 342.659 s
+    (`regression_confirmation.budget.attempt_1_elapsed_wall_seconds`);
+    attempt-3 attempt-2 elapsed 271.987 s (`attempts[1].elapsed_wall_seconds`).
+    Client-side read measurement wall (4 arm-cells x 2 shapes x (30 samples +
+    3 warmups) x median; source
+    `comparisons.matched_base.cells.<cell>.shapes.<shape>.{base,candidate}.median_ms`)
+    32.998 / 34.721 / 21.012 s. Build (image build), stack start/readiness,
+    data preparation (migration + fixture publication) and cleanup are bounded
+    together in the per-arm-cell residual: 424.296 / 416.994 / 321.647 s over
+    four fresh arm-cell stacks (106.074 / 104.248 / 80.412 s per stack;
+    attempt-3 attempt 2: about 250.975 s, 62.744 s per stack, measurement
+    basis attempt 1), because the pr_bounded report at 3ca4f403 did not retain
+    `timings.setup.image_build_ms` / `stack_ready_ms` / `migrate_ms` or
+    `command.duration_ms` (only shape medians, the attempt wall clock and the
+    cleanup proof booleans); job-level overhead outside the timed comparison
+    20.706 / 21.285 / 23.354 s. From this revision the report records each
+    phase separately report-only.
+  - >-
+    Adapted budget rule (30 s reserve kept): full-scope requirement stays
+    `attempt_elapsed + 30.0`; narrowed requirement is
+    `ceil_ms(attempt_elapsed * attempt_2_cells / attempt_1_cells) + 30.0`;
+    `sufficient = remaining > 0 and remaining >= required`. Observed
+    457.294 s: full 487.294 s > remaining 442.706 s (insufficient), narrowed to
+    one cell 258.647 s <= 442.706 s (sufficient); 451.715 s: full 481.715 s >
+    448.285 s (insufficient), narrowed one cell 255.858 s (sufficient);
+    342.659 s: full 372.659 s <= 557.341 s (sufficient, both cells, no
+    narrowing); 760.0 s with one exceeded cell: narrowed 410.0 s > remaining
+    140.0 s -> fails closed `confirmation_wall_budget_insufficient`
+    (`inconclusive`, exit 2), never a pass, never a third attempt. The
+    deterministic reproduction (new tests) proves attempt 2 starts and completes
+    in `candidate -> base` order within 900 s at the observed attempt-1 timings:
+    457.294 s -> total 637.294 s (modelled attempt 2 180 s), 451.715 s -> total
+    631.715 s.
+  - >-
+    RED before the fix (new tests only):
+    `uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py -k
+    "observed_pr9 or narrowed_attempt_2 or attempt_2_measures_both or
+    attempt_2_refuses_without_narrowing or confirmation_budget_guard_scales or
+    report_carries_bounded or time_decomposition_is_report_only or
+    build_runner_argv_bounds"` -> 21 failed, 321 deselected (exit 1): the
+    pre-fix guard refused at the observed 457.294 s / 451.715 s elapsed
+    (`confirmation_wall_budget_insufficient`, exit 2 / inconclusive) and the
+    narrowed scope fields did not exist; `uv run --no-sync pytest -q --no-cov
+    tests/test_qualification_runner.py -k "single_read_cell or
+    scenario_groups_never_widen"` -> 3 failed, 253 deselected (exit 1, approved
+    groups listed only all, read_options). GREEN after the fix on host:
+    `uv run --no-sync pytest -q --no-cov tests/test_performance_regression.py`
+    -> 342 passed; `tests/test_qualification_runner.py` -> 256 passed;
+    `tests/test_ci_assurance_workflow.py` -> 26 passed;
+    `tests/test_planning_docs.py` -> 33 passed;
+    `tests/test_roadmap_render.py` -> 41 passed; `.\Makefile.ps1 roadmap-check`
+    -> verdict 0 fail, 63 warn (exit 0); `uv run --no-sync ruff check
+    .ai/tools/performance_regression.py .ai/tools/qualification_runner.py
+    tests/test_performance_regression.py tests/test_qualification_runner.py`
+    -> All checks passed!; matching `ruff format --check` -> 4 files already
+    formatted.
+  - >-
+    Container Python 3.12 GREEN:
+    `pwsh -NoProfile -NonInteractive -File ./Makefile.ps1 test-select
+    tests/test_performance_regression.py tests/test_qualification_runner.py
+    tests/test_ci_assurance_workflow.py` (test-app container, platform linux
+    Python 3.12.15) -> 619 passed, 5 skipped in 63.65s (exit 0); the 5 skips
+    are the pre-existing environment guards (node/frontend static-quality tools
+    and pwsh not installed in the container), none in the changed modules'
+    narrowed/runner-group tests.
+  - >-
+    Deliberately updated existing tests: none. Every existing test keeps its
+    previous expectation; the change adds new tests only (21 selected cases in
+    `tests/test_performance_regression.py` for the narrowed attempt-2 confirmed
+    exceedance, rescission by shape and by counter, insufficient budget,
+    both-cells no-narrowing, budget truth table, time decomposition and
+    scenario-group bounding; 3 in `tests/test_qualification_runner.py` for the
+    bounded single-cell groups and the approved-cell invariant). No test was
+    removed, skipped, xfailed or marked and the environment was not widened.
+  - >-
+    Documentation: `docs/06-backend/testing.md` section "Counterbalanced
+    bounded regression confirmation (PERF-R22)" updated for the 2026-12-29
+    re-entry ruling (time decomposition evidence, overhead reduction, narrowed
+    attempt-2 scope, adapted budget guard with the 30 s reserve and fail-closed
+    reason, report-only diagnostics, unchanged invariants), anchor
+    #counterbalanced-bounded-regression-confirmation-perf-r22 still resolvable;
+    one append-only `PERF-R27` row appended after `PERF-R26` in the
+    "Performance and single-pass processing" table of
+    `docs/00-overview/decision-register.md` naming PERF-R22, owner tech-lead,
+    authority (Tech Lead design authority under the Product Owner
+    regression-detection requirement), rejected alternatives and evidence run
+    52360506946 attempts 1-3 at 3ca4f403; no existing row rewritten or marked
+    superseded; role texts, `.agents/` skills, the process document and the
+    playbook untouched.
+  - >-
+    Scope: diff limited to `.ai/tools/performance_regression.py`,
+    `.ai/tools/qualification_runner.py`, `tests/test_performance_regression.py`,
+    `tests/test_qualification_runner.py`, `docs/06-backend/testing.md`,
+    `docs/00-overview/decision-register.md` (plus the Phase A planning commit
+    6474c8aa and this closure move/render/pin). No new dependency, service,
+    daemon or workflow; scenario/fixture modules, manifest, protected
+    reference, `Makefile.ps1` and `.github/workflows/ci.yml` unchanged; no
+    push, merge, dispatch, settings or CODEOWNERS change; no status, milestone
+    or objective change; closed 539, 542, 543 and every other closed record
+    untouched. Hosted PR #9 re-run evidence remains with the Tech Lead.

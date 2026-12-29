@@ -3531,3 +3531,610 @@ flowchart LR
     classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
     class T560,T562,T563,T564,T518 task
 ```
+
+## REPLAN — 2026-12-28 (F-PR9-REVIEW-HEAD-SHA-01 and F-PR9-REVIEW-APP-JWT-02; observed HEAD 53d7365c)
+
+- **State, caller and evidence.** Planner attribution: explicit Tech Lead delegation carrying the two
+  blocking `P1` findings of the independent PR #9 review at head
+  `53d7365c95baeede6fecef73ead718d87da52350` (reported 2026-12-28; PR #9 is OPEN at that head, base
+  `main` at `0176c88fe6fbf16af50904408c4dc48fcc83fe7c`, tree clean, eight CI contexts `success`).
+  Batch 512 member `564` is closed `done` (record
+  [`.ai/tasks/done/564-acquire-review-credentials-on-demand_DONE.yaml`](../tasks/done/564-acquire-review-credentials-on-demand_DONE.yaml),
+  delivery `ea724b0cc4cee6b2caa33c7b8dff74c5d2fec289`, closure/validation and PR #9 head
+  `53d7365c`); `512` is `in-progress`; `518` is open and pending. The validation report
+  [`.ai/tasks/validation/564-on-demand-review-credentials-batch.md`](../tasks/validation/564-on-demand-review-credentials-batch.md)
+  (ACCEPTED WITH ADVISORIES at `c7f6893d`) recorded advisory `ADV-3`, which predicted the second
+  finding; its other advisories are not absorbed here.
+- **Finding evidence at the observed HEAD.** (1) `F-PR9-REVIEW-HEAD-SHA-01` (reviewer wording, Russian
+  original): «publish может одобрить коммит, который ревьюер не проверял. Команда берёт текущий HEAD
+  при запуске и проверяет, что он не менялся до публикации. Если HEAD обновился между ревью и
+  запуском publish, вердикт для старого SHA попадёт на новый коммит при зелёном CI. Сделайте
+  --head-sha обязательным и сверяйте его с HEAD PR перед публикацией. review_command.py:601–625».
+  At `53d7365c` `.ai/tools/review_command.py` `run_publish` obtains the head from
+  `_publication_target(github.pull_request(token, pr), pr)` at publish time and the only head check
+  is the within-publish re-read that raises `HeadMovedError`; `build_parser`'s publish subcommand
+  accepts only `--pr`, `--conclusion` and `--summary` — no head SHA argument exists. (2)
+  `F-PR9-REVIEW-APP-JWT-02` (reviewer wording, Russian original): «preflight и publish не смогут
+  получить installation token через gh. Код передаёт JWT приложения через GH_TOKEN. … CLI
+  отправляет Authorization: token, а GitHub для JWT приложения требует Authorization: Bearer. Уже
+  первый GET /app использует неверную схему. review_gh.py:258–275». At `53d7365c`
+  `.ai/tools/review_gh.py` `SubprocessGhTransport.run` sets
+  `child_environment["GH_TOKEN"] = token`; `ReviewGitHub.get_authenticated_app`,
+  `get_repository_installation` and `mint_installation_token` route the JWT through that path and
+  `AppIssuer.acquire` calls them. GitHub documentation: a GitHub App JWT requires
+  `Authorization: Bearer`; installation access tokens accept Bearer or token; `gh` 2.106.1 with
+  `GH_TOKEN` sends `Authorization: token`.
+- **Finding and dispositions.** `F-PR9-REVIEW-HEAD-SHA-01` → `new task` **565**
+  ([`.ai/tasks/todo/565-require-the-reviewed-head-sha-for-agent-review-publication.yaml`](../tasks/todo/565-require-the-reviewed-head-sha-for-agent-review-publication.yaml),
+  implementation, DeepSeek, verification owner Codex, priority high, risk medium,
+  `depends_on: ['564']`, `batch_parent: '512'`, objective `OBJ-033`, milestone `PERF-04`,
+  `source_findings: [F-PR9-REVIEW-HEAD-SHA-01]`). `F-PR9-REVIEW-APP-JWT-02` → `new task` **566**
+  ([`.ai/tasks/todo/566-send-app-jwt-requests-with-the-bearer-authorization-scheme.yaml`](../tasks/todo/566-send-app-jwt-requests-with-the-bearer-authorization-scheme.yaml),
+  implementation, DeepSeek, verification owner Codex, priority high, risk high,
+  `depends_on: ['565']`, `batch_parent: '512'`, objective `OBJ-033`, milestone `PERF-04`,
+  `source_findings: [F-PR9-REVIEW-APP-JWT-02]`). Closed `564` cannot be reopened or edited, so it is
+  cited as lineage by both members and each states why its result is insufficient: 564 preserved the
+  within-publish head re-read but never bound the published verdict to the SHA the reviewer judged,
+  and it sent every credential-bearing request through the `gh` child, whose `GH_TOKEN` transport
+  uses the `token` scheme GitHub rejects for a GitHub App JWT.
+- **New member 565.** A `--head-sha` argument is mandatory for `publish` (the exact 40-hex SHA the
+  reviewer reviewed; a missing, empty or malformed value is a usage error refused before any
+  credential). Before publication `publish` compares it with the pull request head read from the API
+  and fails closed, publishing nothing, when the head differs from the reviewed SHA; a verdict never
+  publishes onto a head SHA the reviewer did not review. When they match, every 560 check is bound
+  to that same SHA: the strict up-to-date proof, required CI on the exact SHA (GitHub Actions
+  `integration_id` 15368), the immediate pre-publication head re-read, the check-run `head_sha`, the
+  created check run verification for App `6375994`, name and SHA, the bounded summary and the token
+  containment checks stay in force. One bounded change in `.ai/tools/review_command.py`, tests in
+  `tests/test_review_command.py` (positive and negative controls; the existing publish tests are
+  deliberately updated to the mandatory argument and the changes are enumerated), and the seven
+  documentation/role surfaces in lockstep.
+- **New member 566.** The App-JWT-authenticated requests (`GET app`,
+  `GET repos/manicko/mkobi/installation`, `POST app/installations/{id}/access_tokens`) send
+  `Authorization: Bearer <jwt>`; installation-access-token operations keep working behind the same
+  credential boundary and secret hygiene (secrets never in argv, output, logs, disk caches or
+  environment outside the operation). The transport mechanism that delivers the Bearer header is an
+  implementation choice inside the credential boundary, bound by the fixed allowlist, the
+  operation-local credential, the bounded timeout, the sanitized fail-closed mapping and the
+  no-secret-on-argv rule; any production module the command loads joins the trusted command
+  provenance (`TRUSTED_MODULES` in `review_command.py`). Offline tests in
+  `tests/test_review_command.py` and `tests/test_review_credentials.py` prove the Bearer scheme with
+  a mocked transport and positive and negative controls; the six documentation/role surfaces state
+  the delivered transport truthfully. No research gate: the finding carries the settled evidence.
+- **Documentation obligation for OBJ-033.** The two rework members update the normative and
+  role-instruction surfaces in lockstep, without a decision-register append: `pr-review-lane.md`
+  (procedure steps 5-6), `review-design.md` (pull-request review lane step 5), the
+  validate-implementation `SKILL.md` (section 9), the playbook Recipe 18, the development-process
+  Merge gate (565) and both validator role texts reading identically. They state the reviewed head
+  SHA binding of `publish` (565) and the `Authorization: Bearer` scheme for App-JWT-authenticated
+  requests with the unchanged operation-local installation-token path (566). `PERF-R24`, `PERF-R25`
+  and `PERF-R26` are append-only and stay as recorded — `PERF-R26` remains the recorded ruling and
+  no row is appended — `docs/06-backend/testing.md` is not changed, and no milestone or objective
+  state is written.
+- **Edges and unchanged records.** Added task edges `564 -> 565`, `565 -> 566` (serialization: the
+  two members share `tests/test_review_command.py` and the same documentation/role surfaces),
+  `565 -> 518` and `566 -> 518`; `518` is amended to add `565` and `566` to `depends_on` and
+  `verifies`, to append `F-PR9-REVIEW-HEAD-SHA-01` and `F-PR9-REVIEW-APP-JWT-02` to
+  `source_findings` (original lists kept verbatim in its `amendments` `superseded`) and to append
+  one verification step; its executor, pass criteria, evidence, `tests_to_run` and
+  `documentation_impact` are unchanged. `batch_context.updates` is appended on `512` at
+  `53d7365c95baeede6fecef73ead718d87da52350`; no other parent field changes. Closed 513-564
+  records, 522 fields, the objective ledger, statuses and milestone state are untouched; nothing is
+  reopened; no acceptance is recorded; no implementation code is written by this REPLAN.
+- **Preserved decisions and constraints.** Batch 512 constraints stand: no new external dependency,
+  service, daemon or workflow; no gate weakening; no threshold, pin, limit, protected-reference,
+  exception-manifest or manifest change; production code is king; secret hygiene; no push, merge,
+  dispatch, settings, CODEOWNERS or ruleset change; the old `Start-Review.ps1` launcher stays
+  optional legacy compatibility; the documentation/role surfaces stay in lockstep; the `PERF-R24`
+  App `6375994` merge gate and the SHA-pinned publication checks are preserved and not weakened.
+  Register rows are append-only: `PERF-R24`, `PERF-R25` and `PERF-R26` are not rewritten, `PERF-R26`
+  remains the recorded ruling, and no register row is appended. The validation-report advisories
+  `ADV-1`, `ADV-2` and `ADV-4` to `ADV-9` are not absorbed; the other PR #9 review remarks are
+  outside this scope. Implementation lane DeepSeek, verification owner Codex; the live client proof
+  and any live check run stay with `518` and the Product Owner. Split from the two findings: each
+  finding is one independently executable unit with its own oracle (a reviewer can accept or reject
+  the head binding and the Bearer scheme separately) and each has its own risk containment (the CLI
+  check versus the credential transport), so they are not merged; they share files and are therefore
+  serialized, not parallel.
+- **Blockers and next actions.** No unmade ruling blocks the work; 565 is dispatchable (only
+  prerequisite closed 564) and 566 follows 565. Next actions: (1) Tech Lead dispatches 565 (DeepSeek,
+  one Implementor lane); (2) after 565 closes, dispatches 566; (3) the Implementor re-pins
+  `LIVE_REGION_SHA256` in `tests/test_roadmap_render.py` in the same commit as the render; (4) after
+  both members are terminal, 518 independently verifies the head binding and the Bearer scheme and
+  keeps its existing external gates (`R513-HOSTED-ACTIONS`, Product Owner; `VI-512-hosted-02`,
+  Maintainer; the Product Owner-authorized hosted controls). The live proof boundary is unchanged:
+  no secret read, no live GitHub call and no remote write in this planning run.
+- **Validation and render note.** `uv run --no-sync python .ai/tools/roadmap.py render` updated
+  `docs/ROADMAP.md`: the PERF-04 rows (open tasks 2 -> 4, the Now block reads "512 in progress;
+  next member 565 - Require the reviewed head SHA for agent-review publication"), the PERF-04
+  hierarchy, the batch 512 internal-order graph (565, 566 open; edges `565 -> 518`, `565 -> 566`,
+  `566 -> 518`) and the open-task graph. `uv run --no-sync python .ai/tools/roadmap.py check`
+  exits 0 with `0 fail, 63 warn`, the pre-existing warning set at the observed head (unchanged, not
+  repaired here). `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py` -> 33 passed.
+  The new `LIVE_REGION_SHA256` is
+  `ac379c861a21bccaf6c7a4d6de13f471571609e54c8f93f5ef6c92460d85eae0` (previous
+  `d3bf1bc5095021b21b1c3c47726029588f667decb123f449ecb4a6a43e60e79d`): until the pin is updated,
+  `tests/test_roadmap_render.py` reports the expected one failure on
+  `test_live_region_bytes_are_pinned_to_the_baseline` (40 passed, 1 failed). The planner edits no
+  test; the outer Implementor re-pins `tests/test_roadmap_render.py` in the same commit as the
+  render.
+
+```mermaid
+flowchart LR
+    B["512 · DeepSeek · in-progress"]
+    T564["564 · DeepSeek · done"]
+    T565["565 · DeepSeek · pending"]
+    T566["566 · DeepSeek · pending"]
+    T518["518 · Codex · pending"]
+    GHR["R513-HOSTED-ACTIONS · Product Owner · open acceptance prerequisite"]
+    G2["VI-512-hosted-02 · Maintainer · open"]
+    T564 --> T565
+    T565 --> T566
+    T564 --> T518
+    T565 --> T518
+    T566 --> T518
+    GHR -.-> T518
+    G2 -.-> T518
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class B,T564,T565,T566,T518 task
+    class GHR,G2 gate
+```
+
+## REPLAN — 2026-12-28 (F-PR9-REVIEW-TLS-KEYLOG-03; observed HEAD 81d5b496)
+
+- **State, caller and evidence.** Planner attribution: explicit Tech Lead delegation carrying the
+  additional `P2` finding of the independent PR #9 review at remote head
+  `53d7365c95baeede6fecef73ead718d87da52350` (reported 2026-12-28, blocking because the reviewer
+  asked for it before merge: "Оба P1 закрыты, но P2 я бы исправил до мержа"; PR #9 is OPEN; local
+  HEAD `81d5b496b32592a86d74aede23127f17fda6024d`, tree clean). Prior rework members `565` and `566`
+  are closed `done` (565: implementation `6a131f82`, closure `bb026bf5`; 566: implementation
+  `f3bdb609`, closure `5fb2927e`); `512` is `in-progress`; `518` is open and pending. The validation
+  report [`.ai/tasks/validation/565-566-pr9-review-rework.md`](../tasks/validation/565-566-pr9-review-rework.md)
+  (`ACCEPTED WITH ADVISORIES`) recorded advisory `F1` — the default HTTPS connection factory was not
+  covered offline — which is the substantive form of this TLS-keylog risk.
+- **Finding evidence at the observed HEAD.** `F-PR9-REVIEW-TLS-KEYLOG-03` (reviewer wording,
+  Russian original): «Если процесс унаследует SSLKEYLOGFILE, ssl.create_default_context() включит
+  запись ключей TLS-сессии на диск, в том числе для запросов с JWT приложения. Для этого
+  транспорта стоит создавать TLS-контекст без журналирования ключей, сохранив проверку
+  сертификата и имени хоста.» At `81d5b496` `.ai/tools/review_gh.py`
+  `SubprocessGhTransport._default_https_connection` builds the App-JWT HTTPS connection with
+  `ssl.create_default_context()`. In the project Python 3.13 interpreter (`.venv`): with
+  `SSLKEYLOGFILE` set, `ssl.create_default_context().keylog_filename` equals the path; clearing
+  `keylog_filename = None` returns `None` with `verify_mode == ssl.CERT_REQUIRED` (2) and
+  `check_hostname is True`; a fresh `ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)` has
+  `keylog_filename is None`. Python documentation: `ssl.create_default_context()` sets
+  `keylog_filename` from `SSLKEYLOGFILE` when it is present in the environment.
+- **Finding and disposition.** `F-PR9-REVIEW-TLS-KEYLOG-03` → `new task` **567**
+  ([`.ai/tasks/todo/567-disable-tls-session-key-logging-in-the-app-jwt-https-transport.yaml`](../tasks/todo/567-disable-tls-session-key-logging-in-the-app-jwt-https-transport.yaml),
+  implementation, DeepSeek, verification owner Codex, priority high, risk medium,
+  `depends_on: ['566']`, `batch_parent: '512'`, objective `OBJ-033`, milestone `PERF-04`,
+  `source_findings: [F-PR9-REVIEW-TLS-KEYLOG-03]`). Closed `566` cannot be reopened or edited, so it
+  is cited as lineage and the new member states why its result is insufficient: 566 delivered the
+  Bearer App-JWT HTTPS transport with the default TLS context, which inherits key logging from an
+  inherited `SSLKEYLOGFILE`, and no offline test pinned the TLS context the transport builds.
+- **New member 567.** The App-JWT HTTPS transport creates its TLS context without TLS key logging
+  (`keylog_filename is None`, never writes TLS session keys to a keylog file) even when the process
+  inherits `SSLKEYLOGFILE`; certificate verification (`CERT_REQUIRED`), hostname verification
+  (`check_hostname = True`), system/default CA loading, the fixed host `api.github.com` and the
+  bounded timeout stay in force; no new dependency, no new production module and no weakening of any
+  other transport or credential check (installation-token `gh` child transport, allowlist scheme
+  binding, operation-local credential, trusted command provenance, secret hygiene and the 565/566
+  publish checks unchanged). Proven by an offline test in `tests/test_review_command.py` that
+  exercises the production default connection factory with `SSLKEYLOGFILE` forced into the
+  environment (positive: the context the transport builds has key logging disabled with
+  `CERT_REQUIRED`, `check_hostname` True and default CAs loaded; negative: `ssl.create_default_context()`
+  under the same environment would enable key logging). One bounded change in
+  `.ai/tools/review_gh.py` and the offline controls.
+- **Documentation obligation for OBJ-033.** Evidenced `no_impact_reason`: none of the eight
+  documentation/role surfaces state anything about the TLS context, TLS key logging or
+  `SSLKEYLOGFILE`, so disabling key logging introduces no normative drift and makes no documented
+  claim false; the documented contract stays "fixed host `api.github.com` with default TLS
+  verification" and the Bearer scheme for App-JWT requests. Both validator role texts stay identical
+  (unchanged); `docs/06-backend/testing.md` and the decision register are unchanged (`PERF-R24`,
+  `PERF-R25`, `PERF-R26` stay as recorded; no row appended, rewritten or superseded).
+- **Edges and unchanged records.** Added task edges `566 -> 567` and `567 -> 518`; `518` is amended
+  to add `567` to `depends_on` and `verifies`, to append `F-PR9-REVIEW-TLS-KEYLOG-03` to
+  `source_findings` (original lists kept verbatim in its `amendments` `superseded`) and to append one
+  verification step; its executor, pass criteria, evidence, `tests_to_run` and `documentation_impact`
+  are unchanged. `batch_context.updates` is appended on `512` at `81d5b496`; no other parent field
+  changes. Closed `564`, `565` and `566` records, `522` fields, the objective ledger, statuses and
+  milestone state are untouched; nothing is reopened; no acceptance is recorded; the held/excluded
+  tasks (`210`, `252`, `316`, `362`, `382`, `414`, `435`, `551`) are untouched; no implementation
+  code is written by this REPLAN.
+- **Preserved decisions and constraints.** Batch 512 constraints stand: no new external dependency,
+  service, daemon or workflow; no gate weakening; no threshold, pin, limit, protected-reference,
+  exception-manifest or manifest change; production code is king; secret hygiene (no TLS session
+  keys on disk, no secret/JWT in argv, output, logs or caches); no push, merge, dispatch, settings,
+  CODEOWNERS or ruleset change; the old `Start-Review.ps1` launcher stays optional legacy
+  compatibility; the documentation/role surfaces stay in lockstep; the `PERF-R24` App `6375994`
+  merge gate and the SHA-pinned publication checks are preserved and not weakened. Register rows are
+  append-only: `PERF-R24`, `PERF-R25` and `PERF-R26` are not rewritten, `PERF-R26` remains the
+  recorded ruling, and no register row is appended. The validation-report advisories `F1`, `F2` and
+  `ADV-A` to `ADV-D` are not absorbed except where strictly part of this fix (the offline control
+  pins the TLS context of the production default factory as the finding requires). Implementation
+  lane DeepSeek, verification owner Codex; the live client proof and any live check run stay with
+  `518` and the Product Owner.
+- **Split rationale.** One independently executable unit: a single bounded transport/TLS change with
+  its own oracle (the TLS context of the App-JWT HTTPS connection has key logging disabled and
+  certificate plus hostname verification enabled). No research gate — the finding carries the settled
+  evidence — and no second slice: the code change and its offline oracle are one acceptance.
+- **Blockers and next actions.** No unmade ruling blocks the work; `567` is dispatchable (its only
+  prerequisite, closed `566`, is terminal). Next actions: (1) Tech Lead dispatches `567` (DeepSeek,
+  one Implementor lane); (2) the Implementor re-pins `LIVE_REGION_SHA256` in
+  `tests/test_roadmap_render.py` in the same commit as the render; (3) after `567` is terminal,
+  `518` independently verifies the TLS key-logging fix and keeps its existing external gates
+  (`R513-HOSTED-ACTIONS`, Product Owner; `VI-512-hosted-02`, Maintainer; the Product Owner-authorized
+  hosted controls).
+- **Validation and render note.** `uv run --no-sync python .ai/tools/roadmap.py render` updated
+  `docs/ROADMAP.md`: the PERF-04 rows (open tasks 2 -> 3, the Now block reads "512 in progress;
+  next member 567 - Disable TLS session key logging in the App-JWT HTTPS transport"), the PERF-04
+  hierarchy (member `t_567`), the batch 512 internal-order graph (`t_567 --> t_518`) and the
+  open-task graph (`t_567 --> t_518`). `uv run --no-sync python .ai/tools/roadmap.py check` exits 0
+  with `0 fail, 63 warn`, the pre-existing warning set at the observed head (unchanged, not repaired
+  here). `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py` -> 33 passed. The new
+  `LIVE_REGION_SHA256` is
+  `07803a14e3ba592b0535a9acd5f8e283c39c76b2e7d7aca7cc9a7b3b934a9a88` (previous
+  `d3bf1bc5095021b21b1c3c47726029588f667decb123f449ecb4a6a43e60e79d`): until the pin is updated,
+  `tests/test_roadmap_render.py` reports the expected one failure on
+  `test_live_region_bytes_are_pinned_to_the_baseline` (40 passed, 1 failed). The planner edits no
+  test; the outer Implementor re-pins `tests/test_roadmap_render.py` in the same commit as the
+  render.
+
+```mermaid
+flowchart LR
+    B["512 · DeepSeek · in-progress"]
+    T566["566 · DeepSeek · done"]
+    T567["567 · DeepSeek · pending"]
+    T518["518 · Codex · pending"]
+    GHR["R513-HOSTED-ACTIONS · Product Owner · open acceptance prerequisite"]
+    G2["VI-512-hosted-02 · Maintainer · open"]
+    T566 --> T567
+    T567 --> T518
+    T566 --> T518
+    GHR -.-> T518
+    G2 -.-> T518
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class B,T566,T567,T518 task
+    class GHR,G2 gate
+```
+
+## REPLAN — 2026-12-28 (F-567-GATE-VERIFY-FLAGS-01; observed HEAD 88b1b22d)
+
+- **State, caller and evidence.** Planner attribution: explicit Tech Lead delegation carrying the
+  blocking `major` finding of the prepared-PR `worktree-finish main` test stage at tip
+  `88b1b22dff575a0533b55f7a918831b57b6b2002` (observed 2026-12-28, tree clean, branch
+  `worktree/mkobi-misty-pixel-73a051f6`, PR #9 OPEN with remote branch head `81d5b496`). Batch 512
+  member `567` is closed `done` (record
+  [`.ai/tasks/done/567-disable-tls-session-key-logging-in-the-app-jwt-https-transport_DONE.yaml`](../tasks/done/567-disable-tls-session-key-logging-in-the-app-jwt-https-transport_DONE.yaml),
+  implementation `7f9a2166a921e32583108e942a0f1bfa2e090b7d`, closure
+  `cb773d106684fec6386b95741a3f33bd56b95087`, validation report
+  [`.ai/tasks/validation/567-pr9-tls-keylog-rework.md`](../tasks/validation/567-pr9-tls-keylog-rework.md)
+  `ACCEPTED WITH ADVISORIES` at `cb773d10`); `512` is `in-progress`; `518` is open and pending.
+  Because the prepared-PR gate fails, the branch is not verified and cannot be handed to the
+  Product Owner until the failure is fixed.
+- **Finding evidence at the observed HEAD.** `F-567-GATE-VERIFY-FLAGS-01`: the full Python test
+  suite fails in the `test-app` container (Python 3.12, `python:3.12-slim-bookworm`,
+  `docker/Dockerfile` python-common stage; `pyproject.toml` `requires-python = ">=3.12"`) —
+  `stage=test result=failed exit=12`, summary `1 failed, 6529 passed, 271 skipped, 1 deselected`;
+  the `check` stage passed (`exit=0`) — on
+  `tests/test_review_command.py::TestAppJwtBearerTransport::test_default_https_connection_context_disables_key_logging_with_verification`
+  at the assertion `assert context.verify_flags == default_context.verify_flags`: the production
+  context has `VERIFY_X509_STRICT | VERIFY_X509_TRUSTED_FIRST | VERIFY_X509_PARTIAL_CHAIN`
+  (557088) while `ssl.create_default_context()` in Python 3.12 has only
+  `VERIFY_X509_TRUSTED_FIRST` (32768). Root cause: Python 3.13's
+  `ssl.create_default_context()` adds `VERIFY_X509_PARTIAL_CHAIN | VERIFY_X509_STRICT` (verified
+  in the host `.venv` 3.13.14 CPython source), Python 3.12 does not; the 567 test compared the
+  production context's flags with the same-interpreter `create_default_context()` flags and
+  therefore passes only on the 3.13 host, not on the 3.12 container. The production code in
+  `.ai/tools/review_gh.py` `SubprocessGhTransport._default_https_connection`
+  (`ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)`, `CERT_REQUIRED`, `check_hostname = True`,
+  `verify_flags |= VERIFY_X509_PARTIAL_CHAIN | VERIFY_X509_STRICT`,
+  `load_default_certs(Purpose.SERVER_AUTH)`) is correct and deterministic; the defect is the
+  environment-sensitive assertion in the test.
+- **Finding and disposition.** `F-567-GATE-VERIFY-FLAGS-01` → `new task` **568**
+  ([`.ai/tasks/todo/568-make-the-app-jwt-tls-context-flag-assertion-portable-across-python-versions.yaml`](../tasks/todo/568-make-the-app-jwt-tls-context-flag-assertion-portable-across-python-versions.yaml),
+  implementation, DeepSeek, verification owner Codex, priority high, risk medium,
+  `depends_on: ['567']`, `batch_parent: '512'`, objective `OBJ-033`, milestone `PERF-04`,
+  `source_findings: [F-567-GATE-VERIFY-FLAGS-01]`). Closed `567` cannot be reopened or edited, so
+  it is cited as lineage and the new member states why its result is insufficient: 567 delivered
+  the correct production TLS context and its offline controls, but the `verify_flags` parity
+  assertion in the control it added compares against the same interpreter's
+  `ssl.create_default_context()`, so it holds only on the 3.13 host and fails on the Python 3.12
+  container the suite runs in; the closure evidence was gathered on the 3.13 host only.
+- **New member 568.** The same-interpreter equality on `verify_flags` in
+  `TestAppJwtBearerTransport.test_default_https_connection_context_disables_key_logging_with_verification`
+  is replaced by an environment-independent assertion that still proves the production context's
+  flags are the same-interpreter stdlib default context's flags plus
+  `ssl.VERIFY_X509_PARTIAL_CHAIN | ssl.VERIFY_X509_STRICT` (for example
+  `context.verify_flags == default_context.verify_flags | ssl.VERIFY_X509_PARTIAL_CHAIN | ssl.VERIFY_X509_STRICT`,
+  which is identity on 3.13 and adds the two stricter flags on 3.12). Every claim the 567
+  controls make is kept: key logging disabled (`keylog_filename is None` and no keylog file
+  written for the transport path even with `SSLKEYLOGFILE` set in the environment, with the
+  negative control that `ssl.create_default_context()` under the same environment enables key
+  logging and writes the file), `verify_mode == ssl.CERT_REQUIRED`, `check_hostname is True`,
+  default CA store loaded, host `api.github.com`, timeout `5.0` and the unchanged request headers
+  with `Authorization: Bearer <jwt>`; the replacement assertion carries a meaningful control
+  (a context missing either stricter flag fails the same comparison, so the assertion is not
+  tautological on either interpreter). No production behaviour change in `.ai/tools/review_gh.py`
+  is required unless a test-only fix cannot express it; the diff evidence stays in
+  `tests/test_review_command.py` only. The test is not removed, skipped, xfailed or marked and
+  the environment is not widened. Full gate evidence (the container Python 3.12 test run plus the
+  prepared-PR `worktree-finish main` run) is required after the fix.
+- **Documentation obligation for OBJ-033.** Evidenced `no_impact_reason`: none of the
+  documentation or role surfaces states anything about the TLS verify flags, TLS context
+  construction, `verify_flags`, `VERIFY_X509_*` or `SSLKEYLOGFILE` (a repository grep across
+  `docs/`, `.agents/`, `.codex/`, `.opencode/` and `AGENTS.md` returns no transport-TLS wording;
+  the only TLS statements in `docs/` are the nginx production-edge TLS and test-only TLS notes),
+  so making the test assertion interpreter-independent introduces no normative drift and makes no
+  documented claim false; the documented contract stays "fixed host `api.github.com` with default
+  TLS verification" and the Bearer scheme for App-JWT requests. Both validator role texts stay
+  identical (unchanged); `docs/06-backend/testing.md` and the decision register are unchanged
+  (`PERF-R24`, `PERF-R25`, `PERF-R26` stay as recorded; no row appended, rewritten or
+  superseded).
+- **Edges and unchanged records.** Added task edges `567 -> 568` and `568 -> 518`; `518` is
+  amended to add `568` to `depends_on` and `verifies`, to append `F-567-GATE-VERIFY-FLAGS-01` to
+  `source_findings` (original lists kept verbatim in its `amendments` `superseded`) and to append
+  one verification step; its executor, pass criteria, evidence, `tests_to_run` and
+  `documentation_impact` are unchanged. `batch_context.updates` is appended on `512` at
+  `88b1b22dff575a0533b55f7a918831b57b6b2002`; no other parent field changes. Closed `564`, `565`,
+  `566` and `567` records and their validation reports, `522` fields, the objective ledger,
+  statuses and milestone state are untouched; nothing is reopened; no acceptance is recorded; the
+  held/excluded tasks (`210`, `252`, `316`, `362`, `382`, `414`, `435`, `551`) are untouched; no
+  implementation code is written by this REPLAN.
+- **Preserved decisions and constraints.** Batch 512 constraints stand: no new external
+  dependency, service, daemon or workflow; no gate weakening (no skip, xfail or mark and no
+  environment widening); no threshold, pin, limit, protected-reference, exception-manifest or
+  manifest change; production code is king and is not changed unless strictly needed; secret
+  hygiene; no push, merge, dispatch, settings, CODEOWNERS or ruleset change; the legacy
+  `Start-Review.ps1` launcher stays unchanged; the documentation/role surfaces stay as recorded
+  (the 567 fix has an evidenced `no_impact_reason`, and this test-only correction does too); the
+  `PERF-R24` App `6375994` merge gate and the SHA-pinned publication checks are preserved and not
+  weakened. Register rows are append-only: `PERF-R24`, `PERF-R25` and `PERF-R26` are not
+  rewritten, `PERF-R26` remains the recorded ruling, and no register row is appended. The
+  rework-validation advisories `F-V1`, `F-V2`, `A-V1`, `A-V2`, `F1`, `F2` and `ADV-A` to `ADV-D`
+  are not absorbed except where strictly needed; the held/excluded tasks stay excluded.
+  Implementation lane DeepSeek, verification owner Codex; the live client proof and any live
+  check run stay with `518` and the Product Owner.
+- **Split rationale.** One independently executable unit: a single bounded test/assertion fix
+  with its own oracle — the 567 control passes on Python 3.12 and 3.13 without weakening its
+  claims, and the full container gate plus the prepared-PR `worktree-finish main` run then pass.
+  The production context and its offline controls are one acceptance, so there is no second
+  slice and no research gate.
+- **Blockers and next actions.** No unmade ruling blocks the work; `568` is dispatchable (its only
+  prerequisite, closed `567`, is terminal). Next actions: (1) Tech Lead dispatches `568` (DeepSeek,
+  one Implementor lane); (2) the Implementor re-pins `LIVE_REGION_SHA256` in
+  `tests/test_roadmap_render.py` in the same commit as the render; (3) the prepared-PR
+  `worktree-finish main` run re-runs after the fix and both its `check` and `test` stages pass;
+  (4) after `568` is terminal, `518` independently verifies the portable assertion and keeps its
+  existing external gates (`R513-HOSTED-ACTIONS`, Product Owner; `VI-512-hosted-02`, Maintainer;
+  the Product Owner-authorized hosted controls).
+- **Validation and render note.** `uv run --no-sync python .ai/tools/roadmap.py render` updated
+  `docs/ROADMAP.md`: the PERF-04 rows (open tasks 2 -> 3, the Now block reads "512 in progress;
+  next member 568 - Make the App-JWT TLS context flag assertion portable across the container and
+  host Python"), the PERF-04 hierarchy (member `t_568`), the batch 512 internal-order graph
+  (`t_568 --> t_518`) and the open-task graph (`t_568 --> t_518`). `uv run --no-sync python
+  .ai/tools/roadmap.py check` exits 0 with `0 fail, 63 warn`, the pre-existing warning set at the
+  observed head (unchanged, not repaired here). `uv run --no-sync pytest -q --no-cov
+  tests/test_planning_docs.py` -> 33 passed. The new `LIVE_REGION_SHA256` is
+  `c8773cd74b81d75f73a65f63e0fecd6a7acbc261e9fe9c45619b832eb2435887` (previous
+  `d3bf1bc5095021b21b1c3c47726029588f667decb123f449ecb4a6a43e60e79d`): until the pin is updated,
+  `tests/test_roadmap_render.py` reports the expected one failure on
+  `test_live_region_bytes_are_pinned_to_the_baseline` (40 passed, 1 failed). The planner edits no
+  test; the outer Implementor re-pins `tests/test_roadmap_render.py` in the same commit as the
+  render.
+
+```mermaid
+flowchart LR
+    B["512 · DeepSeek · in-progress"]
+    T567["567 · DeepSeek · done"]
+    T568["568 · DeepSeek · pending"]
+    T518["518 · Codex · pending"]
+    GHR["R513-HOSTED-ACTIONS · Product Owner · open acceptance prerequisite"]
+    G2["VI-512-hosted-02 · Maintainer · open"]
+    T567 --> T568
+    T568 --> T518
+    T567 --> T518
+    GHR -.-> T518
+    G2 -.-> T518
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class B,T567,T568,T518 task
+    class GHR,G2 gate
+```
+
+## EXTEND — 2026-12-29 (F-PR9-CI-CONFIRMATION-WALL-BUDGET-01; observed HEAD 3ca4f403)
+
+- **State, caller and evidence.** Planner attribution: explicit Tech Lead delegation carrying the
+  blocking `major` finding `F-PR9-CI-CONFIRMATION-WALL-BUDGET-01` from the hosted PR #9
+  `ci / ci-assurance-performance` run `52360506946` at head
+  `3ca4f403459cacd3917c4c30fdb9bb12f2d385bd` (observed 2026-12-28/29; branch
+  `worktree/mkobi-misty-pixel-73a051f6`, tree clean; PR #9 OPEN with remote branch head
+  `81d5b496`). Batch 512 member `568` is closed `done` (record
+  [`.ai/tasks/done/568-make-the-app-jwt-tls-context-flag-assertion-portable-across-python-versions_DONE.yaml`](../tasks/done/568-make-the-app-jwt-tls-context-flag-assertion-portable-across-python-versions_DONE.yaml)),
+  its lineage task `539` is closed `done` (implementation `bb3f86d0`, closure
+  `1f9951d81dba257718fe2b66ca3e628dd1de0955`, reworked by closed `542` and `543`); `512` is
+  `in-progress`; `518` is open and pending. The required `ci-assurance-performance` gate fails
+  on PR #9, so the branch is not verified and cannot be handed to the Product Owner until the
+  confirmation is executable within `pr_bounded`.
+- **Finding evidence at the observed HEAD.** Run `52360506946` (artifacts downloaded at
+  `.ai/tmp/pr9-perf/attempt-{1,2,3}/{report.json,routing.json,cleanup.json,event.json}`) —
+  job `ci-assurance-performance` on `ubuntu-24.04`, `timeout-minutes: 15`, step `Bounded
+  performance gate` (`pwsh -NoProfile -File ./Makefile.ps1 performance-gate`), job duration
+  attempt 1 = 478 s, attempt 2 = 473 s, attempt 3 = 638 s. Attempts 1 and 2 (artifacts
+  `assurance-performance-52360506946-1` id `18076553578` and
+  `assurance-performance-52360506946-2` id `18081641887`) ended exit `2` with
+  `regression_verdict.reason_code = confirmation_wall_budget_insufficient`,
+  `regression_confirmation.reason = wall_budget_insufficient_for_confirmation`:
+  `budget.attempt_1_elapsed_wall_seconds` `457.294` / `451.715`, `max_wall_seconds 900`,
+  `remaining_after_attempt_1_seconds` `442.706` / `448.285`, `required_seconds` `487.294` /
+  `481.715` (= attempt-1 elapsed + `safety_margin_seconds 30.0`),
+  `sufficient_for_attempt_2 false`. The guard
+  `.ai/tools/performance_regression.py::_confirmation_budget_decision`
+  (`estimate = attempt_elapsed + REGRESSION_CONFIRMATION_BUDGET_SAFETY_MARGIN_SECONDS`;
+  `sufficient = remaining > 0 and remaining >= estimate`) therefore needs attempt-1 elapsed
+  `<= 435 s` to fit a full second attempt (`900 - 435 = 465 >= 435 + 30`). Attempt 3
+  (`assurance-performance-52360506946-3`, id `18082664816`) had attempt-1 elapsed `342.659 s`
+  (`remaining 557.341`, `required 372.659`, sufficient) -> attempt 2 `[candidate, base]` in
+  `271.987 s` -> `confirmed_regression` (exit 1) for `read_3x:full_dashboard`,
+  `read_3x:options_only` and six counters. The candidate diff `0176c88f..3ca4f403` (29 files)
+  contains no `src/`, `docker/`, `frontend/`, `Makefile.ps1`, `.github/`, benchmark or
+  routing-map change; the selector decided `runtime_required` (`reason_code:
+  unmapped_or_cross_cutting`, scenarios `baseline_1x`, `read_3x`). The attempt-3
+  `confirmed_regression` on runtime-identical code is recorded as an observation only and is
+  not absorbed here (see the scope below).
+- **Finding and disposition.** `F-PR9-CI-CONFIRMATION-WALL-BUDGET-01` → `new task` **569**
+  ([`.ai/tasks/todo/569-make-the-ci-assurance-performance-confirmation-rerun-fit-the-pr-bounded-wall-budget.yaml`](../tasks/todo/569-make-the-ci-assurance-performance-confirmation-rerun-fit-the-pr-bounded-wall-budget.yaml),
+  implementation, DeepSeek, verification owner Codex, priority high, risk high,
+  `depends_on: ['539']`, `batch_parent: '512'`, objective `OBJ-033`, milestone `PERF-04`,
+  `source_findings: [F-PR9-CI-CONFIRMATION-WALL-BUDGET-01]`). Closed `539` cannot be reopened
+  or edited, so it is cited as lineage and the new member states why its result is
+  insufficient: the delivered counterbalanced confirmation keeps the full bounded suite for
+  attempt 2, so at the observed attempt-1 elapsed (`~450-460 s`) the `+30 s` estimate
+  (`487.294 s`) exceeds the remaining `442.706 s` and the guard refuses, making the gate return
+  `confirmation_wall_budget_insufficient` (exit 2) on a reproduced matched-boundary exceedance;
+  two full attempts fit only when attempt 1 happened to be short (`342.659 s` in attempt 3).
+  Duplicate test: same primary symbols (`.ai/tools/performance_regression.py` confirmation
+  functions) but a different objective (fit the 900 s budget, narrow attempt 2) and a different
+  change, so `539`/`542`/`543` stay as recorded and the difference is stated in 569.
+- **Tech Lead `PERF-R22` re-entry ruling (made 2026-12-29; the "согласуй с Tech Lead по
+  PERF-R22" decision; may not be reopened).** The re-entry condition recorded in the `PERF-R22`
+  row is met: confirmation could not fit the 900 s budget twice (attempts 1 and 2 at
+  `3ca4f403`). As Tech Lead with design authority under the Product Owner regression-detection
+  requirement, the ruling authorizes, in this order: (1) wall-time reduction that preserves
+  measurement validity and comparability — fresh isolated stacks per arm and per attempt, the
+  same cells/scenarios/shapes, the same sample counts and warmups, the same
+  scenario/fixture/measurement semantics and comparators, no shared-stack measurement — plus
+  the requested time decomposition (build, stack start, data preparation, measurement,
+  cleanup), reducing only overhead that does not change the measurement; (2) if the reproduced
+  attempt-1 elapsed still cannot fit two full attempts within 900 s, attempt 2 on `pr_bounded`
+  may be narrowed to the cells/shapes/gated counters that exceeded in attempt 1
+  (exceeded-scenario-only confirmation) — still `[candidate, base]` on fresh isolated stacks,
+  same comparators/thresholds/sample counts/warmups, the unchanged adjudication
+  (`combined_ratio = sqrt((1+r1)*(1+r2))` against the unchanged strict `> +10 %` boundary;
+  a gated counter confirmed only when the same counter exceeds its unchanged boundary in both
+  attempts; unchanged attempt-2 validity/noise/hard-check rules), non-exceeded scenarios
+  recorded as not re-measured with their attempt-1 disposition standing, an adapted budget
+  guard that keeps the **30 s reserve** and the fail-closed
+  `confirmation_wall_budget_insufficient` (inconclusive, exit 2), attempt 1 unchanged (full
+  bounded suite, `base → candidate`), and both cells measured when attempt 1 exceeds in both;
+  (3) unchanged and not reopenable: the strict `> +10 %` boundary, the 15 % `pr_bounded` noise
+  rule and 5 % reference/qualification rule, the CPU 5.0 pp floor, the memory 32 MiB floor,
+  relative-only counters, the protected reference and its gating state (`PERF-R18`), the
+  publication-stage advisory, routing/envelope/no-pass rules, the workflow job
+  `timeout-minutes: 15`, handles, permissions and retention, the 900 s envelope maximum, the
+  mandatory check, the `542` fixed-reference veto and the `543` per-read absolute targets; no
+  active regression check is disabled or made advisory.
+- **New member 569.** Reproduce the observed runs at `3ca4f403` from the two reports, decompose
+  the elapsed wall time into build (image build), stack start/readiness, data preparation,
+  measurement and cleanup with its source (report field, arm result timing such as
+  `timings.setup.image_build_ms` / `stack_ready_ms` / `migrate_ms`, or job/step duration) and
+  make the decomposition available report-only (bounded, sanitized, gating false) for future
+  runs; reduce only overhead that does not change the measured work; when the reduction is not
+  enough, apply the narrowed attempt 2 and the adapted conservative budget guard with the 30 s
+  reserve and the fail-closed `confirmation_wall_budget_insufficient`; keep the unchanged
+  adjudication, attempt-1 shape and every invariant of the ruling. Owned surfaces:
+  `.ai/tools/performance_regression.py` (confirmation trigger, budget guard, attempt loop,
+  adjudication, report record), `.ai/tools/qualification_runner.py` only if an overhead
+  reduction or an approved cell/scenario selection needs it (`SCENARIO_GROUPS` is the closed
+  approved selection vocabulary), `tests/test_performance_regression.py` (and
+  `tests/test_qualification_runner.py` when the runner changes), `docs/06-backend/testing.md`
+  and the appended `PERF-R27` row. Not changed: `Makefile.ps1`, `.github/workflows/ci.yml`,
+  the scenario/fixture modules, the manifest and the protected reference — the runner executes
+  the scenario from each arm's origin checkout (`cwd=plan.origin`,
+  `MKOBI_QUALIFICATION_ORIGIN`), so a scenario edit would apply asymmetrically to the base arm
+  on a PR lane and would change the measured work. The implementor's tests cover confirmed
+  exceedance, rescinded exceedance and insufficient budget under the narrowed scope; the user's
+  Russian original task text and acceptance criteria are preserved verbatim in 569's
+  `description` and `acceptance_criteria`.
+- **Documentation obligation for OBJ-033.** `docs/06-backend/testing.md` section
+  "Counterbalanced bounded regression confirmation (PERF-R22)" updated for the re-entry ruling
+  (time decomposition evidence, narrowed attempt-2 scope, adapted budget guard with the 30 s
+  reserve, unchanged invariants) keeping the anchor
+  `#counterbalanced-bounded-regression-confirmation-perf-r22` resolvable (it is linked from the
+  `PERF-R22` row), and one **append-only `PERF-R27` row** appended to
+  `docs/00-overview/decision-register.md` in the "Performance and single-pass processing"
+  table after `PERF-R26`, naming `PERF-R22` as the ruling it re-enters, with the rejected
+  alternatives (weakening a gate or lowering a threshold; sharing a stack between arms or
+  attempts; accepting inconclusive confirmation in perpetuity; a larger host job or mandate; a
+  longer timeout), owner `tech-lead`, the authority statement and the evidence (run
+  `52360506946` attempts 1-3 at `3ca4f403`). Register rows are append-only: `PERF-R22` through
+  `PERF-R26` are not rewritten or marked superseded. The two validator role texts, the
+  `.agents/` skills, the development process and the playbook are not affected.
+- **Edges and unchanged records.** Added task edge `539 -> 569` (closed lineage prerequisite,
+  as `567 -> 568` recorded it) and `569 -> 518`; `518` is amended to add `569` to `depends_on`
+  and `verifies`, to append `F-PR9-CI-CONFIRMATION-WALL-BUDGET-01` to `source_findings`
+  (original lists kept verbatim in its `amendments` `superseded`) and to append one verification
+  step; its executor, pass criteria, evidence, `tests_to_run` and `documentation_impact` are
+  unchanged. `batch_context.updates` is appended on `512` at
+  `3ca4f403459cacd3917c4c30fdb9bb12f2d385bd`; no other parent field changes. Closed `513`-`568`
+  records (including `539`, `542`, `543`), `522` fields, the objective ledger, statuses and
+  milestone state are untouched; nothing is reopened; no acceptance is recorded; the
+  held/excluded tasks (`210`, `252`, `316`, `362`, `382`, `414`, `435`, `551`) are untouched.
+- **Scope not absorbed.** Reopening or editing closed `539`, `542`, `543` or any closed record;
+  the attempt-3 `confirmed_regression` on runtime-identical code (a separate observation for a
+  later Tech Lead disposition); the impact-routing map extension for `.ai/tools/review_*.py`,
+  `.agents/`, `.codex/`, `.opencode/`, `tests/` (a separate decision); the validation
+  advisories `F-V1`, `F-V2`, `A-V1`, `A-V2`, `F1`, `F2` and `ADV-*`; any
+  threshold/noise-rule/floor/reference/manifest/workflow/settings/ruleset/CODEOWNERS change;
+  any remote write or live GitHub traffic; any weakening of an active regression check.
+- **Preserved decisions and constraints.** Batch 512 constraints stand: no new external
+  dependency, service, daemon or workflow; no gate weakening; no threshold, noise-rule, floor,
+  pin, limit, protected-reference, exception-manifest or manifest change; production code is
+  king; secret hygiene; no push, merge, dispatch, settings, CODEOWNERS or ruleset change; the
+  live proof stays with `518` and the Product Owner; `PERF-R24`, `PERF-R25` and `PERF-R26` stay
+  as recorded (append-only). Implementation lane DeepSeek, verification owner Codex.
+- **Split rationale.** One independently executable unit (decision cycle held whole): the
+  classification is a single bounded change to the confirmation mechanics in
+  `.ai/tools/performance_regression.py` (plus `qualification_runner` only when needed), its
+  tests and its two documentation surfaces, with its own oracle — at the reproduced exceedance
+  the confirmation starts and completes in `candidate → base` order within 900 s with no
+  weakened gate, and the three test outcomes hold. Splitting "overhead reduction" from
+  "narrowed attempt 2" would split one decision and one consequence (whether description (2)
+  of the ruling applies is decided by measurement (1)) and leave the intermediate task with no
+  acceptance, and both slices would edit the same module; the refusal is recorded. No research
+  gate: the finding carries the settled evidence and the Tech Lead ruling settles the design.
+- **Blockers and next actions.** No unmade ruling blocks the work; `569` is dispatchable (its
+  only prerequisite, closed `539`, is terminal). Next actions: (1) Tech Lead dispatches `569`
+  (DeepSeek, one Implementor lane); (2) the Implementor re-pins `LIVE_REGION_SHA256` in
+  `tests/test_roadmap_render.py` in the same commit as the render; (3) the Tech Lead runs the
+  authorised PR #9 hosted re-run after the fix lands (agents never push, merge or dispatch) and
+  records whether the confirmation starts and completes within 900 s; (4) after `569` is
+  terminal, `518` independently verifies the re-entry ruling and keeps its existing external
+  gates (`R513-HOSTED-ACTIONS`, Product Owner; `VI-512-hosted-02`, Maintainer; the
+  Product Owner-authorized hosted controls).
+- **Validation and render note.** `uv run --no-sync python .ai/tools/roadmap.py render` updated
+  `docs/ROADMAP.md`: the PERF-04 rows (open tasks 2 -> 3, the Now block reads "512 in progress;
+  next member 569 - Make the ci-assurance-performance confirmation rerun fit the pr_bounded
+  wall budget"), the PERF-04 hierarchy (member `t_569`), the batch 512 internal-order graph
+  (`t_569 --> t_518`) and the open-task graph (`t_569 --> t_518`); a second render reports the
+  generated regions already current. `uv run --no-sync python .ai/tools/roadmap.py check` exits
+  0 with `0 fail, 63 warn`, the pre-existing warning set at the observed head (unchanged, not
+  repaired here). `uv run --no-sync pytest -q --no-cov tests/test_planning_docs.py` -> 33
+  passed. The new `LIVE_REGION_SHA256` is
+  `eba0ff94b1331ba6eb2802846b871b50481d0ee42fd2aecb38f65032f1710715` (previous
+  `d3bf1bc5095021b21b1c3c47726029588f667decb123f449ecb4a6a43e60e79d`): until the pin is updated,
+  `tests/test_roadmap_render.py` reports the expected one failure on
+  `test_live_region_bytes_are_pinned_to_the_baseline` (40 passed, 1 failed). The planner edits no
+  test; the outer Implementor re-pins `tests/test_roadmap_render.py` in the same commit as the
+  render.
+
+```mermaid
+flowchart LR
+    B["512 · DeepSeek · in-progress"]
+    T539["539 · DeepSeek · done"]
+    T569["569 · DeepSeek · pending"]
+    T518["518 · Codex · pending"]
+    GHR["R513-HOSTED-ACTIONS · Product Owner · open acceptance prerequisite"]
+    G2["VI-512-hosted-02 · Maintainer · open"]
+    T539 --> T569
+    T569 --> T518
+    GHR -.-> T518
+    G2 -.-> T518
+    classDef task fill:#cfe8ff,stroke:#2f6f9f,stroke-width:1px,color:#000000
+    classDef gate fill:#ffffff,stroke:#2f6f9f,stroke-width:1px,stroke-dasharray:4 3,color:#000000
+    class B,T539,T569,T518 task
+    class GHR,G2 gate
+```
+

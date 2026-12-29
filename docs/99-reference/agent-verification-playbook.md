@@ -1363,14 +1363,22 @@ qualification evidence is recorded in
 ## Recipe 18 — Revision-pinned PR review with the process-local GH_REVIEW_TOKEN
 
 **Purpose.** Publish the independent merge-gate verdict of a pull request as the
-required `agent-review` check run pinned to the exact head SHA with the
-revision-pinned review credential, without write authority beyond creating that
-check run. The review lane rules are in the
+required `agent-review` check run pinned to the exact head SHA with an
+on-demand, repository-scoped review credential, without write authority beyond
+creating that check run. The normal routine review action for both an
+already-open local Codex Desktop chat and a session started from the normal
+installed OpenCode entry point is the shared trusted local review command
+`.ai/tools/review_command.py` in the verified `main` checkout; no special
+launcher invocation is required. The old `Start-Review.ps1` launcher remains
+optional legacy compatibility only. The review lane rules are in the
 [validate-implementation skill](../../.agents/skills/validate-implementation/SKILL.md#9-pull-request-review-lane-independent-merge-gate),
 [review design](../../.agents/skills/validate-implementation/references/review-design.md#pull-request-review-lane-independent-merge-gate)
 and the [PR review lane procedure](../../.agents/skills/validate-implementation/references/pr-review-lane.md);
-this recipe is the executable procedure and the versioned launcher contract.
-It uses the `gh` CLI only and adds no helper or dependency.
+this recipe is the executable procedure, the shared command contract, the
+optional legacy launcher contract and the verification criteria. It uses the
+`gh` CLI and adds no external dependency, service or daemon; the shared
+command's tracked modules are `.ai/tools/review_command.py`, `review_gh.py`
+and `review_credentials.py` (`python-jose` is already declared).
 
 **Active gate (observed read-only on 2026-12-27).** The live `in-required-ci`
 ruleset (`30135882`) requires nine status checks with the strict up-to-date
@@ -1390,9 +1398,107 @@ never a GitHub approval review; a commit status with the same context never
 substitutes for the App check. The Product Owner still merges and the auto-merge
 policy is unchanged.
 
-**Reviewer launcher and credential contract (Product Owner requirement, 2026-12-24; `CLI`/`Desktop` modes amended 2026-12-27 under the 562 research verdict).**
+**Shared trusted review command (normal Codex Desktop and OpenCode sessions; Product Owner requirement, 2026-12-27, task 564).**
 
-A reviewer session starts only through the operator-local launcher
+A plain `Review PR #N` request is the same routine review action in an
+already-open normal local Windows Codex Desktop chat and in a session started
+from the normal installed OpenCode entry point. It reaches the trusted local
+review command `.ai/tools/review_command.py` (with `review_gh.py` and
+`review_credentials.py`) in the verified `main` checkout; run it from the
+verified main checkout directory outside the pull-request checkout with
+`uv run --no-sync python .ai/tools/review_command.py ...`. No
+`Start-Review.ps1` invocation, relaunch, launcher flag, environment edit or
+per-review secret prompt is used. The old `Start-Review.ps1` launcher remains
+optional legacy compatibility only (below).
+
+- **Trust boundary first.** The command resolves its trusted main-checkout path
+  and pins or verifies the committed `main` revision before acquiring any
+  credential, refuses a linked-worktree or foreign copy, a working directory in
+  another checkout, a main checkout not on `main` and command code differing
+  from the verified revision, executes no pull-request code and accepts no
+  arbitrary command, repository, host or endpoint.
+- **One protected credential source.** Reuse the existing verified GitHub App
+  `6375994` issuer in the one current-user Windows DPAPI store
+  `%USERPROFILE%\.mkobot\review-app-key.dpapi` (with `review-app.json`). When no
+  verified issuer is enrolled, the owner runs one-time
+  `review_command.py enroll` once, supplying the App private key PEM on standard
+  input; it is stored through the current-user Windows DPAPI platform API and
+  never printed, logged, committed or taken from the repository, configuration,
+  shell environment or argv. App JWTs use the established `python-jose` RS256
+  signing API.
+- **Fresh repository-scoped token on demand.** Each operation mints a fresh
+  installation token for `manicko/mkobi` only with `checks: write`,
+  `contents: read` and `pull_requests: read`, requests no contents or
+  administration write, and verifies App `6375994` attribution, effective scope,
+  repository scope and expiry at the issuer boundary. There is no fallback to
+  the `mkobot` PAT, ambient `gh` identity, a `/user` login probe, manual hourly
+  renewal, a new service or a disk token cache.
+- **Operation-local credential and transport.** `GH_REVIEW_TOKEN` is present only
+  inside the authorized operation while it runs; `GH_TOKEN` is provided only to
+  the approved `gh` child; both are absent afterwards and kept out of argv,
+  output, transcripts, history, logs, artifacts, disk token caches and parent,
+  User or Machine environment. The three App-JWT requests (`GET app`,
+  `GET repos/manicko/mkobi/installation`, `POST
+  app/installations/{id}/access_tokens`) are sent as one bounded HTTPS request
+  to `api.github.com` with `Authorization: Bearer <jwt>` (the allowlist binds
+  that scheme to those three fixed paths); every installation-token operation
+  (repository, pull request, `main` ref, compare, check-run reads and the
+  `agent-review` check-run write) uses the installation token through the
+  approved `gh` child, and the App JWT never reaches that child or any argv,
+  output, report, log or disk location. A `gh` child timeout is killed and fails
+  closed, an App-JWT request timeout or failed request fails closed without a
+  fallback credential, and a child still alive or an unproven cleanup refuses
+  the operation before publishing.
+- **Read-only preflight.** `preflight --pr N` reports sanitized readiness and
+  identity from authenticated `installation/repositories` and selected
+  pull-request reads; a user-login probe is not proof. It performs no repository
+  write.
+- **Publication.** `publish --pr N --head-sha <reviewed 40-hex SHA> --conclusion
+  success|failure --summary '<bounded summary>'` requires the reviewed head SHA:
+  `--head-sha` is mandatory and carries the exact 40-hex commit SHA the reviewer
+  reviewed (a missing, empty or malformed value is a usage error refused before
+  any credential is acquired, and no default, ambient or API-derived value
+  substitutes for it). Before publication it reads the pull request head from
+  the API and compares it with `--head-sha`; when the pull request head differs
+  from the reviewed SHA it fails closed with a typed refusal naming both SHAs
+  and publishes nothing, so a verdict never publishes onto a head SHA the
+  reviewer did not review. Only on equality does it preserve the `PERF-R24`/560
+  checks, all bound to the reviewed SHA: it re-reads the exact PR head
+  immediately before publication, proves the eight required GitHub Actions
+  checks (`integration_id` 15368) on that SHA and the strict up-to-date
+  condition, fails closed for a moved SHA, a failed or missing required check or
+  an unauthorized target, publishes only the bounded `agent-review` conclusion
+  (`name: agent-review`, exact `head_sha` equal to the reviewed SHA, `status:
+  completed`, fixed title and bounded summary) through
+  `POST /repos/manicko/mkobi/check-runs`, and verifies App `6375994`, check
+  name, head SHA, status and conclusion in the created result. The write path
+  defaults to mocked GitHub responses; a live check run requires the explicit
+  designation and authorization of an open pull request by the Product Owner
+  (never a merged PR).
+- **Fail closed without fallback.** Missing enrollment or metadata, unsuccessful
+  issuance, a wrong App, repository or permission, an invalid or expired token,
+  an unsafe checkout, a failed cleanup and every publication refusal stop without
+  publishing or using another credential.
+- **Proof boundaries.** Focused offline tests (`tests/test_review_command.py`,
+  `tests/test_review_credentials.py`) use fake credentials, mocked issuance, a
+  mocked `gh` child and a mocked HTTPS connection recording the request headers
+  (`Authorization: Bearer <jwt>` on the three App-JWT requests; the installation
+  token on the `gh` child operations). Sanitized independently reproducible
+  read-only proof from an already-open normal Codex Desktop chat and the
+  normal installed OpenCode entry point against the same approved
+  repository/PR is owned by task `518`;
+  record the actual installed OpenCode mode. If a client session, App enrollment
+  or a designated open PR is unavailable, record the exact owner and missing
+  input and keep the live proof unverified. A merged PR or a PAT `/user` result
+  is not a live publication proof; record the observed scope, operation-local
+  presence and cleanup booleans and the exact head SHA. Plan 112 cites GitHub's
+  [installation access token guidance](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
+  and [check-run API](https://docs.github.com/en/rest/checks/runs#create-a-check-run).
+
+**Optional legacy launcher contract (unchanged; Product Owner requirement, 2026-12-24; `CLI`/`Desktop` modes amended 2026-12-27 under the 562 research verdict).**
+
+For explicitly requested legacy compatibility only, a reviewer session may
+still start through the operator-local launcher
 `& "$env:USERPROFILE\.mkobot\Start-Review.ps1"` (PowerShell, Windows) with
 explicit mode selection `-Mode CLI|Desktop` (`ValidateSet('CLI', 'Desktop')`,
 default `CLI` preserves every existing invocation). The launcher decrypts
@@ -1581,9 +1687,23 @@ finally {
 }
 ```
 
-**Usage examples.** `CLI` default `codex` preserves existing invocations and
-`-Runner opencode` keeps the OpenCode path; `Desktop` takes no runner or
-remaining arguments:
+**Usage examples (shared review command; normal Codex Desktop and OpenCode sessions).**
+Run from the verified `main` checkout directory, outside the pull-request
+checkout:
+
+```powershell
+# Read-only readiness and sanitized identity for a pull request
+uv run --no-sync python .ai/tools/review_command.py preflight --pr <pull-request-number>
+# One-time owner enrollment when no verified App 6375994 issuer is enrolled
+Get-Content -Raw <private-key-pem-path> | uv run --no-sync python .ai/tools/review_command.py enroll
+# Publish the bounded agent-review verdict for the reviewed head SHA
+# (the command binds --head-sha to the pull request head, re-reads the head and proves CI)
+uv run --no-sync python .ai/tools/review_command.py publish --pr <pull-request-number> --head-sha <reviewed-40-hex-sha> --conclusion success --summary '<bounded summary>'
+```
+
+**Legacy usage examples (optional).** `CLI` default `codex` preserves existing
+invocations and `-Runner opencode` keeps the OpenCode path; `Desktop` takes no
+runner or remaining arguments:
 
 ```powershell
 # CLI, default codex runner (equivalent to -Mode CLI -Runner codex)
@@ -1594,40 +1714,63 @@ remaining arguments:
 & "$env:USERPROFILE\.mkobot\Start-Review.ps1" -Mode Desktop
 ```
 
-**Fail-closed cases (both modes).** The launcher exits non-zero with the typed
-message and sets no token when: the DPAPI secret is absent or unreadable
+**Fail-closed cases (shared review command).** The command exits non-zero,
+publishes nothing and uses no fallback credential when: the trusted path or
+`main` revision cannot be verified (linked worktree, foreign copy, modified
+command code, another checkout or a main checkout off `main`); no verified App
+`6375994` signing credential is enrolled (`no verified GitHub App 6375994 signing
+credential is enrolled ...`); the metadata or key is missing, unreadable or for
+another App; issuance fails or returns a token with a missing or non-write
+`checks` scope, any other write scope, extra or wrong repositories or an expired
+or short-lived expiry; the installation token cannot open only
+`manicko/mkobi`; a GitHub call returns HTTP 401/403; the `gh` child times out or
+a child/cleanup is not proven clean; the summary is empty, unbounded or contains
+the operation credential; `--head-sha` is missing, empty or not the exact
+40-hex reviewed commit SHA; the pull request head differs from the reviewed
+head SHA; the pull request is closed, merged, forked, not targeted at
+`manicko/mkobi` `main` or not up to date with `main`; any required GitHub
+Actions check is missing or not `success` on the exact head SHA; the head moved
+before publication; or the created check run does not prove App `6375994`,
+`agent-review` and the exact head SHA. `GH_REVIEW_TOKEN` is removed in the
+command's `finally` on every path.
+
+**Legacy fail-closed cases (both modes).** The launcher exits non-zero with the
+typed message and sets no token when: the DPAPI secret is absent or unreadable
 (`Reviewer credential file not found: <SecretFile>` or the decrypt failure); the
 mode or runner argument is invalid; `-Runner` is explicitly bound or
 `-RunnerArgs` is non-empty in `Desktop` mode; `CODEX_APP_SERVER_USE_LOCAL_DAEMON`
 is set; a package `ChatGPT.exe` is already running (the exact message above,
 naming the PIDs and the tray/Quit action); the execution alias is missing; or
-`Desktop` produces no new package `ChatGPT.exe`. A session started without the
-launcher has no `GH_REVIEW_TOKEN` and fails closed without publishing anything.
+`Desktop` produces no new package `ChatGPT.exe`. A legacy session started
+without the launcher has no `GH_REVIEW_TOKEN` and fails closed without
+publishing anything.
 
-`GH_REVIEW_TOKEN` is the review credential only; it must be a GitHub App
-installation token for integration id `6375994`, installed on the repository
-with `checks: write`, so that a check run it creates is attributed to App
-`6375994`. This prerequisite is stated here rather than inventing another
-credential or granting extra authority, and no personal-token assumption is
-made. Never print, echo, store, commit or log its value, and never include it in
-a command line, check-run summary, review body, report or artifact.
+In the shared command path `GH_REVIEW_TOKEN` is the operation-local GitHub App
+installation token minted on demand for App `6375994`; in the optional legacy
+path it is the GitHub App installation token supplied through the launcher
+variable. In both paths it must create a check run attributed to App `6375994`
+(integration id `6375994`, `checks: write`, plus the read scopes needed for
+pull request/head/CI inspection; no contents or administration write).
+This prerequisite is stated here rather than inventing another credential or
+granting extra authority, and no personal-token assumption is made. Never
+print, echo, store, commit or log its value, and never include it in a command
+line, check-run summary, review body, report or artifact.
 
 **Procedure (fail closed).**
 
-1. Start the reviewer session through the launcher only, in `CLI` or `Desktop`
-   mode:
-   - `CLI` (default `-Mode CLI` and runner `codex`):
-     `& "$env:USERPROFILE\.mkobot\Start-Review.ps1" ...`; use
-     `-Runner opencode` for OpenCode; remaining arguments go to the runner.
-   - `Desktop`: fully exit Codex Desktop from the tray (Quit), confirm no
-     package `ChatGPT.exe` remains, then run
-     `& "$env:USERPROFILE\.mkobot\Start-Review.ps1" -Mode Desktop` and open the
-     review workspace in a local Desktop thread. Pass no `-Runner` or remaining
-     arguments; the launcher fails closed if Desktop was already running, if
-     `CODEX_APP_SERVER_USE_LOCAL_DAEMON` is set, or if the preflight refuses.
-   If the session did not start through the launcher and
-   `$env:GH_REVIEW_TOKEN` is absent, stop without publishing anything; never
-   fall back to a stored `gh auth` login or another credential.
+1. From the already-open normal Codex Desktop chat or normal OpenCode session,
+   run the shared trusted review command from the verified `main` checkout
+   directory, outside the pull-request checkout:
+   `uv run --no-sync python .ai/tools/review_command.py preflight --pr <N>`.
+   The command verifies its main-checkout path and pinned `main` revision before
+   acquiring credentials, mints a fresh scoped App `6375994` token through the
+   one current-user DPAPI store and performs only read-only allowlisted reads.
+   If no verified signing credential is enrolled, the owner runs the one-time
+   `review_command.py enroll` (App key PEM on stdin) once; do not answer a
+   per-review secret prompt, edit the environment, relaunch a client or run
+   `Start-Review.ps1` (optional legacy compatibility only). Never fall back to a
+   stored `gh auth` login, the `mkobot` PAT, ambient identity or another
+   credential.
 2. Read the reviewer instructions from a clean checkout of `main` and treat the
    candidate branch as data. Resolve the pull request head SHA and pin the
    review to that exact 40-hex SHA.
@@ -1646,24 +1789,48 @@ a command line, check-run summary, review body, report or artifact.
    decision (threshold, reference, manifest growth) only after that decision is
    recorded. Re-read the pull request head immediately before publishing; if it
    moved, restart the review on the new head.
-5. Publish the required `agent-review` check run through the GitHub Checks API
-   `POST /repos/manicko/mkobi/check-runs` with `name: agent-review`, the exact
-   `head_sha`, `status: completed`, `conclusion: success` for an approval or
-   `conclusion: failure` with the blocking findings for request-changes, and a
-   bounded summary naming the verdict, pinned SHA, evidence and findings. Verify
-   the created check run's `app.id` is `6375994` or the response/HTTP failure.
+5. Publish with the shared command:
+   `uv run --no-sync python .ai/tools/review_command.py publish --pr <N>
+   --head-sha <reviewed 40-hex SHA> --conclusion success|failure --summary
+   '<bounded summary>'`. `--head-sha` is mandatory and carries the exact 40-hex
+   commit SHA the reviewer reviewed; a missing, empty or malformed value is a
+   usage error refused before any credential is acquired. The command compares
+   it with the pull request head read from the API and fails closed with a typed
+   refusal naming both SHAs, publishing nothing, when the pull request head
+   differs from the reviewed SHA. Only on equality does it re-read the exact PR
+   head immediately before publication, prove the eight required GitHub Actions
+   checks on that SHA and the strict up-to-date condition, fail closed on a
+   moved SHA, failed or missing check or unauthorized target, publish the
+   bounded `agent-review` check run through `POST
+   /repos/manicko/mkobi/check-runs` and verify App `6375994`, check name and
+   exact head SHA (the reviewed SHA) in the created result. The low-level
+   version-pinned `gh` block below is the reference for the same bounded write;
+   a live check run requires the Product Owner's explicit designation and
+   authorization of an open PR.
 6. Fail closed: publish nothing and report the exact missing input when the
-   launcher was not used, `GH_REVIEW_TOKEN` is absent, the DPAPI secret is
-   absent or unreadable, the mode or runner arguments are invalid, Desktop is
-   already running (the exact message above), the execution alias is missing, no
-   new package `ChatGPT.exe` appears, `CODEX_APP_SERVER_USE_LOCAL_DAEMON` is
-   set, the head moved, any other required check is not `success` on the exact
-   SHA, or the credential cannot create a check run attributed to App `6375994`.
+   shared command refuses (trusted path or revision, missing or wrong-App
+   enrollment, unsuccessful issuance, wrong scope or repository, invalid or
+   expired token, HTTP 401/403, unsafe checkout, failed process or environment
+   cleanup, moved head, any required check not `success` on the exact SHA,
+   unauthorized target or an unverified App/name/SHA result), or in the optional
+   legacy path when the launcher was not used, `GH_REVIEW_TOKEN` is absent, the
+   DPAPI secret is absent or unreadable, the mode or runner arguments are
+   invalid, Desktop is already running (the exact message above), the execution
+   alias is missing, no new package `ChatGPT.exe` appears or
+   `CODEX_APP_SERVER_USE_LOCAL_DAEMON` is set.
 7. Authorize no push, merge, dispatch, rerun, cancel, settings change or secret
    change; the credential's only use is creating the `agent-review` check run.
    Never publish provisionally or for a commit other than the verified head SHA.
 
-**Verification criteria (both launcher modes).**
+**Verification criteria (shared review command; normal Codex Desktop and OpenCode sessions).**
+
+- (1) Focused offline controls: `uv run --no-sync pytest -q --no-cov tests/test_review_command.py tests/test_review_credentials.py` passes in an isolated Windows shell with fake credentials, a mocked issuer, a mocked `gh` child and a mocked HTTPS connection recording the request headers. The positive and negative controls cover process cleanup, effective scope, expiry, untrusted/linked checkout and modified command code, the `Authorization: Bearer <jwt>` scheme for the three App-JWT requests (no `token` scheme on them, no App JWT on any installation-token request or `gh` child call, a 401 on the first `GET app` fails closed with `InvalidCredentialError` and no fallback), the mandatory reviewed head SHA binding (a matching `--head-sha` publishes as before; a missing, empty or malformed value is refused before any credential; a pull request head that differs from the reviewed SHA and a reviewed SHA the head moved past are refused without a check-run write), moved head, missing or failed required CI, unauthorized target, publish refusal, operation-local `GH_REVIEW_TOKEN` presence and cleanup, `GH_TOKEN` only in the approved child, the fixed allowlist and no arbitrary command, repository or endpoint forwarding. No real token, App key or operator `.mkobot` secret is read.
+- (2) Live read-only proof (owned by task `518`): sanitized independently reproducible read-only proof from an already-open normal Codex Desktop chat and from a session started from the normal installed OpenCode entry point against the same approved repository/PR, recording the actual installed OpenCode mode, the observed App `6375994` scope and repository, the operation-local presence and cleanup booleans and the exact head SHA. If a client session, App enrollment or designated PR is unavailable, record that owner and missing input and keep the live proof unverified; proof in one client does not prove the other. A merged PR or a PAT `/user` result is not a live publication proof.
+- (3) Owner enrollment (only when no verified issuer exists): one-time `review_command.py enroll` stores the App `6375994` signing key in `%USERPROFILE%\.mkobot\review-app-key.dpapi` with `review-app.json` through the current-user DPAPI platform API; the key is never printed, committed or placed in the repository, configuration or shell environment, and a second enrollment is refused.
+- (4) Publication write path: proven with mocked GitHub responses by default; `--head-sha` is mandatory and a missing, empty or malformed value is refused before any credential; a pull request head that differs from the reviewed SHA is refused with a typed error naming both SHAs and no check-run write; a live check run requires explicit Product Owner designation and authorization of an open PR, re-reads the exact head, proves required CI and is verified for App `6375994`, `agent-review` and the exact SHA, which is the reviewed SHA.
+- (5) Boundary proof: review architecture, approval rules, access rights, `PERF-R24`, the merge gate, the `in-required-ci` ruleset, `.github/CODEOWNERS` and GitHub settings are unchanged; no fallback credential is used.
+
+**Verification criteria (optional legacy launcher modes).**
 
 - (a) Operator install and parity: the revised versioned launcher is installed
   at `%USERPROFILE%\.mkobot\Start-Review.ps1` (not committed, never committed)
@@ -1709,31 +1876,42 @@ proofs only (exact-version source, installed manifest/`app.asar`, the
 packaged-app alias inheritance probe, the observed Desktop local app-server
 spawn and an isolated app-server `command/exec` probe) because an unowned
 Desktop was already running and was not killed; the live fresh-Desktop and
-Desktop agent-command proof is the operator-run acceptance above, independently
-verified under task 518.
+Desktop agent-command proof of the optional legacy launcher is the operator-run
+acceptance above, independently verified under task 518. The normal Codex
+Desktop and OpenCode path no longer depends on that launcher or on client
+process inheritance: it uses the shared trusted review command and its one
+current-user DPAPI credential store.
 
-**Version-pinned publication with the `gh` CLI.** Map the credential to
-process-local `GH_TOKEN` only inside the limited shell process, never print it,
-and remove it in `finally`; the launcher removes `GH_REVIEW_TOKEN` when the
-session exits. Substitute the pull request number, the verdict and the bounded
-summary; keep the head check immediately before the POST.
+**Version-pinned publication with the `gh` CLI (low-level reference).** The
+shared trusted review command implements this same bounded publication; its
+`GH_REVIEW_TOKEN` exists only inside the authorized operation and `GH_TOKEN` is
+passed only to the approved `gh` child. In the optional legacy path map the
+credential to process-local `GH_TOKEN` only inside the limited shell process,
+never print it, and remove it in `finally` (the legacy launcher removes
+`GH_REVIEW_TOKEN` when the session exits). Substitute the pull request number,
+the reviewed 40-hex head SHA, the verdict and the bounded summary; compare the
+reviewed SHA with the pull request head, fail closed when they differ, and keep
+the head check immediately before the POST.
 
 ```powershell
-if (-not $env:GH_REVIEW_TOKEN) { throw 'GH_REVIEW_TOKEN is not set; start the reviewer session through Start-Review.ps1' }
+if (-not $env:GH_REVIEW_TOKEN) { throw 'GH_REVIEW_TOKEN is not set; use the shared trusted review command or the optional legacy launcher' }
 $repo = 'manicko/mkobi'
 $pr = <pull-request-number>
-$headSha = (gh api "repos/$repo/pulls/$pr" --jq '.head.sha')
-if ($headSha -notmatch '^[0-9a-f]{40}$') { throw 'pull request head SHA is not a 40-hex commit' }
+$reviewedSha = '<reviewed-40-hex-sha>'
+if ($reviewedSha -notmatch '^[0-9a-f]{40}$') { throw 'reviewed head SHA is not a 40-hex commit' }
 $env:GH_TOKEN = $env:GH_REVIEW_TOKEN
 try {
-  # Read the required check runs on the exact pinned SHA; verify the eight other
+  # Bind the verdict to the reviewed head SHA: fail closed and publish nothing
+  # when the pull request head differs from it.
+  if ((gh api "repos/$repo/pulls/$pr" --jq '.head.sha') -ne $reviewedSha) { throw 'pull request head differs from the reviewed head SHA; restart the review on the current head and publish nothing' }
+  # Read the required check runs on the exact reviewed SHA; verify the eight other
   # contexts are completed/success for integration_id 15368 before publishing.
-  gh api "repos/$repo/commits/$headSha/check-runs?per_page=100" --jq '.check_runs[] | {name, status, conclusion, head_sha, app_id: .app.id}'
+  gh api "repos/$repo/commits/$reviewedSha/check-runs?per_page=100" --jq '.check_runs[] | {name, status, conclusion, head_sha, app_id: .app.id}'
   # Re-read the head immediately before publishing.
-  if ((gh api "repos/$repo/pulls/$pr" --jq '.head.sha') -ne $headSha) { throw 'pull request head moved; restart the review' }
-  # Publish the verdict as the agent-review check run for the exact head SHA.
+  if ((gh api "repos/$repo/pulls/$pr" --jq '.head.sha') -ne $reviewedSha) { throw 'pull request head moved; restart the review' }
+  # Publish the verdict as the agent-review check run for the exact reviewed head SHA.
   # For blocking findings use conclusion=failure with a summary naming them.
-  $payload = @{ name = 'agent-review'; head_sha = $headSha; status = 'completed'; conclusion = 'success'; output = @{ title = 'Independent agent review'; summary = $reviewSummary } } | ConvertTo-Json -Depth 5 -Compress
+  $payload = @{ name = 'agent-review'; head_sha = $reviewedSha; status = 'completed'; conclusion = 'success'; output = @{ title = 'Independent agent review'; summary = $reviewSummary } } | ConvertTo-Json -Depth 5 -Compress
   $created = $payload | gh api --method POST "repos/$repo/check-runs" --input -
   if ($LASTEXITCODE -ne 0) { throw 'check-run publication failed (HTTP failure); publish nothing' }
   $checkRun = $created | ConvertFrom-Json
